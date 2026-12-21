@@ -601,6 +601,64 @@ fn closing_reads(h: &H) -> usize {
 }
 
 #[tokio::test]
+async fn closing_discovery_rejects_a_later_issue_and_recovers_with_its_own_reporter() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_issue(REPO, github_issue(41, "Replacement", &[], "2026-11-17T12:00:30Z"));
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().is_none());
+    assert!(h.app.store.new_issue_get(1).unwrap().unwrap().github.node_id.is_none());
+    report_issue(&h, "mcp:replacement").await;
+    board_pass(&h, 2).await;
+    assert_eq!(loose(&h)[0]["thread"], "mcp:replacement");
+    let card = h.app.wf.cards().unwrap().into_iter().find(|c| c.text.contains("acme/widgets#7")).unwrap();
+    let body = h.app.store.msg_get(card.handle.as_deref().unwrap()).unwrap().unwrap().body;
+    assert!(body.contains("reported from https://t3/mcp:replacement."), "{body}");
+}
+
+#[tokio::test]
+async fn closing_discovery_keeps_a_ticket_without_crediting_an_older_report_at_its_address() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_issue(REPO, github_issue(41, "Replacement", &[], "2026-11-17T12:00:30Z"));
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": ISSUE})).await;
+    board_pass(&h, 1).await;
+    assert_eq!(loose(&h)[0]["thread"], TICKET);
+    let card = h.app.wf.cards().unwrap().into_iter().find(|c| c.text.contains("acme/widgets#7")).unwrap();
+    let body = h.app.store.msg_get(card.handle.as_deref().unwrap()).unwrap().unwrap().body;
+    assert!(!body.contains("reported from"), "{body}");
+}
+
+#[tokio::test]
+async fn closing_discovery_needs_a_creation_time_to_link_a_tickets_unverified_report() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    let mut issue = github_issue(41, "Original", &[], T0);
+    issue["createdAt"] = Value::Null;
+    h.github.set_issue(REPO, issue);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().is_none());
+
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": ISSUE})).await;
+    board_pass(&h, 2).await;
+    let message = || {
+        let card = h.app.wf.cards().unwrap().into_iter().find(|c| c.text.contains("acme/widgets#7")).unwrap();
+        h.app.store.msg_get(card.handle.as_deref().unwrap()).unwrap().unwrap().body
+    };
+    assert_eq!(loose(&h)[0]["thread"], TICKET);
+    assert!(!message().contains("reported from"));
+    h.github.update_issue(REPO, 41, json!({"createdAt": T0}));
+    board_pass(&h, 3).await;
+    assert!(message().contains(&format!("reported from https://t3/{SOLO}.")), "{}", message());
+}
+
+#[tokio::test]
 async fn closing_prs_follow_distinct_nodes_before_the_board_learns_a_rename() {
     let mut h = H::new();
     let mut old = github_issue(41, "Original", &[], T0);

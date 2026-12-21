@@ -9,7 +9,7 @@ use crate::board::{BOARD, compact_pr, parse_github_issue_only, pr_list, pr_open,
 use crate::codehost::{Author, ChangeRef, ClosingPr, Named, OpenChange, OpenRead, Read, State};
 use crate::issues::issue_key;
 use crate::reconcile::change_refs;
-use crate::report_state::IssueAsk;
+use crate::report_state::{IssueAsk, matches_filing};
 use crate::store::{ClosingClaim, Link, LooseAdmit, LoosePr, LooseSource, NewIssue};
 use crate::wf::Wf;
 use crate::wf_pr::same_head;
@@ -113,6 +113,29 @@ pub(crate) struct LooseRoute {
     pub ambiguous_filing: bool,
 }
 
+enum ClosingSource {
+    Ticket,
+    Report(Option<i64>),
+}
+
+struct KnownIssue {
+    ask: IssueAsk,
+    thread: String,
+    issue: NewIssue,
+    source: ClosingSource,
+}
+
+impl KnownIssue {
+    fn matches(&self, closing: &ClosingPr, number: u64) -> bool {
+        if let Some(node) = &self.ask.node {
+            return closing.target.node.as_ref() == Some(node);
+        }
+        self.ask == closing.issue
+            && (matches!(self.source, ClosingSource::Ticket)
+                || matches_filing(&self.issue, &closing.issue.repo, number, closing.issue_created_at.as_deref()))
+    }
+}
+
 impl LoosePr {
     fn follow_report(&mut self, report: &NewIssue) {
         let Some(node) = &report.github.node_id else { return };
@@ -196,12 +219,13 @@ impl Wf {
         let Some(mut row) = self.store.loose_pr_get(repo, number)?.filter(|r| r.ended_at.is_none()) else {
             return Ok(None);
         };
-        if let Some(seq) = row.issue_seq {
+        if !row.source.yields() {
+            let Some(seq) = row.issue_seq else {
+                return Ok(Some(row.route(&self.store.reports_with_seq()?)));
+            };
             if let Some(report) = self.store.report_by_seq(seq)? {
                 row.follow_report(&report);
             }
-        } else if !row.source.yields() {
-            return Ok(Some(row.route(&self.store.reports_with_seq()?)));
         }
         Ok(Some(LooseRoute { row, ambiguous_filing: false }))
     }
@@ -403,28 +427,22 @@ impl Wf {
     /// under: an open ticket's issue, or a board launch's while it joins, goes to that ticket, and
     /// an issue New issues shows to the thread that reported it. A report an open ticket with no
     /// issue of its own covers by label goes to that ticket.
-    fn known_issues(&self) -> Result<Vec<(IssueAsk, String, NewIssue)>> {
-        let mut out: Vec<(IssueAsk, String, NewIssue)> = Vec::new();
-        let mut slots = HashMap::new();
-        let mut put = |thread: String, issue: NewIssue| {
+    fn known_issues(&self) -> Result<Vec<KnownIssue>> {
+        let mut out = Vec::new();
+        let mut put = |thread: String, issue: NewIssue, source: ClosingSource| {
             let Some(mut ask) = IssueAsk::of(&issue) else { return };
             ask.repo.make_ascii_lowercase();
-            let slot = *slots.entry(ask.identity()).or_insert(out.len());
-            if slot < out.len() {
-                out[slot] = (ask, thread, issue);
-            } else {
-                out.push((ask, thread, issue));
-            }
+            out.push(KnownIssue { ask, thread, issue, source });
         };
         let open = self.store.children(BOARD, true)?;
         let pending = self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD).collect::<Vec<_>>();
         let (fresh, launched) = self.store.reports()?;
-        for (_, i) in fresh.into_iter().filter(|(_, i)| i.dismissed_at.is_none()) {
+        for (seq, i) in fresh.into_iter().filter(|(_, i)| i.dismissed_at.is_none()) {
             if let Some(t) = open.iter().find(|t| t.identity.issue.is_none() && t.label.eq_ignore_ascii_case(&i.label))
             {
-                put(t.child.clone(), i);
+                put(t.child.clone(), i, ClosingSource::Report(Some(seq)));
             } else if !pending.iter().any(|p| p.identity.issue.is_none() && p.label.eq_ignore_ascii_case(&i.label)) {
-                put(i.thread.clone(), i);
+                put(i.thread.clone(), i, ClosingSource::Report(Some(seq)));
             }
         }
         for p in pending {
@@ -441,7 +459,10 @@ impl Wf {
             });
             let report = matching.next().filter(|first| matching.all(|i| i.github.node_id == first.github.node_id));
             let Some(thread) = p.thread.or_else(|| report.map(|r| r.thread.clone())) else { continue };
-            put(thread, report.cloned().unwrap_or(issue));
+            match report {
+                Some(r) => put(thread, r.clone(), ClosingSource::Report(None)),
+                None => put(thread, issue, ClosingSource::Ticket),
+            }
         }
         for t in open {
             let Some(raw) = t.identity.issue.as_deref() else { continue };
@@ -449,7 +470,7 @@ impl Wf {
                 continue;
             };
             issue.github.node_id = t.identity.issue_node;
-            put(t.child, issue);
+            put(t.child, issue, ClosingSource::Ticket);
         }
         Ok(out)
     }
@@ -479,12 +500,22 @@ impl Wf {
         if known.is_empty() {
             return Ok(Vec::new());
         }
+        let mut slots = HashMap::new();
+        let mut asks = Vec::new();
+        for KnownIssue { ask, .. } in known {
+            let slot = *slots.entry(ask.identity()).or_insert(asks.len());
+            if slot < asks.len() {
+                asks[slot] = ask;
+            } else {
+                asks.push(ask);
+            }
+        }
         let mut owners: Vec<(String, Vec<IssueAsk>)> = Vec::new();
-        for (r, ..) in &known {
+        for r in asks {
             let owner = r.repo.split('/').next().unwrap_or_default().to_string();
             match owners.iter_mut().find(|(o, _)| *o == owner) {
-                Some((_, rs)) => rs.push(r.clone()),
-                None => owners.push((owner, vec![r.clone()])),
+                Some((_, rs)) => rs.push(r),
+                None => owners.push((owner, vec![r])),
             }
         }
         let slices: Vec<&[IssueAsk]> = owners.iter().flat_map(|(_, rs)| rs.chunks(CLOSING_ISSUES_PER_PASS)).collect();
@@ -686,22 +717,22 @@ impl Wf {
             {
                 continue;
             }
-            let Some((_, thread, issue)) = known
-                .iter()
-                .filter(|(ask, ..)| match &ask.node {
-                    Some(node) => c.target.node.as_ref() == Some(node),
-                    None => *ask == c.issue,
-                })
-                .min_by_key(|(ask, ..)| ask.node.is_none())
+            let Some(current) = parse_github_issue_only(&c.target.slug) else { continue };
+            let Some((_, _, issue_number)) = current.github_parts() else { continue };
+            let mut matches = known.iter().rev().filter(|k| k.matches(&c, issue_number));
+            let Some(KnownIssue { thread, issue, ask, .. }) = matches.clone().min_by_key(|k| k.ask.node.is_none())
             else {
                 continue;
             };
-            let mut row = self.loose_row(thread, issue, None, &c.url, &repo, number);
+            let seq = matches.find_map(|k| match k.source {
+                ClosingSource::Report(seq) if ask.node.is_none() => seq,
+                _ => None,
+            });
+            let mut row = self.loose_row(thread, issue, seq, &c.url, &repo, number);
             row.source = LooseSource::Closes;
             row.repo_id = Some(c.repo_id);
             row.issue_node = c.target.node;
             if !row.issue_ref.eq_ignore_ascii_case(&c.target.slug) {
-                let Some(current) = parse_github_issue_only(&c.target.slug) else { continue };
                 row.issue = current.reference().to_owned();
                 row.issue_ref = c.target.slug;
             }
@@ -711,7 +742,7 @@ impl Wf {
             let owned = |o: &LoosePr| {
                 known
                     .iter()
-                    .any(|(_, t, i)| *t == o.thread && o.matches_issue(&issue_ref(i), i.github.node_id.as_deref()))
+                    .any(|k| k.thread == o.thread && o.matches_issue(&issue_ref(&k.issue), k.ask.node.as_deref()))
             };
             let existing = self.store.loose_pr_get(&repo, number)?;
             if existing.as_ref().is_some_and(|o| o.repo_id.is_some() && o.repo_id != row.repo_id) {
@@ -722,7 +753,9 @@ impl Wf {
                     && (o.repo_id.is_none()
                         || (o.issue_node.is_none() && o.issue_ref.eq_ignore_ascii_case(&issue_ref(issue)))
                         || (o.issue_node == row.issue_node
-                            && (o.thread != row.thread || !o.issue_ref.eq_ignore_ascii_case(&row.issue_ref)))
+                            && (o.thread != row.thread
+                                || o.issue_seq != row.issue_seq
+                                || !o.issue_ref.eq_ignore_ascii_case(&row.issue_ref)))
                         || o.issue_node != row.issue_node && !owned(o))
             });
             if let Some(o) = &moved {

@@ -406,7 +406,7 @@ fn closing_query(batch: &[&IssueAsk], chunk: &[ClosingAsk]) -> (String, Value) {
             None => String::new(),
         };
         let selection = format!(
-            "id number repository {{ nameWithOwner }} closedByPullRequestsReferences(first: {CLOSING_PAGE},{after} {CLOSING_PRS}"
+            "id number createdAt repository {{ nameWithOwner }} closedByPullRequestsReferences(first: {CLOSING_PAGE},{after} {CLOSING_PRS}"
         );
         if let Some(node) = &r.node {
             params.push(format!("$id{k}: ID!"));
@@ -465,6 +465,7 @@ fn closing_found<'a>(resp: &Value, chunk: &[ClosingAsk<'a>]) -> (Vec<(usize, Clo
                             repo_id: id.to_owned(),
                             issue: (*asked).clone(),
                             target: target.clone(),
+                            issue_created_at: issue["createdAt"].as_str().map(String::from),
                             pr,
                             url: url.to_string(),
                         },
@@ -1209,6 +1210,7 @@ mod tests {
         let first = &gh.calls()[0];
         assert_eq!(first["query"].as_str().unwrap().matches(": repository(").count(), 2);
         assert_eq!(first["query"].as_str().unwrap().matches(": issue(").count(), BATCH);
+        assert_eq!(first["query"].as_str().unwrap().matches("createdAt").count(), BATCH);
         let pairs: Vec<(String, u64, String)> = found
             .iter()
             .map(|c| (c.issue.repo.clone(), c.issue.number, format!("{}#{}", c.pr.key(), c.pr.number)))

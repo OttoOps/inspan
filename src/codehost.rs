@@ -148,6 +148,7 @@ pub struct ClosingPr {
     pub repo_id: String,
     pub issue: IssueAsk,
     pub target: ClosingIssue,
+    pub issue_created_at: Option<String>,
     pub pr: ChangeRef,
     pub url: String,
 }

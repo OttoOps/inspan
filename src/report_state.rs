@@ -281,12 +281,11 @@ pub struct ReportRead {
     pub outcome: ReadOutcome,
 }
 
-fn named(report: &NewIssue, asked: &str) -> bool {
-    asked.eq_ignore_ascii_case(&report.repo)
-}
-
-pub(crate) fn filed_just_before(created_at: &str, reported_at: &str) -> bool {
-    let (Some(created), Some(reported)) = (parse_ts(created_at), parse_ts(reported_at)) else { return false };
+pub(crate) fn matches_filing(report: &NewIssue, asked: &str, number: u64, created_at: Option<&str>) -> bool {
+    if !asked.eq_ignore_ascii_case(&report.repo) || number != report.number {
+        return false;
+    }
+    let (Some(created), Some(reported)) = (created_at.and_then(parse_ts), parse_ts(&report.at)) else { return false };
     reported.checked_sub(FILED_BEFORE).is_ok_and(|earliest| earliest <= created && created <= reported)
 }
 
@@ -297,9 +296,7 @@ pub(crate) fn filed_just_before(created_at: &str, reported_at: &str) -> bool {
 pub fn same_issue(report: &NewIssue, asked: &str, facts: &IssueFacts) -> bool {
     match &report.github.node_id {
         Some(id) => *id == facts.node_id,
-        None => {
-            named(report, asked) && facts.number == report.number && filed_just_before(&facts.created_at, &report.at)
-        }
+        None => matches_filing(report, asked, facts.number, Some(&facts.created_at)),
     }
 }
 
