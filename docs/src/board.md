@@ -661,7 +661,10 @@ records these layouts at each reference size.
   one linked to the issue by hand. Each
   [GitHub reconcile](#github-reconcile) asks GitHub which open pull
   requests close those issues, and skips the pull requests an open ticket or
-  its workers already show. The row goes to the ticket, including a ticket
+  its workers already show. Once the board knows an issue's GitHub node id,
+  it asks by that id. A rename or transfer keeps the pull request with its
+  issue even if another issue takes the old address.
+  The row goes to the ticket, including a ticket
   joined with no `issue` whose label matches the report, or else to the
   thread that reported the issue, and counts toward that thread's 10. A
   row found while its issue sat in New issues moves to the ticket once the
@@ -3944,9 +3947,10 @@ report of that issue fills them in.
 
 An issue goes on the list once. Reporting it again, from any thread, changes
 nothing. Neither does reporting an issue that already has a board ticket, open,
-done or still waiting to join. The board matches tickets by their `repo#n`
-label, ignoring case. The label leaves out the owner, so an issue in another
-owner's repo of the same name counts as having that ticket. If a ticket's
+done or still waiting to join. When both sides have a GitHub node id, the
+board matches by that id. Otherwise it uses the issue's full address or,
+for a ticket without an issue, its `repo#n` label. Labels leave out the
+owner, so the same label can match an issue in another owner's repository. If a ticket's
 launch ends before the ticket joins, dropped by hand, by `inspan doctor
 --repair`, or because its thread was archived, deleted, settled or ended
 badly, the entry it took off the list comes back with its id, time, thread,
@@ -3958,10 +3962,11 @@ the one the launch names, as
 describes. A retry keeps it launched. An entry an older release left launched
 after such a drop comes back when the issue is reported again. Reporting an
 issue under the `owner/repo` and
-number GitHub moved it to also matches its entry. A `wf.fileIssues` report
-knows the new issue's node id, so a launched entry at the same slug comes back
-only when a read verified it as that node. Otherwise it stays launched, and the
-new issue gets its own entry.
+number GitHub moved it to also matches its entry. `wf.fileIssues` gets the
+node id when it creates the issue. `wf.issue` looks it up when reporting,
+unless `sync` is `false`. When the report has a node id, only a launched
+entry with that id comes back. A different issue at the same address gets
+its own entry.
 
 - **Launch** runs `wf.launchTicket` for the entry's issue, with its title as
   the ticket's title. When the launch succeeds, the entry leaves the list and
@@ -3998,7 +4003,7 @@ describes:
 | `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, which includes every entry filed before inspan kept this record until a read checks it |
 | `checkedAt` | the ISO time of the read that last checked the issue, or `null`. The entry's `checkedAtLocal` gives the same time on the local clock |
 | `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the earliest of those reads inspan still knows of was sent, and `last` when the newest was. inspan keeps only those two, so a checked read sent at or after `since` but before `last` moves `since` to `last`. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue. Of failed reads sent in the same second, the reason later in that list wins |
-| `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from GitHub's answer when `wf.fileIssues` filed the issue, else from the first read that checked it |
+| `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from filing or reporting the issue, or from the first successful check if the ids were unknown |
 | `repo`, `number` | the `owner/repo` and number GitHub gave at the last check. After a rename or transfer they differ from the entry's own |
 | `closedAt` | GitHub's close time at the last close inspan saw. It stays when the issue reopens |
 | `history` | each state change inspan saw, oldest first, as `{state, seenAt}`, up to the last 16 |

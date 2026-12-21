@@ -618,7 +618,7 @@ impl Wf {
     }
 
     async fn name_workers(&self, t: &Tracked, o: &Change) -> Result<()> {
-        let Some(issue) = o.closing_issue.clone().filter(|_| !t.unnamed.is_empty()) else { return Ok(()) };
+        let Some(issue) = o.closing_issues.first().filter(|_| !t.unnamed.is_empty()) else { return Ok(()) };
         let mut named = false;
         let forges = self.config().forges.clone();
         {
@@ -632,7 +632,8 @@ impl Wf {
                     continue;
                 }
                 if let Some(mut ln) = self.store.link_get(w)?.filter(|l| !l.closed && l.identity.issue.is_none()) {
-                    ln.identity.issue = Some(issue.clone());
+                    ln.identity.issue = Some(issue.slug.clone());
+                    ln.identity.issue_node = issue.node.clone();
                     self.store.link_save(&ln)?;
                     named = true;
                 }
@@ -2068,28 +2069,35 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             let event = format!("loose-{key}:{}", o.head.to_ascii_lowercase());
             match open.iter().find(|c| mine(c) && at_head(c)) {
                 Some(c) if c.ticket == ticket => {
-                    if ticket.is_none()
-                        && let Some(new_loose) = &loose_meta
-                    {
-                        let stale_text = c.text.contains("no ticket tracks it") || c.text.contains("wf.merge");
-                        if c.loose_pr.as_ref() != Some(new_loose) || stale_text {
-                            let url = t.url(&*self.host);
-                            let action = action_line(&format!("{} {cause}", t.label()), reply, &url);
-                            let body = format!("{action}\n\n{context}");
-                            let new_text = crate::board::card_text(&self.redact(body.clone()));
-                            let opts: Vec<String> = new_loose.action.clone().into_iter().collect();
-                            if self.store.waiting_update_loose_pr(
-                                BOARD,
-                                c.seq,
-                                &json!(new_loose),
-                                &opts,
-                                Some(&context),
-                                Some(&new_text),
-                                c.handle.as_deref(),
-                                Some(&body),
-                            )? {
-                                self.changed();
-                            }
+                    let closing = row.source == crate::store::LooseSource::Closes;
+                    if loose_meta.is_none() && !closing {
+                        continue;
+                    }
+                    let url = t.url(&*self.host);
+                    let action = action_line(&format!("{} {cause}", t.label()), reply, &url);
+                    let body = format!("{action}\n\n{context}");
+                    let stale = closing
+                        && c.handle
+                            .as_deref()
+                            .map(|h| self.store.msg_get(h))
+                            .transpose()?
+                            .flatten()
+                            .is_some_and(|m| m.body != body);
+                    let new_text = crate::board::card_text(&self.redact(body.clone()));
+                    let meta = loose_meta.as_ref().or(c.loose_pr.as_ref());
+                    if c.loose_pr.as_ref() != meta || c.text != new_text || stale {
+                        let opts = meta.map_or_else(|| c.options.clone(), |m| m.action.clone().into_iter().collect());
+                        if self.store.waiting_update_loose_pr(
+                            BOARD,
+                            c.seq,
+                            &json!(meta),
+                            &opts,
+                            Some(&context),
+                            Some(&new_text),
+                            c.handle.as_deref(),
+                            Some(&body),
+                        )? {
+                            self.changed();
                         }
                     }
                     continue;
@@ -2157,14 +2165,16 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     /// with no issue of its own whose thread the row names, as the board's PR list places it.
     fn loose_ticket(&self, row: &crate::store::LoosePr) -> Result<Option<String>> {
         let tickets = self.store.children(BOARD, true)?;
-        let key = row.issue_ref.to_ascii_lowercase();
-        let by_issue = tickets.iter().find(|t| {
-            t.identity
-                .issue
-                .as_deref()
-                .and_then(crate::board::parse_github_issue_only)
-                .is_some_and(|gh| gh.slug().eq_ignore_ascii_case(&key))
-        });
+        let by_issue = tickets
+            .iter()
+            .filter(|t| {
+                t.identity
+                    .issue
+                    .as_deref()
+                    .and_then(crate::board::parse_github_issue_only)
+                    .is_some_and(|gh| row.matches_issue(&gh.slug(), t.identity.issue_node.as_deref()))
+            })
+            .min_by_key(|t| (t.identity.issue_node != row.issue_node, t.child != row.thread));
         let by_thread = || tickets.iter().find(|t| t.identity.issue.is_none() && t.child == row.thread);
         Ok(by_issue.or_else(by_thread).map(|t| t.child.clone()))
     }
@@ -2175,14 +2185,15 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         let (fresh, launched) = self.store.reports().ok()?;
         let mut issues: Vec<crate::store::NewIssue> = fresh.into_iter().map(|(_, i)| i).collect();
         issues.extend(launched);
-        let issue_of =
-            |i: &crate::store::NewIssue| format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref);
         let (thread, stored) = match row.source {
             crate::store::LooseSource::Standalone => return None,
             crate::store::LooseSource::Closes => issues
                 .iter()
-                .filter(|i| issue_of(i))
-                .min_by_key(|i| i.thread != row.thread)
+                .filter(|i| {
+                    let (repo, number) = i.github.ask(i);
+                    row.matches_issue(&format!("{repo}#{number}"), i.github.node_id.as_deref())
+                })
+                .min_by_key(|i| (i.github.node_id != row.issue_node, i.thread != row.thread))
                 .map(|i| (i.thread.clone(), i.thread_link.clone()))?,
             crate::store::LooseSource::Report | crate::store::LooseSource::T3 => (row.thread.clone(), None),
         };

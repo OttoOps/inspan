@@ -1974,6 +1974,32 @@ fn report_states(st: &GhState, variables: &Value, failed: &BTreeMap<String, Fail
     if errors.is_empty() { json!({"data": data}) } else { json!({"data": data, "errors": errors}) }
 }
 
+fn closing_page(st: &GhState, repo: &str, number: u64, field: &str, variables: &Value, k: &str) -> Value {
+    let first = field
+        .split_once("(first: ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(usize::MAX);
+    let after = if field.contains(&format!("after: $a{k},")) {
+        variables[format!("a{k}")].as_str().and_then(|c| c.parse::<usize>().ok()).unwrap_or(0)
+    } else {
+        0
+    };
+    let all = st.closing.get(&(repo.to_owned(), number)).map_or(&[][..], Vec::as_slice);
+    let end = after.saturating_add(first).min(all.len());
+    let page = all.get(after..end).unwrap_or_default();
+    let info = json!({"hasNextPage": end < all.len(), "endCursor": (end > after).then(|| end.to_string())});
+    let nodes: Vec<Value> = page
+        .iter()
+        .map(|(r, n)| {
+            let state = st.prs.get(&(r.to_ascii_lowercase(), *n)).map_or(json!("OPEN"), |p| p["state"].clone());
+            json!({"number": n, "url": format!("https://github.com/{r}/pull/{n}"), "state": state,
+                           "repository": {"id": st.repo_id(r), "nameWithOwner": r}})
+        })
+        .collect();
+    json!({"id": stored_issue_node_id(st, repo, number), "number": number, "repository":{"nameWithOwner":repo}, "closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}})
+}
+
 fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {
     let mut data = serde_json::Map::new();
     for j in 0.. {
@@ -1987,32 +2013,17 @@ fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {
             let Some(k) = before.rsplit(' ').next().and_then(|a| a.strip_prefix('i')) else { continue };
             let Some(number) = variables[format!("n{k}")].as_u64() else { continue };
             let field = parts[at + 1];
-            let first = field
-                .split_once("(first: ")
-                .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
-                .and_then(|n| n.parse::<usize>().ok())
-                .unwrap_or(usize::MAX);
-            let after = if field.contains(&format!("after: $a{k},")) {
-                variables[format!("a{k}")].as_str().and_then(|c| c.parse::<usize>().ok()).unwrap_or(0)
-            } else {
-                0
-            };
-            let all = st.closing.get(&(repo.clone(), number)).map_or(&[][..], Vec::as_slice);
-            let end = after.saturating_add(first).min(all.len());
-            let page = all.get(after..end).unwrap_or_default();
-            let info = json!({"hasNextPage": end < all.len(), "endCursor": (end > after).then(|| end.to_string())});
-            let nodes: Vec<Value> = page
-                .iter()
-                .map(|(r, n)| {
-                    let state = st.prs.get(&(r.to_ascii_lowercase(), *n)).map_or(json!("OPEN"), |p| p["state"].clone());
-                    json!({"number": n, "url": format!("https://github.com/{r}/pull/{n}"), "state": state,
-                           "repository": {"id": st.repo_id(r), "nameWithOwner": r}})
-                })
-                .collect();
-            issues
-                .insert(format!("i{k}"), json!({"closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}}));
+            issues.insert(format!("i{k}"), closing_page(st, &repo, number, field, variables, k));
         }
         data.insert(format!("r{j}"), Value::Object(issues));
+    }
+    for (var, value) in variables.as_object().into_iter().flatten() {
+        let Some(k) = var.strip_prefix("id") else { continue };
+        let Some((repo, number)) = st.issues.iter().find_map(|(key, i)| (i["id"] == *value).then_some(key)) else {
+            continue;
+        };
+        let Some((_, field)) = query.split_once(&format!("i{k}: node(id: $id{k})")) else { continue };
+        data.insert(format!("i{k}"), closing_page(st, repo, *number, field, variables, k));
     }
     json!({"data": data})
 }
