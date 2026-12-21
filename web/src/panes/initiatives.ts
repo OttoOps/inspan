@@ -152,6 +152,7 @@ export interface InitRow extends GroupStatus {
   tag: string | null;
   current: boolean;
   motion: string;
+  motionSource: "worker" | "ticket" | null;
   idleTask?: { title: string; minutes: number | null };
   delay?: string;
   progress: Progress;
@@ -470,14 +471,17 @@ function busyStall(t: Ticket, asks: readonly PlacedCard[]) {
   return asks.find(c => !c.resolved && !c.escalation?.recovered && c.watch?.cause === "busyStall" && Date.parse(c.watch.since) >= spell);
 }
 
-function motionOf(g: TicketGroup): string {
+function motionOf(g: TicketGroup): Pick<InitRow, "motion" | "motionSource"> {
   const active = g.rows.filter(({ watcher, t, open }) => !watcher && (t.workers?.some(running) || (running(t) && !busyStall(t, open))));
-  const first = active[0];
-  if (!first) return "";
+  const first = active.find(r => r.t.workers?.some(running)) ?? active[0];
+  if (!first) return { motion: "", motionSource: null };
   const worker = first.t.workers?.find(running);
   const parent = busyStall(first.t, first.open) ? null : titleOf(first.t) || first.n?.title;
   const task = worker?.humanTitle || worker?.title || parent || worker?.label || first.t.label;
-  return [task, active.length > 1 && `+${active.length - 1} more`].filter(Boolean).join(" · ");
+  return {
+    motion: [task, active.length > 1 && `+${active.length - 1} more`].filter(Boolean).join(" · "),
+    motionSource: worker ? "worker" : "ticket",
+  };
 }
 
 function knownWaits(t: Ticket): string[] {
@@ -600,7 +604,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       if (offers.length) label = { mark: "need", word: "Needs you" };
       else if (waits.length) label = { mark: "idle", word: "Snoozed" };
     }
-    const motion = motionOf(g);
+    const { motion, motionSource } = motionOf(g);
     const alone = work.length === 1 ? work[0] : null;
     const idleTitle = alone && quietRow(alone) && !motion && !delay && alone.st === "idle" && (titleOf(alone.t) || alone.n?.title);
     if (includeRollups && !motion && (label.mark === "adv" ||
@@ -619,6 +623,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       ...label,
       current: !adHoc && (n > 0 || !!source.queued),
       motion,
+      motionSource,
       idleTask: idleTitle && alone ? { title: idleTitle, minutes: sinceMins(alone.t, ctx.now) } : undefined,
       delay,
       progress,

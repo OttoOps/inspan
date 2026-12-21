@@ -54,7 +54,8 @@ const observation = (page: Page) => page.evaluate(key => localStorage.getItem(ke
 test("a return distinguishes a newly arrived request and a stopped task from a continuing block", async ({ page, context }) => {
   await open(page, scene({ running: true }));
   const current = page.locator('.pg-work[data-work="run-graph"]');
-  await expect(current).toContainText("Running · trace critical paths");
+  await expect(current).toContainText("Ticket active · trace critical paths");
+  await expect(page.locator(".pg-workers h2")).toHaveText("No workers running");
   await expect(current).toContainText("Waiting on image uploads");
   await expect.poll(() => observation(page)).not.toBeNull();
   expect(await observation(page)).not.toMatch(/service-example|run-graph|acme|Diagram editor|uploads|paths|tok-/);
