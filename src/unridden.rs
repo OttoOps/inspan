@@ -1954,9 +1954,13 @@ impl Manager {
         {
             self.runtime.reconcile_install(&spec).await;
         }
-        for old in old_model.iter().flat_map(ModelRecord::files) {
-            if !Self::named(&rec, &old.file) {
-                let _ = self.remove_written(&old).await;
+        if let Some(model) = old_model
+            && let Ok(Some(_lease)) = self.take_worker_lease().await
+        {
+            for old in model.files() {
+                if !Self::named(&rec, &old.file) {
+                    let _ = self.remove_written(&old).await;
+                }
             }
         }
         Ok(built.zip(old_runtime).filter(|((name, _), old)| *name != old.dir).map(|(_, old)| old.dir))
