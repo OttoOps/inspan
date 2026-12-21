@@ -134,6 +134,9 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     expect(dlg.querySelector('[data-part="skip"]')).toHaveTextContent("Done in Jira");
     expect(dlg.querySelector('[data-part="optin"]')).toBeNull();
     expect(within(dlg).getByRole("status")).toHaveTextContent("3 children: starts 1 now and 1 as it frees.");
+    expect(within(dlg).getByRole("button", { name: "Start run" })).toHaveAccessibleDescription(
+      `Start only if every PROJ child on ${SITE} belongs in T3 project p-widgets-b.`,
+    );
 
     await user.click(within(dlg).getByRole("button", { name: "Start run" }));
     await waitFor(() =>

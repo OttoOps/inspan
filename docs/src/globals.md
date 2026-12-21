@@ -1746,7 +1746,7 @@ the flow is on and `flow.launch` is not `off`, it previews a run first. A flow
 pick and a launch card take the same path, because both launch through
 `wf.launchTicket`.
 
-- With no open run over the epic or map, the result carries
+- When Launch offers a run, the result carries
   `epicRun: { card, preview }`, where `preview` is what
   `wf.flow.preview({ epic })` returns. The brief tells the ticket that the
   epic or map runs as a flow run in place of a serial split. Once the ticket
@@ -1763,9 +1763,14 @@ pick and a launch card take the same path, because both launch through
   after the card is declined elsewhere, where the slots can change and a
   partial Jira read can be retried. "split serially" declines the run, starts
   no children, and goes to the ticket like any other answer.
-- An unreadable Jira ticket still launches as a plain ticket, with
-  `epicRun: { unread }` carrying the reason. A plain Jira ticket with no
-  runnable children launches as a plain ticket with no `epicRun`.
+- When a complete Jira map has unrouted children and none can start or
+  wait, Launch returns `epicRun: { preview }`. The missing `card` field
+  means no card will follow. Check `preview.skipped` for the children and
+  their routing problems. A `card` value of `null` means the ticket has
+  yet to join and the offer is pending.
+- If Launch cannot read Jira, the ticket brief and `epicRun.unread`
+  explain why. A standalone Jira ticket keeps its usual brief and has no
+  `epicRun`.
 - When a fresh preview has nothing to start or wait on (every open sub-issue
   has its own ticket or has closed), the card is closed: by the next flow
   pick, or by "start run", which then throws `nothing to run: ...` with the
