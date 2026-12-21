@@ -256,6 +256,35 @@ test("a held group leaves Current work but stays in All groups when its last tic
   await expect(blocked).toHaveText("2 blocked");
 });
 
+for (const view of ["Current work", "Blocked"]) {
+  test(`a held legend entry in ${view} keeps focus across ticket closure and reopening`, async ({ page, isMobile }) => {
+    const { flow, recovered, closed } = mixedGlance();
+    await serveBoard(page, recovered, new FakeLayouts("glance"));
+    const emit = await liveStream(page, recovered);
+    await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+    await page.goto("./");
+    if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+    const hero = page.locator(".pg-hero");
+    if (view === "Blocked") {
+      await hero.getByRole("button", { name: "1 blocked" }).click();
+      await expect(page.locator(".ini-scope h2")).toBeFocused();
+    }
+    const delivery = hero.getByRole("button", { name: /Delivery/ });
+    await delivery.focus();
+    await emit(closed);
+    await expect(hero.locator(".pg-legend")).toContainText("No longer listed");
+    await expect(delivery).toBeFocused();
+    await expect(delivery).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await emit({ ...recovered, rev: 4 });
+    await expect(delivery).toBeEnabled();
+    await expect(delivery).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Delivery");
+  });
+}
+
 test("count controls retain focus when their last item leaves", async ({ page, isMobile }) => {
   const worker = { thread: "worker", label: "Checks", status: "running", done: false };
   const work = { thread: "t", label: "tools#1", repo: "acme/tools", issue: "acme/tools#1", status: "running", done: false, workers: [worker] };
@@ -280,6 +309,25 @@ test("count controls retain focus when their last item leaves", async ({ page, i
     await emit({ ...state, rev: ++rev });
     await expect(control).toBeEnabled();
   }
+});
+
+test("a newer focus move wins while a status jump is pending", async ({ page, isMobile }) => {
+  const { board, flow } = mixedGlance();
+  await serveBoard(page, board, new FakeLayouts("glance"));
+  await liveStream(page, board);
+  await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const hero = page.locator(".pg-hero");
+  const blocked = hero.getByRole("button", { name: "2 blocked" });
+  await blocked.evaluate(async (button, phone) => {
+    button.focus();
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: phone ? 0 : 1 }));
+    document.querySelector<HTMLButtonElement>(".pg-scopes button")!.focus();
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  }, isMobile);
+  await expect(blocked).toHaveAttribute("aria-pressed", "true");
+  await expect(hero.getByRole("button", { name: "Current work 5" })).toBeFocused();
 });
 
 test("an arriving request on a held blocked group is available through Show updates", async ({ page, isMobile }) => {
