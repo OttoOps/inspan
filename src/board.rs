@@ -5456,6 +5456,17 @@ impl Wf {
         pinned_target: Option<crate::launch_suggest::Pin>,
     ) -> Result<Value> {
         self.detached("launchTicket", move |me| async move {
+            let mut a = a;
+            if a.node.is_none()
+                && let Some(issue) = parse_github_issue_only(&a.issue)
+                && me.store.ambiguous_report_slug(&issue_key(&issue))?
+            {
+                match me.check_launch_target(&issue.slug(), None, false, false).await {
+                    Ok(Some((_, node))) => a.node = Some(node),
+                    Ok(None) => bail!("cannot identify the issue at {}", issue.slug()),
+                    Err((why, _)) => return Ok(json!({"ok":false, "retryable":true, "error":why})),
+                }
+            }
             for attempt in 0..2 {
                 let claim = me.claim_launch_for(&a.issue, a.project.as_deref(), a.node.as_deref()).await?;
                 let retry = attempt == 0 && pinned_target.is_none();
@@ -5952,6 +5963,12 @@ impl Wf {
                 ));
             }
         }
+        let report_seq = match pre.new_issue_seq {
+            None if issue.tracker == Tracker::Github => {
+                self.store.launch_report_seq(&issue_key(&issue), identity.issue_node.as_deref())?
+            }
+            seq => seq,
+        };
         let (lock_guard, label, launch_id, busy) = match self
             .reserve_label(
                 &issue.label(),
@@ -6066,8 +6083,7 @@ impl Wf {
         let status_node = moved.as_ref().and(identity.issue_node.clone());
         let after = AfterLaunch {
             epic_offer: epic_offer.clone(),
-            new_issue: (pre.new_issue_seq.is_none() && issue.tracker == Tracker::Github).then(|| issue_key(&issue)),
-            new_issue_seq: pre.new_issue_seq,
+            new_issue_seq: report_seq,
             status: moved.clone(),
             status_node: status_node.clone(),
             check_open_prs,

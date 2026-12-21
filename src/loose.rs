@@ -91,22 +91,33 @@ fn issue_ref(i: &NewIssue) -> String {
     format!("{}#{}", i.repo, i.number)
 }
 
+impl LoosePr {
+    pub(crate) fn report<'a>(&self, reports: &'a [(Option<i64>, NewIssue)]) -> Option<&'a NewIssue> {
+        let mut matches = reports.iter().filter(|(seq, i)| {
+            i.thread == self.thread
+                && match (self.issue_seq, &self.issue_node) {
+                    (Some(id), _) => *seq == Some(id),
+                    (_, Some(node)) => i.github.node_id.as_ref() == Some(node),
+                    _ => i.url.eq_ignore_ascii_case(&self.issue) || issue_ref(i).eq_ignore_ascii_case(&self.issue_ref),
+                }
+        });
+        let (_, report) = matches.next()?;
+        matches.next().is_none().then_some(report)
+    }
+}
+
 impl Wf {
-    /// Every issue a thread reported that you have not dismissed, still on the new issues or since
-    /// launched as a ticket, newest report first.
-    fn open_reports(&self) -> Result<Vec<NewIssue>> {
-        let (fresh, launched) = self.store.reports()?;
-        let mut all: Vec<NewIssue> = fresh.into_iter().rev().map(|(_, i)| i).collect();
-        all.extend(launched.into_iter().rev());
-        all.retain(|i| i.dismissed_at.is_none());
-        all.sort_by(|a, b| b.at.cmp(&a.at));
+    fn open_reports(&self) -> Result<Vec<(Option<i64>, NewIssue)>> {
+        let mut all = self.store.reports_with_seq()?;
+        all.retain(|(_, i)| i.dismissed_at.is_none());
+        all.sort_by(|(_, a), (_, b)| b.at.cmp(&a.at));
         Ok(all)
     }
 
     /// Unlinked threads that reported an open board issue, newest report first.
     fn loose_threads(&self) -> Result<Vec<String>> {
         let mut out: Vec<String> = Vec::new();
-        for i in self.open_reports()? {
+        for (_, i) in self.open_reports()? {
             if !out.contains(&i.thread) && self.store.link_get(&i.thread)?.is_none() {
                 out.push(i.thread);
             }
@@ -116,21 +127,26 @@ impl Wf {
 
     /// The open board issue a thread with no inspan link reported that its PR in `repo` belongs to:
     /// the one it names, else its newest report in the same repository, else its newest report.
-    pub(crate) fn loose_issue(&self, thread: &str, repo: &str, named: Option<&str>) -> Result<Option<NewIssue>> {
+    pub(crate) fn loose_issue(
+        &self,
+        thread: &str,
+        repo: &str,
+        named: Option<&str>,
+    ) -> Result<Option<(Option<i64>, NewIssue)>> {
         if self.store.link_get(thread)?.is_some() {
             return Ok(None);
         }
-        let open: Vec<NewIssue> = self.open_reports()?.into_iter().filter(|i| i.thread == thread).collect();
+        let open: Vec<_> = self.open_reports()?.into_iter().filter(|(_, i)| i.thread == thread).collect();
         if let Some(named) = named {
             let Some(key) = parse_github_issue_only(named).map(|i| issue_key(&i)) else {
                 bail!("wf.pr: issue must be a GitHub issue this thread reported with wf.issue, got {named:?}");
             };
-            return match open.into_iter().find(|i| issue_ref(i).eq_ignore_ascii_case(&key)) {
+            return match open.into_iter().find(|(_, i)| issue_ref(i).eq_ignore_ascii_case(&key)) {
                 Some(i) => Ok(Some(i)),
                 None => bail!("wf.pr: {named} is not an open board issue this thread reported with wf.issue"),
             };
         }
-        let same_repo = open.iter().position(|i| i.repo.eq_ignore_ascii_case(repo));
+        let same_repo = open.iter().position(|(_, i)| i.repo.eq_ignore_ascii_case(repo));
         Ok(same_repo.map_or_else(|| open.first().cloned(), |n| open.get(n).cloned()))
     }
 
@@ -158,7 +174,15 @@ impl Wf {
         self.config().board.reconcile_idle_minutes != 0
     }
 
-    pub(crate) fn loose_row(&self, thread: &str, issue: &NewIssue, url: &str, repo: &str, number: u64) -> LoosePr {
+    pub(crate) fn loose_row(
+        &self,
+        thread: &str,
+        issue: &NewIssue,
+        issue_seq: Option<i64>,
+        url: &str,
+        repo: &str,
+        number: u64,
+    ) -> LoosePr {
         LoosePr {
             repo: repo.to_string(),
             number,
@@ -167,6 +191,7 @@ impl Wf {
             issue: issue.url.clone(),
             issue_ref: issue_ref(issue),
             issue_node: issue.github.node_id.clone(),
+            issue_seq,
             issue_title: issue.title.clone(),
             title: None,
             source: LooseSource::T3,
@@ -217,8 +242,8 @@ impl Wf {
                     }
                     continue;
                 }
-                let Some(issue) = self.loose_issue(thread, &r.key(), None)? else { continue };
-                let row = self.loose_row(thread, &issue, url, &r.key(), r.number);
+                let Some((seq, issue)) = self.loose_issue(thread, &r.key(), None)? else { continue };
+                let row = self.loose_row(thread, &issue, seq, url, &r.key(), r.number);
                 added |= self.store.loose_pr_admit(&row, false, LOOSE_PER_THREAD, LOOSE_TOTAL)? == LooseAdmit::Saved;
                 let Some(l) = self.store.loose_pr_get(&r.key(), r.number)?.filter(|_| checking) else { continue };
                 let stale =
@@ -504,7 +529,7 @@ impl Wf {
                 continue;
             }
             let Some((_, thread, issue)) = known.iter().find(|(r, ..)| *r == c.issue) else { continue };
-            let mut row = self.loose_row(thread, issue, &c.url, &repo, number);
+            let mut row = self.loose_row(thread, issue, None, &c.url, &repo, number);
             row.source = LooseSource::Closes;
             row.repo_id = Some(c.repo_id);
             let owned = |o: &LoosePr| {
@@ -593,6 +618,7 @@ impl Wf {
             issue: String::new(),
             issue_ref: String::new(),
             issue_node: None,
+            issue_seq: None,
             issue_title: None,
             title: Some(c.title.clone()).filter(|t| !t.is_empty()),
             source: LooseSource::Standalone,

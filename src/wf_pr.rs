@@ -1306,17 +1306,7 @@ impl Wf {
             )
         };
         let dismissed = |k: &LoosePr| -> Result<bool> {
-            Ok(self.store.new_issues()?.iter().any(|(_, i)| {
-                i.thread == k.thread
-                    && i.dismissed_at.is_some()
-                    && match &k.issue_node {
-                        Some(node) => i.github.node_id.as_ref() == Some(node),
-                        None => {
-                            i.url.eq_ignore_ascii_case(&k.issue)
-                                || format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&k.issue_ref)
-                        }
-                    }
-            }))
+            Ok(k.report(&self.store.reports_with_seq()?).is_some_and(|i| i.dismissed_at.is_some()))
         };
         let mut row = match (e.issue.as_deref(), kept) {
             (None, Some(k)) if !dismissed(&k)? => {
@@ -1326,8 +1316,8 @@ impl Wf {
                 r
             }
             (named, kept) => {
-                let issue = self.loose_issue(me, &e.repo, named)?.ok_or_else(none)?;
-                let mut r = self.loose_row(me, &issue, &e.url, &e.repo, e.number);
+                let (seq, issue) = self.loose_issue(me, &e.repo, named)?.ok_or_else(none)?;
+                let mut r = self.loose_row(me, &issue, seq, &e.url, &e.repo, e.number);
                 if let Some(k) = kept {
                     r.at = k.at;
                 }

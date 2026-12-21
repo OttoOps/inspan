@@ -3165,19 +3165,11 @@ impl Wf {
     }
 
     fn loose_work(&self, work: &mut Work) -> Result<()> {
-        let (fresh, launched) = self.store.reports()?;
-        let reports: Vec<&NewIssue> = fresh.iter().map(|(_, i)| i).chain(&launched).collect();
+        let reports = self.store.reports_with_seq()?;
         let reported_link =
-            |thread: &str| reports.iter().find(|i| i.thread == thread).and_then(|i| i.thread_link.clone());
+            |thread: &str| reports.iter().find(|(_, i)| i.thread == thread).and_then(|(_, i)| i.thread_link.clone());
         let reported_node = |row: &LoosePr| {
-            if row.issue_node.is_some() {
-                return row.issue_node.clone();
-            }
-            let made_for = |i: &&&NewIssue| {
-                i.thread == row.thread
-                    && (i.url == row.issue || format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref))
-            };
-            reports.iter().find(made_for).and_then(|i| i.github.node_id.clone())
+            row.issue_node.clone().or_else(|| row.report(&reports).and_then(|i| i.github.node_id.clone()))
         };
         let loose_link = |row: &LoosePr| {
             self.live_of(&row.thread)
