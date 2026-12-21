@@ -71,12 +71,12 @@ the contribution guide.
 ```sh
 npm run e2e:check-shards
 npm run e2e
-npm run e2e -- --shard=1/4
+npm run e2e -- --shard=1/6
 ```
 
-The first command compares the full Playwright list with all four shards.
+The first command compares the full Playwright list with all six shards.
 It checks names and projects, including cases that skip one viewport at
-runtime. Each shard gets every fourth case so one runner does not get all
+runtime. Each shard gets every sixth case so one runner does not get all
 the slow desktop cases in a file. To collect an extra report, use
 `--add-reporter=json`. `--reporter` replaces the configured reporters,
 including the one that assigns cases to shards.
