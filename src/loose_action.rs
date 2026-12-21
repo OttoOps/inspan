@@ -242,6 +242,8 @@ struct PendingLooseFix {
     slot_held: bool,
     #[serde(default)]
     background_paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_error: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending_extra_sends: Vec<PendingExtraSend>,
 }
@@ -403,6 +405,17 @@ pub(crate) fn has_loose_cause(o: &Change) -> bool {
     o.merge_state == "DIRTY" || checks(o) == Some("failing") || o.blocking_threads.is_some_and(|n| n > 0)
 }
 
+pub(crate) struct LooseReceipt {
+    refusal: Option<String>,
+    _guard: Option<std::fs::File>,
+}
+
+struct DrainedFix {
+    raw: String,
+    status: Option<String>,
+    link: Option<String>,
+}
+
 enum ThreadState {
     Ready { status: String, link: Option<String> },
     Preparing,
@@ -459,36 +472,31 @@ impl Wf {
         launch_accepted: bool,
     ) {
         let failed_key = self.failed_loose_branches_key(repo, number);
-        let mut abandoned = Vec::new();
         let moved = self.store.meta_update_pair(key, &failed_key, |pending, failed| {
             let owned = pending
                 .and_then(|raw| serde_json::from_str::<PendingLooseFix>(raw).ok())
                 .filter(|r| r.client_request_id == req_id);
             let causes = owned.as_ref().map(|r| CarriedCause::of(r, launch_accepted)).unwrap_or_default();
-            let remove = owned.map(|rec| {
-                abandoned = rec.pending_extra_sends;
-                None
-            });
-            (remove, merge_failed_loose(failed, head, branch, &causes))
+            (owned.map(|_| None), merge_failed_loose(failed, head, branch, &causes))
         });
         if let Err(e) = moved {
             tracing::warn!("recording a failed loose PR fix failed: {e:#}");
-        } else {
-            let mut unrecorded = self.store.unrecorded_loose_sends();
-            for extra in abandoned {
-                unrecorded.remove(&extra.client_request_id);
-            }
         }
     }
 
-    fn loose_fix_stopped(&self, rec: &PendingLooseFix, reason: &str) {
+    fn loose_stop_message(&self, rec: &PendingLooseFix, reason: &str) -> (String, String) {
         let short = rec.repo.rsplit('/').next().unwrap_or(&rec.repo);
         let action = LooseCause::parse(&rec.cause).map(|c| c.action_label()).unwrap_or("fix");
         let text = self.redact(format!(
             "The {action:?} fix thread for {}#{} did not finish: {reason}. Use the card's fix button again to retry.",
             rec.repo, rec.number
         ));
-        if let Err(e) = self.launch_failed(&format!("{short}#{}", rec.number), &text) {
+        (format!("{short}#{}", rec.number), text)
+    }
+
+    fn loose_fix_stopped(&self, rec: &PendingLooseFix, reason: &str) {
+        let (label, text) = self.loose_stop_message(rec, reason);
+        if let Err(e) = self.launch_failed(&label, &text) {
             tracing::warn!("recording a stopped loose PR fix on the board failed: {e:#}");
         }
     }
@@ -656,14 +664,15 @@ impl Wf {
             rec.slot_held = true;
             if clear_pause {
                 rec.background_paused = false;
+                rec.pending_error = None;
             }
             Ok(Some(serde_json::to_string(&rec)?))
         })?;
         Ok(())
     }
 
-    fn pending_instruction(&self, key: &str, req_id: &str, thread_id: &str) -> Result<Option<PendingExtraSend>> {
-        let Some(raw) = self.store.meta_get(key)? else { return Ok(None) };
+    fn pending_for_send(&self, key: &str, req_id: &str, thread_id: &str) -> Result<(String, PendingLooseFix)> {
+        let raw = self.store.meta_get(key)?.ok_or_else(|| anyhow!("fix thread reservation disappeared; retry"))?;
         let rec: PendingLooseFix = serde_json::from_str(&raw)?;
         if rec.client_request_id != req_id || rec.thread_id.as_deref().is_some_and(|id| id != thread_id) {
             bail!("another fix thread launch owns this PR now; retry");
@@ -671,74 +680,135 @@ impl Wf {
         if rec.background_paused {
             bail!("background delivery of fix instructions is paused; retry");
         }
-        Ok(rec.pending_extra_sends.into_iter().find(|extra| !extra.delivered))
+        Ok((raw, rec))
     }
 
-    async fn drain_pending_extra_sends(&self, key: &str, req_id: &str, thread_id: &str) -> Result<()> {
-        while let Some(extra) = self.pending_instruction(key, req_id, thread_id)? {
+    async fn drain_pending_extra_sends(&self, key: &str, req_id: &str, thread_id: &str) -> Result<DrainedFix> {
+        loop {
+            let (raw, rec) = self.pending_for_send(key, req_id, thread_id)?;
+            let Some(extra) = rec.pending_extra_sends.iter().find(|e| !e.delivered) else {
+                if rec.pending_extra_sends.is_empty() {
+                    return Ok(DrainedFix { raw, status: None, link: None });
+                }
+                match tokio::time::timeout(BACKGROUND_BUDGET, self.verify_thread_ready(thread_id)).await?? {
+                    ThreadState::Ready { status, link } => return Ok(DrainedFix { raw, status: Some(status), link }),
+                    ThreadState::Preparing => bail!("fix thread is still preparing; retry"),
+                    ThreadState::Failed(why) => {
+                        self.fail_pending_loose(key, req_id, &rec.repo, rec.number, &rec.head, Some(&rec.branch), true);
+                        self.loose_fix_stopped(&rec, &format!("its thread stopped during delivery ({why})"));
+                        bail!("fix thread stopped during delivery ({why})");
+                    }
+                }
+            };
             let wf = self.me.upgrade().ok_or_else(|| anyhow!("fix instruction delivery stopped"))?;
             let key = key.to_owned();
             let req_id = req_id.to_owned();
             let thread_id = thread_id.to_owned();
-            tokio::spawn(async move {
-                wf.send_loose_instruction(&key, &req_id, &thread_id, &extra.client_request_id).await
-            })
-            .await??;
+            let send_id = extra.client_request_id.clone();
+            tokio::spawn(async move { wf.send_loose_instruction(&key, &req_id, &thread_id, &send_id).await }).await??;
         }
-        Ok(())
     }
 
     async fn send_loose_instruction(&self, key: &str, req_id: &str, thread_id: &str, send_id: &str) -> Result<()> {
         let Some(_sending) = Launching::claim(self, format!("loose-send:{send_id}")) else {
             bail!("an earlier delivery of this instruction has not answered yet");
         };
-        let Some(extra) = self.pending_instruction(key, req_id, thread_id)?.filter(|e| e.client_request_id == send_id)
+        if self.retry_loose_receipt(key, req_id, send_id)? {
+            return Ok(());
+        }
+        let guard = self.store.try_lock_loose_send(send_id)?;
+        let (_, rec) = self.pending_for_send(key, req_id, thread_id)?;
+        let Some(extra) = rec.pending_extra_sends.into_iter().find(|e| e.client_request_id == send_id && !e.delivered)
         else {
             return Ok(());
         };
-        if !self.store.unrecorded_loose_sends().contains(send_id) {
-            let send = Message {
-                thread_id: thread_id.to_owned(),
-                message: extra.prompt,
-                delivery: Delivery::Queue,
-                client_request_id: Some(extra.client_request_id),
-            };
-            if let Err(e) = self.harness().send(&send).await {
-                if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
-                    self.pause_refused_instruction(key, req_id, send_id, &e)?;
-                }
-                return Err(e.into());
+        let send = Message {
+            thread_id: thread_id.to_owned(),
+            message: extra.prompt,
+            delivery: Delivery::Queue,
+            client_request_id: Some(extra.client_request_id),
+        };
+        let refusal = match self.harness().send(&send).await {
+            Ok(_) => None,
+            Err(e @ (HarnessError::Tool(_) | HarnessError::Unsupported(_))) => {
+                Some(self.redact(format!("sending it the next instruction failed ({e})")))
             }
-        }
-        let recorded = self.mutate_pending_loose(key, req_id, |rec| {
-            if let Some(extra) = rec.pending_extra_sends.iter_mut().find(|e| e.client_request_id == send_id) {
-                extra.delivered = true;
-            }
-        });
-        if let Err(e) = recorded {
-            self.store.unrecorded_loose_sends().insert(send_id.to_owned());
-            tracing::warn!("recording a delivered loose PR fix instruction failed: {e:#}");
+            Err(e) => return Err(e.into()),
+        };
+        if let Err(e) = self.record_loose_receipt(key, req_id, send_id, refusal.as_deref()) {
+            self.store.unrecorded_loose_sends().insert(send_id.to_owned(), LooseReceipt { refusal, _guard: guard });
+            self.retry_loose_write_later(key.to_owned(), req_id.to_owned(), send_id.to_owned());
             return Err(e);
         }
-        self.store.unrecorded_loose_sends().remove(send_id);
+        if let Some(reason) = refusal {
+            bail!("{reason}");
+        }
         Ok(())
     }
 
-    fn pause_refused_instruction(&self, key: &str, req_id: &str, send_id: &str, error: &HarnessError) -> Result<()> {
-        let mut stopped = None;
+    fn retry_loose_write_later(&self, key: String, req_id: String, send_id: String) {
+        let weak = self.me.clone();
+        tokio::spawn(async move {
+            let mut delay = Duration::from_secs(1);
+            loop {
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(BACKGROUND_BUDGET);
+                let Some(wf) = weak.upgrade() else { return };
+                let Some(_sending) = Launching::claim(&wf, format!("loose-send:{send_id}")) else { continue };
+                if wf.retry_loose_receipt(&key, &req_id, &send_id).is_ok() {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn retry_loose_receipt(&self, key: &str, req_id: &str, send_id: &str) -> Result<bool> {
+        let Some(receipt) = self.store.unrecorded_loose_sends().remove(send_id) else { return Ok(false) };
+        if let Err(e) = self.record_loose_receipt(key, req_id, send_id, receipt.refusal.as_deref()) {
+            self.store.unrecorded_loose_sends().insert(send_id.to_owned(), receipt);
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    fn record_loose_receipt(&self, key: &str, req_id: &str, send_id: &str, refusal: Option<&str>) -> Result<()> {
         self.mutate_pending_loose(key, req_id, |rec| {
-            if !rec.background_paused
-                && rec.pending_extra_sends.iter().any(|e| e.client_request_id == send_id && !e.delivered)
-            {
+            let Some(extra) =
+                rec.pending_extra_sends.iter_mut().find(|e| e.client_request_id == send_id && !e.delivered)
+            else {
+                return;
+            };
+            if let Some(reason) = refusal {
                 rec.slot_held = false;
                 rec.background_paused = true;
-                stopped = Some(rec.clone());
+                rec.pending_error = Some(reason.to_owned());
+            } else {
+                extra.delivered = true;
             }
         })?;
-        if let Some(rec) = stopped {
-            self.loose_fix_stopped(&rec, &format!("sending it the next instruction failed ({error})"));
+        if refusal.is_some() {
+            self.post_pending_loose_error(key, req_id);
         }
         Ok(())
+    }
+
+    fn post_pending_loose_error(&self, key: &str, req_id: &str) {
+        let post = || -> Result<()> {
+            let Some(raw) = self.store.meta_get(key)? else { return Ok(()) };
+            let mut rec: PendingLooseFix = serde_json::from_str(&raw)?;
+            if rec.client_request_id != req_id || !rec.background_paused {
+                return Ok(());
+            }
+            let Some(reason) = rec.pending_error.take() else { return Ok(()) };
+            let (label, text) = self.loose_stop_message(&rec, &reason);
+            if self.store.post_loose_error(key, &raw, &serde_json::to_string(&rec)?, &label, &text, &self.now())? {
+                self.changed();
+            }
+            Ok(())
+        };
+        if let Err(e) = post() {
+            tracing::warn!("posting a refused loose PR instruction failed: {e:#}");
+        }
     }
 
     fn link_tracks_pr(&self, ln: &Link, canon_repo: &str, number: u64) -> bool {
@@ -1340,8 +1410,12 @@ impl Wf {
         let tid = rec.thread_id.clone().unwrap_or_default();
         let state = self.await_thread_ready(&tid).await;
         if !matches!(state, Ok(ThreadState::Ready { .. } | ThreadState::Failed(_))) && rec.background_paused {
-            let _ = self.mutate_pending_loose(pending_key, &rec.client_request_id, |r| r.background_paused = false);
+            let _ = self.mutate_pending_loose(pending_key, &rec.client_request_id, |r| {
+                r.background_paused = false;
+                r.pending_error = None;
+            });
             rec.background_paused = false;
+            rec.pending_error = None;
         }
         let state = match state {
             Ok(state) => state,
@@ -1455,7 +1529,7 @@ impl Wf {
     fn finalize_loose_fix_locked(
         &self,
         pending_key: &str,
-        expected_req_id: &str,
+        drained: &DrainedFix,
         thread_id: &str,
         thread_link: Option<&str>,
         project_id: &str,
@@ -1469,16 +1543,11 @@ impl Wf {
         action_label: &str,
     ) -> Result<String> {
         let label = if let Some(existing) = self.store.link_get(thread_id)?.filter(|l| !l.closed) {
+            self.store.finish_loose_fix(pending_key, &drained.raw, &existing)?;
             existing.label
         } else {
-            let owned = self
-                .store
-                .meta_get(pending_key)?
-                .and_then(|raw| serde_json::from_str::<PendingLooseFix>(&raw).ok())
-                .is_some_and(|r| r.client_request_id == expected_req_id);
-            if !owned {
-                bail!("fix thread reservation changed concurrently; retry");
-            }
+            let status_str = drained.status.as_deref().unwrap_or(status_str);
+            let thread_link = drained.link.as_deref().or(thread_link);
             if let Some(full) = self.ticket_cap_full_excluding(Own::default(), Some(pending_key))? {
                 bail!("cannot track fix thread: {full}");
             }
@@ -1546,7 +1615,7 @@ impl Wf {
                 auto_init: None,
                 base: Default::default(),
             };
-            self.store.link_save(&link)?;
+            self.store.finish_loose_fix(pending_key, &drained.raw, &link)?;
             let mut th = json!({
                 "threadId": thread_id,
                 "status": status_str,
@@ -1565,7 +1634,6 @@ impl Wf {
             let _ = self.store.msg_new(BOARD, BOARD, "event", &feed, &now);
             label
         };
-        let _ = self.delete_pending_loose(pending_key, expected_req_id);
         self.clear_failed_loose_branches(repo, number);
         let _ = self.store.loose_pr_drop_standalone(repo, number);
         self.resolve_loose_cards(repo, number, &format!("fix thread launched: {label}"))?;
@@ -1602,6 +1670,9 @@ impl Wf {
         };
         let req_id = saved.client_request_id.clone();
         if saved.background_paused {
+            if saved.pending_error.is_some() {
+                self.post_pending_loose_error(key, &req_id);
+            }
             return Ok(());
         }
         let launch_accepted = saved.thread_id.is_some();
@@ -1699,15 +1770,15 @@ impl Wf {
                     return Ok(());
                 }
                 let drain = self.drain_pending_extra_sends(key, &req_id, &tid);
-                if !matches!(tokio::time::timeout(BACKGROUND_BUDGET, drain).await, Ok(Ok(()))) {
+                let Ok(Ok(drained)) = tokio::time::timeout(BACKGROUND_BUDGET, drain).await else {
                     return Ok(());
-                }
+                };
                 let action_label = LooseCause::parse(&saved.cause).map(|c| c.action_label()).unwrap_or("fix");
                 let _g = self.lock.lock().await;
                 if self
                     .finalize_loose_fix_locked(
                         key,
-                        &req_id,
+                        &drained,
                         &tid,
                         link.as_deref().or(saved.link.as_deref()),
                         &saved.project_id,
@@ -1722,7 +1793,7 @@ impl Wf {
                     )
                     .is_err()
                 {
-                    let _ = self.release_loose_fix_slot(&saved.repo, saved.number);
+                    let _ = self.mutate_pending_loose(key, &req_id, |rec| rec.slot_held = false);
                 }
             }
             Ok(ThreadState::Failed(why)) => {
@@ -2348,6 +2419,7 @@ impl Wf {
                                 status: None,
                                 slot_held: true,
                                 background_paused: false,
+                                pending_error: None,
                                 pending_extra_sends: self.carried_sends(
                                     loose,
                                     &cur_live,
@@ -2396,6 +2468,7 @@ impl Wf {
                                 }
                                 rec.slot_held = true;
                                 rec.background_paused = false;
+                                rec.pending_error = None;
                                 Ok(Some(serde_json::to_string(&rec)?))
                             },
                         )?;
@@ -2610,8 +2683,7 @@ impl Wf {
             recovered_cause.as_deref(),
             recovered_head.as_deref(),
         )?;
-        self.drain_pending_extra_sends(&pending_key, &req_id, &thread_id)
-            .await
+        let drained = self.drain_pending_extra_sends(&pending_key, &req_id, &thread_id).await
             .map_err(|e| {
                 anyhow!(
                     "linked {pr_url} to fix thread {thread_id}, but could not deliver {want_action:?} instructions ({e}); retry"
@@ -2623,7 +2695,7 @@ impl Wf {
             let _g = self.lock.lock().await;
             self.finalize_loose_fix_locked(
                 &pending_key,
-                &req_id,
+                &drained,
                 &thread_id,
                 thread_link.as_deref(),
                 &project_id,

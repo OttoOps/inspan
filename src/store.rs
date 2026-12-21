@@ -1611,7 +1611,7 @@ pub struct Store {
     reach: std::sync::OnceLock<std::sync::Arc<crate::reach::Reach>>,
     flow_rev_lost: std::sync::atomic::AtomicBool,
     flow_rev_retry: Mutex<FlowRevRetry>,
-    unrecorded_loose_sends: Mutex<HashSet<String>>,
+    unrecorded_loose_sends: Mutex<BTreeMap<String, crate::loose_action::LooseReceipt>>,
     #[cfg(feature = "test-faults")]
     writes: std::sync::Arc<Writes>,
 }
@@ -2291,7 +2291,68 @@ impl Store {
         })
     }
 
-    pub(crate) fn unrecorded_loose_sends(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    pub(crate) fn try_lock_loose_send(&self, send_id: &str) -> Result<Option<std::fs::File>> {
+        if self.path == Path::new(":memory:") {
+            return Ok(None);
+        }
+        let path = self.path.canonicalize()?;
+        let hash: String = Sha256::digest(send_id.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let file = crate::steps::open_lock_beside(&path.with_extension(format!("loose-send.{hash}")))?;
+        file.try_lock().context("another process is delivering this fix instruction")?;
+        Ok(Some(file))
+    }
+
+    pub(crate) fn finish_loose_fix(&self, key: &str, expected: &str, link: &Link) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.execute("DELETE FROM meta WHERE key = ?1 AND value = ?2", params![key, expected])? != 1 {
+            bail!("fix thread reservation or instructions changed concurrently; retry");
+        }
+        let current = Self::link_rows(&tx, "WHERE child = ?1 AND closed = 0", [&link.child])?.pop();
+        if current != link.base.get() {
+            bail!("fix thread link changed concurrently; retry");
+        }
+        let saved = if current.is_none() { Self::save_link(&tx, link)? } else { None };
+        self.commit(tx)?;
+        if let Some(saved) = saved {
+            self.saved(link, saved);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn post_loose_error(
+        &self,
+        key: &str,
+        expected: &str,
+        next: &str,
+        label: &str,
+        text: &str,
+        now: &str,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE meta SET value = ?3 WHERE key = ?1 AND value = ?2", params![key, expected, next])? == 0 {
+            return Ok(false);
+        }
+        let owner = crate::board::BOARD;
+        let (idx, id) = Self::waiting_slot(&tx, owner)?;
+        let item = WaitingItem {
+            id,
+            text: crate::board::card_text(text),
+            from: Some(label.into()),
+            link: None,
+            at: now.into(),
+        };
+        let data = serde_json::json!({"kind": "error", "options": crate::board::reply_options(text)});
+        Self::insert_waiting(&tx, owner, &item, Some(&data))?;
+        Self::write_meta_row(&tx, &format!("waiting_cursor:{owner}"), Some(Some(idx.to_string())))?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
+    pub(crate) fn unrecorded_loose_sends(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<String, crate::loose_action::LooseReceipt>> {
         self.unrecorded_loose_sends.lock().unwrap_or_else(|e| e.into_inner())
     }
 
