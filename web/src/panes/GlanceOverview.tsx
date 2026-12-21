@@ -100,8 +100,10 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const lead = headline(all, scope === "current", uncertain, asks.length);
   const running = all.filter(s => !s.gone && s.x.workers.length);
   const only = running.length === 1 && running[0]!.x.workers.length === active ? names.get(running[0]!.key) : null;
-  const quiet = !uncertain && !changes && !selected && !d.attention.due.length && !d.attention.pending.length && !outside && !active &&
-    counts.every(b => b.state === "done");
+  const calm = !uncertain && !filter.on && !changes && !selected && !d.attention.due.length && !d.attention.pending.length &&
+    !outside && active != null && counts.every(b => b.state === "done" || b.state === "moving") &&
+    (active === 0 || counts.some(b => b.state === "moving"));
+  const quiet = calm && active === 0 && counts.every(b => b.state === "done");
   const workName = (row: GlanceRow) => names.get(row.id) ?? row.name;
   const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, moved.movement, !uncertain && !filter.on && !changes && !selected, held);
   const requestsList = useRef<HTMLElement>(null);
@@ -156,7 +158,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     </section>
   ) : null;
   return (
-    <section className="pg-hero" data-quiet={quiet ? "" : undefined} data-uncertain={uncertain ? "" : undefined} tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
+    <section className="pg-hero" data-calm={calm ? "" : undefined} data-quiet={quiet ? "" : undefined} data-uncertain={uncertain ? "" : undefined} tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
       <div className="pg-intro">
         <div className="pg-heading" ref={heading}>
           <h1><span data-state={lead.tone}>{lead.focus}</span>{lead.rest}</h1>
