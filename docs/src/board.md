@@ -1699,8 +1699,9 @@ see the overview.
   the previous and current states, including changes in worker count.
   A project can have fewer prerequisites and still be blocked. Glance
   compares those counts when both visits show the full list for the
-  same issue and every prerequisite has a known status. Select a change
-  to inspect the project.
+  same issue and every prerequisite has a known status. Resolving an
+  ambiguous blocker reference alone does not count as new work.
+  Select a change to inspect the project.
   **Review** jumps to requests that are due now and were absent from
   the previous visit, even if merge history has gaps. A request moving
   to another ticket still counts as the same request. Counts for starts and

@@ -522,7 +522,8 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode | Dependen
     const deps = (n.blockedBy ?? []).filter((id) => fx.nodes.get(refKey(id))?.state !== "closed");
     if (deps.length) return {
       issue: n,
-      confirmed: !n.moreBlockers && deps.every(id => fx.nodes.get(refKey(id))?.state === "open"),
+      confirmed: !n.moreBlockers && !n.warnings?.some(w => w.kind === "unresolved" && (!w.role || w.role === "blocker")) &&
+        deps.every(id => fx.nodes.get(refKey(id))?.state === "open"),
       requirements: deps.map(id => ({ id, title: fx.nodes.get(refKey(id))?.title ?? null })),
     };
   }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { NodeWarning } from "../api/generated/NodeWarning";
 import { flowWith, node, NOW, rollup, ticket, worker } from "../test/tickets";
 import { glancePortfolio, glanceState } from "./glance";
 import { downstream, headline, projectNames, requestIntent, taskTitle, workBrief, workEvidence } from "./glanceBrief";
@@ -6,10 +7,10 @@ import { glanceRows, initRows, type GlanceRow } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { dispatchOf, healthCtx } from "./tickets";
 
-function group(titles: (string | null)[] = [], moreBlockers = false) {
+function group(titles: (string | null)[] = [], moreBlockers = false, warnings: NodeWarning[] = []) {
   const base = rollup("dispatch", { ticketThreads: ["th-10"] });
   const deps = titles.map((title, i) => node(80 + i, null, { title }));
-  const work = node(12, base.id, { title: "Validate releases", ticket: null, blockedBy: ["acme/widgets#79", ...deps.map(dep => dep.id)], moreBlockers });
+  const work = node(12, base.id, { title: "Validate releases", ticket: null, blockedBy: ["acme/widgets#79", ...deps.map(dep => dep.id)], moreBlockers, warnings });
   const flow = flowWith([{ ...base, progress: { ...base.progress, graphWaiting: [work.id] } }], [
     node(10, base.id), work, node(79, null, { state: "closed", title: "Retired dependency" }), ...deps,
   ]);
@@ -35,6 +36,15 @@ describe("project summaries", () => {
       "Send a screenshot showing the current branch or paste that branch. Do not include the job link.",
       "If possible share your branch or skip this step.",
     ]) expect(requestIntent(original)).toBe(original);
+  });
+
+  it("compares only complete blocker lists, independently of unresolved parent or child links", () => {
+    const confirmed = (role?: string) => group(["Upload"], false, [{ kind: "unresolved", message: "Ambiguous reference", role }]).dependency?.confirmed;
+    expect(confirmed()).toBe(false);
+    expect(confirmed("blocker")).toBe(false);
+    expect(confirmed("parent")).toBe(true);
+    expect(confirmed("sub-issue")).toBe(true);
+    expect(group(["Upload"], true).dependency?.confirmed).toBe(false);
   });
 
   it("uses the actual open requirements and retains exact drill-down evidence", () => {
