@@ -30,9 +30,10 @@ find web/test-results/first-look -name '*.png'
 
 The directories ending in `-phone` contain 390 × 844 images. Those ending
 in `-desktop` contain 1366 × 768 images. Playwright saves `idle.png` and
-`moving.png` before any drilldown. Use the original images at actual size.
-The browser checks the text, targets and layout. It records no answers
-from a person.
+`moving.png` before any drilldown. It masks the panes below the overview
+so the full card and its reply buttons give no hints. Use the images at
+actual size. The browser checks the text, targets and layout. It records
+no answers from a person.
 
 The wider suite in
 [`glance-first-screen.spec.ts`](../../../web/e2e/glance-first-screen.spec.ts)

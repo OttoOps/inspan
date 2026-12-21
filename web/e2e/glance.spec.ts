@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, FakeLayouts, fits, fromMenu, pane, pinFonts, searchBox, serveBoard, serveLayouts, shown, slot, watchCsp } from "./board";
+import { boardState, contrast, FakeLayouts, fits, fromMenu, pane, pinFonts, searchBox, serveBoard, serveLayouts, shown, slot, visibleWords, watchCsp } from "./board";
 import { mixedGlance, pilotDecision } from "./load";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -1848,12 +1848,12 @@ for (const [width, height] of [[1024, 768], [1280, 800]] as const) {
     await expect(line(page)).toContainText("Nothing needs you now");
     await emit(state);
     const preview = dashboard(page).locator(".pg-question");
-    await expect(preview.locator("strong")).toHaveText(request);
-    await expect(preview.locator(".pg-meta b")).toHaveText("PR acme/widgets#81");
+    await expect.poll(() => visibleWords(preview.locator("strong"))).toBe(request.toLowerCase());
+    expect(await visibleWords(preview.locator(".pg-meta b"))).toBe("pr acme/widgets#81");
     await expect(preview).toBeInViewport({ ratio: 1 });
     const target = tiles(page).locator(".nc-target");
     if (width === 1024) await boardDetails(page);
-    await expect(target.locator(".nc-request")).toHaveText(request);
+    await expect.poll(() => visibleWords(target.locator(".nc-request"))).toBe(request.toLowerCase());
     await expect(target.getByRole("link")).toHaveAttribute("href", card.prUrl);
     await expect(target).toBeInViewport({ ratio: 1 });
   });

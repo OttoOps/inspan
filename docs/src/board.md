@@ -1622,7 +1622,10 @@ over the panes:
 #### Glance
 
 On a phone, tap the **Glance** tab. On larger screens, select **Glance**
-in the top bar. Both layouts start with the same overview.
+in the top bar. The desktop overview needs the **Initiatives** pane.
+If you hid it, choose **Menu** > **Edit layout**, turn on **Initiatives**
+and press **Done**. Finish editing and restore any maximized pane to
+see the overview.
 
 - The heading counts workers running across the board. A ticket can hold
   an execution slot while it waits, even with **No workers running**.
@@ -1705,8 +1708,8 @@ the due count, or use Focus or Maximize on Needs you.
 
 Scroll past the overview or choose **Board details** to reach the panes.
 For a long request, the full card can extend below the first screen.
-Choose **Overview** in Needs you to return to the top. If Needs you is
-hidden, **Overview** appears above the panes.
+Choose **Overview** in Needs you to return to the top. If you hide
+Needs you and keep Initiatives, **Overview** appears above the panes.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
