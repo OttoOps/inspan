@@ -384,9 +384,11 @@ An **epic** is a GitHub issue with open sub-issues. When the brief says the
 issue is an epic, or this thread's parent is the board and the issue has an
 open sub-issue, follow [Epic runs](#epic-runs) in place of the split below.
 
-A **Jira map** is a Jira ticket with child issues linked under it. When the
-brief says the ticket is a Jira map or its children run as a flow run, follow
-[Jira map runs](#jira-map-runs) in place of the split below.
+A **Jira map** is a Jira ticket with child issues linked under it. When
+the brief or your ticket read identifies a map, follow
+[Jira map runs](#jira-map-runs) in place of the split below. A failed
+Launch read alone cannot establish whether there are children. A standalone
+Jira ticket keeps the usual procedure.
 
 Look up the delivery slot with `await wf.slot("delivery")` as
 [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
@@ -656,27 +658,95 @@ approval (and any approval gate required by the Jira connector or repo
 conventions). Never substitute `gh issue close`, `gh issue comment`, `gh issue
 edit`, or `wf.issueStatus` for a Jira comment, transition or close.
 
-1. **The offer.** When the brief says the map's children already run as flow
-   run `<id>`, go to item 3. When the brief says inspan put a run card on the
-   board, the link already holds the `epic_run` gate: end the turn. Otherwise,
-   when `(await wf.flow()).launch` is `off`, write the split below as for any
-   Jira ticket. Otherwise preview the run with
-   `await wf.flow.preview({ epic: "<key or browse URL>" })`. When it throws,
-   or its `start` and `wait` are both empty on a complete read, write the
-   split below. When `membershipConfirmed` is `false`, tell the user what
-   `missing` names and ask whether to retry the preview once Jira answers in
-   full or split serially. Otherwise send the `epic_run` gate with the action
-   line `reply "start run" to run the <N> children of <label> as a flow run
-   (<a> start now, <b> wait, <c> skipped), or "split serially", here: <browse
-   URL>`, with `options: ["start run", "split serially"]`, keeping the
-   preview's `membership` for start, and end the turn.
-2. **The answer.** `await wf.gate({ clear: true })`, then act on it:
+1. **The offer.** If the map already has an active or paused run, go to
+   item 3. Match by site and key. If the brief announces a card or
+   Launch returns `card: null` in `epicRun`, check `await wf.flow.runs()` for
+   a run and `await wf.cards()` for a map offer before waiting. A run may
+   have started while the ticket joined. A preview with no `card` field
+   means no offer will follow.
+
+   **Existing card.** Keep the board's `epic_run` gate. Check the destination
+   in **Preview run…** as described below. For a problem, explain the
+   recovery choices below alongside the card. Use its **Retry** after
+   correction and **split serially** to decline the run. The user can also
+   tell you to stop. Never replace the card or bypass it with a direct
+   start. If every child has finished or is already covered, **Close empty
+   offer** rechecks membership and coverage and notifies the watcher
+   without starting a run.
+   Preview alone leaves the card open. Wait for the answer (item 2).
+
+   **Without a card or run**, check `await wf.flow()`. If flow is disabled or
+   `launch` is `off`, write the usual split. Otherwise use the map's trusted
+   browse URL as `epic` throughout preview, retry and approved start. Keep
+   the site and context path, as in `https://jira.example.org/jira/browse/PROJ-1`.
+   Use a bare key only when no trusted URL is available and `trackers.jira`
+   maps its prefix to the site. Never guess a site from a bare key.
+
+   If Launch already reported a failure, begin with that reason. For a
+   new preview and on every retry, call `await wf.flow.preview({ epic })`.
+   When it throws, counts, membership and skip reasons are unknown.
+
+   - **Missing site.** If the key has no site mapping, ask for the trusted
+     browse URL or a confirmed site mapping. Choosing a T3 project supplies
+     no site.
+   - **Failed Jira read.** Give the safe reason from the brief,
+     `epicRun.unread` or the preview error. Name the site including its
+     context path. Project routing cannot fix a Jira read. Direct connector
+     reads leave Inspan's cache unchanged. Launch, preview and start open
+     no connector requests. They can reuse answers less than five minutes
+     old to Inspan's own requests for the map, backlink search and children.
+     Use `wf.jira.answer` only for requests you receive. With a cold cache
+     and no reader, ask for a signed-in Jira CLI under `trackers.sites` for
+     that exact site. For a configured reader, check sign-in, map and child
+     browse permissions and JQL search access before retrying.
+   - **Incomplete membership.** When `membershipConfirmed` is `false`, show
+     `missing` and explain what needs correcting before retry.
+     Keep start unavailable even if the preview lists runnable children.
+   - **Unrouted children.** List every `unrouted` child by URL and `why`
+     from `skipped`, even when others can run. Use the full
+     `epicRun.preview.skipped` or refresh the preview if the brief cuts
+     the list short. Check `trackers.jira` and `trackers.hosts` for each
+     destination.
+
+   **Check every project pin**, including on a board offer. A single
+   `project` routes every child sharing the map's site and key prefix.
+   Show the destination and confirm they all belong in that project.
+   Only then pass the same `project` for preview and approved start.
+   Otherwise omit it. Never infer a blanket route from the current checkout.
+   If matching children span repositories, hold unresolved work for an
+   explicit routing decision. Never approve a conflicting pin.
+
+   **Recovery.** For any of these problems or another preview failure, show
+   the reason and the correction. Without an existing card send the
+   `epic_run` gate with `reply "retry" after correction, "split serially" to
+   plan the work here, or "stop" to leave the map open`, with
+   `options: ["retry", "split serially", "stop"]`. Wait for the choice before
+   proposing a serial split. Retry launches no children, writes nothing to
+   Jira and grants no approval.
+
+   **Successful preview.** When `start` and `wait` are both empty, write the
+   usual split only if the read is complete and every child is finished or
+   already covered. Otherwise show the holds and use recovery above.
+   When work can start or wait and the checks above pass, present the
+   fresh plan and destinations for approval. Send
+   the `epic_run` gate with `reply "start run" to run the <N> children of
+   <label> as a flow run (<a> start now, <b> wait, <c> skipped), or "split
+   serially", here: <browse URL>`, with `options: ["start run", "split serially"]`.
+   Keep the preview's `membership` and end the turn.
+2. **The answer.** For a board retry keep the card open. Otherwise clear
+   the gate (`await wf.gate({ clear: true })`) and act on the answer:
    - `Flow run <id> started for Jira map ...`, inspan's own message: go to
      item 3.
-   - `"start run"` on this thread's own gate:
-     `await wf.flow.start({ epic: "<key or browse URL>", membership: "<membership>" })`.
-     Its start message follows; go to item 3 when it arrives.
-   - `"split serially"`: write the split below.
+   - `"retry"` on this thread's gate: repeat item 1 after correction.
+     Ask for fresh approval on success.
+   - `"stop"`: finish with step 5 items 6 and 7 without changing Jira.
+   - `"start run"` on this thread's own successful preview gate: only after
+     explicit approval call `await wf.flow.start({ epic, membership })`,
+     including the same confirmed `project` if used. If membership changed,
+     return to item 1 for a new preview and approval. On the start notice
+     go to item 3.
+   - `"split serially"`: write the split below. Keep unresolved destinations
+     on hold. The split still needs approval before launching a worker.
    - `No flow run for Jira map ...`, inspan's own message: **check
      `await wf.flow.runs()` first**; if an `active` or `paused` run for this
      map already exists (a run can start while the spent-card notice waits in
@@ -721,10 +791,10 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      the held child to a dropped status in Jira (each Jira write through the
      tracker's approvals).
    - **Unapproved** (a new child joined the map) or **left the map** (`left`):
-     ask whether to preview again (`await wf.flow.preview({ epic: "<key or
-     browse URL>" })`) and approve the new membership (`await wf.flow.start({
-     epic: "<key or browse URL>", membership })`), or leave it out / update
-     Jira.
+     ask whether to preview again with the same map URL and confirmed
+     project, or leave it out / update Jira. Check membership and routes
+     as in item 1 and get fresh approval before starting with the new
+     `membership` as in item 2. Keep watching the existing run.
    - **Skipped** or **ambiguous** for any other reason (`ambiguous reference`
      on the map itself, `unresolved`, `unconfirmed`, `contradictory parents`,
      `dependency cycle`, `external blocker`, `unreadable`,
@@ -763,9 +833,9 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    an action line naming the remaining children: `reply "split serially" to
    work the map's open children in this thread, "start run" to preview and
    start a new run, or "close" to stop here`, with `options: ["split serially",
-   "start run", "close"]`. `"split serially"` writes the split below;
-   `"start run"` previews and starts with the fresh `membership` (items 1 and
-   2). On `"close"`, **keep the map open until every child (including
+   "start run", "close"]`. `"split serially"` writes the split below.
+   `"start run"` returns to items 1 and 2 for a fresh preview and approval.
+   On `"close"`, **keep the map open until every child (including
    still-running tickets, unlaunched children, outside candidates, and children
    whose Jira status was unverified) has an accounted-for disposition**:
    preview the map if cancel did not have a fresh full read, do not request
