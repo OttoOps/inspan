@@ -222,6 +222,38 @@ describe("Needs you in Glance", () => {
     expect(screen.getByRole("article")).not.toHaveTextContent("Which PR?");
   });
 
+  it.each([true, "phone"] as const)("keeps conflicting evidence when the request names a third PR (%s)", async (on) => {
+    const text = "Checks passed on https://github.com/acme/widgets/pull/81 and https://github.com/acme/widgets/pull/82.";
+    const glanceText = `${text}\n\nPlease approve https://github.com/acme/widgets/pull/83`;
+    await mountPane(<Glance on={on} />, boardState({ cards: [card({ text, glanceText, options: ["approve", "hold"] })] }));
+    const preview = on === "phone" ? screen.getByRole("button", { name: /Please approve/ }) : screen.getByRole("article");
+    expect(preview).toHaveTextContent(/Which one: .*#81.*#82.*#83/);
+    expect(within(preview).queryByRole("link", { name: /Open PR/ })).toBeNull();
+  });
+
+  it("links the PR from the request when the status names none", async () => {
+    const url = "https://github.com/acme/widgets/pull/83";
+    const text = "Checks passed.";
+    const glanceText = `${text}\n\nPlease approve ${url}`;
+    await mount(boardState({ cards: [card({ text, glanceText })] }));
+    expect(screen.getByRole("link", { name: "Open PR acme/widgets#83" })).toHaveAttribute("href", url);
+  });
+
+  it.each(['Reply "publish to staging" to proceed.', "Please publish only after checking the backup.", "Schedule the pilot when the backup finishes."])("keeps the full marked line when the longer preview clips %s", async (text) => {
+    const body = "Evidence.\n".padEnd(1964, "x") + "\n**ACTION NEEDED:** " + text;
+    const glanceText = body.slice(0, 2000) + "...";
+    await mount(boardState({ tree: [{ thread: "thread-1", title: "Release the pilot" }], cards: [card({ text, glanceText })] }));
+    expect(screen.getByRole("article")).toHaveAccessibleName(`widgets#12, ${text}`);
+  });
+
+  it("does not recover an old action from a quotation clipped at the context limit", async () => {
+    const text = "Please disable the pilot before the next build.”";
+    const body = "Evidence.\n".padEnd(1954, "x") + "\nEarlier “**ACTION NEEDED:** " + text;
+    const glanceText = body.slice(0, 2000) + "...";
+    await mount(boardState({ cards: [card({ text, glanceText })] }));
+    expect(screen.getByRole("article")).not.toHaveAccessibleName(/disable the pilot/);
+  });
+
   it("can fold two asks after Show all moves focus to the second one", async () => {
     const { user } = await mount(boardState({ cards: [due(1), due(2)] }));
     await user.click(within(line()).getByRole("button", { name: "Show all 2" }));

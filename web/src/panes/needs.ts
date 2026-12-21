@@ -7,7 +7,7 @@ import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
-import { ACT_MAX, askAt, gateBody, type Inline, mdInline, requestText, trimCutQuote } from "./markdown";
+import { ACT_MAX, askAt, cutsMarkedAction, gateBody, type Inline, mdInline, requestText, trimCutQuote } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, exception: 1, report: 2 };
@@ -722,7 +722,7 @@ function changesIn(card: CardChanges, whole: (u: string) => string | null): Chan
   return found;
 }
 
-export function tilePr(card: CardChanges): TilePr | null {
+export function tilePr(card: CardChanges, request?: string): TilePr | null {
   const known = safeUrl(card.prUrl);
   const own = known ? urlChange(known) : null;
   const whole = wholeUrl(card);
@@ -733,7 +733,10 @@ export function tilePr(card: CardChanges): TilePr | null {
   if (target) return pillOf(target);
   const found = changesIn(card, whole);
   const one = found.find((c) => c.url) ?? found.find((c) => c.tok && c.repo) ?? found.find((c) => c.tok) ?? found.find((c) => c.mr !== undefined) ?? found[0];
-  if (!one) return own ? pillOf(own) : null;
+  if (!one) {
+    if (own) return pillOf(own);
+    return request ? tilePr({ ...card, text: request }) : null;
+  }
   if (!found.every((a) => found.every((b) => same(a, b)))) {
     const text = card.text.replace(/\r\n?/g, "\n");
     const ask = askAt(text);
@@ -790,9 +793,12 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
 
 export function glanceRequest(card: PlacedCard) {
   if (card.exception || card.loosePr || card.escalation || card.kind === "report") return null;
+  const completeAction = !card.ask && card.glanceText && clippedPreview(card.glanceText, ACT_MAX) &&
+    !clippedPreview(card.text) && cutsMarkedAction(card.glanceText.slice(0, -3), card.text);
+  if (completeAction) card = { ...card, glanceText: null };
   const source = card.ask || card.glanceText || card.text;
   const preview = clippedPreview(source, card.glanceText ? ACT_MAX : CARD_CHARS) ? trimCutQuote(source) : source;
-  const selected = requestText(preview) ?? card.ask;
+  const selected = requestText(preview) ?? (completeAction ? card.text : card.ask);
   const raw = selected || (preview !== card.text ? preview.split("\n")[0] : null);
   if (!raw) return null;
   const parsed = selected ? parseAsk({ ...card, text: raw }, true, false) : null;
