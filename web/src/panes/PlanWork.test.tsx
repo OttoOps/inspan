@@ -33,7 +33,7 @@ function view(over: Partial<FlowView> = {}): FlowView {
     queue: [issue(1)],
     blocked: [blocked(3, { blockers: [ref(9)] })],
     graph: {
-      nodes: [open(1, { optIn: { on: true, inFlow: true } }), open(3, { optIn: { on: true, inFlow: true } }), open(5, { title: "Fix the gizmo" }), open(6, { title: "Tidy the widget" }), open(9)],
+      nodes: [open(1, { node: "I_one", optIn: { on: true, inFlow: true } }), open(3, { optIn: { on: true, inFlow: true } }), open(5, { title: "Fix the gizmo", node: "I_five", createdAt: "2026-10-05T12:00:00Z" }), open(6, { title: "Tidy the widget" }), open(9)],
       edges: [],
       warnings: [],
     },
@@ -41,7 +41,9 @@ function view(over: Partial<FlowView> = {}): FlowView {
   });
 }
 
-async function mount(bulkFlow = vi.fn(async (a: BulkFlowArgs) => ({ ok: true, action: a.action, results: a.issues.map((issue) => ({ issue, ok: true, status: a.action === "launch" ? "launched" : "added", permission: false })), flow: null }))) {
+const issueRefs = (a: BulkFlowArgs) => a.issues.map((i) => (typeof i === "string" ? i : i.issue));
+
+async function mount(bulkFlow = vi.fn(async (a: BulkFlowArgs) => ({ ok: true, action: a.action, results: issueRefs(a).map((issue) => ({ issue, ok: true, status: a.action === "launch" ? "launched" : "added", permission: false })), flow: null }))) {
   const m = await mountPane(
     <PlanProvider>
       <Opener />
@@ -78,6 +80,7 @@ describe("Plan work", () => {
     await user.type(box, "acme/widgets#5{Enter}");
     const item = dlg.querySelector<HTMLElement>('.pl-item[data-issue="acme/widgets#5"]')!;
     expect(item).toHaveAttribute("data-state", "optedOut");
+    expect(item).toHaveTextContent("opened 2026-10-05");
     expect(within(item).getByText("Can be added to the queue.")).toBeInTheDocument();
     expect(within(dlg).getByRole("region", { name: "What each action does" })).toHaveTextContent(/Adds the flow's opt-in label to 1 issue on GitHub\./);
     expect(within(dlg).getByRole("button", { name: "Add 1 issue to the queue" })).toBeInTheDocument();
@@ -134,7 +137,7 @@ describe("Plan work", () => {
       ok: false,
       action: a.action,
       flow: null,
-      results: a.issues.map((issue) => (issue === "acme/widgets#6" && bulkFlow.mock.calls.length === 1 ? { issue, ok: false, status: "error", error: "GitHub said no", permission: false } : { issue, ok: true, status: "added", permission: false })),
+      results: issueRefs(a).map((issue) => (issue === "acme/widgets#6" && bulkFlow.mock.calls.length === 1 ? { issue, ok: false, status: "error", error: "GitHub said no", permission: false } : { issue, ok: true, status: "added", permission: false })),
     }));
     const { user, dlg } = await mount(bulkFlow);
     const box = within(dlg).getByRole("searchbox", { name: "Issue, URL or search" });
@@ -142,7 +145,7 @@ describe("Plan work", () => {
     await user.click(within(dlg).getByRole("button", { name: "Pick 2 typed issues" }));
     await user.click(within(dlg).getByRole("button", { name: "Add 2 issues to the queue" }));
     await settle();
-    expect(bulkFlow).toHaveBeenLastCalledWith({ action: "addToFlow", issues: ["acme/widgets#5", "acme/widgets#6"] });
+    expect(bulkFlow).toHaveBeenLastCalledWith({ action: "addToFlow", issues: [{ issue: "acme/widgets#5", node: "I_five" }, "acme/widgets#6"] });
     const res = (k: string) => dlg.querySelector(`.pl-item[data-issue="${k}"] [data-part="result"]`);
     expect(res("acme/widgets#5")).toHaveTextContent("Added the opt-in label.");
     expect(res("acme/widgets#6")).toHaveTextContent("GitHub said no");
@@ -159,7 +162,7 @@ describe("Plan work", () => {
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "https://github.com/acme/widgets/issues/1{Enter}");
     await user.click(within(dlg).getByRole("button", { name: "Launch 1 issue now" }));
     await settle();
-    expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#1"] });
+    expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#1", node: "I_one" }] });
     expect(dlg.querySelector('[data-part="result"]')).toHaveTextContent("Launched.");
   });
 
@@ -184,7 +187,7 @@ describe("Plan work", () => {
   it("keeps an unconfirmed launch held after the same issue is added to the queue", async () => {
     const bulkFlow = vi.fn(async (a: BulkFlowArgs) => {
       if (a.action === "launch") throw new Error("connection lost");
-      return { ok: true, action: a.action, flow: null, results: a.issues.map((issue) => ({ issue, ok: true, status: "added", permission: false })) };
+      return { ok: true, action: a.action, flow: null, results: issueRefs(a).map((issue) => ({ issue, ok: true, status: "added", permission: false })) };
     });
     const { user, dlg } = await mount(bulkFlow as never);
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#5{Enter}");
@@ -228,7 +231,7 @@ describe("Plan work", () => {
       ok: a.action !== "launch",
       action: a.action,
       flow: null,
-      results: a.issues.map((issue) => (a.action === "launch" ? { issue, ok: false, status: "error", error: "No ticket slot is free", permission: false } : { issue, ok: true, status: "added", permission: false })),
+      results: issueRefs(a).map((issue) => (a.action === "launch" ? { issue, ok: false, status: "error", error: "No ticket slot is free", permission: false } : { issue, ok: true, status: "added", permission: false })),
     }));
     const { user, dlg } = await mount(bulkFlow as never);
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#5{Enter}");
@@ -238,7 +241,7 @@ describe("Plan work", () => {
     await settle();
     await user.click(within(dlg).getByRole("button", { name: "Retry 1 failed" }));
     await settle();
-    expect(bulkFlow).toHaveBeenLastCalledWith({ action: "launch", issues: ["acme/widgets#5"] });
+    expect(bulkFlow).toHaveBeenLastCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#5", node: "I_five" }] });
   });
 
   it("keeps the picks and results when closed during a write and opened again", async () => {

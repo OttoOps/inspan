@@ -37,6 +37,64 @@ fn failures(res: &Value) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
+async fn graph_only_issues_expose_the_node_and_opened_date() {
+    let h = capped(8, 4, "ask");
+    issue(&h, REPO, 1, &[], 1);
+    issue(&h, "acme/other", 2, &[], 2);
+    let mut first = h.github.issue(REPO, 1).unwrap();
+    first["blockers"] = json!([["acme/other", 2]]);
+    h.github.set_issue(REPO, first);
+    let s = crate::board::start(h).await;
+    let view = s.get("/api/flow").await;
+    assert_eq!(view["queue"], json!([]));
+    let nodes = view["graph"]["nodes"].as_array().unwrap();
+    for (repo, number) in [(REPO, 1), ("acme/other", 2)] {
+        let pick = nodes.iter().find(|n| n["repo"] == repo && n["number"] == number).unwrap();
+        let source = s.h.github.issue(repo, number).unwrap();
+        assert_eq!(pick["node"], source["id"]);
+        assert_eq!(pick["createdAt"], source["createdAt"]);
+    }
+}
+
+#[tokio::test]
+async fn bulk_writes_refuse_a_reused_reference_and_continue_with_the_matching_node() {
+    for mut body in [
+        json!({"action": "addToFlow"}),
+        json!({"action": "removeFromFlow"}),
+        json!({"action": "setTrack", "track": "beta"}),
+        json!({"action": "setPriority", "priority": null}),
+        json!({"action": "launch"}),
+    ] {
+        let h = capped(8, 4, "ask");
+        let labels: &[&str] = if body["action"] == "addToFlow" { &[] } else { &[FLOW, "priority: low"] };
+        for n in 1..=2 {
+            issue(&h, REPO, n, labels, n as u32);
+        }
+        body["issues"] = json!([
+            {"issue": "acme/widgets#1", "node": h.github.issue(REPO, 1).unwrap()["id"]},
+            {"issue": "acme/widgets#2", "node": h.github.issue(REPO, 2).unwrap()["id"]},
+        ]);
+        let mut replacement = h.github.issue(REPO, 1).unwrap();
+        replacement["id"] = json!("I_replacement");
+        h.github.set_issue(REPO, replacement);
+        let s = crate::board::start(h).await;
+        let (st, res) = bulk(&s, body.clone()).await;
+        assert_eq!(st, 200, "{body}: {res}");
+        let failed = failures(&res);
+        assert_eq!(failed.len(), 1, "{body}: {res}");
+        assert_eq!(failed[0].0, "acme/widgets#1");
+        assert!(failed[0].1.contains("another issue"), "{body}: {failed:?}");
+        assert_eq!(res["results"][1]["ok"], true, "{body}: {res}");
+        assert_eq!(gh_labels(&s.h, 1), labels, "{body}");
+        if body["action"] == "launch" {
+            let launched = s.h.fake.launched();
+            assert_eq!(launched.len(), 1);
+            assert!(launched[0]["title"].as_str().unwrap().starts_with("widgets#2: "));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_bulk_add_to_flow_of_ten_applies_nine_when_one_fails_and_names_the_failure() {
     let h = capped(8, 4, "ask");
     for n in 1..=10 {

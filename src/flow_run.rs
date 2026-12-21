@@ -3293,6 +3293,7 @@ mod tests {
             warnings: Vec::new(),
             opt_in: None,
             reach: Default::default(),
+            created_at: None,
             node: None,
         }
     }

@@ -2156,7 +2156,7 @@ impl Wf {
         }
         let (repo, number) = flow_issue_target(&args.issue, CTX)?;
         let edit = FlowLabelEdit::new(args.track, args.priority, CTX)?;
-        let (issue, labels, errors) = self.edit_flow_labels(&repo, number, &edit).await;
+        let (issue, labels, errors) = self.edit_flow_labels(&repo, number, &edit, None).await;
         let (flow, refresh_error) = self.refreshed_flow().await?;
         Ok(FlowIssueUpdateResponse {
             ok: errors.is_empty(),
@@ -2175,6 +2175,7 @@ impl Wf {
         repo: &str,
         number: u64,
         edit: &FlowLabelEdit,
+        expect: Option<&str>,
     ) -> (String, Vec<LabelReport>, Vec<WiringError>) {
         let _issue_guard = self.issue_edit_lock(repo, number).lock_owned().await;
         let mut caches = WireCaches::new();
@@ -2189,6 +2190,15 @@ impl Wf {
             }
             Ok(node) => {
                 let canon = ref_slug(&node.repo, node.number);
+                if expect.is_some_and(|id| id != node.id) {
+                    let error = WiringError {
+                        op: "readIssue",
+                        target: canon.clone(),
+                        message: format!("{canon} now points at another issue"),
+                        permission: false,
+                    };
+                    return (canon, Vec::new(), vec![error]);
+                }
                 let (lbls, errs) = self
                     .apply_track_and_priority(
                         &node,
@@ -2288,7 +2298,7 @@ impl Wf {
         };
         let canon = ref_slug(&node.repo, node.number);
         if expect.is_some_and(|id| id != node.id) {
-            let message = format!("{canon} is now another issue than the one the run holds");
+            let message = format!("{canon} now points at another issue");
             let target = canon.clone();
             return Ok(OptInOutcome::failed(
                 canon,

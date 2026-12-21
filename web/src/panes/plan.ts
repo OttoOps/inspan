@@ -22,6 +22,7 @@ export interface Gate {
 export interface PlanItem {
   key: string;
   ref: string;
+  node?: string | null;
   label: string;
   title: string | null;
   url: string | null;
@@ -121,7 +122,7 @@ export function policyLines({ flowOn, v }: PlanCtx): string[] {
   return out;
 }
 
-function orderLine(p: { priority: string | null; milestone: FlowIssue["milestone"]; createdAt?: string }): string {
+function orderLine(p: { priority: string | null; milestone: FlowIssue["milestone"]; createdAt?: string | null }): string {
   const parts = [`priority ${p.priority || "none"}`];
   const due = dueOf(p);
   parts.push(due ? `milestone ${due}` : "no milestone");
@@ -244,9 +245,10 @@ export function planItem(raw: string, ctx: PlanCtx): PlanItem | null {
   const l = lists(v);
   const fi = l.queue.get(key)?.i ?? l.blocked.get(key)?.i ?? l.skipped.get(key)?.i ?? null;
   const s = stateOf(node, ctx, p.scope, l, key);
-  const order = fi ? orderLine(fi) : node ? orderLine({ priority: node.priority, milestone: node.milestone }) : null;
+  const order = fi ? orderLine(fi) : node ? orderLine(node) : null;
   return {
     key,
+    node: node?.node,
     ref: node ? `${node.repo}#${node.number}` : ref,
     label: node ? `${node.repo}#${node.number}` : fi ? issueId(fi) : ref,
     title: node?.title ?? fi?.title ?? null,

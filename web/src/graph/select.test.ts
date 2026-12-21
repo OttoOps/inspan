@@ -60,7 +60,7 @@ describe("graph selection", () => {
   });
 
   it("builds the bulk request body", () => {
-    expect(bulkArgs({ action: "setTrack", track: null }, [id(1)])).toEqual({ action: "setTrack", track: null, issues: [id(1)] });
+    expect(bulkArgs({ action: "setTrack", track: null }, [{ ref: id(1) }])).toEqual({ action: "setTrack", track: null, issues: [id(1)] });
     expect(bulkPending({ action: "addToFlow" }, 1)).toBe("Adding 1 issue to the flow...");
   });
 });

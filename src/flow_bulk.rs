@@ -20,26 +20,34 @@ fn nullable<'de, D: Deserializer<'de>>(de: D) -> std::result::Result<Option<Stri
 
 #[derive(Deserialize, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(untagged, deny_unknown_fields)]
+pub enum BulkIssue {
+    Reference(String),
+    Pinned { issue: String, node: String },
+}
+
+#[derive(Deserialize, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum BulkFlowArgs {
     AddToFlow {
-        issues: Vec<String>,
+        issues: Vec<BulkIssue>,
     },
     RemoveFromFlow {
-        issues: Vec<String>,
+        issues: Vec<BulkIssue>,
     },
     SetTrack {
-        issues: Vec<String>,
+        issues: Vec<BulkIssue>,
         #[serde(deserialize_with = "nullable")]
         track: Option<String>,
     },
     SetPriority {
-        issues: Vec<String>,
+        issues: Vec<BulkIssue>,
         #[serde(deserialize_with = "nullable")]
         priority: Option<String>,
     },
     Launch {
-        issues: Vec<String>,
+        issues: Vec<BulkIssue>,
     },
 }
 
@@ -78,7 +86,11 @@ enum Action {
     Launch,
 }
 
-type Target = Result<(String, u64), String>;
+struct Target {
+    issue: String,
+    node: Option<String>,
+    parsed: Result<(String, u64), String>,
+}
 
 impl BulkFlowResult {
     fn failed(issue: &str, status: &str, error: String) -> Self {
@@ -112,7 +124,7 @@ enum Request {
 }
 
 impl BulkFlowArgs {
-    fn split(self) -> (&'static str, Vec<String>, Request) {
+    fn split(self) -> (&'static str, Vec<BulkIssue>, Request) {
         match self {
             BulkFlowArgs::AddToFlow { issues } => ("addToFlow", issues, Request::OptIn(true)),
             BulkFlowArgs::RemoveFromFlow { issues } => ("removeFromFlow", issues, Request::OptIn(false)),
@@ -123,20 +135,24 @@ impl BulkFlowArgs {
     }
 }
 
-fn targets(issues: &[String]) -> Result<Vec<Target>> {
+fn targets(issues: Vec<BulkIssue>) -> Result<Vec<Target>> {
     if issues.is_empty() {
         bail!("{CTX}: no issues given");
     }
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(issues.len());
-    for raw in issues {
-        let target = flow_issue_target(raw, CTX).map_err(|e| format!("{e:#}"));
-        if let Ok((repo, number)) = &target
+    for item in issues {
+        let (issue, node) = match item {
+            BulkIssue::Reference(issue) => (issue, None),
+            BulkIssue::Pinned { issue, node } => (issue, Some(node)),
+        };
+        let parsed = flow_issue_target(&issue, CTX).map_err(|e| format!("{e:#}"));
+        if let Ok((repo, number)) = &parsed
             && !seen.insert((repo.to_ascii_lowercase(), *number))
         {
-            bail!("{CTX}: issue {raw:?} is listed twice");
+            bail!("{CTX}: issue {issue:?} is listed twice");
         }
-        out.push(target);
+        out.push(Target { issue, node, parsed });
     }
     Ok(out)
 }
@@ -144,7 +160,7 @@ fn targets(issues: &[String]) -> Result<Vec<Target>> {
 impl Wf {
     pub async fn bulk_flow(&self, args: BulkFlowArgs) -> Result<BulkFlowResponse> {
         let (name, issues, request) = args.split();
-        let targets = targets(&issues)?;
+        let targets = targets(issues)?;
         let action = match request {
             Request::OptIn(on) => Action::OptIn { label: self.flow_opt_in_label(CTX)?, on },
             Request::Track(track) => Action::Labels(FlowLabelEdit::new(Some(track), None, CTX)?),
@@ -152,9 +168,9 @@ impl Wf {
             Request::Launch => Action::Launch,
         };
         let results = match &action {
-            Action::OptIn { label, on } => self.bulk_opt_in(&issues, &targets, label, *on).await,
-            Action::Labels(edit) => self.bulk_labels(&issues, &targets, edit).await,
-            Action::Launch => self.bulk_launch(&issues, &targets).await,
+            Action::OptIn { label, on } => self.bulk_opt_in(targets, label, *on).await,
+            Action::Labels(edit) => self.bulk_labels(targets, edit).await,
+            Action::Launch => self.bulk_launch(targets).await,
         };
         let (flow, refresh_error) = match self.fresh_flow_view().await {
             Ok(view) => (Some(view), None),
@@ -163,26 +179,25 @@ impl Wf {
         Ok(BulkFlowResponse { ok: results.iter().all(|r| r.ok), action: name.into(), results, flow, refresh_error })
     }
 
-    async fn bulk_opt_in(&self, issues: &[String], targets: &[Target], label: &str, on: bool) -> Vec<BulkFlowResult> {
+    async fn bulk_opt_in(&self, targets: Vec<Target>, label: &str, on: bool) -> Vec<BulkFlowResult> {
         let _pick = self.flow_lock.lock().await;
         let view = match self.flow_view(true).await {
             Ok(view) => view,
             Err(e) => {
                 let why = format!("could not read the flow: {e:#}");
-                return issues
-                    .iter()
-                    .zip(targets)
-                    .map(|(i, t)| match t {
-                        Ok(_) => BulkFlowResult::failed(i, "error", why.clone()),
-                        Err(e) => BulkFlowResult::failed(i, "invalid", e.clone()),
+                return targets
+                    .into_iter()
+                    .map(|t| match t.parsed {
+                        Ok(_) => BulkFlowResult::failed(&t.issue, "error", why.clone()),
+                        Err(e) => BulkFlowResult::failed(&t.issue, "invalid", e),
                     })
                     .collect();
             }
         };
         let view = &view;
-        stream::iter(issues.iter().cloned().zip(targets.iter().cloned()))
-            .map(|(issue, target)| async move {
-                let (repo, number) = match target {
+        stream::iter(targets)
+            .map(|Target { issue, node, parsed }| async move {
+                let (repo, number) = match parsed {
                     Ok(t) => t,
                     Err(e) => return BulkFlowResult::failed(&issue, "invalid", e),
                 };
@@ -200,6 +215,9 @@ impl Wf {
                 else {
                     return BulkFlowResult::failed(&issue, "refused", OPT_IN_UNCOVERED.into());
                 };
+                if node.as_deref().is_some_and(|id| id != expect) {
+                    return BulkFlowResult::failed(&issue, "refused", format!("{slug} now points at another issue"));
+                }
                 match self.opt_in_issue(&repo, number, label, on, Some(view), Some(expect)).await {
                     Ok(o) => BulkFlowResult::opt_in(&issue, &o),
                     Err(e) => BulkFlowResult::failed(&issue, "error", format!("{e:#}")),
@@ -210,14 +228,14 @@ impl Wf {
             .await
     }
 
-    async fn bulk_labels(&self, issues: &[String], targets: &[Target], edit: &FlowLabelEdit) -> Vec<BulkFlowResult> {
-        stream::iter(issues.iter().cloned().zip(targets.iter().cloned()))
-            .map(|(issue, target)| async move {
-                let (repo, number) = match target {
+    async fn bulk_labels(&self, targets: Vec<Target>, edit: &FlowLabelEdit) -> Vec<BulkFlowResult> {
+        stream::iter(targets)
+            .map(|Target { issue, node, parsed }| async move {
+                let (repo, number) = match parsed {
                     Ok(t) => t,
                     Err(e) => return BulkFlowResult::failed(&issue, "invalid", e),
                 };
-                let (_, _, errors) = self.edit_flow_labels(&repo, number, edit).await;
+                let (_, _, errors) = self.edit_flow_labels(&repo, number, edit, node.as_deref()).await;
                 match errors.first() {
                     None => BulkFlowResult {
                         issue,
@@ -238,15 +256,15 @@ impl Wf {
             .await
     }
 
-    async fn bulk_launch(&self, issues: &[String], targets: &[Target]) -> Vec<BulkFlowResult> {
-        let mut out = Vec::with_capacity(issues.len());
+    async fn bulk_launch(&self, targets: Vec<Target>) -> Vec<BulkFlowResult> {
+        let mut out = Vec::with_capacity(targets.len());
         let mut full = false;
         let mut rechecked = false;
-        for (issue, target) in issues.iter().zip(targets) {
-            let (repo, number) = match target {
+        for Target { issue, node, parsed } in targets {
+            let (repo, number) = match parsed {
                 Ok(t) => t,
                 Err(e) => {
-                    out.push(BulkFlowResult::failed(issue, "invalid", e.clone()));
+                    out.push(BulkFlowResult::failed(&issue, "invalid", e));
                     continue;
                 }
             };
@@ -258,11 +276,11 @@ impl Wf {
                     self.ticket_cap_full_rechecked(Own::default()).await.ok().flatten().is_some()
                 };
             if still_full {
-                out.push(BulkFlowResult::failed(issue, "error", AT_CAP.into()));
+                out.push(BulkFlowResult::failed(&issue, "error", AT_CAP.into()));
                 continue;
             }
             let args = LaunchArgs {
-                node: None,
+                node,
                 issue: format!("{repo}#{number}"),
                 parent_issue: None,
                 part: None,
@@ -278,7 +296,7 @@ impl Wf {
                     let ok = v["ok"].as_bool() != Some(false);
                     full = v["atCap"] == true;
                     BulkFlowResult {
-                        issue: issue.clone(),
+                        issue,
                         ok,
                         status: if ok { "launched" } else { "error" }.into(),
                         error: v["error"].as_str().filter(|_| !ok).map(String::from),
@@ -286,7 +304,7 @@ impl Wf {
                         launch: Some(v),
                     }
                 }
-                Err(e) => BulkFlowResult::failed(issue, "error", format!("{e:#}")),
+                Err(e) => BulkFlowResult::failed(&issue, "error", format!("{e:#}")),
             });
         }
         out

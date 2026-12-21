@@ -1,3 +1,4 @@
+import type { BulkFlowArgs } from "../src/api/generated/BulkFlowArgs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { boardState, serveBoard, watchCsp } from "./board";
 
@@ -62,8 +63,8 @@ const view = {
     nodes: [
       node(1, { optIn: { on: true, inFlow: true }, flowList: "queue" }),
       node(3, { optIn: { on: true, inFlow: true }, flowList: "blocked", blockedBy: ["acme/widgets#9"] }),
-      node(5, { title: "Polish the gizmo panel", priority: "medium" }),
-      node(6, { title: "Polish the gizmo docs" }),
+      node(5, { title: "Polish the gizmo panel", priority: "medium", createdAt: "2026-12-05T09:00:00Z" }),
+      node(6, { title: "Polish the gizmo docs", node: "I_six" }),
       node(8, { title: "Gizmo epic", subIssues: ["acme/widgets#5", "acme/widgets#6"] }),
       node(9, { title: "Blocking work" }),
     ],
@@ -72,20 +73,16 @@ const view = {
   },
 };
 
-interface Bulk {
-  action: string;
-  issues: string[];
-}
-
 async function serve(page: Page) {
   await serveBoard(page, { ...boardState(), flow: true });
   await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: view }));
-  const sent: Bulk[] = [];
+  const sent: BulkFlowArgs[] = [];
   await page.route(/\/api\/flow\/bulk$/, (route) => {
-    const body = route.request().postDataJSON() as Bulk;
+    const body = route.request().postDataJSON() as BulkFlowArgs;
     sent.push(body);
     const fail = sent.length === 1 ? "acme/widgets#6" : null;
-    const results = body.issues.map((i) => (i === fail ? { issue: i, ok: false, status: "error", error: "GitHub refused the label", permission: false } : { issue: i, ok: true, status: body.action === "launch" ? "launched" : "added", permission: false }));
+    const refs = body.issues.map((i) => (typeof i === "string" ? i : i.issue));
+    const results = refs.map((i) => (i === fail ? { issue: i, ok: false, status: "error", error: "GitHub refused the label", permission: false } : { issue: i, ok: true, status: body.action === "launch" ? "launched" : "added", permission: false }));
     return route.fulfill({ status: 200, json: { ok: results.every((r) => r.ok), action: body.action, results, flow: view } });
   });
   return sent;
@@ -125,7 +122,7 @@ test("queues and launches issues from Queue with per-issue results and a retry o
   const waiting = d.locator('.pl-item[data-issue="acme/widgets#3"]');
   await expect(waiting.locator('[data-part="state"]')).toHaveText("In the queue, but held: blocked by widgets#9.");
   await expect(waiting.locator('[data-part="blockers"]')).toHaveText("Blocked by acme/widgets#9.");
-  await expect(d.locator('.pl-item[data-issue="acme/widgets#5"] [data-part="order"]')).toHaveText("Ordering: priority medium · no milestone.");
+  await expect(d.locator('.pl-item[data-issue="acme/widgets#5"] [data-part="order"]')).toHaveText("Ordering: priority medium · no milestone · opened 2026-12-05.");
   await expect(d.getByText(/These issues are not an epic or a run/)).toBeVisible();
   await expect(d.locator('[data-act="addToFlow"].pl-eff')).toContainText("the flow launches it on its own");
   expect(sent).toEqual([]);
@@ -135,16 +132,16 @@ test("queues and launches issues from Queue with per-issue results and a retry o
   await press(isMobile, add);
   await expect(d.locator('.pl-item[data-issue="acme/widgets#6"] [data-part="result"]')).toHaveText("GitHub refused the label");
   await expect(d.locator('.pl-item[data-issue="acme/widgets#5"] [data-part="result"]')).toHaveText("Added the opt-in label.");
-  expect(sent).toEqual([{ action: "addToFlow", issues: ["acme/widgets#5", "acme/widgets#6"] }]);
+  expect(sent).toEqual([{ action: "addToFlow", issues: ["acme/widgets#5", { issue: "acme/widgets#6", node: "I_six" }] }]);
 
   await press(isMobile, d.getByRole("button", { name: "Retry 1 failed" }));
   await expect(d.locator('.pl-item[data-issue="acme/widgets#6"] [data-part="result"]')).toHaveText("Added the opt-in label.");
-  expect(sent[1]).toEqual({ action: "addToFlow", issues: ["acme/widgets#6"] });
+  expect(sent[1]).toEqual({ action: "addToFlow", issues: [{ issue: "acme/widgets#6", node: "I_six" }] });
   await expect(d.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
 
   await press(isMobile, d.getByRole("button", { name: "Launch 3 issues now" }));
   await expect(d.locator('.pl-item[data-issue="acme/widgets#3"] [data-part="result"]')).toHaveText("Launched.");
-  expect(sent[2]).toEqual({ action: "launch", issues: ["acme/widgets#5", "acme/widgets#6", "acme/widgets#3"] });
+  expect(sent[2]).toEqual({ action: "launch", issues: ["acme/widgets#5", { issue: "acme/widgets#6", node: "I_six" }, "acme/widgets#3"] });
 
   const vp = page.viewportSize()!;
   const frame = await d.boundingBox();
