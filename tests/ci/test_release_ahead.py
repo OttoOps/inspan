@@ -101,6 +101,13 @@ class TestPlan(RepoCase):
         self.checkout(self.push, 1)
         self.assertEqual(release_ahead.plan(), {})
 
+    def test_a_branch_replaced_before_the_fetch_is_not(self) -> None:
+        self.checkout(self.push, 1)
+        gone = f"{'1' * 40}\trefs/heads/release-plz-2026-01-01"
+        real = release_ahead.git
+        with mock.patch.object(release_ahead, "git", lambda *a: gone if a[0] == "ls-remote" else real(*a)):
+            self.assertEqual(release_ahead.plan(), {})
+
     def test_no_release_branch(self) -> None:
         self.checkout(self.push, 1)
         self.assertEqual(release_ahead.plan(), {})
@@ -153,6 +160,8 @@ class TestFind(RepoCase):
         )
 
     def test_a_running_build_is_waited_for(self) -> None:
+        self.jobs.append({"name": "release", "conclusion": "failure"})
+
         def sleep(_: float) -> None:
             self.sleeps += 1
             if self.sleeps == 3:
@@ -177,6 +186,9 @@ class TestFind(RepoCase):
             "one archive deleted": {"artifacts": [a for a in self.built() if a["name"] != archive]},
             "one target failed": {"jobs": [{"name": "build", "conclusion": "failure"}]},
             "superseded": {"jobs": [{"name": "build", "conclusion": "cancelled"}]},
+            "nothing to build": {
+                "jobs": [{"name": "release", "conclusion": None}, {"name": "release build", "conclusion": "skipped"}]
+            },
         }.items():
             with self.subTest(name), mock.patch.multiple(self, **change):
                 self.assertEqual(release_ahead.find(), {})
@@ -226,6 +238,10 @@ class TestApi(RepoCase):
 
 
 class TestReleaseGraph(unittest.TestCase):
+    def test_the_unrelated_job_is_the_one_the_build_does_not_need(self) -> None:
+        text = (WORKFLOWS / "release-plz.yml").read_text(encoding="utf-8")
+        self.assertIn(f"  release:\n    name: {release_ahead.UNRELATED_JOB}\n", text)
+
     def test_jobs_after_a_skipped_build_say_when_they_run(self) -> None:
         text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)+)", text.split("\njobs:\n", 1)[1], re.MULTILINE))
