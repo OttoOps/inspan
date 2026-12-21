@@ -341,13 +341,13 @@ export function healthCtx(d: Pick<Dispatch, "attention">, fx: FlowIndex, stallTh
   return { fx, cards: d.attention.due, snoozed: d.attention.snoozed, stallThresholdMins, now };
 }
 
-export function liveRow(r: TicketRow): boolean {
+export function liveRow(r: TicketRow, waiting?: (node: TreeWorker) => boolean): boolean {
   const workers = (r.t.workers ?? []).filter((w) => !w.done);
   const owner = (c: PlacedCard) => workers.find((w) => !!w.thread && w.thread === (c.worker?.thread ?? c.exception?.thread))?.thread ?? r.t.thread;
   const owners = new Set(r.open.map(owner));
-  return [{ status: r.t.status, thread: r.t.thread }, ...workers].some(({ status, thread }) => {
-    const s = ownState(status);
-    return s === "run" || s === "launch" || (s === "wait" && !owners.has(thread));
+  return [r.t, ...workers].some(node => {
+    const s = ownState(node.status);
+    return s === "run" || s === "launch" || (s === "wait" && !owners.has(node.thread) && (!waiting || waiting(node)));
   });
 }
 
@@ -371,7 +371,7 @@ export function healthOf(g: TicketGroup, ctx: HealthContext): Health {
   if (held.some((cs) => cs.length)) return { state: "needs_you", mins: null };
   if (offersOf(g, ctx).length) return { state: "needs_you", mins: null };
   const work = g.rows.filter((r) => !r.watcher);
-  if (work.some(liveRow)) return { state: "advancing", mins: null };
+  if (work.some(r => liveRow(r))) return { state: "advancing", mins: null };
   const lim = ctx.stallThresholdMins || 120;
   const ms = work.filter((r) => !r.snoozed.length && !r.pending.length).map((r) => sinceMins(r.t, ctx.now)).filter((m): m is number => m !== null);
   const m = ms.length ? Math.min(...ms) : null;
@@ -489,6 +489,11 @@ export function dispatchOf(
   return { tickets, every, open, needs, groups, ticketless, groupOf, held, attention, waits, pends };
 }
 
+export function stalledMembers(fx: FlowIndex, i: InitiativeRollup): Set<string> {
+  const run = i.runId ? fx.view?.runs?.find((r) => r.id === i.runId) : undefined;
+  return new Set((run?.members ?? []).filter((e) => e.status === "stalled").map((e) => refKey(`${e.repo}#${e.number}`)));
+}
+
 function queuedGroups(fx: FlowIndex, every: readonly Ticket[], names: Map<string, string>, held: ReadonlySet<string>, grouped: (id: string) => boolean): TicketGroup[] {
   if (!fx.enabled) return [];
   const live = new Set(every.map((t) => t.thread).filter(Boolean));
@@ -502,8 +507,7 @@ function queuedGroups(fx: FlowIndex, every: readonly Ticket[], names: Map<string
     const inQueue = (id: string) => node(id)?.flowList === "queue";
     const progress = { ...p, graphReady: [...p.graphReady, ...rootQueued.filter(inQueue)], graphWaiting: [...p.graphWaiting, ...rootQueued.filter((id) => !inQueue(id))] };
     const ready = new Set(progress.graphReady.map(refKey));
-    const run = i.runId ? fx.view?.runs?.find((r) => r.id === i.runId) : undefined;
-    const stalled = new Set((run?.members ?? []).filter((e) => e.status === "stalled").map((e) => refKey(`${e.repo}#${e.number}`)));
+    const stalled = stalledMembers(fx, i);
     const seen = new Set<string>();
     const queued = [...progress.graphReady, ...progress.graphWaiting, ...p.graphSkipped]
       .filter((id) => !held.has(refKey(id)) && !seen.has(refKey(id)) && !!seen.add(refKey(id)))

@@ -18,7 +18,7 @@ import { issueLayout, tixTally } from "./issues";
 import { dispatchOf, healthCtx, type LatestActivity } from "./tickets";
 import { stamp } from "../shell/time";
 import { tix } from "../test/history";
-import { billing, exportsEpic, noProgress, queuedFlow, rootedFlow } from "../test/queued";
+import { billing, exportsEpic, noProgress, opsRun, queuedFlow, rootedFlow } from "../test/queued";
 
 function Summary() {
   const s = useInitiativesSummary();
@@ -1401,12 +1401,69 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(glanceState(read(true))).toBe("blocked");
   });
 
+  it("keeps a stalled run blocked when a sibling starts, until the stalled tickets rejoin", () => {
+    const flow = rootedFlow();
+    const fx = new FlowIndex({ ...flow, initiatives: [{ ...opsRun, ticketThreads: ["th-72"] }] });
+    const read = (numbers: number[]) => {
+      const tree = numbers.map(n => ticket(n, { status: "running" }));
+      const d = dispatchOf(tree, [], fx, { now: NOW, stallThresholdMins: 120 });
+      const rows = glanceRows(initRows(d, healthCtx(d, fx, 120, NOW), true), [], flow);
+      return rows.filter(row => row.id === opsRun.id).map(glanceState);
+    };
+    expect(read([])).toEqual(["blocked"]);
+    expect(read([72])).toEqual(["blocked"]);
+    expect(read([72, 70])).toEqual(["blocked"]);
+    expect(read([72, 70, 71])).toEqual(["moving"]);
+  });
+
+  it("keeps an open launch inspectable while it acquires a thread on hold", async () => {
+    const pending = { status: "launching", launchId: "launch-10" };
+    const { emit, user, inspected } = await mountPane(
+      <GlanceContext.Provider value={true}>
+        <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
+      </GlanceContext.Provider>,
+      boardState({ tree: [ticket(10, { ...pending, launch: "preparing", thread: null })] }),
+    );
+    await user.click(screen.getByRole("button", { name: "1 open ticket" }));
+    const link = within(screen.getByRole("list", { name: "Open tickets" })).getByRole("button");
+    act(() => link.focus());
+    await emit(boardState({ rev: 2, tree: [ticket(10, { ...pending, launch: "joining" })] }));
+    expect(link).toHaveFocus();
+    expect(screen.getByRole("button", { name: "1 open ticket" })).toBeEnabled();
+    await user.click(link);
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-10", worker: null });
+  });
+
+  it("keeps a confirmed launch timeout when the thread status is stale", async () => {
+    const stuck = ticket(10, { launch: "stuck", status: "stuck", statusStale: { since: minsAgo(5), error: "read failed" } });
+    await glance({ tree: [stuck] })();
+    expect(document.querySelector(".ini-g-health")).toHaveTextContent("Blocked");
+    expect(document.querySelector(".ini-g-state")).toHaveTextContent("Launch stuck");
+  });
+
+  it("keeps the due decision in the status count when a worker is also running", async () => {
+    const tree = [ticket(10, { workers: [worker("w", { status: "running" })] })];
+    await mountPane(
+      <GlanceContext.Provider value={true}>
+        <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
+      </GlanceContext.Provider>,
+      boardState({ tree, cards: [card({ ticket: "th-10" })] }),
+    );
+    expect(document.querySelector(".ini-g-health")).toHaveTextContent("Needs you");
+    expect(document.querySelector(".pg-status")).toHaveTextContent("1 needs you");
+    expect(document.querySelector(".pg-work")).toHaveTextContent("1 worker running");
+  });
+
   it("uses the snoozed launch offer before a ticketless rollup's cached request", async () => {
     const flow = flowWith([rollup("project", { ticketThreads: [], health: { state: "needs_you", reason: "Offer" } })], [node(30, "project", { ticket: null })]);
     const offer = card({ ticket: null, snoozedUntil: new Date(NOW + 3600000).toISOString(),
       flow: { repo: "acme/widgets", number: 30, label: "widgets#30", url: "", title: "", key: "acme/widgets#30" } });
-    await glance({ tree: [], flow: true, cards: [offer] })({ flow });
+    const { emit } = await glance({ tree: [], flow: true, cards: [offer] })({ flow });
     expect(part("project", "ini-g-health")).toHaveTextContent("Snoozed");
+    await emit(boardState({ tree: [], flow: true, cards: [{ ...offer, snoozedUntil: null }], rev: 2 }));
+    expect(part("project", "ini-g-health")).toHaveTextContent("Needs you");
+    await emit(boardState({ tree: [], flow: true, cards: [], rev: 3 }));
+    expect(part("project", "ini-g-health")).not.toHaveTextContent("Needs you");
   });
 
   it("keeps both CI waits when the age of two tickets passes the stall threshold", () => {
@@ -1418,9 +1475,9 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(row!.waits.map(w => w.code)).toEqual(["ci", "ci"]);
   });
 
-  it("retains eight hours of silence when an idle sibling entered a CI wait five minutes ago", () => {
+  it.each(["idle", "waiting"])("retains eight hours of silence when a %s sibling entered a CI wait five minutes ago", (status) => {
     const tree = [
-      ticket(10, { lastProgressAt: minsAgo(5), readyWait: { pr: "#55", head: "abc", since: minsAgo(5) } }),
+      ticket(10, { status, lastProgressAt: minsAgo(5), readyWait: { pr: "#55", head: "abc", since: minsAgo(5) } }),
       ticket(11, { lastProgressAt: minsAgo(480) }),
     ];
     const fx = new FlowIndex(flowWith([rollup("project", { ticketThreads: ["th-10", "th-11"] })], [node(10, "project"), node(11, "project")]));
@@ -1433,15 +1490,31 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(glanceState(row)).toBe("stalled");
   });
 
+  it.each(["running", "launching"])("keeps a %s worker live beside a ticket waiting on CI", (status) => {
+    const tree = [
+      ticket(10, { status: "waiting", readyWait: { pr: "#55", head: "abc", since: minsAgo(5) }, workers: [worker("active", { status })] }),
+      ticket(11, { lastProgressAt: minsAgo(480) }),
+    ];
+    const fx = new FlowIndex(null);
+    const d = dispatchOf(tree, [], fx, { now: NOW, stallThresholdMins: 120 });
+    const ctx = healthCtx(d, fx, 120, NOW);
+    expect(investigations(d, { ...ctx, graph: fx, graphGroups: true, graphStale: false, t3Down: false })).toEqual([]);
+  });
+
   it("counts a worker failure once and retains its parent ticket's confirmed stall", async () => {
     const report = card({ kind: "report", ticket: "th-10", watch: { cause: "busyStall", since: minsAgo(180) } });
     const parent = ticket(10, { status: "running", busySince: minsAgo(180), upAt: minsAgo(400), workers: [worker("w", { status: "failed" })] });
-    await mountPane(
+    const { sources } = await mountPane(
       <GlanceContext.Provider value={true}>
         <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
       </GlanceContext.Provider>,
       boardState({ tree: [parent], cards: [report] }),
     );
+    await act(async () => {
+      sources.last().fail();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3 * 3600_000)));
     expect(document.querySelector(".pg-status")).toHaveTextContent(/^1 blocked$/);
     expect(document.querySelector(".ini-g-state")).toHaveTextContent(/Worker failed.*Stalled 3h/);
   });

@@ -25,6 +25,7 @@ import {
   ownState,
   rowState,
   sinceMins,
+  stalledMembers,
   titleOf,
   type Dispatch,
   type Health,
@@ -402,7 +403,7 @@ export function graphBlocked(n: GraphNode | null | undefined, fx: FlowIndex): bo
 function confirmedTicket(ticket: Ticket): Ticket {
   if (!unread(ticket)) return ticket;
   const confirmed = <T extends TreeWorker>(node: T) => node.statusStale ? { ...node, status: "unknown" } : node;
-  return { ...confirmed(ticket), workers: (ticket.workers ?? []).map(confirmed) };
+  return { ...(ticket.launch === "stuck" ? ticket : confirmed(ticket)), workers: (ticket.workers ?? []).map(confirmed) };
 }
 
 function liveHealthGroup(g: TicketGroup): TicketGroup {
@@ -440,7 +441,7 @@ function motionOf(g: TicketGroup, now: number) {
   return { motion, stall };
 }
 
-function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, health: Health): [Mark, string] | null {
+function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, health: Health, held: ReadonlySet<string>): [Mark, string] | null {
   const blocked = c.blocked || c.failed || g.rows.some((r) =>
     r.t.status === "blocked" || failureOf(r.t) || graphBlocked(r.n, fx) ||
     r.open.some((card) => !card.resolved && !card.escalation?.recovered && FAIL_KINDS.has(card.kind)),
@@ -451,10 +452,12 @@ function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, health: Health):
   const p = i.progress;
   const refs = [i.epicId, ...(p.graphWaiting ?? [])];
   if (refs.some((id) => id && graphBlocked(fx.nodes.get(refKey(id)), fx))) return ["fail", "Blocked"];
-  if (g.rows.length) return null;
+  if (g.rows.length) {
+    const stalled = stalledMembers(fx, i);
+    return p.graphWaiting?.some(id => stalled.has(refKey(id)) && !held.has(refKey(id))) ? ["fail", "Blocked"] : null;
+  }
   if (i.completed === true && c.total && c.done === c.total && !p.moreSubIssues) return ["idle", "Completed"];
   if (health.state === "snoozed" || health.state === "needs_you") return null;
-  if (!i.ticketThreads?.length && i.health.state === "needs_you") return ["need", "Needs you"];
   if (c.ready) return ["idle", "Ready"];
   if (c.waiting) return ["idle", "Waiting"];
   return null;
@@ -469,7 +472,7 @@ interface WorkLink {
 function workLink(t: Ticket, w?: TreeWorker): WorkLink {
   const worker = w?.thread || w?.label || null;
   return {
-    key: JSON.stringify([t.thread ?? t.launchId ?? t.label, worker]),
+    key: JSON.stringify([t.launchId ?? t.thread ?? t.label, worker]),
     label: w ? `${t.label} · ${w.label || worker || "Worker"}` : t.label,
     target: t.thread ? { kind: "ticket", key: t.thread, worker } : { kind: "issue", key: `pending:${t.label}` },
   };
@@ -489,7 +492,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     const adHoc = g.kind === AD_HOC;
     const asks = asksOf(source);
     const counts = countsOf(g, tag, d.held);
-    const status = includeRollups && health.state !== "blocked_on_operator" ? rollupStatus(g, ctx.fx, counts, health) : null;
+    const status = includeRollups && health.state !== "blocked_on_operator" ? rollupStatus(g, ctx.fx, counts, health, d.held) : null;
     const uncertain = g.rows.some(({ t }) => unread(t));
     const { motion, stall } = motionOf(g, ctx.now);
     let label = status ? { mark: status[0], word: status[1] } : healthLabel(health);
@@ -727,7 +730,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
         trace: impact().trace,
       });
     }
-    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r))) continue;
+    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !node.readyWait && !ciPending(node)))) continue;
     const quiet = g.rows
       .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
       .map((r) => [r, sinceMins(r.t, ctx.now)] as const)

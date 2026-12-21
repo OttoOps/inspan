@@ -52,9 +52,9 @@ function useInitRows(now: number, portfolio: boolean): InitView | null {
   return useMemo(() => {
     if (!view) return null;
     const { board, fx, d } = view;
-    const ctx = healthCtx(d, fx, board.stallThresholdMins, view.now);
-    const all = initRows(d, ctx, portfolio);
     const read = offline === null ? view.now : Math.min(view.now, offline);
+    const ctx = healthCtx(d, fx, board.stallThresholdMins, portfolio ? read : view.now);
+    const all = initRows(d, ctx, portfolio);
     const t3Down = board.service?.t3?.connected === false;
     const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
     const asOf = offline === null ? null : read;
@@ -422,10 +422,13 @@ function Row({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boole
   );
 }
 
-function GoneRow({ id, name, height, span }: { id: string; name: string; height: number | undefined; span: number }) {
+function GoneRow({ id, name, height, span, request }: { request?: string | null; id: string; name: string; height: number | undefined; span: number }) {
   return (
     <tr className="ini-gone" data-fit-row="" data-key={id} data-gone="" tabIndex={-1} style={{ height }}>
-      <td className="ini-gone-t" colSpan={span}>{`${name} is no longer active`}</td>
+      <td className="ini-gone-t" colSpan={span}>
+        {`${name} is no longer active`}
+        {request ? <button type="button" className="ini-ask" data-ask={request} aria-disabled="true">Request changed</button> : null}
+      </td>
     </tr>
   );
 }
@@ -533,6 +536,7 @@ export function Initiatives() {
   const lastRow = useRef(new Map<string, GlanceRow>());
   const sizes = useRef(new Map<string, number>());
   const focusKey = useRef<string | null>(null);
+  const focusAsk = useRef<string | null>(null);
   const land = useRef<string | null>(null);
   const sig = useRef<string | null>(null);
   const [, bump] = useReducer((x: number) => x + 1, 0);
@@ -545,7 +549,7 @@ export function Initiatives() {
     const a = document.activeElement;
     const k = focusKey.current;
     const spot = k && (!a || a === document.body) ? [...root.querySelectorAll<HTMLElement>("[data-key]")].find((el) => el.dataset.key === k) : undefined;
-    if (spot) (spot.dataset.gone !== undefined ? spot : spot.querySelector<HTMLElement>(".ini-inv-go, .ini-go"))?.focus({ preventScroll: true });
+    if (spot) (spot.dataset.gone !== undefined ? spot.querySelector<HTMLElement>(".ini-ask") ?? spot : spot.querySelector<HTMLElement>(".ini-inv-go, .ini-go"))?.focus({ preventScroll: true });
     const to = land.current;
     if (to === null) return;
     land.current = null;
@@ -600,7 +604,7 @@ export function Initiatives() {
     return sizes.current.get(key);
   };
   const row = ({ key, x, gone }: Kept<GlanceRow>) => {
-    if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} />;
+    if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} request={glance && focusKey.current === key ? focusAsk.current : null} />;
     const on = isInspected(current, { kind: "init", key: x.id });
     return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
   };
@@ -614,6 +618,7 @@ export function Initiatives() {
     bump();
   };
   const track = (e: FocusEvent<HTMLDivElement>) => {
+    focusAsk.current = (e.target as HTMLElement).dataset.ask ?? null;
     focusKey.current = (e.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key ?? null;
   };
   const untrack = (e: FocusEvent<HTMLDivElement>) => {
@@ -630,12 +635,12 @@ export function Initiatives() {
   const status = lists.statuses.find(({ state }) => state === pick);
   const scope = status?.state ?? (pick === "tickets" || pick === "workers" || pick === "current" ? pick : "all");
   const work = scope === "workers" || scope === "tickets" ? lists[scope] : null;
-  const selected = status?.items ?? (scope === "current" ? lists.current : lists.all);
+  const selected = status ?? (scope === "current" ? lists.current : lists.all);
   const show = (next: GlanceList, stay = false) => {
     if (next === "all" || next === "current") choose(next);
     select(next);
-    if (stay) return;
     if (!phone) revealPane("initiatives");
+    if (stay && !phone) return;
     requestAnimationFrame(() => {
       const el = pane.current?.querySelector<HTMLElement>(next !== "all" ? ".ini-scope h2" : phone ? ".phone-heading" : "tr[data-init]");
       if (el) focusStop(el);
@@ -675,7 +680,7 @@ export function Initiatives() {
       <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={!!glance} />
       {scope !== "all" ? (
         <div className="ini-scope">
-          <h2 tabIndex={-1}>{SCOPE_LABEL[scope]} · {work ? work.count : selected.length}</h2>
+          <h2 tabIndex={-1}>{SCOPE_LABEL[scope]} · {work ? work.count : selected.count}</h2>
           <button type="button" onClick={() => show("all")}>All groups</button>
         </div>
       ) : null}
@@ -708,8 +713,8 @@ export function Initiatives() {
               </th>
             </tr>
           </thead>
-          <tbody>{selected.filter(({ x }) => !x.foot).map(row)}</tbody>
-          {selected.some(({ x }) => x.foot) ? <tfoot>{selected.filter(({ x }) => x.foot).map(row)}</tfoot> : null}
+          <tbody>{selected.items.filter(({ x }) => !x.foot).map(row)}</tbody>
+          {selected.items.some(({ x }) => x.foot) ? <tfoot>{selected.items.filter(({ x }) => x.foot).map(row)}</tfoot> : null}
         </table>
       ) : (
         <table className="ini-tab" aria-label="Initiatives">
