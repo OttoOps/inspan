@@ -73,15 +73,24 @@ describe("Glance work summaries", () => {
   });
 
   it.each([true, false])("keeps the explicit CI wait ahead of a different queued PR (primary %s)", primary => {
-    const checks = pr(55, { readiness: { checks: "pending" } });
+    const checks = pr(55, { head: "abcdef1234567", readiness: { checks: "pending" } });
     const queued = pr(55, { url: "https://github.com/acme/tools/pull/55", state: "queued" });
     const build = worker("build", {
-      status: "waiting", readyWait: { pr: "acme/widgets#55", head: "a", since: null },
+      status: "waiting", readyWait: { pr: "acme/widgets#55", head: "abcdef1", since: null },
       pr: primary ? checks : queued, otherPrs: [primary ? queued : checks],
     });
     const [row] = snapshot([ticket(10, { workers: [build] })]);
     expect(row!.waits[0]?.code).toBe("ci");
     expect(workReason(row!)).toMatch(/build label.*acme\/widgets#55.*Waiting for CI.*acme\/tools#55.*In the merge queue/);
+  });
+
+  it.each(["7654321", null, ""])("keeps readiness generic when the checks head is %s", head => {
+    const [row] = snapshot([ticket(10, {
+      readyWait: { pr: "acme/widgets#55", head: "abcdef1", since: null },
+      pr: pr(55, { head, readiness: { checks: "pending" } }),
+    })]);
+    expect(row!.waits[0]?.code).toBe("readiness");
+    expect(workReason(row!)).toBe("widgets#10 · Waiting for PR readiness");
   });
 
   it("does not attribute a different PR's checks to a readiness wait", () => {

@@ -274,6 +274,21 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(hero.locator(".pg-work").filter({ hasText: "Dispatch" })).toContainText("Waiting for CI");
   });
 
+  test("waits for the current commit before showing a merge queue entry", async ({ page }) => {
+    const { state, flow } = snapshot({ ...scenes[1]!, asks: [] });
+    const observed = (head: string) => ({ ...state, tree: [{
+      ...state.tree[0]!,
+      readyWait: { pr: "acme/widgets#81", head: "abcdef1234567", since: null },
+      pr: { number: 81, repository: "acme/widgets", state: "queued", head },
+    }, ...state.tree.slice(1)] });
+    const emit = await show(page, observed("7654321"), flow);
+    const work = page.locator(".pg-work").filter({ hasText: "Dispatch" });
+    await expect(work).toContainText("Waiting for PR readiness");
+    await expect(work).not.toContainText("merge queue");
+    await emit(observed("abcdef1"));
+    await expect(work).toContainText("In the merge queue");
+  });
+
   test("flags a failed standalone ticket outside Current work", async ({ page }) => {
     const { state, flow } = snapshot({ ...scenes[1]!, asks: [] });
     const failed = { thread: "standalone", label: "Import", title: "Restore orders", status: "failed", done: false };

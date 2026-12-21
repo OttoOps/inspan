@@ -105,7 +105,7 @@ interface PrWait {
 }
 
 function prWaits(node: TreeWorker): PrWait[] {
-  const target = node.readyWait?.pr;
+  const { pr: target, head } = node.readyWait ?? {};
   const waits: PrWait[] = target ? [{ code: "readiness", ref: target }] : [];
   for (const pr of [node.pr, ...node.otherPrs ?? []]) {
     const code = pr?.state === "queued" ? "queue" : pr?.state === "open" && pr.readiness?.checks === "pending" ? "ci" : null;
@@ -113,8 +113,9 @@ function prWaits(node: TreeWorker): PrWait[] {
     const host = pr.url?.match(/^https?:\/\/([^/@]+)\/[^?#]+\/-\/merge_requests\//i)?.[1];
     const repo = prRepoName(pr);
     const ref = pr.number ? `${host ? host + "/" : ""}${repo}#${pr.number}` : "";
-    if (target && refKey(ref) === refKey(target)) waits[0] = { code, ref: target };
-    else waits.push({ code, ref });
+    if (target && refKey(ref) === refKey(target)) {
+      if (head && pr.head && (head.startsWith(pr.head) || pr.head.startsWith(head))) waits[0] = { code, ref: target };
+    } else waits.push({ code, ref });
   }
   return waits;
 }
