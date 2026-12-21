@@ -109,7 +109,7 @@ pub(crate) fn issue_tickets<'a>(tickets: &'a [Link], slug: &str, node: Option<&s
 }
 
 impl LoosePr {
-    pub(crate) fn follow_report(&mut self, report: &NewIssue) {
+    fn follow_report(&mut self, report: &NewIssue) {
         let Some(node) = &report.github.node_id else { return };
         if report.thread != self.thread || self.issue_node.as_ref().is_some_and(|id| id != node) {
             return;
@@ -143,7 +143,7 @@ impl LoosePr {
         }
     }
 
-    pub(crate) fn report<'a>(&self, reports: &'a [(Option<i64>, NewIssue)]) -> Result<Option<&'a NewIssue>> {
+    pub(crate) fn follow_filing<'a>(&mut self, reports: &'a [(Option<i64>, NewIssue)]) -> Result<Option<&'a NewIssue>> {
         let mut matches = reports.iter().filter(|(seq, i)| {
             i.thread == self.thread
                 && match (self.issue_seq, &self.issue_node) {
@@ -156,18 +156,36 @@ impl LoosePr {
         if matches.next().is_some() {
             bail!("wf.pr: more than one report matches {}; name the issue with the issue argument", self.issue_ref);
         }
-        Ok(report.map(|(_, i)| i))
+        let Some((seq, report)) = report else { return Ok(None) };
+        self.issue_seq = *seq;
+        self.follow_report(report);
+        Ok(Some(report))
+    }
+
+    fn needs_filing(&self) -> bool {
+        self.issue_seq.is_some() || (!self.source.yields() && self.issue_node.is_none())
+    }
+
+    pub(crate) fn refresh_routing(&mut self, reports: &[(Option<i64>, NewIssue)]) {
+        if self.needs_filing() && self.follow_filing(reports).is_err() {
+            self.issue_ref.clear();
+            self.issue.clear();
+            self.issue_title = None;
+        }
     }
 }
 
 impl Wf {
     pub(crate) fn loose_pr_for_routing(&self, repo: &str, number: u64) -> Result<Option<LoosePr>> {
         let mut row = self.store.loose_pr_get(repo, number)?.filter(|r| r.ended_at.is_none());
-        if let Some(row) = &mut row
-            && let Some(seq) = row.issue_seq
-            && let Some(report) = self.store.report_by_seq(seq)?
-        {
-            row.follow_report(&report);
+        if let Some(row) = &mut row {
+            if let Some(seq) = row.issue_seq {
+                if let Some(report) = self.store.report_by_seq(seq)? {
+                    row.follow_report(&report);
+                }
+            } else if row.needs_filing() {
+                row.refresh_routing(&self.store.reports_with_seq()?);
+            }
         }
         Ok(row)
     }
@@ -942,11 +960,7 @@ impl Wf {
         let tickets = self.store.children(BOARD, true)?;
         let mut out = Vec::new();
         for mut row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {
-            if row.issue_seq.is_some()
-                && let Some(report) = row.report(&reports)?
-            {
-                row.follow_report(report);
-            }
+            row.refresh_routing(&reports);
             let Some(r) = change_refs(&row.url, &forges).into_iter().next() else { continue };
             let seen = match checking.then(|| self.store.pr_seen_get(&row.repo, row.number)).transpose()?.flatten() {
                 Some(s) if s.state == "OPEN" => Some(s),

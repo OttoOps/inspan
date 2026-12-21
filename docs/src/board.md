@@ -668,6 +668,10 @@ records these layouts at each reference size.
   matches. PRs in progress uses that thread to place the row. If the board
   learns the issue's node id after the thread reports the PR, both the row
   and its actions follow the original report to its current address.
+  For older PR rows without a filing number or node id, the board checks
+  the reporting thread and original issue address. When several reports
+  match, it leaves the issue link blank until the thread names the issue
+  in `wf.pr`.
   The row goes to the ticket, including a ticket
   joined with no `issue` whose label matches the report, or else to the
   thread that reported the issue, and counts toward that thread's 10. A
@@ -4016,10 +4020,10 @@ Only a read that checks the issue changes `state`, so nothing but GitHub's own
 answer about this issue marks an entry closed. Once inspan has the issue's node
 id, a read checks the issue only when it returns that id. Before then, the read
 has to name the entry's own `repo` and number and describe an issue GitHub
-created in the hour before the report, with a minute's allowance for a clock
-behind GitHub's. The allowance applies only to background checks when no
-separate report already identifies that node. A verified retry for an issue
-created after the report gets its own entry. The board can follow a rename
+created in the hour ending at the report, including the same second. If the
+reporting machine's clock lags behind GitHub's, an issue that appears newer
+than the report stays unverified. A retry that identifies that issue gets
+its own entry. The board can follow a rename
 through GitHub's redirect. Another owner's repo of the same name or a repo
 that takes over the old name can hold a different issue at that number.
 An issue reported more than an hour after filing can't be checked this way, so its

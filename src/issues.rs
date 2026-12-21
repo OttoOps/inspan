@@ -3200,11 +3200,7 @@ impl Wf {
             pr: json!({"number": row.number, "url": row.url, "state": pr_state, "repository": row.repo}),
         };
         for (mut row, state) in self.loose_issue_prs()? {
-            if (row.issue_seq.is_some() || row.issue_node.is_none())
-                && let Ok(Some(report)) = row.report(&reports)
-            {
-                row.follow_report(report);
-            }
+            row.refresh_routing(&reports);
             let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
             let key = At::new(key, row.issue_node.clone());
             match state {
