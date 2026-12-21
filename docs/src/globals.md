@@ -982,11 +982,11 @@ without waking the thread that needs to fix it.
 
 1. On open and resume, check this thread's `list_thread_pull_requests` for
    the exact URL, following `nextCursor`. Use the list for the watch flag.
-   Even with a live watch, read the current PR. Each page must match
-   the PR URL and first page's head. Discard the whole read on mismatch.
-   On resume, after a push, or for
-   mismatched or incomplete results, use an uncached forge read by exact
-   URL. Paginate checks, comments, reviews, threads and replies.
+   Even with a live watch, read the current PR. Discard T3's response
+   if the URL differs, data is incomplete or `conversation.nextCursor`
+   isn't `null`. A deletion can shift comments between pages.
+   In those cases, on resume and after a push, read the forge by exact
+   URL without caching. Paginate checks, comments, reviews, threads and replies.
    Handle failed checks, comments, reviews and conflicts you missed.
 2. For a conflict, verify the remote, branch and clean worktree at the
    full PR head. Save that SHA, fetch and rebase onto the current base,

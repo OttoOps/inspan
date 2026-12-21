@@ -88,9 +88,9 @@ closes or you explicitly hand it off. Linking it, reading its checks
 and reporting it on the board start no watch, even with `status: "loose"`.
 
 1. Link the exact PR URL. On open and resume, check this thread's
-   `list_thread_pull_requests` for that URL. Discard the whole read if
-   any page differs from that URL or the first head. On resume, after a push or
-   for incomplete results, read the forge by exact URL without caching
+   `list_thread_pull_requests` for that URL across all pages. Read the PR.
+   On resume, after a push, or if T3 returns a different URL, a conversation
+   cursor or incomplete data, read the forge by exact URL without caching
    and follow every page. Handle failed checks, comments, reviews and conflicts.
 2. Without an inspan link, report the PR for the issue you filed with
    `wf.pr({ event: "opened", repo: "OWNER/REPO", pr: N, head: "<sha>" })`.
