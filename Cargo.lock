@@ -2866,7 +2866,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 [[package]]
 name = "unridden"
 version = "0.6.1"
-source = "git+https://github.com/OttoOps/unridden?tag=v0.6.1#ce153f2d0e31637f65389f45e92e6204b3265935"
+source = "git+https://github.com/OttoOps/sidepull?tag=v0.6.1#ce153f2d0e31637f65389f45e92e6204b3265935"
 dependencies = [
  "axum",
  "base64 0.22.1",
