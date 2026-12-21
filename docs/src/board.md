@@ -874,8 +874,10 @@ changes when it lifts. Bulk Launch now in the graph, from the selection bar
 or an issue's menu, checks the current read when you press it. If a refresh
 changed the issues it would start since you selected them, it names them
 under the graph and waits for a second press. A graph selection survives a
-refresh, and a stale or failed read never drops issues from it. Pressing Refresh or Retry again while that read
-runs starts no second read.
+refresh, and a stale or failed read never drops issues from it. Refresh and
+Retry cancel any pending flow read and start a new one. If the board is
+saving a flow change, it starts the read after the save finishes. The board
+treats a read that takes longer than 30 seconds as a failed read.
 
 Switching to Queue & Graph with `3`, `g` then `q`, or the telemetry line's
 Queue link puts focus on the summary at the top of the page; its tab keeps
@@ -4428,8 +4430,8 @@ names each issue by its full `owner/repo#n` reference. Closing it, with Close,
   then the planner closes and focus moves to the run in Flow runs, with its
   issues shown. If Flow runs does not show the run within 10 seconds, the
   preview stays open and says so, and moves to the run as soon as a later
-  read of the flow shows it. **Show run** asks for a new read of the flow,
-  which starts once any read already under way finishes.
+  read of the flow shows it. **Show run** cancels any pending flow read and
+  asks for a fresh one.
 - When the run starts with a different plan, the preview stays open and says
   what changed: issues that left or joined the run, issues that moved between
   Starts now and Waits or now wait for another reason, issues that took the

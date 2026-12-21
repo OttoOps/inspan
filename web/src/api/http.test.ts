@@ -121,10 +121,10 @@ describe("createHttpClient", () => {
     await expect(http.request("POST", "/api/update", { body: {} })).rejects.toMatchObject({ kind: "network", status: 0 });
   });
 
-  it("passes an abort through untouched", async () => {
-    const f = fakeFetch(() => ({ throws: new DOMException("aborted", "AbortError") }));
+  it.each(["AbortError", "TimeoutError"])("passes %s through untouched", async (name) => {
+    const f = fakeFetch(() => ({ throws: new DOMException("aborted", name) }));
     const http = createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch });
-    await expect(http.get("/api/state")).rejects.toMatchObject({ name: "AbortError" });
+    await expect(http.get("/api/state")).rejects.toMatchObject({ name });
   });
 
   it("reports a successful reply that is not JSON as a parse error", async () => {
@@ -164,8 +164,11 @@ describe("createBoardApi", () => {
     const f = fakeFetch(() => ({ status: 200, body: {} }));
     const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));
     await api.state();
-    await api.flow();
-    await api.flow(undefined, true);
+    const { signal } = new AbortController();
+    await api.flow({ signal });
+    await api.flow({ signal }, true);
+    expect(f.calls[1]?.init.signal).toBe(signal);
+    expect(f.calls[2]?.init.signal).toBe(signal);
     await api.usageStats("7d");
     expect(f.calls.map((x) => x.url)).toEqual(["/api/state", "/api/flow", "/api/flow?refresh=1", "/api/usage-stats?window=7d"]);
   });

@@ -8,7 +8,7 @@ import type { LayoutClient } from "../api/layouts";
 import { boardLayouts, boardState, card, exceptionCard, flowView, newIssue as fixtureIssue, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { run } from "../test/flow";
-import { activeTriage, BACKOFF_MAX_MS, flowRead, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS, STREAM_SILENCE_MS } from "./store";
+import { activeTriage, BACKOFF_MAX_MS, flowRead, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, FLOW_TIMEOUT_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS, STREAM_SILENCE_MS } from "./store";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
 import type { FakeEventSource } from "../test/fakeEventSource";
 
@@ -342,19 +342,57 @@ describe("board store", () => {
     expect((await next(flowView({ runs: [run("r1", "paused")] }))).kind).toBe("ready");
   });
 
-  it("reads once for a Retry pressed again while its forced read is pending", async () => {
-    let late: (v: FlowView) => void = () => {};
-    const flow = vi.fn<BoardApi["flow"]>().mockResolvedValueOnce(flowView()).mockImplementationOnce(() => new Promise<FlowView>((r) => (late = r))).mockResolvedValue(flowView());
-    const { store, sources } = setup({ api: { flow } });
-    store.start();
-    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+  it("ends a stalled flow read at its deadline even when the API ignores the signal", async () => {
+    const flow = vi.fn<BoardApi["flow"]>().mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(flowView());
+    const { store } = setup({ api: { flow } });
+    const read = store.refreshFlow();
+    const signal = flow.mock.calls[0]?.[0]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(FLOW_TIMEOUT_MS);
+    expect(signal?.aborted).toBe(true);
+    await read;
+    expect(store.getState().flow).toMatchObject({ loading: false, error: { kind: "network" } });
+    await store.refreshFlow();
+    expect(store.getState().flow).toMatchObject({ loading: false, error: null, data: flowView() });
+  });
+
+  it.each(["AbortError", "TimeoutError"])("keeps the last flow on %s and allows retry", async (name) => {
+    const flow = vi.fn<BoardApi["flow"]>().mockResolvedValue(flowView({ free: 3 }));
+    const { store } = setup({ api: { flow } });
+    await store.refreshFlow();
+    flow.mockRejectedValueOnce(new DOMException("stopped", name));
+    await store.refreshFlow({ force: true });
+    expect(store.getState().flow).toMatchObject({ loading: false, data: { free: 3 }, error: { kind: "network" } });
+    await store.refreshFlow();
+    expect(store.getState().flow.error).toBeNull();
+  });
+
+  it("ignores a replaced forced read's error without clearing the replacement or draining its queue", async () => {
+    let fail!: (error: Error) => void;
+    let finish!: (view: FlowView) => void;
+    const flow = vi.fn<BoardApi["flow"]>()
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+      .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+      .mockResolvedValue(flowView());
+    const { store } = setup({ api: { flow } });
+    const first = store.refreshFlow({ force: true });
+    await vi.advanceTimersByTimeAsync(FLOW_TIMEOUT_MS - 1);
+    const second = store.refreshFlow({ force: true });
+    expect(flow).toHaveBeenCalledTimes(2);
+    expect(flow.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+    void store.refreshFlow();
+    await first;
+    fail(new ApiError("auth", "denied", 401));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(flow.mock.calls[1]?.[0]?.signal?.aborted).toBe(false);
+    expect(store.getState().connection).not.toBe("auth");
+    expect(store.getState().flow).toMatchObject({ loading: true, error: null });
+    expect(flow).toHaveBeenCalledTimes(2);
+    finish(flowView());
+    await second;
     await vi.advanceTimersByTimeAsync(0);
-    void store.refreshFlow({ force: true });
-    void store.refreshFlow({ force: true });
-    void store.refreshFlow({ force: true });
-    late(flowView());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(flow.mock.calls).toEqual([[], [undefined, true]]);
+    expect(flow).toHaveBeenCalledTimes(3);
+    expect(store.getState().flow.loading).toBe(false);
   });
 
   it("shows the saved run state when the flow re-read fails", async () => {
@@ -401,23 +439,26 @@ describe("board store", () => {
     expect(activeTriage(store.getState())).toBeNull();
   });
 
-  it("forces a fresh read for a refresh asked while a passive read is in flight", async () => {
-    let late: (v: FlowView) => void = () => {};
-    const flow = vi.fn<BoardApi["flow"]>(async () => flowView({}));
-    const { store, sources } = setup({ api: { flow } });
-    store.start();
-    sources.last().emit("state", boardState({ rev: 1, flow: true }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(flow.mock.calls).toEqual([[]]);
-    flow.mockImplementationOnce(() => new Promise<FlowView>((r) => (late = r)));
+  it("replaces a passive read immediately and drops its late reply", async () => {
+    let late!: (view: FlowView) => void;
+    const flow = vi.fn<BoardApi["flow"]>()
+      .mockImplementationOnce(() => new Promise((resolve) => (late = resolve)))
+      .mockResolvedValue(flowView({ free: 5 }));
+    const { store } = setup({ api: { flow } });
     const passive = store.refreshFlow();
+    void store.refreshFlow();
     const forced = store.refreshFlow({ force: true });
-    late(flowView({}));
-    await passive;
-    await forced;
-    expect(flow.mock.calls).toEqual([[], [], [undefined, true]]);
+    expect(flow).toHaveBeenCalledTimes(2);
+    expect(flow.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+    expect(flow.mock.calls[1]?.[1]).toBe(true);
+    await Promise.all([passive, forced]);
+    expect(store.getState().flow.data?.free).toBe(5);
+    late(flowView({ free: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow).toMatchObject({ data: { free: 5 }, error: null, loading: false });
+    expect(flow).toHaveBeenCalledTimes(2);
     await store.refreshFlow();
-    expect(flow.mock.calls.at(-1)).toEqual([]);
+    expect(flow.mock.calls[2]?.[1]).toBeFalsy();
   });
 
   it("keeps a saved run state when an older fresh read lands after the action", async () => {
@@ -630,6 +671,26 @@ describe("board store", () => {
     expect(editEdge).not.toHaveBeenCalled();
     expect(applyTriage).toHaveBeenCalledTimes(1);
     expect(store.getState().flow.data?.free).toBe(8);
+  });
+
+  it("aborts a stalled read for a write and keeps a forced retry through reconciliation", async () => {
+    const flow = vi.fn<BoardApi["flow"]>().mockImplementation(() => new Promise(() => {}));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: null }));
+    const { store } = setup({ api: { flow, editEdge } });
+    const early = store.refreshFlow();
+    const saving = store.editEdge({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "parent" });
+    void store.refreshFlow({ force: true });
+    void store.refreshFlow();
+    expect(flow.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+    expect(flow).toHaveBeenCalledTimes(1);
+    await Promise.all([early, saving]);
+    expect(flow).toHaveBeenCalledTimes(2);
+    expect(flow.mock.calls[1]?.[1]).toBe(true);
+    await vi.advanceTimersByTimeAsync(FLOW_TIMEOUT_MS);
+    expect(store.getState()).toMatchObject({ flowBusy: false, flowEdits: 0, flow: { loading: false, error: { kind: "network" } } });
+    flow.mockResolvedValueOnce(flowView());
+    await store.refreshFlow();
+    expect(store.getState().flowEdits).toBe(1);
   });
 
   it("releases the graph only on a read started after an edit with no flow", async () => {

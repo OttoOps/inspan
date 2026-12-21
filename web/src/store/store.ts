@@ -78,6 +78,7 @@ export const DONE_NOTICE_MS = 5000;
 export const DONE_NOTICES_SHOWN = 3;
 export const LAYOUTS_RETRIES = 4;
 export const FLOW_POLL_MS = 60000;
+export const FLOW_TIMEOUT_MS = 30_000;
 export const MODELS_RETRY_MS = 30000;
 const T3_THREAD = /^https:\/\/app\.t3\.codes\/threads\/[A-Za-z0-9._~%-]+\/[A-Za-z0-9._~%-]+$/;
 
@@ -435,7 +436,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let flowSigSeen = "";
   let ackSeq = 0;
   const runAcks = new Map<string, { state: RunView["state"]; n: number }>();
-  const flowLoad = { busy: false, again: false, release: false, force: false, forcing: false };
+  let flowLoad: { controller: AbortController; force: boolean } | null = null;
+  let queuedFlow: FlowRefresh | null = null;
+  let releaseOnFreshFlow = false;
   let layoutsRetry: ReturnType<typeof setTimeout> | null = null;
   let flowPoll: ReturnType<typeof setInterval> | null = null;
   const visible = options.visible ?? (() => true);
@@ -596,11 +599,13 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     closeStream();
     clearRetry();
     stopFlowPoll();
+    cancelFlow();
+    seq.flow += 1;
     settled.clear();
     undo.clear();
     for (const id of [...fading.keys()]) stopFade(id);
     holding.clear();
-    set({ connection: "auth", auth: error, retryAt: null, notices: [] });
+    set({ connection: "auth", flow: { ...state.flow, loading: false }, auth: error, retryAt: null, notices: [] });
   }
 
   function handleError(error: unknown): ApiError | null {
@@ -809,37 +814,51 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
   }
 
-  async function refreshFlow(opts: FlowRefresh = {}): Promise<void> {
-    if (opts.force && flowLoad.busy && flowLoad.forcing) return;
-    if (opts.force) flowLoad.force = true;
-    if (flowLoad.busy || state.flowBusy) {
-      flowLoad.again = true;
+  function cancelFlow(): void {
+    flowLoad?.controller.abort();
+    flowLoad = null;
+    queuedFlow = null;
+  }
+
+  async function refreshFlow({ force = false }: FlowRefresh = {}): Promise<void> {
+    if (state.connection === "auth") return;
+    if (state.flowBusy || (flowLoad && !force)) {
+      if (!queuedFlow?.force) queuedFlow = { force };
       return;
     }
-    flowLoad.busy = true;
-    const force = flowLoad.force;
-    flowLoad.force = false;
-    flowLoad.forcing = force;
+    flowLoad?.controller.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    flowLoad = { controller, force };
+    queuedFlow = null;
+    const timer = setTimeout(() => controller.abort(new DOMException("The flow read timed out.", "TimeoutError")), FLOW_TIMEOUT_MS);
     try {
       const from = ackSeq;
-      const armed = flowLoad.release;
-      const fetchFlow = () => (force ? options.api.flow(undefined, true) : options.api.flow());
+      const armed = releaseOnFreshFlow;
+      const fetchFlow = () => {
+        signal.throwIfAborted();
+        const request = options.api.flow({ signal }, force);
+        const stopped = new Promise<never>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+        return Promise.race([request, stopped]);
+      };
       const fresh = await load("flow", fetchFlow, (v) => withAcks(v, v.stale ? -1 : from));
+      if (flowLoad?.controller !== controller) return;
       if (fresh && !state.flow.data?.stale) {
         for (const [id, a] of runAcks) if (a.n <= from) runAcks.delete(id);
         if (from > state.flowSeen) set({ flowSeen: from });
-      }
-      if (armed && fresh && !state.flow.data?.stale) {
-        flowLoad.release = false;
-        set({ flowEdits: state.flowEdits + 1 });
+        if (armed) {
+          releaseOnFreshFlow = false;
+          set({ flowEdits: state.flowEdits + 1 });
+        }
       }
     } finally {
-      flowLoad.busy = false;
-      flowLoad.forcing = false;
-    }
-    if (flowLoad.again) {
-      flowLoad.again = false;
-      await refreshFlow();
+      clearTimeout(timer);
+      if (flowLoad?.controller === controller) {
+        flowLoad = null;
+        if (queuedFlow) void refreshFlow(queuedFlow);
+      }
     }
   }
 
@@ -847,7 +866,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     if (state.flowBusy) return null;
     set({ flowBusy: true });
     seq.flow += 1;
-    if (flowLoad.busy) flowLoad.again = true;
+    if (flowLoad) {
+      queuedFlow = { force: flowLoad.force || !!queuedFlow?.force };
+      flowLoad.controller.abort();
+      flowLoad = null;
+    }
     try {
       const r = await read(job);
       if (r?.flow) applyWrite(r.flow);
@@ -857,23 +880,20 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       reconcile();
       throw error;
     } finally {
-      set({ flowBusy: false, ...(state.flow.loading && !flowLoad.busy ? { flow: { ...state.flow, loading: false } } : {}) });
-      if (flowLoad.again && !flowLoad.busy) {
-        flowLoad.again = false;
-        void refreshFlow();
-      }
+      set({ flowBusy: false });
+      if (queuedFlow) void refreshFlow(queuedFlow);
     }
   }
 
   function reconcile(): void {
-    flowLoad.again = true;
-    flowLoad.release = true;
+    queuedFlow ??= {};
+    releaseOnFreshFlow = true;
   }
 
   function applyWrite(f: FlowView): void {
     const old = state.flow.data;
     const kept = old ? { initiatives: old.initiatives, topBottleneck: old.topBottleneck, waitingByCause: old.waitingByCause } : {};
-    set({ flow: { data: withAcks({ ...f, ...kept }, -1), at: now(), error: null, loading: flowLoad.busy }, flowEdits: state.flowEdits + 1 });
+    set({ flow: { data: withAcks({ ...f, ...kept }, -1), at: now(), error: null, loading: !!queuedFlow }, flowEdits: state.flowEdits + 1 });
   }
 
   function refreshUsage(window: UsageWindow = state.usageWindow): Promise<void> {
@@ -1078,7 +1098,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       set({ connection: state.board ? "offline" : "connecting" });
       connect();
       flowPoll ??= setInterval(() => {
-        if (state.connection === "live" && (state.board?.flow || flowWatchers > 0) && visible() && !flowLoad.busy) void refreshFlow();
+        if (state.connection === "live" && (state.board?.flow || flowWatchers > 0) && visible() && !flowLoad) void refreshFlow();
       }, FLOW_POLL_MS);
       if (state.board === null) void firstSnapshot();
       if (state.layouts.data === null) void refreshLayouts();
@@ -1087,6 +1107,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       running = false;
       generation += 1;
       session += 1;
+      cancelFlow();
       for (const key of Object.keys(seq) as SnapshotKey[]) {
         if (state[key].loading) set({ [key]: { ...state[key], loading: false } } as Partial<BoardStoreState>);
       }

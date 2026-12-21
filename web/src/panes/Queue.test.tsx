@@ -268,8 +268,8 @@ describe("Flow queue pane", () => {
     await user.click(screen.getByRole("button", { name: "Refresh the flow queue from GitHub" }));
     await settle();
     expect(flow).toHaveBeenCalledTimes(2);
-    expect(flow.mock.calls[0]).toEqual([]);
-    expect(flow.mock.calls[1]).toEqual([undefined, true]);
+    expect(flow.mock.calls[0]?.[1]).toBeFalsy();
+    expect(flow.mock.calls[1]?.[1]).toBe(true);
     expect(screen.getByRole("alert")).toHaveTextContent("Could not read the flow queue: GitHub said no");
     expect(rows("ready")).toHaveLength(3);
     await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
@@ -277,17 +277,19 @@ describe("Flow queue pane", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh the flow queue from GitHub" }));
   });
 
-  it("queues a fresh read for a Refresh clicked while a read is pending", async () => {
+  it("replaces a pending read when Refresh is clicked", async () => {
     let late: (v: FlowView) => void = () => {};
     const flow = vi.fn<BoardApi["flow"]>().mockImplementationOnce(() => new Promise<FlowView>((r) => (late = r))).mockResolvedValue(queueView());
     const { user } = await mountPane(<FlowQueue />, flowState(), { api: { flow } });
     const button = screen.getByRole("button", { name: "Refresh the flow queue from GitHub" });
     expect(button).toHaveAttribute("aria-busy", "true");
     await user.click(button);
-    expect(flow).toHaveBeenCalledTimes(1);
+    expect(flow).toHaveBeenCalledTimes(2);
+    expect(flow.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+    expect(flow.mock.calls[1]?.[1]).toBe(true);
     late(queueView());
     await settle();
-    expect(flow.mock.calls).toEqual([[], [undefined, true]]);
+    expect(button).not.toHaveAttribute("aria-busy");
   });
 
   it("warns when the queue is a stale read and claims no slot from it", async () => {

@@ -80,32 +80,23 @@ const actKey = (key: string, action: PlanAction) => `${action} ${key}`;
 function useReadAgain(setSaid: (s: Said) => void) {
   const store = useBoardStore();
   const snap = useBoard((s) => s.flow);
-  const reading = useRef<{ left: number; was: boolean; error: unknown } | null>(null);
+  const reading = useRef(false);
   useEffect(() => {
-    const r = reading.current;
-    if (!r) return;
-    if (snap.loading) {
-      r.was = true;
-      return;
-    }
-    if (!r.was) return;
-    r.was = false;
-    r.left -= 1;
-    if (r.left > 0) return;
-    reading.current = null;
-    if (snap.error && snap.error !== r.error) setSaid({ text: `Could not read the flow: ${errText(snap.error)}`, bad: true });
+    if (!reading.current || snap.loading) return;
+    reading.current = false;
+    if (snap.error) setSaid({ text: `Could not read the flow: ${errText(snap.error)}`, bad: true });
     else if (snap.data?.stale) setSaid({ text: `Could not read the flow from GitHub, so the planner still shows the last read.`, bad: true });
     else setSaid({ text: "Read the flow again.", bad: false });
   }, [snap, setSaid]);
   return useCallback(() => {
     if (reading.current) return;
     setSaid({ text: "Reading the flow again...", bad: false });
-    reading.current = { left: snap.loading ? 2 : 1, was: snap.loading, error: snap.error };
+    reading.current = true;
     store.refreshFlow({ force: true }).catch((e: unknown) => {
-      reading.current = null;
+      reading.current = false;
       setSaid({ text: `Could not read the flow: ${errText(e)}`, bad: true });
     });
-  }, [snap, store, setSaid]);
+  }, [store, setSaid]);
 }
 
 function useDraft() {

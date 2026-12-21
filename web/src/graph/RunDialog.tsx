@@ -323,7 +323,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const ready = !!p && !loading && !busy && !done && preview?.slots === slots && !off && !empty && !blockedByPartial && !cardGone;
   const msg = done
     ? stuck === done.o.id
-      ? `${done.said} Flow runs does not show it yet. This preview moves to it as soon as a read of the flow shows it, and Show run ${done.o.id} asks for a new read once any read under way finishes.`
+      ? `${done.said} Flow runs does not show it yet. This preview moves to the run as soon as it appears. Show run ${done.o.id} replaces any pending flow read with a new one.`
       : partial(done.o)
         ? done.said
         : `${done.said} Opening it in Flow runs...`
