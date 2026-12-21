@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { boardState, FakeLayouts, fromMenu, gateCards, liveStream, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
-import { asksFor, loadBoard, loadFlow, loadHistory, mixedGlance } from "./load";
+import { asksFor, loadBoard, loadFlow, loadHistory, mixedGlance, pilotDecision } from "./load";
 import { setPrefs } from "./parity";
 
 interface Scene {
@@ -14,11 +14,13 @@ interface Scene {
 
 const json = readFileSync(new URL("./glance-boards.json", import.meta.url), "utf8");
 const scenes: Scene[] = JSON.parse(json);
-const sizes = [[320, 568], [390, 844], [430, 932]] as const;
+const reviewTime = Date.parse("2026-12-15T17:00:00Z");
+const phoneSizes = [[320, 568], [390, 844], [430, 932]] as const;
+const desktopSizes = [[1024, 768], [1280, 800]] as const;
 const running = (s: Scene) => s.projects.reduce((n, p) => n + p.running, 0);
 
-function snapshot(s: Scene, incomplete = false) {
-  const ago = (mins: number) => new Date(Date.now() - mins * 60000).toISOString();
+function snapshot(s: Scene, incomplete = false, now = Date.now()) {
+  const ago = (mins: number) => new Date(now - mins * 60000).toISOString();
   const thread = (i: number) => "th-" + (10 + i);
   const cards = gateCards(s.asks.length).map((c, i) => {
     const q = s.asks[i]!;
@@ -26,7 +28,7 @@ function snapshot(s: Scene, incomplete = false) {
   });
   const tree = s.projects.map((p, i) => ({
     thread: thread(i), label: "widgets#" + (i + 10), issue: "acme/widgets#" + (i + 10), repo: "acme/widgets",
-    title: p.work, lastProgressAt: ago(10), upAt: ago(10), activeSlots: p.running,
+    title: p.work, lastProgressAt: ago(10), upAt: ago(10), activeSlots: p.done === p.total ? 0 : Math.max(1, p.running),
     status: p.running ? "running" : p.blocked ? "blocked" : "idle", done: p.done === p.total,
     workers: Array.from({ length: p.running }, (_, j) => ({ thread: "w-" + i + "-" + j, label: p.work, status: "running", done: false, upAt: ago(1) })),
   }));
@@ -37,7 +39,7 @@ function snapshot(s: Scene, incomplete = false) {
       done: p.done, total: incomplete && i === 0 ? null : p.total, moreSubIssues: incomplete && i === 1, running: p.running, blocked: Number(!!p.blocked), failed: 0, needsYou: s.asks.filter(q => q.project === i).length,
       idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 0, graphWaiting: [], graphReady: [], graphDone: [], graphSkipped: [],
     },
-    slots: { used: p.running, activeWork: p.running, activeWorkers: p.running, includesWatcher: false },
+    slots: { used: Number(!tree[i]!.done), activeWork: tree[i]!.activeSlots, activeWorkers: p.running, includesWatcher: false },
     health: { state: p.blocked ? "blocked" : p.running ? "running" : "idle", reason: p.blocked ?? "" },
   }));
   const events = (s.events ?? []).map(([minutes, kind, i, title], k) => {
@@ -56,13 +58,20 @@ function snapshot(s: Scene, incomplete = false) {
     error: s.events ? null : "History unavailable",
   };
   const b = boardState(cards);
-  const n = running(s);
+  const open = tree.filter(t => !t.done);
+  const slots = open.reduce((sum, t) => sum + t.activeSlots, 0);
+  const cap = Math.max(12, slots);
   const state = {
-    ...b, cards, tree, flow: true, history, counts: { ...b.counts, running: n, tickets: tree.length }, maxActiveWork: 12,
-    capacity: { ...b.capacity, slotsUsed: n, slotsCap: 12, slotsFree: 12 - n, activeWorkUsed: n, activeWorkCap: 12, activeWorkFree: 12 - n, activeRunningWorkers: n },
+    ...b, cards, tree, flow: true, history, openTickets: open.length, maxTicketsTotal: 30, maxActiveWork: cap,
+    counts: { ...b.counts, running: open.filter(t => t.status === "running").length, tickets: open.length },
+    capacity: {
+      ...b.capacity, slotsUsed: open.length, slotsCap: 30, slotsFree: 30 - open.length,
+      activeWorkUsed: slots, activeWorkCap: cap, activeWorkFree: cap - slots,
+      activeRunningWorkers: running(s), waitingPersonOpenTickets: cards.length,
+    },
   };
   const flow = {
-    enabled: true, launch: "auto", maxTickets: 12, maxTicketsTotal: 30, active: n, free: 12 - n, running: [], queue: [], blocked: [], skipped: [], runs: [],
+    enabled: true, launch: "auto", maxTickets: cap, maxTicketsTotal: 30, active: open.length, free: cap - open.length, running: [], queue: [], blocked: [], skipped: [], runs: [],
     graph: { nodes: [], edges: [], warnings: [] }, initiatives, syncedAt: ago(1), stale: false,
   };
   return { state, flow };
@@ -87,7 +96,7 @@ async function openBoard(page: Page, s: Scene, incomplete = false) {
 async function firstScreen(page: Page) {
   return page.evaluate(() => {
     const words: string[] = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(document.querySelector(".pg-hero")!, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const el = node.parentElement!;
@@ -120,11 +129,7 @@ async function firstScreen(page: Page) {
 
 test("Glance leads with the whole request and target before a long ticket title or status", async ({ page, isMobile }) => {
   await pinFonts(page);
-  const title = "Restore offline access to saved searches and reconcile edits made on other devices during the staged rollout";
-  const status = "The compatibility checks passed on both mobile platforms. The release candidate is ready for the next group of testers.";
-  const request = 'Reply "publish" to release the offline search changes in PR #81 to the pilot group, or "hold" to wait for the next window.';
-  const card = { ...gateCards(1)[0]!, text: status, glanceText: `${status}\n\n${request}`, options: ["publish", "hold"], prUrl: "https://github.com/acme/widgets/pull/81" };
-  const state = { ...boardState([card]), tree: [{ thread: card.ticket, label: card.label, issue: "acme/widgets#10", title, status: "idle", done: false }] };
+  const { title, status, request, card, state } = pilotDecision();
   const layouts = new FakeLayouts();
   layouts.buckets.set("desktop", { bucket: "desktop", active: "glance", layout: null, updatedAt: card.at });
   await serveBoard(page, state, layouts);
@@ -141,7 +146,7 @@ test("Glance leads with the whole request and target before a long ticket title 
   const tile = page.locator('article[data-card="c0"]');
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   await expect(page.locator(".nc-glance")).toContainText("1 due");
-  await expect(jump).toBeVisible();
+  await expect(jump).toBeInViewport({ ratio: 1 });
   await expect.poll(() => firstScreen(page)).toContain(request.toLowerCase());
   expect(await firstScreen(page)).toContain("pr acme/widgets#81");
   await expect(jump).not.toContainText(status);
@@ -190,7 +195,7 @@ function answers(s: Scene, text: string) {
 }
 
 test("five visible answers in Glance", async ({ page, isMobile }, info) => {
-  test.skip(!isMobile, "Phone dashboard");
+  const sizes = isMobile ? phoneSizes : desktopSizes;
   test.setTimeout(120000);
   expect(createHash("sha256").update(json).digest("hex")).toBe("16a5af64843dca7846f4c869c60488addc9c38609673c0c2fa3eebd62dc3cbc6");
   const errors: string[] = [];
@@ -203,7 +208,9 @@ test("five visible answers in Glance", async ({ page, isMobile }, info) => {
       fresh.on("pageerror", e => errors.push(e.message));
       await fresh.setViewportSize({ width, height });
       await pinFonts(fresh);
-      await openBoard(fresh, scene);
+      await fresh.clock.setFixedTime(reviewTime);
+      const { state, flow } = snapshot(scene, false, reviewTime);
+      await show(fresh, state, flow);
       await measure(fresh);
       await fresh.close();
       async function measure(view: Page) {
@@ -226,28 +233,269 @@ test("five visible answers in Glance", async ({ page, isMobile }, info) => {
   expect(misses).toBe(0);
 });
 
+const translation = "Translate the shipping address and order confirmation screens for international checkout";
+const external = ["Invoice export", "Return labels", "Refund audits", "Tax rounding", translation];
+const stalledSince = new Date(reviewTime - 80 * 3600_000).toISOString();
+
+function releaseReview() {
+  const { state, flow } = snapshot({
+    name: "Release review",
+    projects: [
+      { name: "Queue redesign", done: 8, total: 16, running: 0, work: "Run workflow tests", blocked: "Tests need the dependency graph and triage fixes." },
+      { name: "Media storage", done: 18, total: 20, running: 0, work: "Check a second checkout", blocked: "The second checkout needs the clone migration." },
+      { name: "Build and release guidelines", done: 12, total: 25, running: 0, work: "Finalize the checklist", blocked: "The build team is waiting on a release certificate." },
+      { name: "Consistency review", done: 6, total: 7, running: 0, work: "Check the final module" },
+      { name: "Ship signed desktop builds", done: 3, total: 4, running: 0, work: "Review the store listing" },
+      { name: "Type safety", done: 0, total: 2, running: 0, work: "Compare the new compiler output with the last release before enabling strict checks on all workspaces" },
+    ],
+    asks: [
+      { project: 4, age: 175, text: "Share the store submission status and link?", action: "Share" },
+      { project: 5, age: 22, text: "The packaging check passed. The next test compares the new compiler output with the last release. Action: pause local builds for ten minutes, then reply when the queue is clear.", action: "Ready" },
+    ],
+    events: [[9, "merge", 4, "Restore automatic updates on Windows"]],
+  }, false, reviewTime);
+  state.tree[3]!.lastProgressAt = stalledSince;
+  const standalone = { ...state.tree[0]!, thread: "side", label: "Update the build image", title: "Update the build image", issue: null, repo: null, status: "idle" };
+  const plans = [...external, "Gift cards", "Express checkout", "Order tracking", "Address lookup", "Cart sync",
+    "Discount codes", "Order history", "Saved baskets", "Guest checkout", "Receipt emails"];
+  const later = plans.map((name, i) => {
+    const base = flow.initiatives[0]!;
+    const completed = name === "Receipt emails";
+    return {
+      ...base, id: "plan-" + i, kind: "epic", runId: null, epicId: "acme/widgets#" + (100 + i),
+      name, ticketThreads: [], completed, health: { state: completed ? "done" : "idle", reason: "" },
+      slots: { ...base.slots, used: 0, activeWork: 0 },
+      progress: { ...base.progress, done: completed ? 5 : 0, total: 5, blocked: 0 },
+    };
+  });
+  const nodes = later.slice(0, external.length).map((plan, i) => ({
+    id: plan.epicId, repo: "acme/widgets", label: "widgets#" + (100 + i), number: 100 + i, state: "open", title: plan.name, initiativeId: plan.id,
+    external: true, ready: false, blockedBy: [], subIssues: [], labels: ["blocked: external"], unlocks: [], warnings: [],
+  }));
+  const tree = [...state.tree, standalone];
+  const capacity = {
+    ...state.capacity, slotsUsed: tree.length, slotsFree: state.maxTicketsTotal - tree.length,
+    activeWorkUsed: tree.length, activeWorkFree: state.maxActiveWork - tree.length,
+  };
+  return {
+    state: { ...state, tree, counts: { ...state.counts, tickets: tree.length }, openTickets: tree.length, capacity },
+    flow: { ...flow, initiatives: [...flow.initiatives, ...later], graph: { ...flow.graph, nodes } },
+  };
+}
+
 test.describe("the same dashboard on both layouts", () => {
   test.beforeEach(async ({ page, isMobile }) => {
     await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1366, height: 768 });
     await pinFonts(page);
   });
 
-  test("keeps the latest named change, active work and the reason for the wait in view", async ({ page }, info) => {
-    await openBoard(page, scenes[0]!);
+  test("first look at idle work with seven occupied slots and two decisions", async ({ page, isMobile }, info) => {
+    await page.clock.setFixedTime(reviewTime);
+    const { state, flow } = releaseReview();
+    await show(page, state, flow);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.getByRole("button", { name: "Current work 6" })).toHaveAttribute("aria-pressed", "true");
+    await expect(hero.locator("h2")).toHaveText("No workers running");
+    await expect(hero.locator(".pg-heading")).toContainText("4 idle tickets");
+    if (!isMobile) await expect(page.getByRole("button", { name: /^Capacity:/ })).toContainText("7/12 execution slots · 0 workers running");
+    await expect(hero.locator(".pg-activity button")).toHaveText(["0 workers running", "7 open tickets"]);
+    await expect(hero.locator(".pg-summary button")).toHaveText(["3 blocked", "1 stalled", "2 need you"]);
+    await expect(hero.locator(".pg-counts")).toContainText("1 PR merged · 0 tickets started");
+    await expect(hero.locator(".pg-event")).toContainText("Merged · acme/widgets#50 · Restore automatic updates on Windows");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Consistency review" })).toContainText("No progress in 80h. Cause unknown.");
+    const first = hero.locator(".pg-question").first();
+    await expect(first).toContainText("Share the store submission status and link?");
+    await expect(first.locator(".pg-meta b")).toHaveText("acme/widgets#14");
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await expect(hero.locator(".pg-event")).toBeInViewport({ ratio: 1 });
+    await expect(hero.locator(".pg-event time")).toHaveText("9m ago");
+    await page.screenshot({ path: info.outputPath("idle.png"), scale: "css" });
+    if (isMobile) await hero.getByRole("button", { name: "See all 4", exact: true }).tap();
+    await expect(hero.locator(".pg-work").filter({ hasText: "Build and release" })).toContainText("release certificate");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Queue redesign" })).toContainText("dependency graph and triage fixes");
+  });
+
+  test("all eight blocked groups open from the 22-group portfolio and search keeps the hidden due count", async ({ page, isMobile }) => {
+    await page.clock.setFixedTime(reviewTime);
+    const { state, flow } = releaseReview();
+    await show(page, state, flow);
+    const hero = page.locator(".pg-hero");
+    const blocked = hero.locator(".pg-work .pg-name");
+    const current = ["Queue redesign", "Media storage", "Build and release guidelines"];
+    await hero.getByRole("button", { name: "3 blocked" }).click();
+    await expect.poll(async () => (await blocked.allTextContents()).sort()).toEqual([...current].sort());
+    await hero.getByRole("button", { name: "All groups 22" }).click();
+    await expect(hero.locator(".pg-summary button")).toHaveText(["8 blocked", "1 stalled", "2 need you", "10 waiting", "1 done"]);
+    await hero.getByRole("button", { name: "8 blocked" }).click();
+    await expect.poll(async () => (await blocked.allTextContents()).sort()).toEqual([...current, ...external].sort());
+    await expect(hero.locator(".pg-question")).toHaveCount(0);
+    const last = hero.locator(".pg-work").filter({ hasText: translation });
+    await expect(last).toContainText("widgets#104 · External blocker");
+    await last.click();
+    await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText(translation);
+    if (isMobile) await page.goBack();
+    else await page.keyboard.press("Escape");
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport();
+    await expect(hero.getByRole("button", { name: "8 blocked" })).toHaveAttribute("aria-pressed", "true");
+    await hero.getByRole("button", { name: "Current work 6" }).click();
+    if (isMobile) await page.getByRole("button", { name: /Glance, board views/ }).tap();
+    await (await searchBox(page)).fill("international checkout");
+    await expect(hero.locator(".pg-summary button")).toHaveText(["1 blocked"]);
+    await expect(hero.getByRole("button", { name: "All groups 1" })).toHaveAttribute("aria-pressed", "true");
+    await expect(blocked).toHaveText([translation]);
+    await expect(hero.locator(".pg-note")).toContainText("2 due, hidden by the filter");
+    await expect(hero).not.toContainText("Nothing due");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
+  test("a standalone decision stays board-wide until a status narrows the request list", async ({ page }) => {
+    await page.clock.setFixedTime(reviewTime);
+    const { state, flow } = releaseReview();
+    const standalone = { ...gateCards(3)[2]!, ticket: "side", label: "Build image", text: "Use the new test image?", options: ["Use it", "Hold"] };
+    const cards = [...state.cards, standalone];
+    const capacity = { ...state.capacity, waitingPersonOpenTickets: cards.length };
+    await show(page, { ...state, cards, capacity, counts: { ...state.counts, cards: cards.length } }, flow);
+    const hero = page.locator(".pg-hero");
+    const side = hero.locator(".pg-request").filter({ hasText: standalone.text });
+    await expect(hero.locator(".pg-requests h3")).toContainText("3 due board-wide");
+    await expect(side.locator(".pg-parent")).toContainText("Standalone");
+    await hero.getByRole("button", { name: "2 need you" }).click();
+    await expect(hero.locator(".pg-requests h3")).toContainText("2 due in selection");
+    await expect(side).toHaveCount(0);
+    await hero.getByRole("button", { name: "Clear status filter" }).click();
+    await expect(side).toBeVisible();
+  });
+
+  test("the multi-sentence request opens its own card and returns to the exact action without a reply", async ({ page }) => {
+    await page.clock.setFixedTime(reviewTime);
+    const { state, flow } = releaseReview();
+    const replies: string[] = [];
+    await page.route("**/api/cards/*/answer", route => {
+      replies.push(route.request().url());
+      return route.fulfill({ json: { ok: true } });
+    });
+    await show(page, state, flow);
+    const preview = page.locator('.pg-question[data-ask="c1"]');
+    await expect(preview.locator("strong")).toHaveText("Pause local builds for ten minutes, then reply when the queue is clear.");
+    await expect(preview.locator(".pg-meta b")).toHaveText("acme/widgets#15");
+    await preview.click();
+    const full = page.locator('article[data-card="c1"]');
+    await expect(full).toBeFocused();
+    await expect(full).toBeInViewport();
+    await page.goBack();
+    await expect(preview).toBeFocused();
+    await expect(preview).toBeInViewport();
+    expect(replies).toEqual([]);
+  });
+
+  test("first look at busy work with a named change, active tasks and a blocker", async ({ page }, info) => {
+    await page.clock.setFixedTime(reviewTime);
+    const { state, flow } = snapshot(scenes[0]!, false, reviewTime);
+    await show(page, state, flow);
     const hero = page.locator(".pg-hero");
     await expect(hero.locator("h2")).toHaveText("3 workers running");
-    await expect(hero.locator(".pg-event")).toContainText("acme/widgets#50");
-    await expect(hero.locator(".pg-event")).toContainText("Restore sign-in after onboarding");
+    await expect(hero.locator(".pg-summary button")).toHaveText(["1 moving", "1 blocked", "1 needs you"]);
+    await expect(hero.locator(".pg-event")).toContainText("Merged · acme/widgets#50 · Restore sign-in after onboarding");
+    await expect(hero.locator(".pg-event")).toBeInViewport({ ratio: 1 });
+    await expect(hero.locator(".pg-event time")).toHaveText("2m ago");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Cloud sync" })).toContainText("Checking offline edits");
     await expect(hero.locator(".pg-work").filter({ hasText: "Mobile launch" })).toContainText("Testing the new onboarding flow");
     await expect(hero.locator(".pg-work").filter({ hasText: "Search" })).toContainText("Test index is at capacity");
-    await expect(hero.locator(".pg-question").filter({ hasText: "Double the test index" })).toContainText("Search");
+    const first = hero.locator(".pg-question").first();
+    await expect(first).toContainText("Double the test index size?");
+    await expect(first.locator(".pg-meta b")).toHaveText("acme/widgets#12");
+    await expect(first).toContainText("Search");
     await expect(hero.locator(".pg-question").filter({ hasText: "Ship the new onboarding" })).toContainText("Mobile launch");
     await expect(hero.locator(".pg-work .pg-why").last()).toBeInViewport({ ratio: 1 });
-    await expect(hero.locator(".pg-question").first()).toBeInViewport({ ratio: 1 });
+    await expect(first).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath("moving.png"), scale: "css" });
     await hero.locator(".pg-hour").click();
     await expect(page.locator(".mv-head")).toBeFocused();
     await expect(page.locator(".pg-timeline")).toBeInViewport({ ratio: 1 });
+  });
+
+  test("the moving filter keeps incomplete progress and opens the named initiative", async ({ page, isMobile }) => {
+    await openBoard(page, { ...scenes[0]!, asks: [] }, true);
+    const moving = page.getByRole("button", { name: "2 moving" });
+    await moving.click();
+    await expect(moving).toHaveAttribute("aria-pressed", "true");
+    const rows = page.locator(".pg-work");
+    await expect(rows).toHaveCount(2);
+    const label = rows.first();
+    await expect(label).toContainText("Mobile launch");
+    await expect(label.locator(".pg-progress")).toContainText("1 open");
+    await expect(label.locator("progress")).toHaveCount(0);
+    await expect(rows.last().locator(".pg-progress")).toContainText("6/10+");
+    await expect(rows.last().locator(".pg-progress")).toHaveAttribute("title", "6 done of at least 10");
+    await expect(rows.last().locator("progress")).toHaveCount(0);
+    await label.click();
+    await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Mobile launch");
+    if (isMobile) await page.goBack();
+    else await page.keyboard.press("Escape");
+    await expect(label).toBeFocused();
+  });
+
+  test("a 20/1/1 split keeps both single groups selectable", async ({ page }) => {
+    await page.clock.setFixedTime(reviewTime);
+    const { state, flow } = snapshot({
+      name: "Regional rollout", asks: [], events: [],
+      projects: Array.from({ length: 22 }, (_, i) => ({
+        name: "Region " + (i + 1), work: "Verify translated address labels", done: 1, total: 2, running: Number(i === 20),
+        blocked: i < 20 ? "Waiting for the address import" : undefined,
+      })),
+    }, false, reviewTime);
+    state.tree[21]!.lastProgressAt = stalledSince;
+    await show(page, state, flow);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator(".pg-summary button")).toHaveText(["1 moving", "20 blocked", "1 stalled"]);
+    const widths = await hero.locator(".pg-distribution > span").evaluateAll(bands => bands.map(b => b.getBoundingClientRect().width));
+    const total = widths.reduce((a, b) => a + b, 0);
+    expect(widths.map(w => Math.round(w / total * 22))).toEqual([1, 20, 1]);
+    await hero.getByRole("button", { name: "1 stalled" }).click();
+    await expect(hero.locator(".pg-work .pg-name")).toHaveText(["Region 22"]);
+    await expect(hero.locator(".pg-work")).toContainText("No progress in 80h. Cause unknown.");
+    await hero.getByRole("button", { name: "1 moving" }).click();
+    await expect(hero.locator(".pg-work .pg-name")).toHaveText(["Region 21"]);
+    await hero.getByRole("button", { name: "20 blocked" }).click();
+    await expect(hero.locator(".pg-work")).toHaveCount(20);
+  });
+
+  test("a failed worker read on a live stream leaves the other workers and recent movement intact", async ({ page }) => {
+    const { state, flow } = snapshot(scenes[0]!);
+    const statusStale = { since: flow.syncedAt, error: "read failed" };
+    const tree = state.tree.map((t, i) => i === 1 ? { ...t, workers: t.workers.map(w => ({ ...w, statusStale })) } : t);
+    const emit = await show(page, { ...state, tree }, flow);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator("h2")).toHaveText("Worker status unconfirmed");
+    await expect(hero.locator(".pg-note")).toHaveText("Last known · 3 workers running");
+    await expect(hero.locator(".pg-activity button").first()).toHaveText("2 workers running");
+    const sync = hero.locator(".pg-work").filter({ hasText: "Cloud sync" });
+    await expect(sync).toContainText("Status unconfirmed");
+    await expect(hero.locator(".pg-event")).toContainText("Restore sign-in after onboarding");
+    await emit({ ...state, rev: 2 });
+    await expect(hero.locator("h2")).toHaveText("3 workers running");
+    await expect(hero.locator(".pg-activity button").first()).toHaveText("3 workers running");
+    await expect(sync).toContainText("Checking offline edits");
+    await expect(sync).not.toContainText("Status unconfirmed");
+  });
+
+  test("a stale flow and a silent stream retain the last evidence without claiming clearance", async ({ page }) => {
+    await page.clock.install({ time: reviewTime });
+    const { state, flow } = snapshot({ ...scenes[0]!, asks: [] }, false, reviewTime);
+    await show(page, state, { ...flow, stale: true });
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator("h2")).toHaveText("3 workers running");
+    await expect(hero.locator(".pg-note")).toContainText("Board stale");
+    await expect(hero).not.toContainText("Nothing due");
+    await page.clock.pauseAt(reviewTime + 10000);
+    await page.clock.fastForward(55000);
+    await expect(hero.locator("h2")).toHaveText("Board offline");
+    await expect(hero.locator(".pg-note")).toContainText("Last known work · 3 workers running");
+    await expect(hero.locator(".pg-counts")).toContainText("Partial");
+    await expect(hero.locator(".pg-event")).toContainText("Restore sign-in after onboarding");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Search" })).toContainText("Test index is at capacity");
+    await expect(hero).not.toContainText("Nothing due");
   });
 
   test("occupied slots keep their named waits without implying work is running", async ({ page }) => {
@@ -257,8 +505,7 @@ test.describe("the same dashboard on both layouts", () => {
       ...ticket, activeSlots: 1, upAt: since, lastProgressAt: since,
       pr: i === 0 ? { state: "open", number: 81, readiness: { checks: "pending" } } : null,
     }));
-    const capacity = { ...state.capacity, slotsUsed: 3, slotsFree: 9, activeWorkUsed: 3, activeWorkFree: 9 };
-    await show(page, { ...state, capacity, tree }, flow);
+    await show(page, { ...state, tree }, flow);
     const hero = page.locator(".pg-hero");
     await expect(hero.locator("h2")).toHaveText("No workers running");
     await expect(hero.getByRole("heading", { name: "What’s moving" })).toHaveCount(0);
@@ -1082,23 +1329,6 @@ test.describe("phone dashboard", () => {
     await expect(hero.locator(".pg-question")).toHaveCount(0);
     await expect(hero.locator(".pg-heading")).toBeInViewport();
     await expect(hero.locator(".pg-work")).toBeInViewport();
-  });
-
-  test("the moving filter keeps incomplete progress and opens the named initiative", async ({ page }) => {
-    await openBoard(page, { ...scenes[0]!, asks: [] }, true);
-    const moving = page.getByRole("button", { name: "2 moving" });
-    await moving.tap();
-    await expect(moving).toHaveAttribute("aria-pressed", "true");
-    const rows = page.locator(".pg-work");
-    await expect(rows).toHaveCount(2);
-    const label = rows.first();
-    await expect(label).toContainText("Mobile launch");
-    await expect(label.locator(".pg-progress")).toContainText("1 open");
-    await expect(label.locator("progress")).toHaveCount(0);
-    await label.tap();
-    await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Mobile launch");
-    await page.goBack();
-    await expect(label).toBeFocused();
   });
 
   test("opens the selected initiative, restores focus and keeps filters reachable", async ({ page }) => {

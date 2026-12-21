@@ -1426,8 +1426,8 @@ unless you picked **Glance**. The [Glance dashboard](#glance) puts progress,
 decisions and the last hour in one scrolling view. The section tabs move
 to the bottom. Tap **Glance** in the header for board views, live status,
 search and filters. Connection warnings and active filters stay visible.
-Tap the top decision to open its full card in Needs you, or **Show all** to
-expand the list in place.
+Tap a request to open its full card in Needs you. Back returns to that
+request. To read all the cards in Glance, scroll down to **Show all**.
 Drafts and pending replies keep their full cards. The browser remembers
 Glance on this phone until you select another section. A jump to a card
 leaves that preference alone.
@@ -1621,50 +1621,66 @@ over the panes:
 
 #### Glance
 
-Glance counts the same work on a phone and a desktop. **Current work**
-counts initiatives with an open ticket or work in the flow queue.
-**All groups** adds the rest of the portfolio, including unstarted and
-completed initiatives and one group for standalone work. The Initiatives
-count and **All** in the center of the rings give that wider total.
+On a phone, tap the **Glance** tab. On larger screens, select **Glance**
+in the top bar. Both layouts start with the same overview.
 
-- Select a scope to see the groups it counts. Each group has one status
-  in that scope. Select **blocked**, for example, to see all the blocked
-  groups, including those below the first three. An initiative with two
-  blocked dependencies and a running worker counts once under **blocked**.
-  You can still see the worker running. If a group needs a decision
-  while a worker runs, **Needs you** takes priority over **moving**.
-- **Open tickets** and **workers running** cover all matching groups,
-  including Standalone. Open tickets include launches waiting to join
-  and epic watchers. A ticket with two running workers adds one ticket
-  and two workers. Select either count, then a ticket or worker to inspect it.
-- Search and filters narrow the portfolio. Each matching initiative keeps
-  all its tickets, workers and blockers, even when the filter hides a
-  decision link. **All groups** returns to the filtered list.
-- Glance uses the latest ticket and worker states while the flow refreshes.
-  **Last known** flags stale or incomplete data. **Unconfirmed** means
-  Glance cannot rule out a blocker. A worker whose status read failed
-  stays out of the running count until the next successful read.
+- The heading counts workers running across the board. A ticket can hold
+  an execution slot while it waits, even with **No workers running**.
+  **Last hour** counts merges and ticket starts and names the latest
+  recorded change and its age. Select it to reach the timeline.
+- **Current work** counts initiatives with open tickets or queued work.
+  **All groups** adds unstarted and completed initiatives and one group
+  for standalone work. Glance starts on All groups when only those groups
+  remain.
+- Each group counts once in the status bar. Select **blocked**, for
+  example, to see every blocked group in the chosen scope. Select it
+  again or choose **Clear status filter** to return to that scope.
+  **See all** expands a short list. Scroll to reach the remaining rows.
+- **What’s moving** names active tasks. A group can still have a worker
+  running while it needs a reply or has a blocker. The bar counts it
+  under **needs you** or, if blocked, **blocked**. **What’s stuck**
+  shows blockers and stalls. When the only evidence is time without
+  progress, the row gives the duration and says the cause is unknown.
+  **Waiting** shows known waits, including PR checks and snoozes with
+  their wake times and any conditions you recorded.
+- Select a work row to inspect the group. **Initiative details** takes
+  you to the list below. Progress counts issues done, such as `3/8`.
+  A **+** marks a lower bound, as in `3/8+`. With no known total the
+  row shows an open count instead. A progress bar appears only when the
+  fraction is known and there's room. Glance shows **Completed** once
+  the flow confirms completion. All counted issues can be done while
+  a launch still waits.
+- **Waiting for you** shows the request, its target and age. One group
+  can have several requests. The list includes requests outside Current
+  work until you pick a status, which limits it to the selected groups.
+  Select a request to review the options in **Needs you**. Use **Full
+  message** there to check the original wording. Opening a request sends
+  nothing. Back returns to the same request if it's still available.
+- Search and board filters narrow the work and the changes in Last hour.
+  A matching initiative keeps its tickets, workers and blockers even
+  when the filter hides a request. Glance says how many requests are
+  hidden. The heading still counts workers board-wide.
+- The **workers running** and **open tickets** links below the rows cover
+  all matching groups, including Standalone. Open tickets include launches
+  waiting to join and epic watchers. A ticket with two running workers
+  adds one ticket and two workers. Select either count, then a ticket or
+  worker to inspect it.
+- **Board stale** means the flow needs a fresh read. **Board offline**
+  marks the last known work. If Inspan fails to read a thread's status,
+  a live board can say **Worker status unconfirmed** and label the
+  worker count **Last known**. The running worker list
+  leaves out an unconfirmed worker until its next successful read.
 - While you hold the list, a group that leaves keeps its place and drops
   out of the counts. If someone else resolves the request you’ve focused,
   its link keeps focus and reads **Request changed**. Select **Show updates**
   to refresh the list.
 
-The rings show up to three groups, including a blocked one when
-present. Read them from the outside in, matching the names from top to
-bottom. Select a ring or its name to inspect the group. A dotted
-ring means the total is unknown or incomplete. A **+** marks a lower
-bound and **?** means the total is unknown. An initiative can have every
-counted issue done while its launch still waits. Glance shows **Completed**
-once the flow confirms completion.
+On a phone, scroll below the overview for the cards, timeline and
+initiative table. The **Initiatives** tab also opens the table.
 
-On a phone, tap **Glance** to see the portfolio above the top decision
-and the last hour. The **Initiatives** tab opens the same portfolio in a
-table.
-
-- The decision card shows the top question, target and age. Tap it or press
-  Enter to review the options and reply in **Needs you**. **Show all** opens
-  the full cards in Glance and **Show fewer** folds them. Drafts and pending
-  replies stay open so you can keep writing or press **Undo**.
+- **Show all** opens the full cards in Glance and **Show fewer** folds
+  them. Drafts and pending replies stay open so you can keep writing or
+  press **Undo**.
 - **Last hour** plots recorded merges above ticket starts in two-minute
   intervals. Drag across the bars for counts, then tap an interval for its
   changes. Once selected, use **Previous interval** and **Next interval**
@@ -1687,9 +1703,10 @@ reloads and upgrades. **Reset** restores the current preset's arrangement.
 To read every ask in full without leaving Glance, press **Show all** beside
 the due count, or use Focus or Maximize on Needs you.
 
-The progress rings stay beside the decisions as you scroll through **Show
-all**. With nothing due or too little room, look at the top of
-**Initiatives**.
+Scroll past the overview or choose **Board details** to reach the panes.
+For a long request, the full card can extend below the first screen.
+Choose **Overview** in Needs you to return to the top. If Needs you is
+hidden, **Overview** appears above the panes.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
@@ -1816,22 +1833,25 @@ all**. With nothing due or too little room, look at the top of
   health, counts, done total, capacity, asks, snoozes, Needs investigation
   and every action read the same with labels present or absent.
 - When the constraint is down to one quiet ticket's idle or silent fact,
-  a chip may say what it waits on. A pull request ready to merge once its
-  checks pass, in a merge queue, or with checks still running gives
-  `Waiting for CI` from the checks themselves. Otherwise, when every open
-  wait on the ticket and its open workers has the same sure
-  [wait reason](config.md#wait-reasons) from the decision provider, the chip
-  reads `Likely waiting for approval`, `input`, `CI` or `review`, with a
-  dashed border and italic text so it never reads as a fact. Its tooltip
-  names its source: the pull request checks, or the provider and the wait's
-  own words. A ticket with a card, a paused ticket or worker, a snoozed ask,
-  or a fact two tickets share shows no chip. Neither does a ticket whose
-  waits have different reasons or an unsure answer, or one with a protocol
-  wait on the ticket or any of its workers, unless its checks give
-  `Waiting for CI`. A line that shows an activity chip keeps it. Like the
-  activity chip, the wait chip never takes room from the fact, drops out
-  whole, and leaves the order, health, counts, done total, capacity, asks,
-  snoozes, Needs investigation and every action the same.
+  a chip may say what it waits on. An open pull request with pending
+  checks gives `Waiting for CI`. A queued pull request gives `Merge queue`
+  and the overview says `In the merge queue`. A ticket waiting for a
+  readiness decision shows `PR readiness`. For that same PR the overview
+  adds `Last known` and `CI pending` or `Queued for merge` only when the
+  observed commit matches the one being checked.
+  With no PR wait, if every open wait on the ticket and its open workers
+  has the same sure [wait reason](config.md#wait-reasons) from the
+  decision provider, the chip reads `Likely waiting for approval`, `input`,
+  `CI` or `review`. A dashed border and italic text mark the inference.
+  The tooltip names the source, such as the PR checks, queue status or
+  the provider and the wait's own words. A ticket with a card, a paused
+  ticket or worker, a snoozed ask, or a fact two tickets share shows no
+  chip. Inspan skips the inference when the wait reasons disagree, the
+  answer is uncertain or the ticket or worker has a protocol wait.
+  A line that shows an activity chip keeps it. Like the activity chip,
+  the wait chip drops out whole when space runs short. It leaves the
+  order, health, counts, done total, capacity, asks, snoozes, Needs
+  investigation and every action the same.
 - The milestone, after the constraint, is the initiative's most useful change
   in the last hour, from the same record, filter and timers as the Last hour
   line: its newest merge, or with no merge its newest ticket start, such as
@@ -1932,8 +1952,8 @@ all**. With nothing due or too little room, look at the top of
   joins the list behind it, under **Show all**. An open snoozed list keeps
   the woken ask's row, marked **Awake**, until you move away, so nothing
   below it moves ([Snoozing a card](#snoozing-a-card)).
-- **Filter:** the [filter bar](#filtering-the-page) narrows every part of
-  Glance at once. The line keeps the total due and says how many of them the
+- The [filter bar](#filtering-the-page) narrows the work in Glance.
+  The decision line keeps the total due and says how many of them the
   filter hides, such as "6 due · 4 hidden by the filter", or "1 due, hidden
   by the filter" when it hides them all, and the top ask is the first one the
   filter keeps. The snoozed disclosure counts only the snoozed asks the
@@ -1953,8 +1973,8 @@ all**. With nothing due or too little room, look at the top of
   and leave it, while the line above already counts the ask.
 - **With inference off:** with `decisions.provider` set to `off`, or
   [`decisions.activity`](config.md#board-decisions) left off, the board
-  labels no progress note and gives no wait reason, so the only things
-  missing are the activity chip and the `Likely waiting for …` chip. The
+  labels no progress note and infers no wait reason. This removes the
+  activity chip and the `Likely waiting for …` chip. The
   decision line, every ask and answer, the snoozes, Last hour and the
   milestones, each row's health, done total, constraint and capacity, Needs
   investigation, the details, the tabs, and `Waiting for CI` from a pull
@@ -5284,9 +5304,12 @@ The top level gains:
     run, such as the first one after an upgrade, keeps the spell it finds.
     An agent's own report card and an `awaitingAnswer` report get no row of
     their own. An initiative gets a Silent row when its silent
-    tickets have gone `stallThresholdMins` without progress and none of its
-    other tickets is running, launching or waiting. Each row gives the
-    reason and how long after a mark: pause bars for Silent and Stalled, a
+    tickets have gone `stallThresholdMins` without progress and no other
+    ticket or worker is running, launching or waiting for a response.
+    A PR wait for checks, readiness or the merge queue can appear alongside
+    a silent ticket. A separate worker waiting for review can still keep
+    the initiative out of the Silent list. Each row gives the reason and
+    elapsed time. The marks are pause bars for Silent and Stalled, a
     cross for a failure, a stuck launch or a gone thread, and a triangle for
     a blocker or an escalation. Then come the initiative, the affected tickets, the open
     issues held downstream through open issues, and Inspect, plus Open ask

@@ -1,4 +1,4 @@
-import { boardState } from "./board";
+import { boardState, gateCards } from "./board";
 
 const NOW = Date.now();
 const ago = (m: number) => new Date(NOW - m * 60000).toISOString();
@@ -357,6 +357,15 @@ export function loadFlow(initiatives: LoadInitiative[] = INITIATIVES) {
 }
 
 export const OPEN_PRS = loadTree().flatMap((t) => t.workers.flatMap((x) => (x.pr ? [x.pr.url] : [])));
+
+export function pilotDecision() {
+  const title = "Restore offline access to saved searches and reconcile edits made on other devices during the staged rollout";
+  const status = "The compatibility checks passed on both mobile platforms. The release candidate is ready for the next group of testers.";
+  const request = 'Reply "publish" to release the offline search changes in PR #81 to the pilot group, or "hold" to wait for the next window.';
+  const card = { ...gateCards(1)[0]!, text: status, glanceText: `${status}\n\n${request}`, options: ["publish", "hold"], prUrl: "https://github.com/acme/widgets/pull/81" };
+  const state = { ...boardState([card]), tree: [{ thread: card.ticket, label: card.label, issue: "acme/widgets#10", title, status: "idle", done: false }] };
+  return { title, status, request, card, state };
+}
 
 export function mixedGlance() {
   const repo = "acme/widgets";

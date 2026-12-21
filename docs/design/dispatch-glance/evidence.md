@@ -1,18 +1,89 @@
 # Glance at a realistic load
 
-This page records the checks of Glance, the Dispatch preset that became the
-default for an unset width class in v0.119.0 (ADR 0091), under a realistic
-load. [Issue #1344](https://github.com/OttoOps/inspan/issues/1344) asked for
-this record.
+The [first look check](#first-look-check) covers the shared phone and
+desktop overview for [#1448](https://github.com/OttoOps/inspan/issues/1448).
+The [earlier load tests](#fixtures) and their screenshots document the
+previous layout for [#1344](https://github.com/OttoOps/inspan/issues/1344).
 
-It has two kinds of evidence, kept apart:
+Automated layout tests check which targets, answers and stalled rows
+fit on screen and stay in place under the pointer. Only a timed observation
+can tell us how quickly an operator finds and understands them.
 
-- **Layout tests** are automated browser checks of what is drawn: that a
-  target, an answer or a stalled row is on screen, whole, readable and
-  reachable, and that nothing moves under the pointer. They cannot show how
-  fast a person reads it.
-- **Timed observations** are a person reading the board against a clock.
-  Only they can show the three-second and ten-second scans.
+## First look check
+
+Use the same two synthetic boards on each layout to check whether an
+operator can name the next action and explain the latest change without
+opening a row.
+
+### Automated visibility
+
+From the repository root with Node 24 and Playwright's Chromium headless
+shell installed, generate the four first screens with these commands.
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+TZ=UTC E2E_PREBUILT=1 npm --prefix web run e2e -- glance-first-screen.spec.ts \
+  -g 'first look at' --output=test-results/first-look
+find web/test-results/first-look -name '*.png'
+```
+
+The directories ending in `-phone` contain 390 × 844 images. Those ending
+in `-desktop` contain 1366 × 768 images. Playwright saves `idle.png` and
+`moving.png` before any drilldown. Use the original images at actual size.
+The browser checks the text, targets and layout. It records no answers
+from a person.
+
+The wider suite in
+[`glance-first-screen.spec.ts`](../../../web/e2e/glance-first-screen.spec.ts)
+checks [six scenes](../../../web/e2e/glance-boards.json) at 320, 390, 430,
+1024 and 1280 px. On the idle board, 3 of 6 current initiatives and 8 of
+22 groups overall are blocked. Separate cases cover 20 blocked groups
+alongside one moving and one stalled, incomplete totals, hidden decisions,
+failed status reads, a silent stream and an offline browser.
+[`glance.spec.ts`](../../../web/e2e/glance.spec.ts) checks a long request
+arriving at 1024 × 768 and 1280 × 800. The full request and PR target fit
+in the overview. At 1024 px the duplicate full card can extend below the
+fold, so the test uses **Board details** to reach it.
+
+### Operator protocol
+
+1. Assign each operator one layout. Alternate layouts between operators
+   and vary which board comes first within each layout. Keep filenames,
+   the terminal, questions and answer key out of sight.
+2. Show one preloaded image for ten seconds, starting when it appears.
+   Hide it before asking the questions. Allow no scrolling, opening rows,
+   hints or second look. Repeat with the other board before giving feedback.
+3. Ask each question and record the operator's words, including any
+   uncertainty.
+   - "What's the first request, and which work is it for?"
+   - "What changed most recently?"
+   - "What's running?"
+   - "What's stuck, and what do we know about why?"
+4. Score the first two answers separately. An action needs the request
+   and the correct issue or unambiguous project. Movement needs the kind
+   of event and the work it affected. Accept paraphrases. Counts alone
+   earn no credit. Mark a wrong target or an assumed approval explicitly.
+   A board passes when both answers are correct without help. Record
+   activity and blocker answers separately to locate misunderstandings.
+
+### Facilitator key
+
+| Board | First request | Latest change | Activity and wait |
+|---|---|---|---|
+| Idle | Share the store submission status and link for `acme/widgets#14`, the signed desktop builds. | PR `acme/widgets#50` merged to restore automatic updates on Windows, 9 minutes ago. | No workers are running. Consistency review has gone 80 hours without progress for an unknown reason. The build team needs a release certificate. |
+| Moving | Decide whether to double the test index size for `acme/widgets#12`, Search. | PR `acme/widgets#50` merged to restore sign-in after onboarding, 2 minutes ago. | Three workers are testing onboarding and checking offline edits. The Search test index is at capacity. |
+
+Both boards use the same PR number, so the number alone cannot identify
+the change. Treat approval to release the desktop builds as a wrong action.
+
+### Human results
+
+**No human study has run.** Both layouts and both boards are untested
+for comprehension. For each trial record the revision, anonymous trial
+number, layout, board, order, exposure time, verbatim answers, scores
+and any help given. Report passes and attempts by layout and board
+separately from the automated checks.
 
 ## Fixtures
 
