@@ -109,6 +109,38 @@ for (const returned of [false, true]) {
   });
 }
 
+test("a stale project list keeps the live worker count separate", async ({ page }) => {
+  const board = working(false);
+  const emit = await open(page, board);
+  const running = page.locator(".pg-running-work");
+  await running.focus();
+  board.graph.stale = true;
+  await emit({ ...board.state, rev: board.state.rev + 1 });
+  await expect(page.locator(".pg-note")).toContainText("Board stale");
+  await expect(page.locator(".pg-workers h2")).toHaveText("1 worker running");
+  await expect(running).toBeFocused();
+  await expect(running).toBeDisabled();
+  await expect(running).toContainText("Projects unconfirmed");
+});
+
+test("resolving the last snooze keeps the focused running project", async ({ page }) => {
+  const { state, graph } = scene({ blocked: false });
+  const tree = loadTree().slice(0, 4).map((t, i) => ({ ...t, status: "running", workers: i ? [] : t.workers }));
+  const projects = tree.map((t, i) => ({ ...subject, id: `run-${i}`, name: `Project ${i}`, repo: t.repo, threads: [t.thread] }));
+  const card = { ...gateCards(1)[0]!, snoozedUntil: ago(-45) };
+  const board = { ...loadBoard([card], tree, state.history), service: state.service, history: state.history };
+  const { initiatives, graph: empty } = loadFlow(projects);
+  const emit = await open(page, { state: board, graph: { ...graph, initiatives, graph: empty } });
+  const running = page.locator(".pg-running-work");
+  await expect(running).toContainText("Project 0");
+  await running.focus();
+  await emit({ ...board, rev: board.rev + 1, cards: [] });
+  await expect(page.locator(".pg-hero")).toHaveAttribute("data-calm", "");
+  await expect(running).toBeFocused();
+  await expect(running).toBeEnabled();
+  await expect(running).toContainText("Project 0");
+});
+
 test("a history gap keeps the focused comparison button and the running project until refresh", async ({ page, context }) => {
   const before = working(false);
   await open(page, before);

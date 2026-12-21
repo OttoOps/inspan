@@ -6588,8 +6588,8 @@ mod prop_tests {
     #[test]
     fn a_redacted_blocker_leaves_the_dependency_list_incomplete() {
         let visible = json!({"repository": {"nameWithOwner": "acme/widgets"}, "number": 2, "state": "OPEN"});
-        for missing in [Value::Null, json!({"number": 3})] {
-            let node = json!({"number": 1, "blockedBy": {"totalCount": 2, "nodes": [visible, missing]}});
+        for (total, missing) in [(2, Value::Null), (1, json!({"number": 3}))] {
+            let node = json!({"number": 1, "blockedBy": {"totalCount": total, "nodes": [visible, missing]}});
             let read = parse_node("acme/widgets", &node).unwrap();
             assert_eq!(read.blockers.len(), 1);
             assert!(read.more_blockers);

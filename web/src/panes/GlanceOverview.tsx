@@ -91,7 +91,8 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const unconfirmed = d.every.some(unread);
   const workers = active == null ? "Worker count unknown" : active === 0 ? "No workers running" : `${active} ${active === 1 ? "worker" : "workers"} running`;
   const idle = d.every.filter(t => !t.isEpicWatcher && !unread(t) && t.status === "idle" && !t.workers?.some(w => !w.done && w.status === "running")).length;
-  const uncertain = offline || stale || syncing || down || unconfirmed;
+  const workersUnknown = offline || down || unconfirmed;
+  const uncertain = stale || syncing || workersUnknown;
   const compare = !uncertain && !filter.on && !selected;
   const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, board.cards, moved.movement, compare, held);
   const hadHistory = useRef(false);
@@ -150,9 +151,12 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const waitingOnYou = counts.length === 1 && counts[0]!.state === "needs";
   const confirmed = !changes && !uncertain && !filter.on && active && running.reduce((n, row) => n + row.workers.length, 0) === active;
   const only = confirmed && running.length === 1 && running[0]!.current && workName(running[0]!).length < 24 ? running[0] : undefined;
-  const named = brief && counts.length && confirmed && running.length <= 2 && running.map(workName).join(" and ").length < 32 ? running : [];
   const hadActivity = useRef(false);
-  const retired = held && hadActivity.current && !confirmed;
+  const keepActivity = held && hadActivity.current;
+  const showActivity = brief || (keepActivity && calm);
+  const named = showActivity && counts.length && confirmed && running.length <= 2 && running.map(workName).join(" and ").length < 32 ? running : [];
+  const retired = keepActivity && !confirmed;
+  const unavailable = workersUnknown ? "Workers unconfirmed" : uncertain ? "Projects unconfirmed" : "Workers changed";
   useLayoutEffect(() => { hadActivity.current = retired || named.length > 0; });
   const activity = retired || named.length ? (
     <button
@@ -163,7 +167,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       onClick={retired ? undefined : () => onShow("workers")}
     >
       <Icon name="activity" />
-      <strong>{retired ? uncertain ? "Workers unconfirmed" : "Workers changed" : "Running"}</strong>
+      <strong>{retired ? unavailable : "Running"}</strong>
       <span>{retired ? "Show updates to refresh" : named.map(workName).join(" and ")}</span>
       {!retired ? <small>{active} {active === 1 ? "worker" : "workers"}</small> : null}
       <Icon name="chevron" small />
