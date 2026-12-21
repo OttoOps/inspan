@@ -13,6 +13,7 @@ use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::time::{Instant, timeout_at};
 
 use crate::clock::{iso, parse_ts};
 use crate::config::{AppId, GithubAppConfig};
@@ -285,7 +286,7 @@ impl GithubApp {
                     let check = self.check_repo(&owner, name, token.installation, now).await?;
                     let reachable = check.reachable;
                     if !token.all_repos {
-                        self.save_checks([(key, check)], now);
+                        self.save_checks([(key, check)], now).await;
                     }
                     reachable
                 }
@@ -305,11 +306,17 @@ impl GithubApp {
         Ok(RepoCheck { installation, reachable, until: now.checked_add(MISS_TTL).map(iso).unwrap_or_default() })
     }
 
-    fn save_checks(&self, checks: impl IntoIterator<Item = (String, RepoCheck)>, now: Timestamp) {
-        let _ = self.update_cache(|c| {
-            c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
-            c.repos.extend(checks);
-        });
+    async fn save_checks(
+        &self,
+        checks: impl IntoIterator<Item = (String, RepoCheck)> + Send + 'static,
+        now: Timestamp,
+    ) {
+        let _ = self
+            .update_cache(move |c| {
+                c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                c.repos.extend(checks);
+            })
+            .await;
     }
 
     pub(crate) async fn read_selection(
@@ -317,11 +324,12 @@ impl GithubApp {
         owner: &str,
         names: &[String],
         now: Timestamp,
+        route_by: Instant,
     ) -> Result<Option<(Secret, HashSet<String>)>> {
         if self.known_missing(owner, now) {
             return Ok(None);
         }
-        let Some(token) = self.token(owner, now).await? else {
+        let Some(token) = timeout_at(route_by, self.token(owner, now)).await?? else {
             bail!("the GitHub App has no installation on {owner}");
         };
         let mut outside = HashSet::new();
@@ -337,11 +345,12 @@ impl GithubApp {
                 Some(false) => {
                     outside.insert(key);
                 }
-                None => missing.push(name.clone()),
+                None => {
+                    outside.insert(key);
+                    missing.push(name.clone());
+                }
             }
         }
-        let owner = owner.to_ascii_lowercase();
-        let owner = owner.as_str();
         let mut lookups = stream::iter(missing)
             .map(|name| async move {
                 let result = self.check_repo(owner, &name, token.installation, now).await;
@@ -349,24 +358,30 @@ impl GithubApp {
             })
             .buffer_unordered(REPO_LOOKUPS_IN_FLIGHT);
         let mut fresh = Vec::new();
-        while let Some((name, result)) = lookups.next().await {
+        loop {
+            let (name, result) = match timeout_at(route_by, lookups.next()).await {
+                Ok(Some(pair)) => pair,
+                Ok(None) => break,
+                Err(_) => {
+                    warn_once(owner, "repository access checks timed out");
+                    break;
+                }
+            };
             let key = repo_key(owner, &name);
             match result {
                 Ok(check) => {
-                    if !check.reachable {
+                    if check.reachable {
+                        outside.remove(&key);
+                    } else {
                         warn_once(owner, &unreachable_reason(owner, &name));
-                        outside.insert(key.clone());
                     }
                     fresh.push((key, check));
                 }
-                Err(e) => {
-                    warn_once(owner, &format!("{e:#}"));
-                    outside.insert(key);
-                }
+                Err(e) => warn_once(owner, &format!("{e:#}")),
             }
         }
         if !fresh.is_empty() {
-            self.save_checks(fresh, now);
+            self.save_checks(fresh, now).await;
         }
         Ok(Some((token.token, outside)))
     }
@@ -403,27 +418,33 @@ impl GithubApp {
         match (configured, found) {
             (Some(inst), found) => {
                 let reachable = found == Some(inst);
-                let _ = self.update_cache(|c| {
-                    c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
-                    c.repos.insert(key, RepoCheck { installation: inst, reachable, until });
-                });
+                let _ = self
+                    .update_cache(move |c| {
+                        c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                        c.repos.insert(key, RepoCheck { installation: inst, reachable, until });
+                    })
+                    .await;
                 Ok(reachable)
             }
             (None, Some(inst)) => {
-                let _ = self.update_cache(|c| {
-                    c.installations.insert(owner.clone(), inst);
-                    c.missing.retain(|o, u| *o != owner && parse_ts(u).is_some_and(|u| u > now));
-                    c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
-                    c.repos.insert(key, RepoCheck { installation: inst, reachable: true, until });
-                });
+                let _ = self
+                    .update_cache(move |c| {
+                        c.installations.insert(owner.clone(), inst);
+                        c.missing.retain(|o, u| *o != owner && parse_ts(u).is_some_and(|u| u > now));
+                        c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                        c.repos.insert(key, RepoCheck { installation: inst, reachable: true, until });
+                    })
+                    .await;
                 Ok(true)
             }
             (None, None) => {
                 if let Some(inst) = cached_inst {
-                    let _ = self.update_cache(|c| {
-                        c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
-                        c.repos.insert(key, RepoCheck { installation: inst, reachable: false, until });
-                    });
+                    let _ = self
+                        .update_cache(move |c| {
+                            c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                            c.repos.insert(key, RepoCheck { installation: inst, reachable: false, until });
+                        })
+                        .await;
                 }
                 Ok(false)
             }
@@ -493,7 +514,7 @@ impl GithubApp {
             None => match self.lookup(&owner, now).await? {
                 Some(id) => id,
                 None => {
-                    self.note_missing(&owner, now);
+                    self.note_missing(&owner, now).await;
                     return Ok(None);
                 }
             },
@@ -521,7 +542,7 @@ impl GithubApp {
                     minted = self.mint(id, now, access).await?;
                 }
                 None => {
-                    self.note_missing(&owner, now);
+                    self.note_missing(&owner, now).await;
                     return Ok(None);
                 }
             }
@@ -537,7 +558,7 @@ impl GithubApp {
             permissions: Some(permissions.clone()),
         };
         let warning = self
-            .update_cache(|c| {
+            .update_cache(move |c| {
                 if configured.is_none() {
                     c.installations.insert(owner.clone(), installation);
                 }
@@ -545,6 +566,7 @@ impl GithubApp {
                 c.tokens.retain(|_, t| parse_ts(&t.expires_at).is_some_and(|e| e > now));
                 c.tokens.insert(access.cache_key(installation), saved);
             })
+            .await
             .err()
             .map(|e| format!("{e:#}"));
         Ok(Some(InstallationToken {
@@ -558,13 +580,16 @@ impl GithubApp {
         }))
     }
 
-    fn note_missing(&self, owner: &str, now: Timestamp) {
+    async fn note_missing(&self, owner: &str, now: Timestamp) {
+        let owner = owner.to_string();
         let until = now.checked_add(MISS_TTL).map(iso).unwrap_or_default();
-        let _ = self.update_cache(|c| {
-            c.installations.remove(owner);
-            c.missing.retain(|_, u| parse_ts(u).is_some_and(|u| u > now));
-            c.missing.insert(owner.to_string(), until);
-        });
+        let _ = self
+            .update_cache(move |c| {
+                c.installations.remove(&owner);
+                c.missing.retain(|_, u| parse_ts(u).is_some_and(|u| u > now));
+                c.missing.insert(owner, until);
+            })
+            .await;
     }
 
     async fn lookup(&self, owner: &str, now: Timestamp) -> Result<Option<u64>> {
@@ -582,16 +607,19 @@ impl GithubApp {
                 .as_u64()
                 .filter(|id| *id > 0)
                 .ok_or_else(|| anyhow!("GitHub's answer to GET {path} had no installation id"))?;
-            self.note_organization(owner, kind == "orgs");
+            self.note_organization(owner, kind == "orgs").await;
             return Ok(Some(id));
         }
         Ok(None)
     }
 
-    fn note_organization(&self, owner: &str, organization: bool) {
-        let _ = self.update_cache(|c| {
-            c.organizations.insert(owner.to_ascii_lowercase(), organization);
-        });
+    async fn note_organization(&self, owner: &str, organization: bool) {
+        let owner = owner.to_ascii_lowercase();
+        let _ = self
+            .update_cache(move |c| {
+                c.organizations.insert(owner, organization);
+            })
+            .await;
     }
 
     pub async fn is_organization(&self, owner: &str, now: Timestamp) -> Result<bool> {
@@ -607,7 +635,7 @@ impl GithubApp {
             s if s.is_success() => true,
             s => bail!(github_error(&Method::GET, &path, s, &body)),
         };
-        self.note_organization(&owner, organization);
+        self.note_organization(&owner, organization).await;
         Ok(organization)
     }
 
@@ -695,33 +723,53 @@ impl GithubApp {
     }
 
     fn load_cache(&self) -> Cache {
+        Cache::load(&self.cache, self.app_id.key())
+    }
+
+    async fn update_cache(&self, change: impl FnOnce(&mut Cache) + Send + 'static) -> Result<()> {
+        let path = self.cache.clone();
         let app = self.app_id.key();
-        let read = std::fs::read(&self.cache).ok().and_then(|b| serde_json::from_slice::<Cache>(&b).ok());
+        let deadline = crate::github::read_deadline();
+        let save = tokio::task::spawn_blocking(move || {
+            Cache::update(&path, app, deadline.is_some(), change)
+                .with_context(|| format!("saving the GitHub App token cache {}", path.display()))
+        });
+        match deadline {
+            Some(at) => timeout_at(at.min(Instant::now() + std::time::Duration::from_secs(1)), save).await??,
+            None => save.await?,
+        }
+    }
+}
+
+impl Cache {
+    fn load(path: &Path, app: String) -> Cache {
+        let read = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Cache>(&b).ok());
         match read {
             Some(cache) if cache.app == app => cache,
             _ => Cache { app, ..Cache::default() },
         }
     }
 
-    fn update_cache(&self, change: impl FnOnce(&mut Cache)) -> Result<()> {
-        let saved = || -> std::io::Result<()> {
-            private_parent(&self.cache)?;
-            let mut lock_path = self.cache.clone().into_os_string();
-            lock_path.push(".lock");
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(false);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let lock = options.open(lock_path)?;
+    fn update(path: &Path, app: String, bounded: bool, change: impl FnOnce(&mut Cache)) -> std::io::Result<()> {
+        private_parent(path)?;
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let lock = options.open(lock_path)?;
+        if bounded {
+            lock.try_lock()?;
+        } else {
             lock.lock()?;
-            let mut cache = self.load_cache();
-            change(&mut cache);
-            write_private(&self.cache, &serde_json::to_vec_pretty(&cache)?)
-        };
-        saved().with_context(|| format!("saving the GitHub App token cache {}", self.cache.display()))
+        }
+        let mut cache = Cache::load(path, app);
+        change(&mut cache);
+        write_private(path, &serde_json::to_vec_pretty(&cache)?)
     }
 }
 

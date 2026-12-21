@@ -385,7 +385,10 @@ impl Wf {
             discovered.into_iter().map(|(name, id)| (name.clone(), Named::Is { name, id })).collect();
         for repos in owners.values() {
             for chunk in repos.chunks(REPO_NAMES_PER_BATCH) {
-                let read = match self.host.open_changes(&[], chunk).await {
+                if crate::github::check_deadline().is_err() {
+                    return Ok(names);
+                }
+                let read = match crate::github::owner_read(self.host.open_changes(&[], chunk)).await {
                     Ok(read) => read,
                     Err(e) => {
                         tracing::warn!("closing pull requests: repository names unavailable: {e:#}");
@@ -419,7 +422,7 @@ impl Wf {
         }
         if !pending.is_empty() {
             let refs: Vec<_> = pending.iter().map(|(_, r)| r.clone()).collect();
-            match self.host.read(&refs).await {
+            match crate::github::owner_read(self.host.read(&refs)).await {
                 Ok(reads) if reads.len() == refs.len() => {
                     for ((claim, _), read) in pending.into_iter().zip(reads) {
                         if let Read::Found(pr) = read

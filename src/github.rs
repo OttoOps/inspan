@@ -9,6 +9,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OnceCell;
+use tokio::time::Instant;
 
 use crate::github_app::{GithubApp, Secret, warn_once};
 
@@ -513,11 +514,30 @@ tokio::task_local! {
     static SCOPE: Scope;
 }
 
+tokio::task_local! {
+    static OWNER_DEADLINE: Instant;
+}
+
+const OWNER_READ_LIMIT: Duration = Duration::from_secs(60);
+
+pub(crate) fn read_deadline() -> Option<Instant> {
+    OWNER_DEADLINE.try_with(|at| *at).ok()
+}
+
+pub(crate) fn check_deadline() -> Result<()> {
+    if read_deadline().is_some_and(|at| Instant::now() >= at) {
+        bail!("GitHub gave no answer in {}s", OWNER_READ_LIMIT.as_secs());
+    }
+    Ok(())
+}
+
 pub(crate) async fn owner_read<T>(read: impl Future<Output = Result<T>>) -> Result<T> {
-    const DEADLINE: Duration = Duration::from_secs(60);
-    tokio::time::timeout(DEADLINE, read)
+    check_deadline()?;
+    let at = read_deadline().unwrap_or_else(|| Instant::now() + OWNER_READ_LIMIT);
+    OWNER_DEADLINE
+        .scope(at, tokio::time::timeout_at(at, read))
         .await
-        .map_err(|_| anyhow!("GitHub gave no answer in {}s", DEADLINE.as_secs()))?
+        .map_err(|_| anyhow!("GitHub gave no answer in {}s", OWNER_READ_LIMIT.as_secs()))?
 }
 
 pub(crate) struct OwnerBatch {
@@ -540,34 +560,54 @@ pub(crate) async fn owner_batches(gh: &dyn GitHub, repos: &[&str]) -> Vec<OwnerB
     if repos.is_empty() {
         return Vec::new();
     }
-    let scope = repos_scope(repos);
-    let single =
-        |pin| vec![OwnerBatch { indices: (0..repos.len()).collect(), scope: scope.clone(), pin: Arc::new(pin) }];
-    let Some(scope) = &scope else { return single(Pin::default()) };
-    let selection = match gh.batch_app() {
-        Ok(Some(app)) => app.read_selection(&scope.owner, &scope.names, jiff::Timestamp::now()).await,
-        Ok(None) => return single(Pin::default()),
-        Err(e) => Err(e),
+    let batch = |indices: Vec<usize>, token| {
+        let names: Vec<_> = indices.iter().map(|&i| repos[i]).collect();
+        OwnerBatch { indices, scope: repos_scope(&names), pin: Arc::new(Pin(OnceCell::new_with(token))) }
     };
-    let pinned = |token| Pin(OnceCell::new_with(Some(token)));
-    let (token, outside) = match selection {
-        Ok(Some(selection)) => selection,
-        Ok(None) => return single(pinned(None)),
+    let app = match gh.batch_app() {
+        Ok(Some(app)) => app,
+        Ok(None) => return vec![batch((0..repos.len()).collect(), None)],
         Err(e) => {
-            warn_once(&scope.owner, &format!("{e:#}"));
-            return single(pinned(None));
+            warn_once(repos[0], &format!("{e:#}"));
+            return vec![batch((0..repos.len()).collect(), Some(None))];
         }
     };
-    let (user, app): (Vec<_>, Vec<_>) =
-        (0..repos.len()).partition(|&i| outside.contains(&repos[i].to_ascii_lowercase()));
-    [(app, Some(token)), (user, None)]
-        .into_iter()
-        .filter(|(indices, _)| !indices.is_empty())
-        .map(|(indices, token)| {
-            let names: Vec<_> = indices.iter().map(|&i| repos[i]).collect();
-            OwnerBatch { indices, scope: repos_scope(&names), pin: Arc::new(pinned(token)) }
-        })
-        .collect()
+    let mut owners = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    let mut user = Vec::new();
+    for (i, repo) in repos.iter().enumerate() {
+        match crate::github_app::split_repo(repo) {
+            Some((owner, _)) => owners.entry(owner.to_ascii_lowercase()).or_default().push(i),
+            None => user.push(i),
+        }
+    }
+    let mut batches = Vec::new();
+    let now = Instant::now();
+    let end = read_deadline().unwrap_or(now + OWNER_READ_LIMIT);
+    let route_by = now + end.saturating_duration_since(now) / 2;
+    for (owner, indices) in owners {
+        let names: Vec<_> = indices.iter().map(|&i| repos[i]).collect();
+        let scope = repos_scope(&names).unwrap();
+        match app.read_selection(&owner, &scope.names, jiff::Timestamp::now(), route_by).await {
+            Ok(Some((token, outside))) => {
+                let (other, selected): (Vec<_>, Vec<_>) =
+                    indices.into_iter().partition(|&i| outside.contains(&repos[i].to_ascii_lowercase()));
+                user.extend(other);
+                if !selected.is_empty() {
+                    batches.push(batch(selected, Some(Some(token))));
+                }
+            }
+            Ok(None) => user.extend(indices),
+            Err(e) => {
+                warn_once(&owner, &format!("{e:#}"));
+                user.extend(indices);
+            }
+        }
+    }
+    if !user.is_empty() {
+        user.sort_unstable();
+        batches.push(batch(user, Some(None)));
+    }
+    batches
 }
 
 pub async fn as_repos<F: std::future::Future>(repos: &[&str], f: F) -> F::Output {

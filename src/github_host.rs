@@ -8,7 +8,7 @@ use crate::codehost::{
     Author, Branch, Change, ChangeRef, ChangeReply, ChangeRequest, ClosingPr, CodeHost, Detail, Forge, Landed, Landing,
     Named, OpenChange, OpenRead, REQUESTED_CHANGES_CAP, Read, RequestedChange, RequestedChanges, Rollup, State, Viewed,
 };
-use crate::github::{GitHub, errors, owner_batches};
+use crate::github::{GitHub, check_deadline, errors, owner_batches, owner_read};
 use crate::report_state::{IssueAsk, IssueFacts, ReadOutcome};
 use crate::review_text::{EXCERPT_CHARS, clean, clip, summary};
 use crate::t3::BoxFut;
@@ -580,13 +580,34 @@ impl GithubHost {
     async fn read_github(&self, refs: &[&ChangeRef]) -> Result<Vec<Read>> {
         let mut out = Vec::with_capacity(refs.len());
         for chunk in refs.chunks(BATCH) {
-            let (query, vars) = batch_query(chunk);
-            let resp = self.0.graphql(&query, vars).await?;
-            if !resp["data"].is_object() {
-                bail!("GitHub reconcile query failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));
-            }
-            out.extend((0..chunk.len()).map(|i| batch_read(&resp, i)));
+            out.extend(owner_read(self.read_chunk(chunk)).await?);
         }
+        Ok(out)
+    }
+
+    async fn read_chunk(&self, chunk: &[&ChangeRef]) -> Result<Vec<Read>> {
+        let repos: Vec<_> = chunk.iter().map(|r| r.repo.as_str()).collect();
+        let batches = owner_batches(&*self.0, &repos).await;
+        let mut failed = Vec::new();
+        let mut out: Vec<_> = chunk.iter().map(|_| Read::Failed("GitHub returned no read".into())).collect();
+        for batch in &batches {
+            let refs: Vec<_> = batch.indices.iter().map(|&i| chunk[i]).collect();
+            let (query, vars) = batch_query(&refs);
+            match batch.run(self.read_batch(&query, vars, "reconcile")).await {
+                Ok(resp) => {
+                    for (k, &i) in batch.indices.iter().enumerate() {
+                        out[i] = batch_read(&resp, k);
+                    }
+                }
+                Err(why) => {
+                    for &i in &batch.indices {
+                        out[i] = Read::Failed(why.clone());
+                    }
+                    failed.push(why);
+                }
+            }
+        }
+        check_batches("reconcile", batches.len(), failed)?;
         Ok(out)
     }
 
@@ -787,6 +808,7 @@ fn check_batches(kind: &str, batches: usize, failed: Vec<String>) -> Result<()> 
     if !failed.is_empty() {
         let why = failed.join("; ");
         if failed.len() == batches {
+            check_deadline()?;
             bail!("GitHub {kind} query failed: {why}");
         }
         tracing::warn!("GitHub {kind} query failed for a batch: {why}");
@@ -851,7 +873,7 @@ impl GithubHost {
     }
 
     async fn read_batch(&self, query: &str, vars: Value, kind: &str) -> std::result::Result<Value, String> {
-        let resp = match self.0.graphql(query, vars).await {
+        let resp = match owner_read(self.0.graphql(query, vars)).await {
             Ok(resp) if resp["data"].is_object() => resp,
             Ok(resp) => return Err(errors(&resp).unwrap_or_else(|| "no data".into())),
             Err(e) => return Err(format!("{e:#}")),
@@ -1322,6 +1344,27 @@ mod tests {
                 self.0.graphql(query, variables).await
             })
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_owner_deadline_keeps_completed_pages_and_batches() {
+        use crate::fake::{Gate, Rule};
+
+        let gh = Arc::new(FakeGitHub::default());
+        let host = GithubHost::new(gh.clone());
+        let many: Vec<_> = (1..=101).map(|n| ("acme/widgets", n)).collect();
+        gh.set_closing("acme/widgets", 1, &many);
+        gh.fault(Rule::on("closingPrs").call(2).gate(&Gate::new()));
+        let issues = [ChangeRef::github("acme/widgets", 1)];
+        let found = owner_read(host.closing_prs(&issues)).await.unwrap();
+        assert_eq!(found.len(), CLOSING_PAGE);
+
+        gh.set_issue("acme/widgets", crate::fake::github_issue(1, "Open", &[], "2026-11-17T11:59:00Z"));
+        gh.fault(Rule::on("reportStates").call(2).gate(&Gate::new()));
+        let asks = vec![ask("acme/widgets", 1, None); BATCH + 1];
+        let reads = owner_read(host.issue_states(&asks)).await.unwrap();
+        assert!(reads[..BATCH].iter().all(|r| matches!(r, ReadOutcome::Found(_))));
+        assert_eq!(reads[BATCH], ReadOutcome::Failed);
     }
 
     #[tokio::test]

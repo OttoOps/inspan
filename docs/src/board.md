@@ -5386,9 +5386,10 @@ and its ticket. It tracks:
   left or until the first check 30 minutes after it left, so that a removal
   GitHub records late, or never records, still gets a report.
 
-It reads them with `gh` as the user the service runs as, in one GraphQL query
-for every 100 pull requests it tracks, and makes no GitHub call when it tracks
-nothing. That query also reads each pull request's first 100 review threads,
+The board gives `gh` 60 seconds per batch of up to 100 pull requests.
+It sends one GraphQL query per App installation and one for the repositories
+that use your login. When the board tracks no pull requests, it skips this
+read. The queries also read each pull request's first 100 review threads,
 whether each is resolved, and whether its base branch's protection or
 ruleset requires them resolved, for the
 [review-thread cards](#what-the-page-shows) of loose pull requests.
@@ -5399,25 +5400,26 @@ a tracked pull request is queued or waiting, and every
 one too, at most once every 30 seconds.
 `docs/adr/0002-github-reconcile.md` in the repository has the reasoning.
 
-Before that query, the board checks for closing pull requests, standalone
-pull requests and changes to reported issues. Each of these three reads has
-60 seconds, including the time to check repository access. When the GitHub
-App reaches only some repositories in an owner's batch, the board queries
-those with the App token and the rest separately with your login. If one
-query fails, the board keeps the other query's results.
+Before it checks readiness, the board looks for closing pull requests,
+standalone pull requests and changes to reported issues. Each of these
+reads gets 60 seconds, including the time to check repository access.
+The board queries the repositories the GitHub App can reach with the App
+token and sends a separate query for the rest with your login.
 
-For closing pull requests, the board takes GitHub issues from open tickets
-and New issues. It asks about the issues of one
-repository owner, up to 100 of them, taking the other owners and the rest in
-turn on later checks, for their open pull requests from
-`closedByPullRequestsReferences`, grouped by repository, and puts those the
-board does not already show in PRs in progress. It reads up to 100 closing
-references for each issue, then asks for the next page of each issue that has
-one, grouping those issues by credential, up to 500 references an issue.
-GitHub lists merged pull requests there too, so they count toward those
-limits. Every page runs on the App's token, or on your own `gh` login,
-as the first page chose.
-A check that knows no issue makes no such call.
+Access checks get half the time left in the batch. If they run out of time,
+the board keeps the completed checks and uses your login for the remaining
+repositories. If a query fails or times out, the board keeps the results
+of completed queries and pages.
+
+For closing pull requests, the board takes up to 100 GitHub issues from open
+tickets and New issues for one owner. It takes the remaining issues and other
+owners in turn on later checks. It groups the issues by repository, reads
+`closedByPullRequestsReferences` and adds any open pull requests the board
+doesn't already show to PRs in progress. Each page holds up to 100 references
+per issue, including merged pull requests. The board requests subsequent
+pages only for issues with more references, up to 500 per issue, using the
+same credential it used for the first page. It skips this read when it
+knows of no issues.
 `docs/adr/0037-read-closing-pull-requests-on-the-reconcile.md`,
 `docs/adr/0041-page-closing-pull-requests-past-the-first-hundred.md` and
 `docs/adr/0042-pin-one-github-identity-across-a-paged-read.md` have the
