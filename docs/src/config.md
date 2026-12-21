@@ -1658,7 +1658,7 @@ is set to.
 |---|---|
 | `off` | The board asks no model. A board feature uses its own rules. |
 | `typesafe` | The board asks TypeSafe's Jev model with the `typesafe` section's key, host and timeout. It needs `typesafe.enabled`, and without it each question fails with `disabled`. It doesn't need `typesafe.sandbox`. |
-| `unridden` | The board asks a local Unridden model on the machine that runs inspan, through the worker inspan [installs](#installing-unridden) and [runs](#running-unridden). It never reads or sends the TypeSafe key. A question it can't answer in time fails with `unavailable`, `busy`, `timeout`, `stale` or `unsupported`, the feature uses its own rules, and nothing is sent to TypeSafe in its place. |
+| `unridden` | The board asks a local Sidepull model on the machine that runs inspan, through the worker inspan [installs](#installing-sidepull) and [runs](#running-sidepull). It never reads or sends the TypeSafe key. A question it can't answer in time fails with `unavailable`, `busy`, `timeout`, `stale` or `unsupported`, the feature uses its own rules, and nothing is sent to TypeSafe in its place. |
 
 When you enable `decisions.replies`, each check sends the provider only the
 card's short ask (up to 300 characters), the answers its buttons show, and the
@@ -1909,15 +1909,19 @@ capacity question scoped to one repository (the caps are board-wide), or a
 provider that is `off` or TypeSafe disabled.
 [ADR 0083](https://github.com/OttoOps/inspan/blob/main/docs/adr/0083-answer-common-ask-questions-from-board-data.md)
 
-#### Installing Unridden
+#### Installing Sidepull
 
-Inspan installs Unridden itself, on the machine that runs inspan. It needs no
+Inspan installs Sidepull itself, on the machine that runs inspan. It needs no
 TypeSafe account, checkout or terminal command: in Settings, under
-**Decisions**, pick **Local (Unridden)** as the provider, then use
-[Local model (Unridden)](board.md#local-model-unridden) to download and
+**Decisions**, pick **Local (Sidepull)** as the provider, then use
+[Local model (Sidepull)](board.md#local-model-sidepull) to download and
 install a model, start the worker, test it, and save the settings. Scripts can
-use the [Settings API](board.md#unridden-install) instead. Pick one of these
+use the [Settings API](board.md#sidepull-install) instead. Pick one of these
 models:
+
+Sidepull was called Unridden. Its config keys, the `unridden` provider
+value, the `unridden` folder and installed models keep their old names, so
+existing settings and installs keep working.
 
 | Model | Download | License | Needs |
 |---|---|---|---|
@@ -1925,9 +1929,9 @@ models:
 | Gemma 4 26B-A4B (`26b-a4b`) | about 17 GB | Apache-2.0 | The more accurate option. On Linux, about 18 GiB of free GPU memory or, slowly, the CPU. On a Mac, the Apple GPU with about 18 GiB of memory left free |
 | Muse Glimmer 1.5 30B (`glimmer-1.5-30b`) | 16.36 GB NVFP4 or 15.69 GB UD-Q4_K_XL | Apache-2.0 | NVFP4 on a supported Blackwell GPU. UD-Q4_K_XL on other supported GPUs, Apple Silicon or CPU |
 
-The first install also fetches the runtime, which is Unridden 0.6.1's source,
-`uv` 0.13.13, CPython 3.12, the API's Python dependencies and the Unridden
-worker for this machine. Unridden publishes its worker for two platforms, and
+The first install also fetches the runtime, which is Sidepull 0.6.1's source,
+`uv` 0.13.13, CPython 3.12, the API's Python dependencies and the Sidepull
+worker for this machine. Sidepull publishes its worker for two platforms, and
 inspan installs on either:
 
 - **Linux x86-64**, with glibc 2.39 or newer and OpenMP's `libgomp.so.1`.
@@ -1953,7 +1957,7 @@ compute capability 10.0 or newer under the CUDA worker. The pinned workers
 include 12.0 (RTX 50 series) and omit 10.0. A 10.0 device therefore gets the
 CPU worker in `auto` mode. Glimmer uses UD-Q4_K_XL there and with `device: "cpu"`.
 [#1407](https://github.com/OttoOps/inspan/issues/1407) tracks adding 10.0
-once an Unridden release builds it.
+once a Sidepull release builds it.
 If you name a GPU by index or UUID and Inspan cannot use it, install and
 repair stop before replacing the runtime. If you switch an installed CUDA
 worker back to `auto`, the first GPU must be usable. Otherwise, select a
@@ -1988,7 +1992,7 @@ write, which leaves out purgeable space, so emptying the Trash or freeing
 purgeable space can make room.
 
 On a Mac the model runs in the memory it shares with macOS and your apps.
-Unridden measured how much the two Gemma models take on an M4 Pro, with the GPU at
+Sidepull measured how much the two Gemma models take on an M4 Pro, with the GPU at
 the default 2048-token context: leave about 6 GiB free for E4B and about
 18 GiB for 26B-A4B. Inspan keeps 8 GiB more for macOS and your apps, so it
 installs E4B on a Mac with at least 14 GiB of memory and 26B-A4B on one with
@@ -2002,16 +2006,16 @@ than these figures, and inspan doesn't check it on a Mac.
 
 - **Pinned and verified.** Each download has a URL, size and sha256 built
   into inspan, and inspan checks it before anything uses it. Python and its
-  packages come from the hashes that `uv` and Unridden's `uv.lock` pin, and
+  packages come from the hashes that `uv` and Sidepull's `uv.lock` pin, and
   nothing is compiled. Inspan deletes a file that fails its check.
 - **Reuse and retry.** A repeated install fetches nothing. An interrupted
   download keeps what arrived, and a retry resumes it. A cancelled or failed
   install leaves the last working runtime and models in place.
-- **Upgrades.** This release moves Unridden from 0.5.0 to 0.6.1. A runtime
+- **Upgrades.** This release moves Sidepull from 0.5.0 to 0.6.1. A runtime
   built from older pins no longer counts as installed, so Local answers `unavailable` until **Repair runtime** in
   Settings, or any install, builds the new one. The model files stay when
   their pins don't change.
-- **Downgrades.** To return to an Inspan release that uses Unridden 0.5.0,
+- **Downgrades.** To return to an Inspan release that uses Sidepull 0.5.0,
   first select an installed Gemma model. Remove `preparedActivity` from
   `decisions.unridden` even if its value is `false`. Older versions reject
   the key. After switching versions, run **Repair runtime** in Settings.
@@ -2024,7 +2028,7 @@ than these figures, and inspan doesn't check it on a Mac.
   what inspan installed.
 - **Removing.** Removing a model deletes the file inspan recorded, as long as
   it is unchanged since inspan wrote it or still matches its sha256. Removing
-  Unridden deletes the runtime folders and everything in them, downloads
+  Sidepull deletes the runtime folders and everything in them, downloads
   finished or not, staging folders, each recorded model unchanged since
   inspan wrote it, a file at a model's name whose bytes match its pin, the
   record, and, in each run folder inspan made for the worker there or in the
@@ -2039,7 +2043,7 @@ than these figures, and inspan doesn't check it on a Mac.
   sits where its weights go. If a removal fails, repeating it finishes the
   job. If `install.json` is damaged, installing, switching and removing a
   model stop with an error and leave the folder as it is, and removing
-  Unridden clears inspan's files so that a new install can start over. Keep
+  Sidepull clears inspan's files so that a new install can start over. Keep
   every folder inside `unridden` on the same disk, and make only `models` a
   link if you want one elsewhere: an install refuses otherwise.
 
@@ -2051,15 +2055,15 @@ records how the install is pinned and laid out, and
 [ADR 0081](https://github.com/OttoOps/inspan/blob/main/docs/adr/0081-run-unridden-on-apple-silicon-macs-with-the-metal-worker.md)
 how it runs on a Mac.
 
-#### Running Unridden
+#### Running Sidepull
 
-Once a model is installed, inspan runs Unridden's decision worker itself, on
+Once a model is installed, inspan runs Sidepull's decision worker itself, on
 the machine that runs inspan. It starts one worker process for the active
 model, talks to it over a Unix socket that only your user can open, and stops
-only that process. The worker serves Unridden's v1 decision API, never its
+only that process. The worker serves Sidepull's v1 decision API, never its
 experimental snapshot routes. Settings shows the worker and starts, stops,
-unloads and tests it under [Local model (Unridden)](board.md#local-model-unridden),
-and the [worker routes](board.md#unridden-worker) do the same for scripts.
+unloads and tests it under [Local model (Sidepull)](board.md#local-model-sidepull),
+and the [worker routes](board.md#sidepull-worker) do the same for scripts.
 Three board features ask it when `decisions.provider` is `"unridden"`:
 activity labeling (`decisions.activity`), reply checks (`decisions.replies`)
 and local Ask answers (`decisions.ask`).
@@ -2074,7 +2078,7 @@ reply check that arrives while the worker is still starting fails with
   worker in the background and waits for startup before asking its first
   question. It leaves a stopped or failed worker alone.
   `POST /api/settings/unridden/worker/start` starts it on purpose. Loading can take
-  minutes. On a Mac the Metal worker passes `--gpu`, without which Unridden
+  minutes. On a Mac the Metal worker passes `--gpu`, without which Sidepull
   runs the Metal bundle on the CPU, and the first start on each Mac also
   compiles Metal's GPU kernels, which took about 14 seconds on an M4 Pro.
   That time counts against `startupTimeoutSecs`, never against a feature's
@@ -2087,7 +2091,7 @@ reply check that arrives while the worker is still starting fails with
   Inspan checks the digest on every answer to distinguish models and quants.
   A worker that exits on its own, fails a check, or reports that its model
   backend stopped is stopped and stays
-  down with its reason until you start it again. Unridden ends the backend
+  down with its reason until you start it again. Sidepull ends the backend
   when a question outlasts the worker's own timeout, which can be after the
   feature gave up, so after a timeout inspan watches the worker's health
   until that timeout has passed. A start from Settings also checks the
@@ -2113,8 +2117,8 @@ reply check that arrives while the worker is still starting fails with
 - **No fallback.** Local never falls back to Hosted. While no model is ready,
   or the worker can't answer, each question fails and the feature uses its
   own rules; nothing is sent to TypeSafe in its place.
-- **Cleaning up.** **Remove** on a model card, or **Remove Unridden**, in
-  Settings deletes what inspan installed, as [Removing](#installing-unridden)
+- **Cleaning up.** **Remove** on a model card, or **Remove Sidepull**, in
+  Settings deletes what inspan installed, as [Removing](#installing-sidepull)
   says. Picking another provider doesn't delete anything.
 - **Switching, unloading and stopping.** `PUT /api/settings/unridden/active`
   makes another installed model active and restarts a running worker on it.
@@ -2123,7 +2127,7 @@ reply check that arrives while the worker is still starting fails with
   Background labeling waits for a worker test in progress to finish.
   An unload stops the worker to free its memory, and the next question starts
   it again. A stop keeps it stopped until a start. Removing the running model,
-  or Unridden, stops the worker first, and no worker starts until the files
+  or Sidepull, stops the worker first, and no worker starts until the files
   are gone. Installing a new runtime stops a worker on the old one before
   deleting it, and the next question starts one on the new runtime. Shutting
   inspan down stops the worker, and nothing starts it again until inspan
@@ -2141,7 +2145,7 @@ reply check that arrives while the worker is still starting fails with
   asked for it is dropped.
 - **One worker per folder.** A running worker holds a lock on the `unridden`
   folder, `.worker.inspan-lock`. The worker process holds it too, so the lock
-  lasts until the worker exits even if inspan dies first. Unridden starts its
+  lasts until the worker exits even if inspan dies first. Sidepull starts its
   model backend without that descriptor, so while inspan runs it keeps the
   lock until every process in the worker's group has exited; if inspan dies
   first, only the worker's own process holds it. While it is held, a
@@ -2183,8 +2187,8 @@ the worker's next start:
 | `preparedActivity` | `false` | Opt into the rubric-first activity prompt on a linked Rust build with a compatible Glimmer worker. See [Prepared activity](#prepared-activity). |
 | `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists for a CUDA worker, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
-| `contextTokens` | Unridden's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
-| `threads` | Unridden's 8 | CPU threads, 1 to 256. |
+| `contextTokens` | Sidepull's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
+| `threads` | Sidepull's 8 | CPU threads, 1 to 256. |
 | `timeoutSecs` | 30 | How long one question set may take, 1 to 600 seconds. A feature's own deadline can only shorten it. Like every key here it applies at the next start: until then inspan and the worker both keep the value the worker started with. |
 | `startupTimeoutSecs` | 600 | How long loading and the first check may take, 10 to 3600 seconds. On a Mac this also covers the first start's Metal kernel compile, so keep it above about 60. |
 
@@ -2207,7 +2211,7 @@ ACL that grants anything, and only if the socket path there is short enough; oth
 folders, and `TMPDIR` can point at a shorter private one. Its folders there are named
 after the `unridden` folder's real path, so services on different folders
 never clear each other's. The next start removes the previous
-folder, and removing Unridden removes them all. Inspan clears only a real
+folder, and removing Sidepull removes them all. Inspan clears only a real
 folder this user owns with mode 0700, never a link.
 [ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-supervise-one-unridden-worker-over-a-private-unix-socket.md)
 records how inspan runs it.
@@ -2314,7 +2318,7 @@ check found and when. `github-app-tokens.json`, mode `0600`, holds the
 and which repositories an installation set to selected repositories can reach,
 each for 15 minutes. `github-app-tokens.json.lock` keeps two commands from writing
 it at once.
-The `unridden` folder holds what [Installing Unridden](#installing-unridden)
+The `unridden` folder holds what [Installing Sidepull](#installing-sidepull)
 puts there, and Settings' remove action deletes it.
 
 On Linux and macOS the directory is `0700` and the database `0600`. On Windows

@@ -1,5 +1,8 @@
 # Local model install checks
 
+These checks ran while [Sidepull](https://github.com/OttoOps/sidepull) was
+called Unridden, so they use the old name.
+
 ## Glimmer and Unridden 0.6.1
 
 On 2026-12-19, the Linux installer selected CUDA 13 and NVFP4 for Muse
@@ -555,7 +558,7 @@ macOS and other apps even with 26B-A4B loaded.
 
 Unridden measured its own 0.5.0 worker on the same RTX 5090 and the same M4 Pro
 the day before, in its
-[macOS arm64 Metal results](https://github.com/potto007/unridden/blob/main/docs/results/macos-arm64-metal.md).
+[macOS arm64 Metal results](https://github.com/OttoOps/sidepull/blob/main/docs/results/macos-arm64-metal.md).
 The request shapes here match: the questions from `hello.json` one at a time,
 all three together, and the Choice over a state padded to about 1,400 tokens.
 Inspan adds its own supervision and transport, so the results differ in these

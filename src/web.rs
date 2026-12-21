@@ -2733,7 +2733,7 @@ fn unridden_refused(app: &App, e: crate::unridden::Refused) -> Response {
 }
 
 fn no_unridden() -> Response {
-    error(StatusCode::SERVICE_UNAVAILABLE, "this inspan keeps no state directory, so it cannot install Unridden")
+    error(StatusCode::SERVICE_UNAVAILABLE, "this inspan keeps no state directory, so it cannot install Sidepull")
 }
 
 fn unridden_model(raw: &[u8]) -> Option<String> {
@@ -2752,7 +2752,7 @@ fn unridden_done(
     ok: StatusCode,
 ) -> Response {
     if let Some(Extension(SettingsLogin(login))) = remote {
-        tracing::info!(login = %login, action = what, ok = done.is_ok(), "remote Unridden settings change");
+        tracing::info!(login = %login, action = what, ok = done.is_ok(), "remote Sidepull settings change");
     }
     match done {
         Ok(status) => json_ok(ok, web.app.redact_value(json!(status))),
@@ -2827,7 +2827,7 @@ fn worker_done(
     ok: StatusCode,
 ) -> Response {
     if let Some(Extension(SettingsLogin(login))) = remote {
-        tracing::info!(login = %login, action = what, "remote Unridden worker change");
+        tracing::info!(login = %login, action = what, "remote Sidepull worker change");
     }
     json_ok(ok, web.app.redact_value(json!(view)))
 }

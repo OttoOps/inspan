@@ -437,7 +437,7 @@ pub enum Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refused::Busy => write!(f, "an Unridden install is already running; cancel it or wait for it to finish"),
+            Refused::Busy => write!(f, "a Sidepull install is already running; cancel it or wait for it to finish"),
             Refused::Unsupported(why) | Refused::NoSpace(why) => write!(f, "{why}"),
             Refused::UnknownModel(id) => write!(f, "{id:?} is not a model inspan can install"),
             Refused::UnknownQuant(model, quant) => write!(f, "{model} has no quant {quant:?}"),
@@ -788,7 +788,7 @@ impl Manager {
         match file.try_lock() {
             Ok(()) => Ok(Some(file)),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(e)) => Err(anyhow::Error::from(e).context("locking the Unridden worker")),
+            Err(std::fs::TryLockError::Error(e)) => Err(anyhow::Error::from(e).context("locking the Sidepull worker")),
         }
     }
 
@@ -812,7 +812,7 @@ impl Manager {
                 Ok(()) => return Ok(Some(FolderLock(file))),
                 Err(std::fs::TryLockError::WouldBlock) => tokio::time::sleep(LOCK_PAUSE).await,
                 Err(std::fs::TryLockError::Error(e)) => {
-                    return Err(anyhow::Error::from(e).context("locking the Unridden folder"));
+                    return Err(anyhow::Error::from(e).context("locking the Sidepull folder"));
                 }
             }
         }
@@ -1015,7 +1015,7 @@ impl Manager {
         let pins = &self.manifest.runtime;
         if !pins.publishes(platform) {
             return Err(format!(
-                "Unridden {} publishes no worker bundle for {platform}, so the installed runtime can't run on this \
+                "Sidepull {} publishes no worker bundle for {platform}, so the installed runtime can't run on this \
                  machine, and no hosted model is used in its place",
                 pins.version
             ));
@@ -1025,7 +1025,7 @@ impl Manager {
             && flavors.iter().any(|f| pins.worker(platform, *f).is_some_and(|w| w.sha256 == spec.worker));
         if !built_here {
             return Err(format!(
-                "the installed Unridden runtime was not built for {platform}; use Repair runtime in Settings to \
+                "the installed Sidepull runtime was not built for {platform}; use Repair runtime in Settings to \
                  rebuild it for this machine"
             ));
         }
@@ -1039,7 +1039,7 @@ impl Manager {
         let pins = &self.manifest.runtime;
         if !pins.publishes(&probe.platform) {
             return Some(format!(
-                "Unridden {} publishes no worker bundle for {}, so inspan cannot install local board decisions on \
+                "Sidepull {} publishes no worker bundle for {}, so inspan cannot install local board decisions on \
                  this machine. Nothing was downloaded, and no hosted model is used in its place.",
                 pins.version, probe.platform
             ));
@@ -1048,12 +1048,12 @@ impl Manager {
             return pins.macos.and_then(|need| match probe.macos {
                 Some(have) if have >= need => None,
                 Some(have) => Some(format!(
-                    "the Unridden Metal worker needs macOS {}.{} or newer, and this Mac runs {}.{}. Update macOS, \
+                    "the Sidepull Metal worker needs macOS {}.{} or newer, and this Mac runs {}.{}. Update macOS, \
                      then reopen Settings. Nothing was downloaded.",
                     need.0, need.1, have.0, have.1
                 )),
                 None => Some(format!(
-                    "the Unridden Metal worker needs macOS {}.{} or newer, and inspan could not read this Mac's \
+                    "the Sidepull Metal worker needs macOS {}.{} or newer, and inspan could not read this Mac's \
                      macOS version. Nothing was downloaded.",
                     need.0, need.1
                 )),
@@ -1064,14 +1064,14 @@ impl Manager {
                 Some(have) if have >= need => {}
                 Some(have) => {
                     return Some(format!(
-                        "the Unridden worker needs glibc {}.{} or newer, and this machine has {}.{}. Nothing was \
+                        "the Sidepull worker needs glibc {}.{} or newer, and this machine has {}.{}. Nothing was \
                          downloaded.",
                         need.0, need.1, have.0, have.1
                     ));
                 }
                 None => {
                     return Some(format!(
-                        "the Unridden worker needs glibc {}.{} or newer, and `getconf GNU_LIBC_VERSION` could not \
+                        "the Sidepull worker needs glibc {}.{} or newer, and `getconf GNU_LIBC_VERSION` could not \
                          confirm this machine has it (a musl-based Linux can't run the worker). Nothing was downloaded.",
                         need.0, need.1
                     ));
@@ -1081,12 +1081,12 @@ impl Manager {
         match probe.libgomp {
             Some(true) => None,
             Some(false) => Some(
-                "the Unridden worker needs OpenMP's libgomp.so.1 (the libgomp1 package on Debian and Ubuntu, libgomp \
+                "the Sidepull worker needs OpenMP's libgomp.so.1 (the libgomp1 package on Debian and Ubuntu, libgomp \
                  on Fedora), which this machine does not have. Nothing was downloaded."
                     .into(),
             ),
             None => Some(
-                "the Unridden worker needs OpenMP's libgomp.so.1, and `ldconfig -p` could not confirm this machine \
+                "the Sidepull worker needs OpenMP's libgomp.so.1, and `ldconfig -p` could not confirm this machine \
                  has it. Nothing was downloaded."
                     .into(),
             ),
@@ -1408,7 +1408,7 @@ impl Manager {
         for dir in [DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
             if linked(&dir) {
                 return Err(Refused::Unsupported(format!(
-                    "{} is a link. Only the models folder may be a link, so that removing Unridden can find every \
+                    "{} is a link. Only the models folder may be a link, so that removing Sidepull can find every \
                      file inspan wrote. Nothing was downloaded.",
                     dir.display()
                 )));
@@ -1786,7 +1786,7 @@ impl Manager {
             untar(job, file, &dir.join(into), strip).await?;
         }
         for (want, what) in RUNTIME_FILES.into_iter().zip([
-            "the Unridden source has no uv.lock",
+            "the Sidepull source has no uv.lock",
             "the uv archive has no uv executable",
             "the worker bundle has no build.json",
             "the worker bundle has no unridden-worker executable",
@@ -1828,18 +1828,18 @@ impl Manager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child = cmd.spawn().context("could not run the pinned uv to install the Unridden runtime")?;
+        let child = cmd.spawn().context("could not run the pinned uv to install the Sidepull runtime")?;
         let out = tokio::select! {
             o = tokio::time::timeout(PROVISION_DEADLINE, child.wait_with_output()) => o,
             _ = job.until_cancelled() => return Err(Stop::Cancelled),
         };
         let out = out
-            .map_err(|_| anyhow!("installing the Unridden runtime's dependencies took over {PROVISION_DEADLINE:?}"))?
+            .map_err(|_| anyhow!("installing the Sidepull runtime's dependencies took over {PROVISION_DEADLINE:?}"))?
             .context("waiting for uv")?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output");
-            return Err(anyhow!("uv could not install the Unridden runtime's dependencies: {}", last.trim()).into());
+            return Err(anyhow!("uv could not install the Sidepull runtime's dependencies: {}", last.trim()).into());
         }
         if !dir.join("venv/bin/python").is_file() {
             return Err(anyhow!("uv finished without creating the runtime's Python environment").into());
@@ -2018,7 +2018,7 @@ impl Manager {
                     })?;
                 } else {
                     let _lease = self.worker_lease()?.ok_or_else(|| {
-                        anyhow!("The Unridden worker is busy. Stop it and retry the repair to reuse the download.")
+                        anyhow!("The Sidepull worker is busy. Stop it and retry the repair to reuse the download.")
                     })?;
                     std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
                 }
@@ -2525,7 +2525,7 @@ async fn untar(job: &Job, archive: &Path, into: &Path, strip: u32) -> Result<(),
     if let Some(path) = std::env::var_os("PATH") {
         cmd.env("PATH", path);
     }
-    let child = cmd.spawn().context("could not run tar to unpack the Unridden runtime")?;
+    let child = cmd.spawn().context("could not run tar to unpack the Sidepull runtime")?;
     let out = tokio::select! {
         o = child.wait_with_output() => o.context("waiting for tar")?,
         _ = job.until_cancelled() => return Err(Stop::Cancelled),

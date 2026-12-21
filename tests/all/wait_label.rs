@@ -116,7 +116,7 @@ async fn local_decisions_never_fall_back_to_the_hosted_model() {
     b.join("t1", "widgets#12").await;
     b.gate("t1", CI).await;
     let state = b.settled().await;
-    assert_eq!(b.hosted_requests(), 0, "Unridden is not installed, so the wait stays unexplained");
+    assert_eq!(b.hosted_requests(), 0, "Sidepull is not installed, so the wait stays unexplained");
     assert_eq!(b.client.asked(), 0);
     assert!(ticket(&state, "widgets#12").get("inferredWait").is_none(), "{state}");
 }

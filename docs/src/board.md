@@ -2179,7 +2179,7 @@ the shared setting. Browsers following the board default pick it up on reload.
 | | Flow queue | Launch mode, open ticket and execution limits, repository discovery, opt-in filters and file conflicts |
 | | Pools | [Model pools](config.md#pools), their members and [instance reserves](config.md#instance-reserves) |
 | | Messages & nudges | Link timing, wake events, body and reply limits, digest length and the `roles` JSON editor |
-| Advanced | Decisions & provider | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-unridden) |
+| Advanced | Decisions & provider | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-sidepull) |
 | | TypeSafe & API key | [TypeSafe](config.md#typesafe) access, model, region, timeout and [API key](#the-typesafe-key) |
 | | Runtime | Timeouts, run limits, watcher interval, hold limits and update checks |
 | | Tools & upstreams | Blocked tools (`deny`) and the `upstreams` JSON editor under **MCP servers** |
@@ -2573,10 +2573,10 @@ back, so the field is always empty after a save.
   any other file shows where it comes from, and Settings neither replaces nor
   removes it. Change the reference in the config file instead.
 
-### Local model (Unridden)
+### Local model (Sidepull)
 
-Picking **Local (Unridden)** as the Decisions provider shows **Local model
-(Unridden)** under it, where you install, test and run the model with no
+Picking **Local (Sidepull)** as the Decisions provider shows **Local model
+(Sidepull)** under it, where you install, test and run the model with no
 terminal. It also shows whenever inspan has files to remove, such as an
 installed model or what a failed install left, so you can clean up after
 picking another provider. Nothing here asks TypeSafe or reads its key,
@@ -2587,7 +2587,7 @@ own rules, never Hosted.
 The section names the machine it installs on, which is the one this board's
 inspan runs on, its platform, the install folder and its free disk space. It
 installs on Linux x86-64 and on a Mac with Apple Silicon (`macos-arm64`). On a
-machine Unridden can't run on, such as an Intel Mac, an x86-64 inspan under
+machine Sidepull can't run on, such as an Intel Mac, an x86-64 inspan under
 Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
 `libgomp.so.1`, it says why and what to do, and its install buttons are off.
 
@@ -2604,7 +2604,7 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   file against its sha256 before use: a download that doesn't match is
   deleted and the install fails, and **Retry** fetches it again. The first install also fetches the runtime, so its list is longer, and
   while no runtime is installed the card says that building it also downloads
-  CPython and the Python packages Unridden's lock file pins. All of this comes from the
+  CPython and the Python packages Sidepull's lock file pins. All of this comes from the
   manifest built into inspan.
 - **Quantization.** A model with more than one quant gets a **Quantization**
   picker. It starts on the installed quant, else on the quant the install
@@ -2628,7 +2628,7 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   is off. On a Mac whose memory can't hold a model with 8 GiB to spare for
   macOS and your apps, that card says how much memory it needs, names the
   model that fits, and its button is off: a 24 GB Mac installs E4B and not
-  26B-A4B. The runtime line shows the installed Unridden version and worker
+  26B-A4B. The runtime line shows the installed Sidepull version and worker
   flavor. When a model is installed but the next install would build the
   runtime, because it is missing, damaged or built for another worker flavor
   than this machine now needs, **Repair runtime** builds it again and keeps
@@ -2636,13 +2636,13 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
 - **Make active** switches the active model, after you confirm, and restarts
   a running worker on it. **Remove** deletes the model file inspan recorded,
   after you confirm, as long as it is unchanged since inspan wrote it or still
-  matches its sha256. **Remove Unridden** deletes what inspan manages in the
+  matches its sha256. **Remove Sidepull** deletes what inspan manages in the
   folder: the runtime folders and everything in them, downloads finished or
   not, staging folders, the record, each model file that is unchanged since
   inspan wrote it or matches its pinned sha256, and, in each run folder
   inspan made for the worker there or in the system's temporary folder, the
   socket and the log, then the folder once empty, as
-  [Removing](config.md#installing-unridden) says. Both stop the
+  [Removing](config.md#installing-sidepull) says. Both stop the
   worker first when it runs those files. Other files in the folder stay.
 - **Worker.** Once a model is installed the worker line shows **Installed,
   not running**, **Starting** (loading can take minutes), **Ready** with the
@@ -6322,27 +6322,27 @@ the [TypeSafe error code](config.md#typesafe) of a failed test.
 A save of `file` that repeats `typesafe` or one of its keys is a 422 naming
 that key, since JSON would keep only the last value.
 
-### Unridden install
+### Sidepull install
 
-`/api/settings/unridden` [installs Unridden](config.md#installing-unridden)
+`/api/settings/unridden` [installs Sidepull](config.md#installing-sidepull)
 on the machine that runs inspan, with the same access rules and CSRF token as
 `/api/settings`. Settings shows it under
-[Local model (Unridden)](#local-model-unridden). Each route answers with the
+[Local model (Sidepull)](#local-model-sidepull). Each route answers with the
 install's status:
 
 | Field | Holds |
 |---|---|
 | `machine`, `platform` | The host name and platform, such as `linux-x64`, that the install runs on |
-| `supported`, `refused` | Whether this machine can install Unridden, and why not |
+| `supported`, `refused` | Whether this machine can install Sidepull, and why not |
 | `folder` | The folder inspan installs into |
-| `version`, `flavor` | The pinned Unridden version, and the worker flavor (`cpu`, `cuda12`, `cuda13` or `metal`) an install would pick here |
+| `version`, `flavor` | The pinned Sidepull version, and the worker flavor (`cpu`, `cuda12`, `cuda13` or `metal`) an install would pick here |
 | `free` | Free disk space in that folder, in bytes, or `null` |
 | `memory` | This Mac's physical memory, in bytes, or `null` elsewhere and when inspan can't read it |
 | `runtime` | The installed runtime's `{version, flavor}`, or `null` |
 | `active` | The active model's id, or `null` |
-| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one the install record names when this machine runs it, else the one inspan picks here; an install without `quant` takes the same quant, except that it replaces an installed quant this machine no longer runs), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why an install of it would be refused here: the device of the worker an install builds can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Unridden has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
+| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one the install record names when this machine runs it, else the one inspan picks here; an install without `quant` takes the same quant, except that it replaces an installed quant this machine no longer runs), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why an install of it would be refused here: the device of the worker an install builds can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Sidepull has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
 | `job` | The latest install: `{id, model, quant, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
-| `removable` | Whether removing Unridden may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
+| `removable` | Whether removing Sidepull may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
 | `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor or other pins than this machine now needs. `false` when the platform is refused |
 
 `POST /api/settings/unridden/install` `{"model": "e4b"}` starts an install in
@@ -6355,7 +6355,7 @@ worker's device runs it, repairing its files if they need it, or else installs
 [ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-select-an-unridden-quant-by-the-workers-hardware.md)
 describes. It
 answers 404 for an unknown model or quant, 409 while another install runs, 422 for a
-platform Unridden doesn't support, a quant the worker's device can't run, a model the Mac's memory can't hold, or a managed folder that is on another disk
+platform Sidepull doesn't support, a quant the worker's device can't run, a model the Mac's memory can't hold, or a managed folder that is on another disk
 or that inspan can't read and write, and 507 when the disk is too full, each
 before anything is downloaded. An install whose device can no longer run the
 quant by the time its files are in, as when `decisions.unridden.device` changed
@@ -6374,16 +6374,16 @@ another inspan process that shares the folder. An install, a switch or a model
 removal answers 500 when `install.json` can't be read, and leaves the folder
 alone. `DELETE /api/settings/unridden` still clears it.
 
-### Unridden worker
+### Sidepull worker
 
-`/api/settings/unridden/worker` [runs the installed model](config.md#running-unridden),
+`/api/settings/unridden/worker` [runs the installed model](config.md#running-sidepull),
 with the same access rules and CSRF token as `/api/settings`. Each route
 answers with the worker's state:
 
 | Field | Holds |
 |---|---|
 | `state` | `installed` (not running), `starting`, `ready`, `unavailable` or `stopped` |
-| `reason` | Why it is `unavailable`, such as Unridden not being installed, a start that failed, a device that can't run the installed quant, or the worker exiting, or `null` |
+| `reason` | Why it is `unavailable`, such as Sidepull not being installed, a start that failed, a device that can't run the installed quant, or the worker exiting, or `null` |
 | `model`, `weights` | The model it runs, or would run, and that model's pinned sha256 |
 | `device` | Where it runs: `cpu`, the GPU's index and name, `Apple GPU (Metal)` on a Mac, or `null` when it isn't running |
 | `pid` | The worker process inspan started, or `null` |
@@ -6621,13 +6621,13 @@ return the updated workflow view.
 | `PUT /api/settings/typesafe-key` `{key}` | Loopback or the Tailscale owner: write the key to inspan's own key file, and point `typesafe.apiKey` at it when no reference is set; 409 for a key inspan doesn't manage |
 | `DELETE /api/settings/typesafe-key` | Loopback or the Tailscale owner: clear `typesafe.apiKey` and delete inspan's own key file; 409 for a key inspan doesn't manage |
 | `POST /api/settings/typesafe-key/test` | Loopback or the Tailscale owner: send TypeSafe one synthetic question and return `{ok, code, message, model, latencyMs}` |
-| `GET /api/settings/unridden` | Loopback or the Tailscale owner: the Unridden install's status. See [Unridden install](#unridden-install) |
+| `GET /api/settings/unridden` | Loopback or the Tailscale owner: the Sidepull install's status. See [Sidepull install](#sidepull-install) |
 | `POST /api/settings/unridden/install` `{model}` | Loopback or the Tailscale owner: start installing the runtime and that model; 202 with the job, 404, 409, 422 or 507 before anything is downloaded |
 | `POST /api/settings/unridden/cancel` `{job?}` | Loopback or the Tailscale owner: cancel the running install, keeping the last working one; 409 when the named `job` is no longer running |
 | `PUT /api/settings/unridden/active` `{model}` | Loopback or the Tailscale owner: make an installed model the active one, restarting a running worker on it; 404 when it isn't installed |
 | `DELETE /api/settings/unridden/models/{model}` | Loopback or the Tailscale owner: delete one installed model's weights; 409 while an install runs |
-| `DELETE /api/settings/unridden` | Loopback or the Tailscale owner: delete everything inspan installed for Unridden, and nothing else; 409 while an install runs |
-| `GET /api/settings/unridden/worker` | Loopback or the Tailscale owner: the Unridden worker's state. See [Unridden worker](#unridden-worker) |
+| `DELETE /api/settings/unridden` | Loopback or the Tailscale owner: delete everything inspan installed for Sidepull, and nothing else; 409 while an install runs |
+| `GET /api/settings/unridden/worker` | Loopback or the Tailscale owner: the Sidepull worker's state. See [Sidepull worker](#sidepull-worker) |
 | `POST /api/settings/unridden/worker/start` | Loopback or the Tailscale owner: start the worker in the background; 202 with its state |
 | `POST /api/settings/unridden/worker/unload` | Loopback or the Tailscale owner: stop the worker to free its memory; the next board question starts it |
 | `POST /api/settings/unridden/worker/stop` | Loopback or the Tailscale owner: stop the worker and keep it stopped |

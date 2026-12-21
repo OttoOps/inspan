@@ -629,7 +629,7 @@ export const TYPESAFE_REGIONS = [
 export const DECISION_PROVIDERS = [
   ["off", "Off"],
   ["typesafe", "Hosted (TypeSafe Jev)"],
-  ["unridden", "Local (Unridden)"],
+  ["unridden", "Local (Sidepull)"],
 ] as const;
 
 function followedProvider(conf: Json | undefined): string {

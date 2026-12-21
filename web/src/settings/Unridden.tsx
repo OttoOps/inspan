@@ -115,7 +115,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
         setLoadErr("");
       })
       .catch((e: unknown) => {
-        if (!ctl.signal.aborted) setLoadErr("Could not read the Unridden install: " + errText(e));
+        if (!ctl.signal.aborted) setLoadErr("Could not read the Sidepull install: " + errText(e));
       })
       .finally(() => {
         if (!ctl.signal.aborted) setBusy("");
@@ -137,7 +137,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
         return s;
       } catch (e) {
         if (!alive.current || ctl.signal.aborted) return null;
-        setLoadErr("Could not read the Unridden install: " + errText(e));
+        setLoadErr("Could not read the Sidepull install: " + errText(e));
         setInstallRetry((n) => n + 1);
         return null;
       }
@@ -235,7 +235,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
       const m = confirm.model;
       void act("remove", `Removing ${m.name}...`, () => store.settings.removeUnriddenModel(m.id), statusThen(() => ({ text: `${m.name} was removed.`, tone: "good" })));
     } else {
-      void act("remove", "Removing Unridden...", () => store.settings.removeUnridden(), statusThen(() => ({ text: "Unridden was removed. Other files in its folder were left alone.", tone: "good" })));
+      void act("remove", "Removing Sidepull...", () => store.settings.removeUnridden(), statusThen(() => ({ text: "Sidepull was removed. Other files in its folder were left alone.", tone: "good" })));
     }
   }
 
@@ -262,7 +262,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
     return (
       <section className="md-sec ud" aria-labelledby={`${id}-h`}>
         <div className="md-sec-h">
-          <h3 tabIndex={-1} id={`${id}-h`}>Local model (Unridden)</h3>
+          <h3 tabIndex={-1} id={`${id}-h`}>Local model (Sidepull)</h3>
           <span className={line.tone === "bad" ? "md-cur bad" : "md-cur"} id="unridden-state" role="status">
             {line.text}
           </span>
@@ -278,7 +278,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
   const deviceRefused = isDeviceRefusal(status.refused);
   const startBlocked = deviceRefused || status.models.some((m) => m.active && !installedQuantRuns(m));
   const headline: Line = !status.supported
-    ? { text: deviceRefused ? "Check the Unridden device setting." : "This machine can't run a local model.", tone: "bad" }
+    ? { text: deviceRefused ? "Check the Sidepull device setting." : "This machine can't run a local model.", tone: "bad" }
     : installing
       ? { text: `Installing ${modelName(status, job.model)}.`, tone: "" }
       : !status.models.some((m) => m.installed)
@@ -287,9 +287,9 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
           ? workerLine(worker, status)
           : { text: "", tone: "" };
   const runtime = status.runtime
-    ? `Unridden ${status.runtime.version}, ${flavorName(status.runtime.flavor)} worker, is installed.`
+    ? `Sidepull ${status.runtime.version}, ${flavorName(status.runtime.flavor)} worker, is installed.`
     : status.supported
-      ? `Not installed yet. The first install also fetches Unridden ${status.version}${status.flavor ? ` with its ${flavorName(status.flavor)} worker` : ""}.`
+      ? `Not installed yet. The first install also fetches Sidepull ${status.version}${status.flavor ? ` with its ${flavorName(status.flavor)} worker` : ""}.`
       : "Not installed.";
   const w = worker?.state;
   const shownJob = job && !(job.stage === "done" && !status.models.some((m) => m.id === job.model && m.installed)) ? job : null;
@@ -298,7 +298,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
   return (
     <section className="md-sec ud" aria-labelledby={`${id}-h`}>
       <div className="md-sec-h">
-        <h3 tabIndex={-1} id={`${id}-h`}>Local model (Unridden)</h3>
+        <h3 tabIndex={-1} id={`${id}-h`}>Local model (Sidepull)</h3>
         <span className={headline.tone === "bad" ? "md-cur bad" : headline.tone === "good" ? "md-cur good" : "md-cur"} id="unridden-state" role="status">
           {headline.text}
         </span>
@@ -413,7 +413,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                 </details>
               ) : null}
               {status.supported && status.buildsRuntime ? (
-                <p className="meta">Building the runtime also downloads CPython and the Python packages Unridden&apos;s lock file pins, each checked against its hash.</p>
+                <p className="meta">Building the runtime also downloads CPython and the Python packages Sidepull&apos;s lock file pins, each checked against its hash.</p>
               ) : null}
               {swap ? <p className="meta">Installing {pickName} replaces the installed {m.quants.find((q) => q.id === m.quant)?.name ?? m.quant} once it is in place.</p> : null}
               <div className="md-acts">
@@ -484,7 +484,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
       {any ? (
         <div className="md-acts">
           <button className="pbtn" type="button" id="unridden-remove-all" disabled={off || installing} onClick={() => setConfirm({ kind: "removeAll" })}>
-            Remove Unridden
+            Remove Sidepull
           </button>
         </div>
       ) : null}
@@ -495,7 +495,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               ? `Make ${confirm.model.name} the active model? A running worker restarts on it, and loading can take minutes.`
               : confirm.kind === "remove"
                 ? removeLine(confirm.model)
-                : `Remove Unridden? Inspan stops the worker and deletes what it manages in ${status.folder}: the runtime folders and everything in them, downloads finished or not, staging folders, its record, and each model file that is unchanged since inspan wrote it or matches its pinned sha256. In each run folder it made for the worker, there or in the system's temporary folder, it deletes the socket and the log, then the folder once empty. Other files stay.`}
+                : `Remove Sidepull? Inspan stops the worker and deletes what it manages in ${status.folder}: the runtime folders and everything in them, downloads finished or not, staging folders, its record, and each model file that is unchanged since inspan wrote it or matches its pinned sha256. In each run folder it made for the worker, there or in the system's temporary folder, it deletes the socket and the log, then the folder once empty. Other files stay.`}
           </span>
           <button ref={keep} className="pbtn" type="button" id="unridden-keep" onClick={() => setConfirm(null)}>
             Keep it
