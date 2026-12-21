@@ -114,7 +114,7 @@ CREATE TABLE IF NOT EXISTS pr_events (
   PRIMARY KEY (repo, pr, event, ticket));
 CREATE TABLE IF NOT EXISTS merges_seen (
   repo TEXT NOT NULL, pr INTEGER NOT NULL, observed_at TEXT NOT NULL, merged_at TEXT,
-  tickets TEXT NOT NULL DEFAULT '[]', legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (repo, pr));
+  tickets TEXT NOT NULL DEFAULT '[]', legacy INTEGER NOT NULL DEFAULT 0, title TEXT, PRIMARY KEY (repo, pr));
 CREATE INDEX IF NOT EXISTS merges_seen_at ON merges_seen (observed_at);
 CREATE INDEX IF NOT EXISTS links_opened ON links (parent, json_extract(data, '$.opened'));
 CREATE TABLE IF NOT EXISTS pairing_tokens (
@@ -1185,6 +1185,7 @@ pub struct MergeSeen {
     pub pr: u64,
     pub observed_at: String,
     pub merged_at: Option<String>,
+    pub title: Option<String>,
     pub tickets: Vec<String>,
 }
 
@@ -1991,6 +1992,13 @@ impl Store {
             if has == 0 {
                 conn.execute_batch(&format!("ALTER TABLE asks ADD COLUMN {column} TEXT"))?;
             }
+        }
+        if !conn.column_exists(None, "merges_seen", "title")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "merges_seen", "title")? {
+                tx.execute_batch("ALTER TABLE merges_seen ADD COLUMN title TEXT")?;
+            }
+            tx.commit()?;
         }
         Self::backfill_merges_seen(conn)?;
         conn.execute(
@@ -4536,14 +4544,26 @@ impl Store {
         merged_at: Option<&str>,
         tickets: &[&str],
     ) -> Result<bool> {
+        self.merge_seen_with_title(repo, pr, observed_at, merged_at, tickets, None)
+    }
+
+    pub(crate) fn merge_seen_with_title(
+        &self,
+        repo: &str,
+        pr: u64,
+        observed_at: &str,
+        merged_at: Option<&str>,
+        tickets: &[&str],
+        title: Option<&str>,
+    ) -> Result<bool> {
         let repo = repo.to_ascii_lowercase();
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let old: Option<(String, Option<String>, String)> = tx
+        let old: Option<(String, Option<String>, String, Option<String>)> = tx
             .query_row(
-                "SELECT observed_at, merged_at, tickets FROM merges_seen WHERE repo = ?1 AND pr = ?2",
+                "SELECT observed_at, merged_at, tickets, title FROM merges_seen WHERE repo = ?1 AND pr = ?2",
                 params![repo, pr as i64],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
         let mut held: Vec<String> = old.as_ref().map_or(Ok(Vec::new()), |o| serde_json::from_str(&o.2))?;
@@ -4553,19 +4573,23 @@ impl Store {
             }
         }
         let observed = match &old {
-            Some((was, _, _)) if was.as_str() <= observed_at => was.clone(),
+            Some((was, ..)) if was.as_str() <= observed_at => was.clone(),
             _ => observed_at.to_string(),
         };
         let merged = old.as_ref().and_then(|o| o.1.clone()).or_else(|| merged_at.map(String::from));
         let held = serde_json::to_string(&held)?;
-        if old.as_ref().is_some_and(|(o, m, t)| *o == observed && *m == merged && *t == held) {
+        let title = old.as_ref().and_then(|o| o.3.as_deref()).or(title);
+        if old
+            .as_ref()
+            .is_some_and(|(o, m, t, name)| *o == observed && *m == merged && *t == held && name.as_deref() == title)
+        {
             return Ok(false);
         }
         tx.execute(
-            "INSERT INTO merges_seen (repo, pr, observed_at, merged_at, tickets) VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO merges_seen (repo, pr, observed_at, merged_at, tickets, title) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (repo, pr) DO UPDATE SET observed_at = excluded.observed_at,
-               merged_at = excluded.merged_at, tickets = excluded.tickets",
-            params![repo, pr as i64, observed, merged, held],
+               merged_at = excluded.merged_at, tickets = excluded.tickets, title = excluded.title",
+            params![repo, pr as i64, observed, merged, held, title],
         )?;
         self.commit(tx)?;
         Ok(true)
@@ -4594,13 +4618,14 @@ impl Store {
         let (merges, merge_total, start_raws, start_total, metas, refs) = self.with(|c| {
             let tx = c.unchecked_transaction()?;
             let mut st = tx.prepare(
-                "SELECT repo, pr, observed_at, merged_at, tickets FROM merges_seen
+                "SELECT repo, pr, observed_at, merged_at, title, tickets FROM merges_seen
                  WHERE observed_at >= ?1 AND observed_at <= ?2 AND legacy = 0
                  ORDER BY observed_at DESC, repo, pr LIMIT ?3",
             )?;
-            let merges: Vec<(String, i64, String, Option<String>, String)> = st
+            type MergeRow = (String, i64, String, Option<String>, Option<String>, String);
+            let merges: Vec<MergeRow> = st
                 .query_map(params![from, to, cap as i64], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             let merge_total: i64 = tx.query_row(
@@ -4635,11 +4660,11 @@ impl Store {
         })?;
         let merges = merges
             .into_iter()
-            .map(|(repo, pr, observed_at, merged_at, tickets)| {
+            .map(|(repo, pr, observed_at, merged_at, title, tickets)| {
                 let mut tickets: Vec<String> = serde_json::from_str(&tickets)
                     .with_context(|| format!("merges_seen tickets for #{pr} are not a JSON list"))?;
                 tickets.truncate(MERGE_TICKETS);
-                Ok(MergeSeen { repo, pr: pr as u64, observed_at, merged_at, tickets })
+                Ok(MergeSeen { repo, pr: pr as u64, observed_at, merged_at, title, tickets })
             })
             .collect::<Result<_>>()?;
         let tickets = Self::decode_links(refs)?.into_iter().map(|l| (l.child.clone(), l)).collect();
@@ -10115,6 +10140,31 @@ mod tests {
         assert_eq!(racer.join().unwrap(), held);
         let rows: i64 = holder.lock().query_row("SELECT count(*) FROM messages", [], |r| r.get(0)).unwrap();
         assert_eq!(rows, 1);
+    }
+
+    #[test]
+    fn merge_titles_survive_upgrade_and_enrichment_without_recounting() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let first = "2026-11-17T12:01:00Z";
+        let later = "2026-11-17T12:05:00Z";
+        store.merge_seen("acme/tools", 1, first, None, &["ticket-one"]).unwrap();
+        store.lock().execute_batch("ALTER TABLE merges_seen DROP COLUMN title").unwrap();
+        drop(store);
+
+        let store = Store::open(dir.path()).unwrap();
+        let read = || store.dispatch_history("2026-11-17T11:30:00Z", "2026-11-17T13:00:00Z", 10).unwrap();
+        assert_eq!(read().merges[0].title, None);
+        let name = Some("Restore exports");
+        assert!(store.merge_seen_with_title("Acme/Tools", 1, later, None, &[], name).unwrap());
+        assert!(!store.merge_seen_with_title("acme/tools", 1, later, None, &[], Some("renamed")).unwrap());
+        assert!(!store.merge_seen("acme/tools", 1, later, None, &[]).unwrap());
+        let now = read();
+        assert_eq!(now.merge_total, 1);
+        let row = &now.merges[0];
+        assert_eq!(row.title.as_deref(), name);
+        assert_eq!(row.observed_at, first);
+        assert_eq!(row.tickets, ["ticket-one"]);
     }
 
     #[test]
