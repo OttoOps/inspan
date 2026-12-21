@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.125.1](https://github.com/OttoOps/inspan/compare/v0.125.0...v0.125.1) - 2026-12-21
+
+### Fixed
+
+- open initiatives from Glance rings
+
 ## [0.125.0](https://github.com/OttoOps/inspan/compare/v0.124.0...v0.125.0) - 2026-12-21
 
 ### Added
