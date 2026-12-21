@@ -403,7 +403,7 @@ impl Wf {
         Ok(links)
     }
 
-    async fn closing_names(&self, found: &[ClosingPr], claims: &[ClosingClaim]) -> Result<Vec<(String, Named)>> {
+    fn closing_claim_names(&self, claims: &[ClosingClaim]) -> Result<HashSet<String>> {
         let links = self.linked_github_prs()?;
         let mut needed = HashSet::new();
         for claim in claims {
@@ -419,6 +419,11 @@ impl Wf {
                 needed.extend(others.iter().cloned());
             }
         }
+        Ok(needed)
+    }
+
+    async fn closing_names(&self, found: &[ClosingPr], mut needed: HashSet<String>) -> Result<Vec<(String, Named)>> {
+        let links = self.linked_github_prs()?;
         for c in found {
             if let Some(others) = links.get(&c.pr.number).filter(|rs| !rs.contains(&c.pr.key())) {
                 needed.extend(others.iter().cloned());
@@ -490,13 +495,14 @@ impl Wf {
     pub(crate) async fn learn_closing_prs(&self) -> Result<bool> {
         let claims = self.store.closing_claims()?;
         let (found, names, states) = crate::github::owner_read(async {
-            let found = if claims.is_empty() {
+            let needed = self.closing_claim_names(&claims)?;
+            let found = if needed.is_empty() {
                 self.closing_found().await
             } else {
                 crate::github::owner_read_for(crate::github::OWNER_READ_LIMIT / 2, self.closing_found()).await
             };
             let discovered = found.as_deref().unwrap_or_default();
-            let names = self.closing_names(discovered, &claims).await?;
+            let names = self.closing_names(discovered, needed).await?;
             let states = self.released_states(&claims, discovered, &names).await?;
             Ok((found, names, states))
         })
@@ -520,9 +526,15 @@ impl Wf {
                     .map(|c| c.repo_id.as_str())
             });
             let Some(id) = id else { continue };
-            if let ClaimState::Shown(current, aliases) = closing_claim(id, Some(links), &names)
-                && self.store.loose_pr_retire_closing(&row, id, &current, &aliases)?
+            let ClaimState::Shown(current, mut aliases) = closing_claim(id, Some(links), &names) else { continue };
+            if row.repo_id.is_some()
+                && !names.iter().any(|(asked, result)| {
+                    asked == &row.repo || matches!(result, Named::Is { name, .. } if name == &row.repo)
+                })
             {
+                aliases.insert(row.repo.clone());
+            }
+            if self.store.loose_pr_retire_closing(&row, id, &current, &aliases)? {
                 changed = true;
                 self.resolve_loose_cards(&row.repo, row.number, "a ticket or worker tracks it now")?;
             }

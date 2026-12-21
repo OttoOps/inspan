@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use crate::board::parse_github_issue_only;
@@ -576,6 +577,10 @@ fn open_found(resp: &Value, repos: &[(&str, &str)]) -> Vec<(usize, OpenChange)> 
     out
 }
 
+fn read_groups<T>(reads: impl Iterator<Item = impl Future<Output = T>>) -> impl Future<Output = Vec<T>> {
+    stream::iter(reads.collect::<Vec<_>>()).buffer_unordered(8).collect()
+}
+
 impl GithubHost {
     async fn read_github(&self, refs: &[&ChangeRef]) -> Result<Vec<Read>> {
         let mut out = Vec::with_capacity(refs.len());
@@ -601,10 +606,13 @@ impl GithubHost {
         let batches = owner_batches(&*self.0, &repos).await;
         let mut failed = Vec::new();
         let mut out: Vec<_> = chunk.iter().map(|_| Read::Failed("GitHub returned no read".into())).collect();
-        for batch in &batches {
+        let reads = batches.iter().map(|batch| async move {
             let refs: Vec<_> = batch.indices.iter().map(|&i| chunk[i]).collect();
             let (query, vars) = batch_query(&refs);
-            match batch.run(self.read_batch(&query, vars, "reconcile")).await {
+            (batch, batch.run(self.read_batch(&query, vars, "reconcile")).await)
+        });
+        for (batch, result) in read_groups(reads).await {
+            match result {
                 Ok(resp) => {
                     for (k, &i) in batch.indices.iter().enumerate() {
                         out[i] = match batch_read(&resp, k) {
@@ -773,7 +781,7 @@ impl CodeHost for GithubHost {
                     let refs: Vec<_> = batch.indices.iter().map(|&i| chunk[i]).collect();
                     batch.run(self.closing_batch(&refs, &batch.indices)).await
                 });
-                for read in futures_util::future::join_all(reads).await {
+                for read in read_groups(reads).await {
                     match read {
                         Ok(found) => ordered.extend(found),
                         Err(e) => failed.push(e),
@@ -803,10 +811,14 @@ impl CodeHost for GithubHost {
                     .filter(|(_, a)| a.node.is_some() || (1..=i32::MAX as u64).contains(&a.number))
                     .collect();
                 let repos: Vec<_> = sent.iter().map(|(_, a)| a.repo.as_str()).collect();
-                for batch in owner_batches(&*self.0, &repos).await {
-                    batches += 1;
+                let groups = owner_batches(&*self.0, &repos).await;
+                batches += groups.len();
+                let reads = groups.iter().map(|batch| {
                     let asks: Vec<_> = batch.indices.iter().map(|&i| sent[i].1).collect();
-                    match batch.run(self.issue_batch(&asks)).await {
+                    async move { (batch, batch.run(self.issue_batch(&asks)).await) }
+                });
+                for (batch, result) in read_groups(reads).await {
+                    match result {
                         Ok(read) => {
                             for (&i, outcome) in batch.indices.iter().zip(read) {
                                 answers[sent[i].0] = match outcome {
@@ -929,12 +941,19 @@ impl GithubHost {
         let mut failed = Vec::new();
         let mut changes = Vec::new();
         let mut names = std::collections::HashMap::new();
-        for batch in &batches {
+        let reads = batches.iter().map(|batch| {
             let split = batch.indices.partition_point(|&i| i < watched);
             let keys: Vec<_> = batch.indices.iter().map(|&i| valid[i].2).collect();
             let (named, asked) = keys.split_at(split);
             let (query, vars) = open_query(named, asked);
-            match batch.run(self.read_batch(&query, vars, "open pull requests")).await {
+            async move {
+                let result = batch.run(self.read_batch(&query, vars, "open pull requests")).await;
+                (batch, keys, split, result)
+            }
+        });
+        for (batch, keys, split, result) in read_groups(reads).await {
+            let (named, asked) = keys.split_at(split);
+            match result {
                 Ok(resp) => {
                     changes.extend(open_found(&resp, named).into_iter().map(|(i, c)| (batch.indices[i], c)));
                     names.extend(

@@ -5419,10 +5419,12 @@ read. Your login might lack access to a pull request the App can still see.
 The board keeps results from completed queries and pages when a later one
 fails or times out.
 
-For closing pull requests, the board starts the App and login queries
-together so a slow page on one doesn't delay the other. When a ticket or
-worker has taken over a closing pull request, the board gives discovery
-up to 30 seconds of the minute. That leaves time to check repository names
+For a single owner, the board starts the App and login queries together
+so a slow page on one doesn't delay the other. With multiple owners, it
+runs up to eight queries at a time. When a ticket or worker links a pull
+request that could match a closing row, or has already taken one over,
+the board gives closing discovery up to 30 seconds of the minute.
+That leaves time to check repository names
 and whether the pull request should return to PRs in progress. A failed
 name check leaves a verified rename in place. The board drops an old name
 when GitHub reports it missing or identifies a different repository.
