@@ -228,3 +228,35 @@ test("a bend in the chart opens the status of the line it belongs to", async ({ 
   await expect(chart.getByRole("button", { name: "1 moving" })).toHaveAttribute("aria-pressed", "true");
   await expect(chart.getByRole("button", { name: "1 blocked" })).toHaveAttribute("aria-pressed", "false");
 });
+
+test("a silent stall and the active worker stay in view among multiple blockers", async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1024, height: 768 });
+  const { state, graph } = scene();
+  const labels = ["Diagram editor", "Mobile clients", "Search index", "Document sharing", "Accessibility review"];
+  const groups = labels.map((name, i) => ({ ...subject, id: "run-" + i, threads: ["project-" + i], name }));
+  const tree = groups.map((g, i) => ({
+    ...state.tree[0]!, thread: g.threads[0]!, issue: "acme/atlas#" + (600 + i), label: "atlas#" + (600 + i),
+    status: i === 0 ? "running" : "idle", title: g.name, lastProgressAt: ago(i === 4 ? 36 * 60 : 12),
+    workers: i === 0 ? [{ thread: "diagram-worker", status: "running", label: "Check images", done: false, upAt: ago(5) }] : [],
+  }));
+  const nodes = groups.slice(0, 4).flatMap((g, i) => {
+    const dep = issue("acme/tools", 80 + i, "Restore export support for large documents", {});
+    return [issue(subject.repo, 700 + i, "Check exports", { blockedBy: [dep.id], initiativeId: g.id }), dep];
+  });
+  const initiatives = loadFlow(groups).initiatives.map((g, i) => ({
+    ...g, progress: { ...g.progress, running: Number(!i), waiting: Number(i < 4), graphWaiting: i < 4 ? [nodes[2 * i]!.id] : [] },
+  }));
+  await open(page, {
+    state: { ...loadBoard(gateCards(3), tree, state.history), service: state.service, history: state.history },
+    graph: { ...graph, initiatives, graph: { ...graph.graph, nodes } },
+  });
+  const front = page.locator(".pg-front");
+  const stall = front.locator('.pg-work[data-state="stalled"]');
+  await expect(stall).toContainText("Accessibility review");
+  await expect(stall).toContainText("Cause unknown");
+  await expect(stall).toBeInViewport({ ratio: 1 });
+  await expect(front.getByRole("button", { name: /Running.*Diagram editor/ })).toBeInViewport({ ratio: 1 });
+  await expect(front.locator(".pg-question")).toBeInViewport({ ratio: 1 });
+  await front.getByRole("button", { name: "See all 5", exact: true }).click();
+  await expect(front.locator('.pg-work[data-state="blocked"]')).toHaveCount(4);
+});

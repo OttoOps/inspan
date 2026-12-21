@@ -97,7 +97,8 @@ export function GlanceProjects(props: ProjectsProps) {
   const both = count("stalled") || changedBlock || (!hasRequests && !brief);
   const shortBlocks = !hasRequests && bands.every(b => b.state !== "blocked" || b.items.every(s =>
     !s.x.motion && !s.x.stall && !s.x.dependency && workBrief(s.x).length <= 40));
-  const stuckLimit = !phone && (!brief || shortBlocks || count("stalled")) ? 4 : both ? 2 : 1;
+  const showTogether = stuck <= 4 && (shortBlocks || count("stalled") > 0);
+  const stuckLimit = !phone && (!brief || showTogether) ? 4 : both ? 2 : 1;
   const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
   const size = bands.reduce((sum, b) => sum + b.count, 0);
   const dense = size > 16;
