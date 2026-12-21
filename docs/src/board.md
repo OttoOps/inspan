@@ -1669,15 +1669,21 @@ see the overview.
   arrow means moving, a stop means blocked, an exclamation mark means
   stalled, a circle means a request, two bars mean waiting and a check
   means done. Lines share a stroke when space is tight or more than 16
-  groups are in view. The labels always give the counts. Select a status
-  to see its projects. Select it again or use **Clear status filter** to
-  return. **See all** expands a short list.
+  groups are in view. The labels always give the counts. Select a count
+  or its line to see matching projects under that count. The headline
+  stays in place. Select a different status to switch lists. Select the
+  same count again, choose **Clear filter** or press `Esc` in the overview
+  to return. **See all** expands a short list.
 - A line pulses briefly when the board reports running work. The text
   stays visible with reduced motion. If all Glance knows is how long a
   ticket has gone without progress, it says the cause is unknown.
   Known waits include PR checks and snoozes with wake times.
-- Select a work row to inspect the group. **Initiative details** takes
-  you to the list below. Progress counts issues done, such as `3/8`.
+- On a larger screen, select a project to read its progress and blockers
+  right there. **Collapse** or `Esc` closes those details. Choose
+  **Open full inspector** to follow a dependency or see every ticket.
+  On a phone, tapping the project opens the inspector. Use Back to
+  return to the same project. **Initiative details** takes you to the
+  list below. Progress counts issues done, such as `3/8`.
   A **+** marks a lower bound, as in `3/8+`. With no known total the
   row shows an open count instead. A progress bar appears only when the
   fraction is known and there's room. Glance shows **Completed** once
@@ -1765,8 +1771,11 @@ the due count, or use Focus or Maximize on Needs you.
 
 Scroll past the overview or choose **Board details** to reach the panes.
 For a long request, the full card can extend below the first screen.
-Choose **Overview** in Needs you to return to the top. If you hide
-Needs you and keep Initiatives, **Overview** appears above the panes.
+Scroll up over either pane. A long list scrolls first, then the page
+moves when the list reaches its top. **Back to overview** in the Needs you
+header returns to the top and clears the selected status. Your search
+and the choice of Current work or All groups stay in place. If you hide
+Needs you and keep Initiatives, the button appears above the panes.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
@@ -1966,8 +1975,10 @@ Needs you and keep Initiatives, **Overview** appears above the panes.
   "Skip to Initiatives" reach the rows as in the other presets, and a live
   update holds the rows the same way. The other presets keep the full
   Initiatives table.
-- A click, a tap or Enter on a row opens that initiative's details in
-  [the inspector](#the-inspector): its asks in Needs you, each snooze on its
+- In desktop Glance, click or tap a row or press Enter on it to read
+  details directly below it. The row's **Inspect** button and **Open full
+  inspector** both open [the inspector](#the-inspector). It shows the
+  initiative's asks in Needs you, each snooze on its
   own, its stops, its tickets with their current step and latest note, its
   PR chain and its blockers. The decision area stays on the board behind it,
   and the inspector's top bar keeps the Needs you count, or says

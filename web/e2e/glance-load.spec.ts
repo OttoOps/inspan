@@ -241,14 +241,14 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await expect(pane(page, "issues").locator(".pane-count, .count").first()).toHaveText("23");
     await tab(page, "Initiatives").click();
     for (const { id, name } of INITIATIVES) {
-      await effort(page, id).locator(".ini-g-name").click();
+      await effort(page, id).locator(".ini-go").click();
       await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText(name);
       await expect(drawer(page).getByRole("region", { name: /Open tickets/ }).locator("li")).toHaveCount(INITIATIVES.find((i) => i.id === id)!.threads.length);
       await page.keyboard.press("Escape");
       await expect(drawer(page)).toHaveCount(0);
       await expect(effort(page, id).locator(".ini-go")).toBeFocused();
     }
-    await effort(page, SNOOZED_ON).locator(".ini-g-name").click();
+    await effort(page, SNOOZED_ON).locator(".ini-go").click();
     const asks = drawer(page).getByRole("region", { name: /^Needs you/ }).locator("[data-ask-item]");
     await expect(asks).toHaveCount(2);
     await expect(asks.nth(0)).toContainText(/Snoozed, wakes in 4\dm, at (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2} · ready when after the release branch is cut/);
@@ -349,14 +349,14 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await open(page, { due: 1 });
     await expect(page.locator("html[data-warm-failed]"), "the background load ran and failed").toHaveCount(1);
     blocked = false;
-    await effort(page, "run-search").locator(".ini-g-name").click();
+    await effort(page, "run-search").locator(".ini-go").click();
     await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText("Search reindex");
     await expect(page.getByText("did not load")).toHaveCount(0);
   });
 
   test("a newly urgent request arrives while a row's details are open and while the pointer rests on an answer, and nothing moves under either", async ({ page }) => {
     const { emit } = await open(page, { due: 1 });
-    await effort(page, "track:billing").locator(".ini-g-name").click();
+    await effort(page, "track:billing").locator(".ini-go").click();
     const d = drawer(page);
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Billing");
     await expect(d.getByRole("button", { name: "Go to Needs you, 1 card" })).toBeVisible();
@@ -405,7 +405,7 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await expect(effort(page, STALLED).locator(".ini-g-health")).toContainText("Stalled 6h");
     await moveHead(page).click();
     await expect(ini(page).getByRole("region", { name: "Last hour" })).toContainText(/offline/i);
-    await effort(page, "run-search").locator(".ini-g-name").click();
+    await effort(page, "run-search").locator(".ini-go").click();
     await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText("Search reindex");
     await expect(drawer(page).getByRole("region", { name: /Needs investigation/ })).toContainText("Worker failed");
     await page.keyboard.press("Escape");
@@ -461,9 +461,16 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     }
     await page.keyboard.press("Enter");
     const name = await rows(page).last().locator(".ini-name").innerText();
+    const project = page.getByRole("region", { name: name + " details" });
+    const inspect = project.getByRole("button", { name: "Open full inspector" });
+    await expect(inspect).toBeInViewport();
+    await expect(rows(page).last()).toBeInViewport();
+    await inspect.press("Enter");
     await expect(drawer(page).getByRole("heading", { level: 2 })).toContainText(name);
     await page.keyboard.press("Escape");
-    await expect(rows(page).last().locator(".ini-go")).toBeFocused();
+    await expect(inspect).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rows(page).last().locator(".ini-summary")).toBeFocused();
 
     await tab(page, "Initiatives").focus();
     await page.keyboard.press("ArrowRight");

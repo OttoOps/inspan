@@ -344,9 +344,11 @@ test.describe("the same dashboard on both layouts", () => {
     const last = hero.locator(".pg-work").filter({ hasText: translation });
     await expect(last).toContainText("widgets#104 · External blocker");
     await last.click();
+    if (!isMobile) await page.getByRole("button", { name: "Open full inspector" }).click();
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText(translation);
     if (isMobile) await page.goBack();
     else await page.keyboard.press("Escape");
+    if (!isMobile) await page.keyboard.press("Escape");
     await expect(last).toBeFocused();
     await expect(last).toBeInViewport();
     await expect(hero.getByRole("button", { name: "8 blocked" })).toHaveAttribute("aria-pressed", "true");
@@ -446,9 +448,11 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(rows.last().locator(".pg-progress")).toHaveAttribute("title", "6 done of at least 10");
     await expect(rows.last().locator("progress")).toHaveCount(0);
     await label.click();
+    if (!isMobile) await page.getByRole("button", { name: "Open full inspector" }).click();
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Mobile launch");
     if (isMobile) await page.goBack();
     else await page.keyboard.press("Escape");
+    if (!isMobile) await page.keyboard.press("Escape");
     await expect(label).toBeFocused();
   });
 
@@ -751,6 +755,7 @@ for (const view of ["Current work", "Blocked"]) {
     await expect(delivery).toBeEnabled();
     await expect(delivery).toBeFocused();
     await page.keyboard.press("Enter");
+    if (!isMobile) await page.getByRole("button", { name: "Open full inspector" }).click();
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Delivery");
   });
 }
@@ -782,6 +787,7 @@ for (const focused of ["Accounts", "Delivery"]) {
     await expect(hero.locator('.pg-summary button[data-state="blocked"]')).toHaveText("2 blocked");
     await expect(remaining).toBeFocused();
     await page.keyboard.press("Enter");
+    if (!isMobile) await page.getByRole("button", { name: "Open full inspector" }).click();
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Unstarted");
   });
 }
@@ -1456,6 +1462,91 @@ test("Glance keeps its headline and status buttons in sight and restores the ove
   await expect(blocked).toHaveAttribute("aria-pressed", "false");
   await expect(hero.locator("h1")).toBeInViewport({ ratio: 1 });
   await expect(names).toHaveText(original);
+});
+
+test.describe("Glance on a touch desktop", () => {
+  test.use({ hasTouch: true });
+
+  test("a line and its count select the same projects in place", async ({ page, isMobile }) => {
+    test.skip(isMobile);
+    const hero = await openBlockedBoard(page);
+    const blocked = hero.getByRole("button", { name: "3 blocked" });
+    const start = (await blocked.boundingBox())!.y;
+    const path = hero.locator('g[data-state="blocked"] .pg-route').first();
+    const point = await path.evaluate((el: SVGPathElement) => {
+      const { x, y } = el.getPointAtLength(el.getTotalLength() * .86).matrixTransform(el.getScreenCTM()!);
+      return { x, y };
+    });
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(blocked).toBeFocused();
+    await expect(blocked).toHaveAttribute("aria-pressed", "true");
+    const projects = hero.locator(".pg-work .pg-name");
+    await expect(projects).toHaveText(["History", "Payments", "Refunds"]);
+    await hero.getByRole("button", { name: "2 waiting" }).tap();
+    await expect(projects).toHaveText(["Account sync", "Receipts"]);
+    await hero.getByRole("button", { name: "Clear status filter" }).tap();
+    await expect(projects).toHaveText(["History", "Payments", "Refunds"]);
+    expect((await blocked.boundingBox())!.y).toBe(start);
+    await projects.first().tap();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(hero.getByRole("region", { name: "History details" })).toContainText("Payout service");
+    await hero.getByRole("button", { name: "Collapse", exact: true }).tap();
+    await expect(hero.locator(".pg-facts")).toHaveCount(0);
+  });
+});
+
+test("an open project cannot inspect work that left the current list", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const { flow, recovered, closed } = mixedGlance();
+  await serveBoard(page, recovered, new FakeLayouts("glance"));
+  const emit = await liveStream(page, recovered);
+  await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+  await page.goto("./");
+  const hero = page.locator(".pg-hero");
+  const project = hero.getByRole("button", { name: /Delivery/ });
+  await project.click();
+  const inspect = hero.getByRole("button", { name: "Open full inspector" });
+  await inspect.focus();
+  await emit(closed);
+  await expect(project).toBeDisabled();
+  await expect(inspect).toBeFocused();
+  await expect(inspect).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(project).toBeFocused();
+});
+
+test("Glance explains a project inline and opens the inspector only on request", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const hero = await openBlockedBoard(page);
+  await hero.getByRole("button", { name: "3 blocked" }).click();
+  const project = hero.locator(".pg-work").filter({ hasText: "Refunds" });
+  const y = (await project.boundingBox())!.y;
+  await project.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(project).toHaveAttribute("aria-expanded", "true");
+  const region = page.getByRole("region", { name: "Refunds details" });
+  await expect(region).toContainText("Tax approval");
+  expect((await project.boundingBox())!.y).toBe(y);
+  await expect(hero.locator("h1")).toBeInViewport();
+  await region.getByRole("button", { name: "Open full inspector" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Refunds");
+  await page.keyboard.press("Escape");
+  await expect(region.getByRole("button", { name: "Open full inspector" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(region).toHaveCount(0);
+  await expect(project).toBeFocused();
+  await expect(hero.getByRole("button", { name: "3 blocked" })).toHaveAttribute("aria-pressed", "true");
+  await hero.getByRole("button", { name: "Initiative details" }).click();
+  const row = page.locator("tr[data-init]").filter({ hasText: "Refunds" });
+  await row.locator(".ini-g-name").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(region).toContainText("Tax approval");
+  await expect(row).toBeInViewport();
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect(region).toHaveCount(0);
+  await expect(hero.locator("h1")).toBeInViewport();
 });
 
 for (const id of ["initiatives", "needs"]) {

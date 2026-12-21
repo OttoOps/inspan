@@ -40,7 +40,7 @@ export function useRowNav(onCard: (id: string, from: HTMLElement) => void): void
         card.current(id, row);
         return;
       }
-      const opener = openerOf(row);
+      const opener = row.querySelector<HTMLElement>(".ini-summary") ?? openerOf(row);
       if (!opener) return;
       e.preventDefault();
       opener.click();

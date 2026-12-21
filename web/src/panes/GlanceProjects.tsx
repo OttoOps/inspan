@@ -3,6 +3,7 @@ import { Icon } from "../layout/icons";
 import { activityLabel, glanceState, type glancePortfolio, type GlanceState } from "./glance";
 import { dependencyReason, taskTitle, workBrief, workEvidence } from "./glanceBrief";
 import { GlanceStream } from "./GlanceStream";
+import { useProjectDetails } from "./GlanceProjectDetails";
 import { doneOf, type GlanceRow, type Kept } from "./initiatives";
 
 type Band = ReturnType<typeof glancePortfolio>["statuses"][number];
@@ -65,8 +66,9 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<P
   const ref = compact && name.length > 32 && /^epic:([^/\s]+\/[^#\s]+#\d+)$/.exec(x.id)?.[1];
   const label = ref && ref.length < name.length ? ref : name;
   const { join, detail } = reason(x, name, state);
+  const details = useProjectDetails(x, onInspect, gone, label);
   const concurrent = state === "blocked" && x.motion && !named?.includes(x);
-  return (
+  const button = (
     <button
       type="button"
       className="pg-work"
@@ -74,7 +76,7 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<P
       data-work={x.id}
       aria-disabled={gone || undefined}
       title={gone ? undefined : `${x.name} · ${workEvidence(x)}`}
-      onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
+      {...details.trigger}
     >
       <span className="pg-subject"><span className="pg-name">{label}</span>{!gone && join ? <span className="pg-join" aria-hidden="true"> {join}</span> : null}</span>
       {state === "needs" && x.motion && !gone ? <span className="pg-running">{activityLabel(x)}</span> : null}
@@ -87,6 +89,7 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<P
       <Icon name="chevron" small />
     </button>
   );
+  return <>{button}{details.panel}</>;
 }
 
 export function GlanceProjects(props: ProjectsProps) {

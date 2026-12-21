@@ -220,7 +220,7 @@ for (const [reason, symbolic] of [["unknown dependency status", false], ["a prev
   });
 }
 
-test("a stacked PR replacing an issue keeps the prerequisite count steady", async ({ page, context }) => {
+test("a stacked PR replacing an issue keeps the prerequisite count steady", async ({ page, context, isMobile }) => {
   function sample(returned: boolean) {
     const board = scene({ returned });
     const graph = board.graph.graph;
@@ -242,6 +242,7 @@ test("a stacked PR replacing an issue keeps the prerequisite count steady", asyn
   const row = next.locator('.pg-work[data-work="run-graph"]');
   await expect(row).toContainText("Export support");
   await row.click();
+  if (!isMobile) await next.getByRole("button", { name: "Open full inspector" }).click();
   const dialog = next.getByRole("dialog");
   await expect(dialog).toContainText("PR #90");
   await dialog.getByRole("button", { name: /Inspect dependency acme\/tools#81/ }).click();
@@ -344,7 +345,7 @@ test("a return distinguishes a newly arrived request and a stopped task from a c
   await next.close();
 });
 
-test("a recorded merge cannot move a blocked route, and the reason opens its exact source", async ({ page }) => {
+test("a recorded merge cannot move a blocked route, and the reason opens its exact source", async ({ page, isMobile }) => {
   const fixture = scene({ returned: true });
   await open(page, fixture);
   const row = page.locator('.pg-work[data-work="run-graph"]');
@@ -352,6 +353,7 @@ test("a recorded merge cannot move a blocked route, and the reason opens its exa
   await expect(row).not.toContainText("Running");
   await expect(page.locator(".pg-event")).toContainText("restore uploads for diagrams");
   await row.click();
+  if (!isMobile) await page.getByRole("button", { name: "Open full inspector" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("acme/atlas#604");
   await expect(dialog).toContainText("acme/tools#79 · fix: restore image uploads");
@@ -401,7 +403,7 @@ test("a stale view never becomes a visit and a new service starts fresh", async 
   await other.close();
 });
 
-test("a snooze leaves nothing due while work outside the current projects stays visible", async ({ page }) => {
+test("a snooze leaves nothing due while work outside the current projects stays visible", async ({ page, isMobile }) => {
   const { state, graph } = scene({ blocked: false });
   const ticket = state.tree[0]!;
   const standalone = { ...loadTree().find(t => t.thread === "th-ledger-102")!, repo: "", issue: "", pr: null };
@@ -418,6 +420,7 @@ test("a snooze leaves nothing due while work outside the current projects stays 
   const outside = overview.getByRole("button", { name: /Standalone · Running · Batch conflict resolution/ });
   await expect(outside).toBeInViewport({ ratio: 1 });
   await outside.click();
+  if (!isMobile) await page.getByRole("button", { name: "Open full inspector" }).click();
   await expect(page.getByRole("dialog")).toContainText("ledger#102");
 });
 
@@ -463,11 +466,13 @@ test("the cause stands apart from the projects running workers and both lead to 
   await expect(project).not.toContainText("Ledger");
   await expect(activity).toBeInViewport({ ratio: 1 });
   await project.click();
+  if (!isMobile) await page.getByRole("button", { name: "Open full inspector" }).click();
   const details = page.getByRole("dialog");
   await expect(details).toContainText(first!.id);
   await expect(details).toContainText(second.id);
   if (isMobile) await page.goBack();
   else await page.keyboard.press("Escape");
+  if (!isMobile) await page.keyboard.press("Escape");
   await expect(project).toBeFocused();
   await activity.click();
   const list = page.getByRole("list", { name: "Running workers" });
