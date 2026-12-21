@@ -5659,7 +5659,14 @@ impl Wf {
         }
     }
 
-    pub(crate) async fn check_launch_target(
+    pub(crate) async fn verify_picked_issue(&self, slug: &str, node: Option<&str>) -> Result<(), String> {
+        if let Some(id) = node {
+            self.check_launch_target(slug, Some(id), false, false).await.map_err(|(why, _)| why)?;
+        }
+        Ok(())
+    }
+
+    async fn check_launch_target(
         &self,
         slug: &str,
         node: Option<&str>,
@@ -5790,7 +5797,18 @@ impl Wf {
         let effort_arg = nonempty(a.effort);
         let profile_arg = a.profile.map(|p| p.trim().to_string());
         let note = a.note;
-        let found = match self.find_project_with(&routing, wanted.as_deref(), pre.exact_project_id).await {
+        let found = self.find_project_with(&routing, wanted.as_deref(), pre.exact_project_id).await;
+        if !matches!(found, Ok(ProjectMatch::Found(_)))
+            && let Some(node) = identity.issue_node.as_deref()
+            && let NodeAtSlug::Moved(why) =
+                self.check_launch_target_state(&issue.slug(), Some(node), false, false).await
+        {
+            return Ok((
+                json!({"ok": false, "retryable": true, "nodeMoved": true, "label": err_label, "error": why}),
+                None,
+            ));
+        }
+        let found = match found {
             Ok(_) if seen.as_ref().is_some_and(config_moved) => {
                 let text = format!("Cannot launch {err_label}: {CONFIG_MOVED}");
                 if pre.retry_on_config_move && claimed_jira.is_some() {
