@@ -9,7 +9,7 @@ import { movementOf } from "./movement";
 const id = "initiative 71";
 const key = "b".repeat(32);
 const session = "a".repeat(32);
-const previous: Visit = { session, at: NOW - 5 * MIN, through: NOW - 5 * MIN, groups: { [key]: { state: "blocked", running: false } } };
+const previous: Visit = { session, at: NOW - 5 * MIN, through: NOW - 5 * MIN, groups: { [key]: { state: "blocked", activity: null } } };
 
 describe("visits to Glance", () => {
   it("distinguishes the merge, an end to the block and confirmed activity", () => {
@@ -17,23 +17,33 @@ describe("visits to Glance", () => {
     expect(recentActivity(previous, m)).toEqual({ merges: 1, starts: 0 });
     const change = (current: Visit) => changedGroups(previous, current, [id], [key]);
     expect(change({ ...previous, at: NOW })).toEqual([]);
-    const ready = { state: "waiting" as const, running: false };
+    const ready = { state: "waiting" as const, activity: null };
     expect(change({ ...previous, groups: { [key]: ready } })).toEqual([{ id, before: previous.groups[key], now: ready }]);
-    const running = { state: "moving" as const, running: true };
+    const running = { state: "moving" as const, activity: "worker" as const };
     expect(change({ ...previous, groups: { [key]: running } })[0]?.now).toEqual(running);
-    const sibling = { state: "blocked" as const, running: true };
+    const sibling = { state: "blocked" as const, activity: "worker" as const };
     expect(change({ ...previous, groups: { [key]: sibling } })[0]?.now).toEqual(sibling);
   });
 
   it("describes the real change even when the group remains blocked", () => {
-    const before = { state: "blocked" as const, running: true };
-    const stopped = { ...before, running: false };
-    const waiting = { state: "waiting" as const, running: false };
-    const running = { state: "moving" as const, running: true };
-    expect(transitionText({ id, before, now: stopped })).toBe("no longer running");
-    expect(transitionText({ id, before: stopped, now: before })).toBe("now running");
+    const before = { state: "blocked" as const, activity: "worker" as const };
+    const stopped = { ...before, activity: null };
+    const waiting = { state: "waiting" as const, activity: null };
+    const running = { state: "moving" as const, activity: "worker" as const };
+    expect(transitionText({ id, before, now: stopped })).toBe("no worker running");
+    expect(transitionText({ id, before: stopped, now: before })).toBe("worker running, still blocked");
     expect(transitionText({ id, before: stopped, now: waiting })).toBe("unblocked, still waiting");
     expect(transitionText({ id, before: stopped, now: running })).toBe("unblocked and running");
+  });
+
+  it("distinguishes an active parent ticket from a worker joining the same blocked project", () => {
+    const ticket = { state: "blocked" as const, activity: "ticket" as const };
+    const worker = { ...ticket, activity: "worker" as const };
+    const first = { ...previous, groups: { [key]: ticket } };
+    const second = { ...first, at: NOW, groups: { [key]: worker } };
+    expect(changedGroups(first, second, [id], [key]).map(transitionText)).toEqual(["worker running, still blocked"]);
+    expect(transitionText({ id, before: worker, now: ticket })).toBe("worker stopped, ticket active");
+    expect(transitionText({ id, before: worker, now: { ...ticket, state: "moving" } })).toBe("unblocked, ticket active");
   });
 
   it("only flags current requests created within the observed interval", () => {
@@ -48,7 +58,7 @@ describe("visits to Glance", () => {
   });
 
   it("never infers completion for a vanished project or compares unrelated sessions", () => {
-    const other: Visit = { ...previous, at: NOW, groups: { [key]: { state: "done", running: false } } };
+    const other: Visit = { ...previous, at: NOW, groups: { [key]: { state: "done", activity: null } } };
     expect(changedGroups(previous, other, [id], [key])).toHaveLength(1);
     expect(changedGroups(previous, { ...other, groups: {} }, [id], [key])).toEqual([]);
     expect(changedGroups(previous, { ...other, session: "c".repeat(32) }, [id], [key])).toEqual([]);

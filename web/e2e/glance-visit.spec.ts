@@ -64,11 +64,11 @@ test("a return distinguishes a newly arrived request and a stopped task from a c
   const next = await context.newPage();
   await open(next, scene({ returned: true }));
   const changes = next.locator(".pg-changes");
-  await expect(changes.locator("summary")).toContainText("Diagram editor · no longer running");
+  await expect(changes.locator("summary")).toContainText("Diagram editor · ticket no longer active");
   await expect(changes.locator("summary")).toContainText("1 new request");
   await expect(next.locator(".pg-event")).toContainText("Merged · restore uploads for diagrams");
   await changes.locator("summary").click();
-  await expect(changes).toContainText("blocked, also running → blocked");
+  await expect(changes).toContainText("blocked, ticket active → blocked");
   await expect(changes).toContainText("1 merge");
   await changes.getByRole("button", { name: "Review 1 new request" }).click();
   const arrival = next.locator('.pg-question[data-ask="c3"]');
@@ -105,6 +105,10 @@ test("clearing a recorded dependency and running downstream work are separate tr
   await expect(summary).toContainText("Diagram editor · unblocked, still waiting");
   await expect(next.locator(".pg-flow .pg-pulse")).toHaveCount(0);
   await emit(scene({ returned: true, blocked: false, running: true }).state);
+  await expect(summary).toContainText("Diagram editor · unblocked, ticket active");
+  const { state } = scene({ returned: true, blocked: false, running: true });
+  const worker = { thread: "diagram-worker", status: "running", done: false, label: "Trace critical paths" };
+  await emit({ ...state, rev: 3, tree: state.tree.map(t => ({ ...t, workers: [worker] })), capacity: { ...state.capacity, activeRunningWorkers: 1 } });
   await expect(summary).toContainText("Diagram editor · unblocked and running");
   const pulse = next.locator('.pg-flow [data-state="moving"] .pg-pulse');
   await expect(pulse).toHaveCSS("animation-name", "pg-travel");
