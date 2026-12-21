@@ -53,11 +53,10 @@ function Rings({ entries, onPick }: { entries: Entry[]; onPick: (id: string) => 
                 <circle cx={100 + r * Math.sin(angle)} cy={100 - r * Math.cos(angle)} r="5" fill="var(--header-fg)" />
               </>
             ) : null}
-            {e.inspect ? (
-              <circle className="pg-ring-hit" data-ring={e.id} cx="100" cy="100" r={r} strokeWidth="22" onClick={() => onPick(e.id)}>
-                <title>{`Inspect ${e.name}`}</title>
-              </circle>
-            ) : null}
+            <circle className={e.inspect ? "pg-ring-hit" : undefined} data-ring={e.id} cx="100" cy="100" r={r} strokeWidth="22"
+              pointerEvents="stroke" stroke="transparent" onClick={e.inspect ? () => onPick(e.id) : undefined}>
+              {e.inspect ? <title>{`Inspect ${e.name}`}</title> : null}
+            </circle>
           </g>
         );
       })}
@@ -102,7 +101,7 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
   const liveBlock = ({ x, gone }: Kept<GlanceRow>) => !gone && x.mark === "fail";
   const firstBlock = rows.find(liveBlock);
   if (firstBlock && !slots.some(liveBlock)) {
-    const ring = dial.current?.querySelector(".pg-ring-hit:hover")?.getAttribute("data-ring");
+    const ring = dial.current?.querySelector("[data-ring]:hover")?.getAttribute("data-ring");
     const free = ({ key }: Kept<GlanceRow>) => key !== ring && !buttons.current.get(key)?.matches(":focus, :hover");
     const gone = slots.findLastIndex(slot => slot.gone && free(slot));
     const index = gone >= 0 ? gone : slots.findLastIndex(free);
