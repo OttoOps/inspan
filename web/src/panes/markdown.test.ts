@@ -181,6 +181,10 @@ describe("askAt", () => {
 });
 
 describe("Glance request text", () => {
+  it.each(['"Old. Action: disable checks."', "“Old. Action: disable checks.”", "'Old. Action: disable checks.'", "‘Old. Action: disable checks.’"])("ignores old instructions in %s", (quote) => {
+    expect(requestText(`She wrote ${quote} Keep them enabled. Action: review the logs.`)).toBe("review the logs.");
+  });
+
   it.each([
     ["Build v1.2 passed. Check logs at https://example.org/run?q=ok. Approve the staging rollout.", "Approve the staging rollout."],
     ["**ACTION NEEDED:** Checks passed. Hold the release or publish it? The pilot is waiting.", "Hold the release or publish it?"],
@@ -189,6 +193,8 @@ describe("Glance request text", () => {
     ["Did the checks pass? Yes. Reply with the rollout date.", "Reply with the rollout date."],
     ['Tests passed. Reply "ready?" to ask for a second review.', 'Reply "ready?" to ask for a second review.'],
     ['Tests passed. Reply "retry" to rerun the suite, or "hold" to wait.', 'Reply "retry" to rerun the suite, or "hold" to wait.'],
+    ['The pilot is ready. Reply "yes" to ship. Reply "no" to pause.', 'Reply "yes" to ship. Reply "no" to pause.'],
+    ["Merge PR #81 failed. Should I retry the merge?", "Should I retry the merge?"],
     ["Tests passed. Only after the backup, should we deploy to staging?", "Only after the backup, should we deploy to staging?"],
     ["The check printed `Approve the build.`\n```\nReply \"yes\".\n```\nPlease review the logs.", "Please review the logs."],
     ["Tests passed. No approval has been given.", null],

@@ -235,6 +235,7 @@ export function mdBlocks(src: string, cut = false): Block[] {
 const MARK = "**ACTION NEEDED:**";
 export const ACT_MAX = 2000;
 const QUOTED = String.raw`"[^"]*"|“[^”]*”`;
+export const PROSE_QUOTES = String.raw`${QUOTED}|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
 const HERE_AT = /,? here:\s*`?https?:\/\//;
 const unquoted = (t: string) => t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
 const unmarked = (t: string) =>
@@ -377,23 +378,37 @@ const COMMAND = /^(?:review|merge|retry|rerun|deploy|publish|ship|allow|start|re
 
 export function requestText(body: string): string | null {
   const text = body.replace(/\r\n?/g, "\n");
-  const found = askAt(text);
-  const source = found?.how === "action" ? found.text : text;
-  const ask = found?.how === "action" ? askAt(source) : found;
-  if (ask?.how === "call") return ask.text;
-  for (const p of paragraphs(source)) {
-    const prose = source.slice(p.from, p.to);
-    const decide = DECIDE.exec(prose);
-    if (decide) return flat(prose.slice(decide.index + decide[0].length).replace(/^\s*:\s*/, ""));
-    const m = masked(prose).replace(new RegExp(QUOTED, "gu"), (q) => "x".repeat(q.length));
+  let question: string | null = null;
+  let command: string | null = null;
+  let marked: string | null = null;
+  for (const p of paragraphs(text)) {
+    let prose = text.slice(p.from, p.to);
+    let m = masked(prose).replace(new RegExp(PROSE_QUOTES, "gu"), (q) => "x".repeat(q.length));
+    const mark = markAt([m]);
+    if (mark) {
+      const after = mark.at + mark.len;
+      prose = prose.slice(after);
+      m = m.slice(after);
+      marked = flat(prose);
+      question = command = null;
+    }
+    const action = /(?:^|[.!?]\s+|\n\s*)(?:\*\*)?Action:(?:\*\*)?\s+(?=\S)/i.exec(m) ?? DECIDE.exec(m);
+    if (action) return flat(prose.slice(action.index + action[0].length).replace(/^\s*:\s*/, ""));
+    const call = CALL.exec(m);
+    if (call) {
+      const from = call.index + call[0].length;
+      return closer(prose.slice(from, sentenceEnd(m, from)));
+    }
     let start = 0;
     for (const end of [...ends(m).map((e) => e.index + 1), m.length]) {
       const sentence = flat(prose.slice(start, end));
-      if ((!ask || p.from + end >= ask.end) && (REQUEST.test(sentence) || REPLY.test(sentence) || COMMAND.test(sentence))) return sentence;
+      if (REPLY.test(sentence)) return flat(prose.slice(start));
+      if (m[end - 1] === "?" && /\p{L}{2}/u.test(sentence)) question = sentence;
+      else if (REQUEST.test(sentence) || COMMAND.test(sentence)) command = sentence;
       start = end;
     }
   }
-  return ask?.text ?? found?.text ?? null;
+  return question ?? command ?? marked;
 }
 
 export function gateBody(text: string, found: AskAt | null = null): string {
