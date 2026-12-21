@@ -1,7 +1,7 @@
 use crate::common::*;
 use inspan::board::BOARD;
 use inspan::config::Config;
-use inspan::fake::jira_issue;
+use inspan::fake::{jira_issue, project};
 use serde_json::{Value, json};
 
 const SITE: &str = "jira.acme.example/jira";
@@ -251,6 +251,60 @@ async fn a_jira_map_preview_trusts_only_complete_reads_for_status_and_blockers()
     let held = find(&stale, "skipped", "PROJ-4");
     assert_eq!(held["reason"], "unread", "{held}");
     assert!(held["why"].as_str().unwrap().contains("an older answer Jira could not refresh"), "{held}");
+}
+
+#[tokio::test]
+async fn a_cold_map_preview_recovers_site_access_before_routing_children() {
+    let mut cfg = json!({ "flow": { "maxTickets": 2, "launch": "ask" }, "trackers": {} });
+    let h = H::build(Vec::new(), Config::from_value(cfg.clone()).unwrap());
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    let url = format!("{BASE}/browse/PROJ-1");
+    h.wf("mcp:map", "join", json!({ "parent": BOARD, "label": "PROJ-1", "role": "ticket", "issue": url })).await;
+    let call = format!("async () => wf.flow.preview({{ epic: {url:?} }})");
+    let cold = h.exec_as("mcp:map", &call).await;
+    let why = err_text(&cold);
+    assert!(why.contains(&format!("no access to {SITE}")) && why.contains("trackers.sites"), "{why}");
+    assert!(why.contains("Direct connector reads") && why.contains("no agent"), "{why}");
+    assert!(!why.contains("project") && !why.contains("trackers.jira"), "{why}");
+    assert!(h.app.store.jira_requests().unwrap().is_empty());
+    assert!(h.jira.calls().is_empty());
+    assert!(h.fake.launched().is_empty());
+
+    cfg["trackers"]["sites"] = json!({ SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } });
+    std::fs::write(h.dir.path().join("inspan-config.json"), cfg.to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    let bare = h.exec_as("mcp:map", "async () => wf.flow.preview({ epic: 'PROJ-1' })").await;
+    assert!(err_text(&bare).contains("no trackers.jira entry maps PROJ"), "{}", bare.text);
+    assert!(h.jira.calls().is_empty());
+
+    h.jira.answer(SITE, "PROJ-1", inspan::jira::Fetched::Status(403));
+    let denied = h.exec_as("mcp:map", &call).await;
+    assert!(err_text(&denied).contains("HTTP 403"), "{}", denied.text);
+    assert!(!err_text(&denied).contains("trackers.sites"), "{}", denied.text);
+
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+    let partial = result(&h.exec_as("mcp:map", &call).await);
+    assert_eq!(partial["membershipConfirmed"], false, "{partial:#}");
+    assert!(!partial["missing"].as_array().unwrap().is_empty());
+
+    child(&h, "PROJ-3", &[]);
+    let p = result(&h.exec_as("mcp:map", &call).await);
+    assert_eq!(p["target"]["url"], url);
+    assert_eq!(p["membershipConfirmed"], true, "{p:#}");
+    assert_eq!(p["start"], json!([]));
+    assert_eq!(keys(&p["skipped"]), ["PROJ-2", "PROJ-3"]);
+    for e in p["skipped"].as_array().unwrap() {
+        assert_eq!(e["reason"], "unrouted", "{e}");
+        let why = e["why"].as_str().unwrap();
+        assert!(why.contains(e["key"].as_str().unwrap()) && why.contains("key prefix"), "{why}");
+    }
+    let routed = preview(&h, json!({ "epic": url, "project": "p-widgets" })).await;
+    assert_eq!(routed["membership"], p["membership"]);
+    assert_eq!(keys(&routed["start"]), ["PROJ-2", "PROJ-3"], "{routed:#}");
+    assert!(h.app.store.flow_runs().unwrap().is_empty());
+    assert!(h.app.store.jira_requests().unwrap().is_empty());
+    assert_read_only(&h);
 }
 
 #[tokio::test]

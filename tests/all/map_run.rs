@@ -1136,6 +1136,38 @@ async fn launch_offers_jira_map_card_from_key_or_url_and_handles_decline_and_sta
 }
 
 #[tokio::test]
+async fn launch_carries_the_site_or_key_problem_into_the_ticket_without_claiming_a_map() {
+    let cfg = Config::from_value(json!({ "flow": { "maxTickets": 2, "launch": "ask" }, "trackers": {} })).unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let url = format!("{BASE}/browse/{MAP}");
+    for (index, (raw, expected)) in
+        [(url.as_str(), "trackers.sites"), ("PROJ-9", "no trackers.jira entry maps PROJ")].into_iter().enumerate()
+    {
+        let input = json!({ "issues": [{ "issue": raw, "project": "p-widgets" }] });
+        let body: Value = s.post("/api/launch", input, Some(&csrf), Some(&s.base)).await.json().await.unwrap();
+        let row = &body["results"][0];
+        assert_eq!(row["ok"], true, "{body:#}");
+        let why = row["epicRun"]["unread"].as_str().unwrap();
+        assert!(why.contains(expected), "{why}");
+        if raw == url {
+            assert!(why.contains(SITE) && why.contains("Direct connector reads"), "{why}");
+            assert!(!why.contains("project") && !why.contains("trackers.jira"), "{why}");
+        }
+        let launches = s.h.fake.launched();
+        let brief = launches[index]["message"].as_str().unwrap();
+        assert!(brief.contains(why) && brief.contains("If this is a Jira map"), "{brief}");
+        assert!(brief.contains("wf.flow.preview") && brief.contains("wf.join"), "{brief}");
+    }
+    assert_eq!(s.h.fake.launched().len(), 2);
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
+    assert!(s.h.app.store.jira_requests().unwrap().is_empty());
+    assert!(runs(&s.h).is_empty());
+}
+
+#[tokio::test]
 async fn launch_handles_partial_map_reads_plain_tickets_and_unreadable_jira_tickets() {
     let h = mapping(8, 2);
     // 1. Plain Jira ticket (readable, 0 children) -> plain ticket, no card, no epicRun
@@ -1154,14 +1186,23 @@ async fn launch_handles_partial_map_reads_plain_tickets_and_unreadable_jira_tick
     assert_eq!(plain_body["results"][0]["ok"], true, "{plain_body:#}");
     assert!(plain_body["results"][0].get("epicRun").is_none(), "plain ticket gets no epicRun: {plain_body:#}");
 
-    // 3. Unreadable Jira ticket -> launches as plain ticket with unread reason
+    let plain_launch = &s.h.fake.launched()[0];
+    let brief = plain_launch["message"].as_str().unwrap();
+    assert!(
+        brief.starts_with(&format!("Work {BASE}/browse/PROJ-50 with the inspan-ticket skill.\n\n## inspan link")),
+        "{brief}"
+    );
+
+    s.h.jira.answer(SITE, "PROJ-99", inspan::jira::Fetched::NotRun("private reader output".into()));
     let unread = s.post("/api/launch", json!({ "issues": ["PROJ-99"] }), Some(&csrf), Some(&s.base)).await;
     let unread_body: Value = unread.json().await.unwrap();
     assert_eq!(unread_body["results"][0]["ok"], true, "{unread_body:#}");
-    assert!(
-        unread_body["results"][0]["epicRun"]["unread"].as_str().unwrap_or_default().contains("PROJ-99"),
-        "unreadable Jira ticket must report why: {unread_body:#}"
-    );
+    let why = unread_body["results"][0]["epicRun"]["unread"].as_str().unwrap();
+    assert!(why.contains("PROJ-99") && why.contains(SITE) && why.contains("failed"), "{why}");
+    assert!(!why.contains("private reader output") && !why.contains("no access"), "{why}");
+    let launches = s.h.fake.launched();
+    let brief = launches[1]["message"].as_str().unwrap();
+    assert!(brief.contains(why) && !brief.contains("private reader output"), "{brief}");
     assert!(s.h.app.wf.cards().unwrap().is_empty(), "unreadable Jira ticket raises no map card");
 
     // 4. Partial map -> raises card without one-click start run, then retry once readable allows start
@@ -1911,6 +1952,37 @@ async fn answer_found(
         assert_eq!(out["status"], "accepted", "{out}");
     }
     open.len()
+}
+
+#[tokio::test]
+async fn a_cold_map_preview_can_reuse_fresh_answers_to_the_tickets_read_and_search_requests() {
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let url = format!("{BASE}/browse/{MAP}");
+    let issues = std::collections::HashMap::from([
+        (MAP, issue(MAP, "h2. Children\n* PROJ-2", "To Do", "new")),
+        ("PROJ-2", issue("PROJ-2", &child_text(&[]), "To Do", "new")),
+        ("PROJ-3", issue("PROJ-3", &child_text(&[]), "To Do", "new")),
+    ]);
+    h.fake.put(inspan::fake::thread("mcp:map", "running", "2026-12-01T00:00:00Z"));
+    h.wf("mcp:map", "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": url })).await;
+    let call = format!("async () => wf.flow.preview({{ epic: {url:?} }})");
+    let cold = h.exec_as("mcp:map", &call).await;
+    assert!(err_text(&cold).contains("trackers.sites"), "{}", cold.text);
+    assert!(h.app.store.jira_requests().unwrap().is_empty());
+    let mut answers = 0;
+    for _ in 0..3 {
+        h.app.wf.jira_map_graph(&url, Some("mcp:map".into())).await.unwrap();
+        answers += answer_found(&h, &issues, None, &["PROJ-3"], true).await;
+    }
+    assert_eq!(answers, 4);
+    let p = result(&h.exec_as("mcp:map", &call).await);
+    assert_eq!(p["target"]["url"], url);
+    assert_eq!(p["membershipConfirmed"], true, "{p:#}");
+    assert_eq!(keys(&p["start"]), ["PROJ-2", "PROJ-3"], "{p:#}");
+    assert!(h.app.store.jira_requests().unwrap().is_empty());
+    assert!(h.jira.calls().is_empty());
+    assert!(runs(&h).is_empty());
+    assert!(h.fake.launched().is_empty());
 }
 
 #[tokio::test]

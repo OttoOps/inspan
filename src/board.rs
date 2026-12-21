@@ -1654,9 +1654,12 @@ fn epic_ticket_brief(
             "{label} is an epic whose sub-issues already run as flow run {run}. Follow the inspan-ticket skill's \
              \"Epic runs\" section: take the epic's watcher role and split nothing."
         ),
-        EpicLaunch::MapUnread(_) => {
-            return ticket_brief(url, label, id, profile, launch_id);
-        }
+        EpicLaunch::MapUnread(why) => format!(
+            "Launch could not check for children. {why}\n\n\
+             If this is a Jira map, offer to retry wf.flow.preview with the trusted browse URL after correction \
+             before proposing a serial split. Wait for approval before starting a run. For a standalone ticket, \
+             follow the usual ticket procedure."
+        ),
     };
     format!("Work {url} with the inspan-ticket skill.\n\n{note}\n\n{}", board_link(label, id, profile, launch_id))
 }
