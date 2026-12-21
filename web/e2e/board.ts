@@ -296,6 +296,40 @@ export async function contrast(l: Locator): Promise<number> {
   });
 }
 
+export async function visibleWords(root: Locator) {
+  return root.evaluate(container => {
+    const words: string[] = [];
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement!;
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest("script,style,svg")) continue;
+      for (const word of (node.textContent ?? "").matchAll(/\S+/g)) {
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        const r = range.getBoundingClientRect();
+        if (!r.width || r.height < 8 || r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) continue;
+        let clipped = false;
+        for (let a: HTMLElement | null = el; a; a = a.parentElement) {
+          const style = getComputedStyle(a);
+          const bounds = a.getBoundingClientRect();
+          if (style.display !== "contents" && (
+            style.clipPath !== "none" || (style.overflowX !== "visible" && (r.left < bounds.left - 1 || r.right > bounds.right + 1)) ||
+            (style.overflowY !== "visible" && (r.top < bounds.top - 1 || r.bottom > bounds.bottom + 1))
+          )) clipped = true;
+        }
+        if (clipped) continue;
+        const y = (r.top + r.bottom) / 2;
+        if ([r.left + r.width * 0.25, r.left + r.width * 0.75].every(x => {
+          const hit = document.elementFromPoint(x, y);
+          return hit && (el.contains(hit) || (getComputedStyle(el).pointerEvents === "none" && hit.contains(el)));
+        })) words.push(word[0]);
+      }
+    }
+    return words.join(" ").replace(/\s*\/\s*/g, "/").toLowerCase();
+  });
+}
+
 export async function shown(l: Locator): Promise<boolean> {
   return l.evaluate((el) => getComputedStyle(el).display !== "none");
 }

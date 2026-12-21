@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, fromMenu, gateCards, liveStream, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
+import type { GraphNode } from "../src/api/generated/GraphNode";
+import { boardState, FakeLayouts, fromMenu, gateCards, liveStream, pinFonts, searchBox, serveBoard, visibleWords, watchCsp } from "./board";
 import { asksFor, loadBoard, loadFlow, loadHistory, mixedGlance, pilotDecision } from "./load";
 import { setPrefs } from "./parity";
 
@@ -19,29 +20,58 @@ const phoneSizes = [[320, 568], [390, 844], [430, 932]] as const;
 const desktopSizes = [[1024, 768], [1280, 800]] as const;
 const running = (s: Scene) => s.projects.reduce((n, p) => n + p.running, 0);
 
+function issueNode(number: number, title: string, initiativeId: string, fields: Partial<GraphNode>): GraphNode {
+  return {
+    id: "acme/widgets#" + number, repo: "acme/widgets", label: "widgets#" + number, number, title, initiativeId,
+    url: "https://github.com/acme/widgets/issues/" + number, state: "open", tracked: true, ticket: null,
+    labels: [], priority: null, milestone: null, track: "", trackBy: "", parent: null, flowList: null,
+    external: false, ready: false, blockedBy: [], moreBlockers: false, subIssues: [], moreSubIssues: false, unlocks: [], warnings: [],
+    ...fields,
+  };
+}
+
 function snapshot(s: Scene, incomplete = false, now = Date.now()) {
   const ago = (mins: number) => new Date(now - mins * 60000).toISOString();
   const thread = (i: number) => "th-" + (10 + i);
   const cards = gateCards(s.asks.length).map((c, i) => {
     const q = s.asks[i]!;
-    return { ...c, ticket: thread(q.project), label: "widgets#" + (10 + q.project), text: q.text, at: ago(q.age), options: [q.action, "Hold"] };
+    const cause = s.projects[q.project]!.blocked;
+    return {
+      ...c, ...(cause ? { kind: "blocker", cause, ask: q.text } : {}),
+      ticket: thread(q.project), label: "widgets#" + (10 + q.project), text: q.text, at: ago(q.age), options: [q.action, "Hold"],
+    };
   });
   const tree = s.projects.map((p, i) => ({
     thread: thread(i), label: "widgets#" + (i + 10), issue: "acme/widgets#" + (i + 10), repo: "acme/widgets",
     title: p.work, lastProgressAt: ago(10), upAt: ago(10), activeSlots: p.done === p.total ? 0 : Math.max(1, p.running),
-    status: p.running ? "running" : p.blocked ? "blocked" : "idle", done: p.done === p.total,
+    status: p.running ? "running" : p.blocked ? "waiting" : "idle", done: p.done === p.total,
     workers: Array.from({ length: p.running }, (_, j) => ({ thread: "w-" + i + "-" + j, label: p.work, status: "running", done: false, upAt: ago(1) })),
   }));
-  const initiatives = s.projects.map((p, i) => ({
-    id: "run-" + i, kind: "epic_run", runId: "run-" + i, name: p.name, repo: "acme/widgets", ticketThreads: [thread(i)],
-    completed: p.done === p.total || undefined,
-    progress: {
-      done: p.done, total: incomplete && i === 0 ? null : p.total, moreSubIssues: incomplete && i === 1, running: p.running, blocked: Number(!!p.blocked), failed: 0, needsYou: s.asks.filter(q => q.project === i).length,
-      idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 0, graphWaiting: [], graphReady: [], graphDone: [], graphSkipped: [],
-    },
-    slots: { used: Number(!tree[i]!.done), activeWork: tree[i]!.activeSlots, activeWorkers: p.running, includesWatcher: false },
-    health: { state: p.blocked ? "blocked" : p.running ? "running" : "idle", reason: p.blocked ?? "" },
-  }));
+  const nodes = s.projects.flatMap((p, i) => {
+    if (!p.blocked || s.asks.some(q => q.project === i)) return [];
+    const { issue, thread, status } = tree[i]!;
+    const dependency = issueNode(70 + i, p.blocked, "run-" + i, { unlocks: [issue] });
+    const work = issueNode(10 + i, p.work, "run-" + i, { ticket: { thread, status, link: null }, blockedBy: [dependency.id] });
+    return [work, dependency];
+  });
+  const edges = nodes.flatMap(n => n.blockedBy.map(to => ({ from: n.id, to, kind: "blockedBy", source: "github" })));
+  const initiatives = s.projects.map((p, i) => {
+    const t = tree[i]!;
+    const ask = cards.find(c => c.ticket === t.thread);
+    const status = ask ? (ask.kind === "blocker" ? "blocked" : "needsYou") : t.status;
+    const health = status === "blocked" ? "blocked_on_operator" : ask ? "needs_you" : status === "idle" ? "idle" : "advancing";
+    return {
+      id: "run-" + i, kind: "epic_run", runId: "run-" + i, name: p.name, repo: t.repo, ticketThreads: [t.thread],
+      completed: t.done || undefined, health: { state: health, reason: "" },
+      progress: {
+        done: p.done, total: incomplete && i === 0 ? null : p.total, moreSubIssues: incomplete && i === 1,
+        running: Number(status === "running"), blocked: Number(status === "blocked"), needsYou: Number(status === "needsYou"),
+        idle: Number(!t.done && status === "idle"), waiting: Number(status === "waiting"), failed: 0, paused: 0, ready: 0, skipped: 0,
+        graphWaiting: [], graphReady: [], graphDone: [], graphSkipped: [],
+      },
+      slots: { used: Number(!t.done), activeWork: t.activeSlots, activeWorkers: p.running, includesWatcher: false },
+    };
+  });
   const events = (s.events ?? []).map(([minutes, kind, i, title], k) => {
     const number = 50 + k;
     const ticket = { thread: "past-" + k, missing: false, label: title, issue: "acme/widgets#" + number, part: null, initiative: s.projects[i]!.name, done: kind === "merge" };
@@ -72,7 +102,7 @@ function snapshot(s: Scene, incomplete = false, now = Date.now()) {
   };
   const flow = {
     enabled: true, launch: "auto", maxTickets: cap, maxTicketsTotal: 30, active: open.length, free: cap - open.length, running: [], queue: [], blocked: [], skipped: [], runs: [],
-    graph: { nodes: [], edges: [], warnings: [] }, initiatives, syncedAt: ago(1), stale: false,
+    graph: { nodes, edges, warnings: [] }, initiatives, syncedAt: ago(1), stale: false,
   };
   return { state, flow };
 }
@@ -91,40 +121,6 @@ async function openBoard(page: Page, s: Scene, incomplete = false) {
   const { state, flow } = snapshot(s, incomplete);
   const emit = await show(page, state, flow);
   return { state, emit };
-}
-
-async function firstScreen(page: Page) {
-  return page.evaluate(() => {
-    const words: string[] = [];
-    const walker = document.createTreeWalker(document.querySelector(".pg-hero")!, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const el = node.parentElement!;
-      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest("script,style,svg")) continue;
-      for (const word of (node.textContent ?? "").matchAll(/\S+/g)) {
-        range.setStart(node, word.index);
-        range.setEnd(node, word.index + word[0].length);
-        const r = range.getBoundingClientRect();
-        if (!r.width || r.height < 8 || r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) continue;
-        let clipped = false;
-        for (let a: HTMLElement | null = el; a; a = a.parentElement) {
-          const style = getComputedStyle(a);
-          const bounds = a.getBoundingClientRect();
-          if (style.display !== "contents" && (
-            style.clipPath !== "none" || (style.overflowX !== "visible" && (r.left < bounds.left - 1 || r.right > bounds.right + 1)) ||
-            (style.overflowY !== "visible" && (r.top < bounds.top - 1 || r.bottom > bounds.bottom + 1))
-          )) clipped = true;
-        }
-        if (clipped) continue;
-        const y = (r.top + r.bottom) / 2;
-        if ([r.left + r.width * 0.25, r.left + r.width * 0.75].every(x => {
-          const hit = document.elementFromPoint(x, y);
-          return hit && (el.contains(hit) || (getComputedStyle(el).pointerEvents === "none" && hit.contains(el)));
-        })) words.push(word[0]);
-      }
-    }
-    return words.join(" ").replace(/\s*\/\s*/g, "/").toLowerCase();
-  });
 }
 
 test("Glance leads with the whole request and target before a long ticket title or status", async ({ page, isMobile }) => {
@@ -147,8 +143,8 @@ test("Glance leads with the whole request and target before a long ticket title 
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   await expect(page.locator(".nc-glance")).toContainText("1 due");
   await expect(jump).toBeInViewport({ ratio: 1 });
-  await expect.poll(() => firstScreen(page)).toContain(request.toLowerCase());
-  expect(await firstScreen(page)).toContain("pr acme/widgets#81");
+  await expect.poll(() => visibleWords(jump)).toContain(request.toLowerCase());
+  expect(await visibleWords(jump)).toContain("pr acme/widgets#81");
   await expect(jump).not.toContainText(status);
   if (isMobile) {
     await jump.tap();
@@ -177,19 +173,26 @@ test("Glance leads with the whole request and target before a long ticket title 
   expect(replies).toEqual([]);
 });
 
-function answers(s: Scene, text: string) {
+function answers(s: Scene, text: string, firstRequest: string) {
   const p = s.projects[0]!;
   const blocks = s.projects.filter(x => x.blocked);
-  const q = s.asks[0];
+  const first = [...s.asks].sort((a, b) => b.age - a.age)[0];
+  const requested = first && firstRequest.includes("acme/widgets#" + (10 + first.project)) && firstRequest.includes(first.text.toLowerCase());
+  const latest = s.events?.[0];
+  const event = latest && (latest[1] === "merge" ? "merged · acme/widgets#50 · " : "started · ") + latest[3].toLowerCase();
   const count = (n: number, noun: string) => new RegExp("\\b" + n + " (?:" + noun + ")\\b").test(text);
   const changes = (kind: string) => s.events?.filter(e => e[1] === kind).length ?? 0;
   return {
     running: count(running(s), "(?:workers? )?running") || (running(s) === 0 && text.includes("no workers running")),
     progress: text.includes(p.name.toLowerCase()) && text.includes(p.done + "/" + p.total),
-    blocks: blocks.length ? blocks.every(b => text.includes(b.name.toLowerCase())) && /\bblocked\b/.test(text) : /\b(no|0) (blocks?|blockers?|blocked)\b/.test(text),
-    decisions: q ? count(s.asks.length, "due|decisions?|need[s]? you") && text.includes(q.text.toLowerCase()) : /nothing (needs you|due)|no decisions|0 (due|decisions)/.test(text),
+    blocks: blocks.length
+      ? blocks.every(b => text.includes(b.name.toLowerCase()) && text.includes(b.blocked!.toLowerCase())) && /\bblocked\b/.test(text)
+      : /\b(no|0) (blocks?|blockers?|blocked)\b/.test(text),
+    decisions: first
+      ? requested && count(s.asks.length, "due|decisions?|need[s]? you") && text.includes(s.asks[0]!.text.toLowerCase())
+      : /nothing (needs you|due)|no decisions|0 (due|decisions)/.test(text),
     hour: text.includes("last hour") && (s.events === null ? /unknown|unavailable/.test(text)
-      : s.events.length ? count(changes("merge"), "(?:prs? )?merged") && count(changes("start"), "(?:tickets? )?started")
+      : event ? text.includes(event) && count(changes("merge"), "(?:prs? )?merged") && count(changes("start"), "(?:tickets? )?started")
       : /no (recorded )?changes|no activity|0 (prs? )?merged.*0 (tickets? )?started/.test(text)),
   };
 }
@@ -216,8 +219,10 @@ test("five visible answers in Glance", async ({ page, isMobile }, info) => {
       async function measure(view: Page) {
         await view.evaluate(() => document.fonts.ready);
         await view.waitForTimeout(950);
-        const text = await firstScreen(view);
-        const result = answers(scene, text);
+        const hero = view.locator(".pg-hero");
+        const text = await visibleWords(hero);
+        const firstRequest = scene.asks.length ? await visibleWords(hero.locator(".pg-question").first()) : "";
+        const result = answers(scene, text, firstRequest);
         const missing = Object.entries(result).filter(([, value]) => !value).map(([key]) => key);
         misses += missing.length;
         if (missing.length) console.log(scene.name, width, missing, text);
@@ -263,15 +268,12 @@ function releaseReview() {
     const completed = name === "Receipt emails";
     return {
       ...base, id: "plan-" + i, kind: "epic", runId: null, epicId: "acme/widgets#" + (100 + i),
-      name, ticketThreads: [], completed, health: { state: completed ? "done" : "idle", reason: "" },
+      name, ticketThreads: [], completed, health: { state: "idle", reason: "No open ticket" },
       slots: { ...base.slots, used: 0, activeWork: 0 },
-      progress: { ...base.progress, done: completed ? 5 : 0, total: 5, blocked: 0 },
+      progress: { ...base.progress, done: completed ? 5 : 0, total: 5, waiting: 0 },
     };
   });
-  const nodes = later.slice(0, external.length).map((plan, i) => ({
-    id: plan.epicId, repo: "acme/widgets", label: "widgets#" + (100 + i), number: 100 + i, state: "open", title: plan.name, initiativeId: plan.id,
-    external: true, ready: false, blockedBy: [], subIssues: [], labels: ["blocked: external"], unlocks: [], warnings: [],
-  }));
+  const nodes = external.map((title, i) => issueNode(100 + i, title, later[i]!.id, { external: true, labels: ["blocked: external"] }));
   const tree = [...state.tree, standalone];
   const capacity = {
     ...state.capacity, slotsUsed: tree.length, slotsFree: state.maxTicketsTotal - tree.length,
@@ -279,8 +281,14 @@ function releaseReview() {
   };
   return {
     state: { ...state, tree, counts: { ...state.counts, tickets: tree.length }, openTickets: tree.length, capacity },
-    flow: { ...flow, initiatives: [...flow.initiatives, ...later], graph: { ...flow.graph, nodes } },
+    flow: { ...flow, initiatives: [...flow.initiatives, ...later], graph: { ...flow.graph, nodes: [...flow.graph.nodes, ...nodes] } },
   };
+}
+
+async function captureOverview(page: Page, path: string) {
+  const panes = page.locator(".bench-dock, .phone-pane:visible");
+  await expect(panes.first()).toBeVisible();
+  await page.screenshot({ path, scale: "css", mask: [panes], maskColor: "#111a26" });
 }
 
 test.describe("the same dashboard on both layouts", () => {
@@ -301,17 +309,18 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(hero.locator(".pg-activity button")).toHaveText(["0 workers running", "7 open tickets"]);
     await expect(hero.locator(".pg-summary button")).toHaveText(["3 blocked", "1 stalled", "2 need you"]);
     await expect(hero.locator(".pg-counts")).toContainText("1 PR merged · 0 tickets started");
-    await expect(hero.locator(".pg-event")).toContainText("Merged · acme/widgets#50 · Restore automatic updates on Windows");
-    await expect(hero.locator(".pg-work").filter({ hasText: "Consistency review" })).toContainText("No progress in 80h. Cause unknown.");
+    const visible = await visibleWords(hero);
+    expect(visible).toContain("merged · acme/widgets#50 · restore automatic updates on windows");
+    expect(visible).toContain("release certificate");
+    expect(visible).toContain("no progress in 80h. cause unknown.");
     const first = hero.locator(".pg-question").first();
-    await expect(first).toContainText("Share the store submission status and link?");
-    await expect(first.locator(".pg-meta b")).toHaveText("acme/widgets#14");
+    expect(await visibleWords(first)).toContain("share the store submission status and link?");
+    expect(await visibleWords(first.locator(".pg-meta b"))).toBe("acme/widgets#14");
     await expect(first).toBeInViewport({ ratio: 1 });
     await expect(hero.locator(".pg-event")).toBeInViewport({ ratio: 1 });
     await expect(hero.locator(".pg-event time")).toHaveText("9m ago");
-    await page.screenshot({ path: info.outputPath("idle.png"), scale: "css" });
+    await captureOverview(page, info.outputPath("idle.png"));
     if (isMobile) await hero.getByRole("button", { name: "See all 4", exact: true }).tap();
-    await expect(hero.locator(".pg-work").filter({ hasText: "Build and release" })).toContainText("release certificate");
     await expect(hero.locator(".pg-work").filter({ hasText: "Queue redesign" })).toContainText("dependency graph and triage fixes");
   });
 
@@ -368,11 +377,12 @@ test.describe("the same dashboard on both layouts", () => {
   });
 
   test("the multi-sentence request opens its own card and returns to the exact action without a reply", async ({ page }) => {
-    await page.clock.setFixedTime(reviewTime);
+    await page.clock.install({ time: reviewTime });
     const { state, flow } = releaseReview();
-    const replies: string[] = [];
-    await page.route("**/api/cards/*/answer", route => {
-      replies.push(route.request().url());
+    const mutations: string[] = [];
+    await page.route("**/api/cards/**", route => {
+      if (route.request().method() === "GET") return route.fallback();
+      mutations.push(route.request().url());
       return route.fulfill({ json: { ok: true } });
     });
     await show(page, state, flow);
@@ -383,10 +393,13 @@ test.describe("the same dashboard on both layouts", () => {
     const full = page.locator('article[data-card="c1"]');
     await expect(full).toBeFocused();
     await expect(full).toBeInViewport();
+    await expect(full.locator(".nc-undo")).toHaveCount(0);
     await page.goBack();
+    await expect(page.locator(".nc-undo")).toHaveCount(0);
+    await page.clock.runFor(state.service.undoSecs * 1000 + 500);
     await expect(preview).toBeFocused();
     await expect(preview).toBeInViewport();
-    expect(replies).toEqual([]);
+    expect(mutations).toEqual([]);
   });
 
   test("first look at busy work with a named change, active tasks and a blocker", async ({ page }, info) => {
@@ -396,20 +409,20 @@ test.describe("the same dashboard on both layouts", () => {
     const hero = page.locator(".pg-hero");
     await expect(hero.locator("h2")).toHaveText("3 workers running");
     await expect(hero.locator(".pg-summary button")).toHaveText(["1 moving", "1 blocked", "1 needs you"]);
-    await expect(hero.locator(".pg-event")).toContainText("Merged · acme/widgets#50 · Restore sign-in after onboarding");
+    expect(await visibleWords(hero.locator(".pg-event"))).toContain("merged · acme/widgets#50 · restore sign-in after onboarding");
     await expect(hero.locator(".pg-event")).toBeInViewport({ ratio: 1 });
     await expect(hero.locator(".pg-event time")).toHaveText("2m ago");
     await expect(hero.locator(".pg-work").filter({ hasText: "Cloud sync" })).toContainText("Checking offline edits");
     await expect(hero.locator(".pg-work").filter({ hasText: "Mobile launch" })).toContainText("Testing the new onboarding flow");
     await expect(hero.locator(".pg-work").filter({ hasText: "Search" })).toContainText("Test index is at capacity");
     const first = hero.locator(".pg-question").first();
-    await expect(first).toContainText("Double the test index size?");
-    await expect(first.locator(".pg-meta b")).toHaveText("acme/widgets#12");
+    expect(await visibleWords(first)).toContain("double the test index size?");
+    expect(await visibleWords(first.locator(".pg-meta b"))).toBe("acme/widgets#12");
     await expect(first).toContainText("Search");
     await expect(hero.locator(".pg-question").filter({ hasText: "Ship the new onboarding" })).toContainText("Mobile launch");
     await expect(hero.locator(".pg-work .pg-why").last()).toBeInViewport({ ratio: 1 });
     await expect(first).toBeInViewport({ ratio: 1 });
-    await page.screenshot({ path: info.outputPath("moving.png"), scale: "css" });
+    await captureOverview(page, info.outputPath("moving.png"));
     await hero.locator(".pg-hour").click();
     await expect(page.locator(".mv-head")).toBeFocused();
     await expect(page.locator(".pg-timeline")).toBeInViewport({ ratio: 1 });
