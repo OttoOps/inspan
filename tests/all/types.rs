@@ -32,8 +32,30 @@ fn every_fixture_tool_gets_a_signature() {
         raw,
         raw / 4
     );
-    assert!(decls.len() < raw);
+    assert!(decls.len() < raw, "{} declaration bytes exceed the {raw}-byte budget", decls.len());
+    println!("Remaining declaration budget: {} bytes", raw - decls.len());
     assert!(decls.starts_with("declare const t3: {\n"));
+}
+
+#[test]
+fn issue_reports_include_restoration_and_github_state() {
+    let entries = inspan::catalog::builtins();
+    for (name, prefix) in [("wf.issue", "Promise<{ "), ("wf.fileIssues", "reported: { ")] {
+        let signature = &entries.iter().find(|e| e.name == name).unwrap().signature;
+        let (_, report) = signature.split_once(prefix).unwrap();
+        assert!(report.starts_with("added: boolean; restored?: true;"), "{name}: {report}");
+        let (_, issue) = report.split_once("issue?: { ").unwrap();
+        let (issue, _) = issue.split_once(" }; ticket?:").unwrap();
+        for field in [
+            r#"github: { state: "open" | "closed" | "unknown"; checkedAt: string | null"#,
+            r#"stale: { since: string; last: string; reason: "failed" | "notFound" | "identity" } | null"#,
+            "nodeId: string | null; repoId: string | null; repo: string | null; number: number | null",
+            "closedAt: string | null",
+            r#"history: { state: "open" | "closed" | "unknown"; seenAt: string }[] }; checkedAtLocal: string | null"#,
+        ] {
+            assert!(issue.contains(field), "{name} missing {field} in {issue}");
+        }
+    }
 }
 
 #[test]
