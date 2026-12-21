@@ -48,7 +48,7 @@ import { useOpenRun } from "./RunDialog";
 import { useTraceAsk } from "./trace";
 import { readZoomPref, saveZoomPref, zoomLead, zoomModel, zoomModeOf, zoomName, zoomTop, type ZoomPref, type ZoomState } from "./zoom";
 import { useGraphModel } from "./summary";
-import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, LAUNCH_SEEN_KEY, launchable, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown, type GraphPick, type LaunchSeen } from "./select";
+import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, LAUNCH_SEEN_KEY, launchable, livePick, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown, type GraphPick, type LaunchSeen } from "./select";
 import { BulkResult, SelBar, type SelField } from "./Selection";
 import "./graph.css";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -198,7 +198,7 @@ export function GraphPane() {
   const [zpref, setZpref] = useState<ZoomPref>(readZoomPref);
   const [zs, setZs] = usePaneMemory<Omit<ZoomState, "pref">>("graph:zoom", ZOOM0);
   const [sel, setSel] = usePaneMemory(SEL_KEY, NO_SEL);
-  const [anchor, setAnchor] = usePaneMemory<string | null>(SEL_ANCHOR_KEY, null);
+  const [anchor, setAnchor] = usePaneMemory<GraphPick | null>(SEL_ANCHOR_KEY, null);
   const [selecting, setSelecting] = usePaneMemory<boolean>(SEL_MODE_KEY, false);
   const [bulkShown, setBulkShown] = usePaneMemory<BulkShown | null>(BULK_KEY, null);
   const [seen, setSeen] = usePaneMemory<LaunchSeen | null>(LAUNCH_SEEN_KEY, null);
@@ -225,7 +225,8 @@ export function GraphPane() {
   const rover = active && order.includes(active) ? active : (order[0] ?? null);
   const selected = useMemo(() => liveSel(sel, nodes), [sel, nodes]);
   const picked = useMemo(() => selected.map((p) => p.id), [selected]);
-  const capture = useCallback((ids: readonly string[]) => ids.map((id) => ({ id, node: nodes.get(id)?.node })), [nodes]);
+  const capture = useCallback((id: string) => ({ id, node: nodes.get(id)?.node }), [nodes]);
+  const anchorId = anchor && livePick(anchor, nodes) ? anchor.id : null;
   const pruned = useRef<GraphPick[] | null>(null);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const bulk = useMemo(() => {
@@ -239,8 +240,8 @@ export function GraphPane() {
       pruned.current = selected;
       setSel(selected);
     }
-    if (anchor && !selectable(nodes.get(anchor))) setAnchor(null);
-  }, [live, selected, sel, anchor, nodes, setSel, setAnchor]);
+    if (anchor && !anchorId) setAnchor(null);
+  }, [live, selected, sel, anchor, anchorId, setSel, setAnchor]);
   const tracks = useMemo(() => [...new Set(data.nodes.flatMap((n) => (n.trackBy === "label" && n.track ? [n.track] : [])))].sort(), [data.nodes]);
 
   const zm = useMemo(() => (ctx ? zoomModel(data, ctx) : null), [data, ctx]);
@@ -346,20 +347,20 @@ export function GraphPane() {
   const pick = useCallback(
     (id: string, how: "toggle" | "range") => {
       if (!selectable(nodes.get(id))) return setSaid(`${label(id)} cannot be selected: it is not a ${FLOW_FORGE.name} issue.`);
-      const next = how === "toggle" ? toggleSel(picked, id) : rangeSel(picked, shown.lay, nodes, anchor, id);
-      setSel(capture(next));
-      if (how === "toggle") setAnchor(id);
+      const next = how === "toggle" ? toggleSel(picked, id) : rangeSel(picked, shown.lay, nodes, anchorId, id);
+      setSel(next.map(capture));
+      if (how === "toggle") setAnchor(capture(id));
       selSaid(next);
     },
-    [nodes, label, picked, shown.lay, anchor, capture, setSel, setAnchor, selSaid],
+    [nodes, label, picked, shown.lay, anchorId, capture, setSel, setAnchor, selSaid],
   );
 
   const selectLane = useCallback(
     (i: number) => {
       const ids = laneIds(shown.lay, i, nodes);
       const next = addSel(picked, ids);
-      setSel(capture(next));
-      if (ids[0]) setAnchor(ids[0]);
+      setSel(next.map(capture));
+      if (ids[0]) setAnchor(capture(ids[0]));
       selSaid(next, `Selected lane ${shown.lay.lanes[i]?.name ?? ""}. `);
     },
     [shown.lay, nodes, picked, capture, setSel, setAnchor, selSaid],
@@ -771,7 +772,7 @@ export function GraphPane() {
             if ("err" in bulkShown) return;
             const next = liveSel(bulkShown.failed, nodes);
             setSel(next);
-            setAnchor(next[0]?.id ?? null);
+            setAnchor(next[0] ?? null);
             selSaid(next.map((p) => p.id));
           }}
           onClose={() => {

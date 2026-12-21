@@ -951,6 +951,21 @@ describe("Dependency graph pane", () => {
       expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_new" }] });
     });
 
+    it("starts a new range when a refresh replaces the anchor", async () => {
+      const v = ten(false);
+      let read = v;
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "addToFlow", results: [res(2)], flow: null }));
+      const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: v, api: { bulkFlow, flow: async () => read } });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      read = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((n) => (n.number === 1 ? { ...n, node: "I_new" } : n)) } };
+      await act(() => store.refreshFlow({ force: true }));
+      await settle();
+      fireEvent.click(btn(2), { shiftKey: true });
+      await user.click(within(bar()).getByRole("button", { name: /Add .*selected .* to the flow/ }));
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "addToFlow", issues: [{ issue: "acme/widgets#2", node: "I_2" }] });
+    });
+
     it("keeps matching lane picks and skips a replacement when selecting failed issues", async () => {
       const v = ten(false);
       const flow = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((n) => (n.number === 2 ? { ...n, node: "I_new" } : n)) } };
