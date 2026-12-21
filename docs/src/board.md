@@ -1628,9 +1628,10 @@ On a phone, tap the **Glance** tab for a dashboard.
   means the total is unknown. An initiative can have all its counted
   issues done while its launch is still pending. **Completed** appears
   only when the flow confirms completion.
-- Tap a name to inspect an initiative. Tap the rings to reach all the rows,
-  including initiatives waiting on dependencies before their first ticket
-  starts and completed initiatives from the latest sync.
+- Tap a ring or its matching name to inspect that initiative. Tap the
+  center of the chart or **All** to reach the full list, including
+  initiatives waiting on dependencies before their first ticket starts
+  and completed initiatives from the latest sync.
   The running count covers workers across the board. The blocked count
   covers initiatives in the current view, including any below the rings.
   A failed ticket or an external blocker counts even while another ticket
@@ -1666,10 +1667,11 @@ the due count, or use Focus or Maximize on Needs you.
 The progress rings stay beside the decisions as you scroll through **Show
 all**. With nothing due or too little room, look at the top of
 **Initiatives**. Read the names in order, from the outer ring to the inner
-one. A dotted ring means the total is unknown or incomplete. Select an
-active initiative's name to inspect it or the rings to jump to the full
-list. When desktop Glance shows only completed initiatives, the names
-and rings are read-only.
+one. A dotted ring means the total is unknown or incomplete. Select a
+ring or its matching name to inspect that initiative. Select the center
+of the chart or **All** to jump to the first row of the full list.
+When desktop Glance shows only completed initiatives, the names and
+rings are read-only.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only

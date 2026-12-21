@@ -1950,13 +1950,39 @@ test("desktop Glance distinguishes a capped list from a recording gap", async ({
   await expect(moves(page)).toContainText("Listing the newest 50");
 });
 
+test("each progress ring opens its own initiative and the center still shows all", async ({ page }) => {
+  await openEfforts(page, [ask(0), ask(8)]);
+  const chart = pane(page, "needs").getByRole("region", { name: "Initiative progress" });
+  const rings = chart.locator(".pg-rings");
+  const legend = chart.locator(".pg-legend button");
+  await expect(legend).toHaveCount(3);
+  for (const [i, name] of ["Search reindex", "Billing", "Sync engine v2"].entries()) {
+    const button = legend.nth(i);
+    await expect(button).toHaveAttribute("title", name);
+    const track = rings.locator("g").nth(i).locator("circle").first();
+    const box = (await track.boundingBox())!;
+    await page.mouse.move(box.x + box.width, box.y + box.height / 2);
+    await expect(button).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await page.mouse.down();
+    await page.mouse.up();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { level: 2 })).toHaveText(name);
+    await page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+  }
+  await chart.getByRole("button", { name: /View all/ }).click();
+  const first = ini(page).locator("tbody tr[data-init]").first();
+  await expect(first).toBeFocused();
+  await expect(first).toHaveCSS("outline-style", "solid");
+});
+
 test("desktop Glance reveals the table from a different tab and keeps progress after a resized decision clears", async ({ page }) => {
   const { emit } = await openEfforts(page, [ask(0)]);
   const rings = pane(page, "needs").getByRole("button", { name: /View all .* initiatives/ });
   await expect(rings).toBeVisible();
   await page.getByRole("tab", { name: "Issues in progress", exact: true }).click();
   await expect(pane(page, "issues")).toBeVisible();
-  await rings.click();
+  await rings.getByText("All 21", { exact: false }).click();
   await expect(ini(page).locator("tbody tr[data-init]").first()).toBeFocused();
   const sash = page.getByRole("separator", { name: "Resize Needs you and Initiatives" });
   await sash.press("ArrowDown");

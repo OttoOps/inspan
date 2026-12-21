@@ -509,6 +509,19 @@ test.describe("phone dashboard", () => {
     expect(await violations()).toEqual([]);
   });
 
+  test("tapping a dotted ring opens the same initiative as its name", async ({ page }) => {
+    await openBoard(page, scenes[0]!, true);
+    const label = page.locator(".pg-legend button").first();
+    await expect(label).toContainText("Mobile launch");
+    await expect(label).toContainText("1 open · ?");
+    const track = page.locator(".pg-rings g").first().locator("circle").first();
+    const box = (await track.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width, box.y + box.height / 2);
+    await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Mobile launch");
+    await page.goBack();
+    await expect(label).toBeFocused();
+  });
+
   test("opens the selected initiative, restores focus and keeps filters reachable", async ({ page }) => {
     await openBoard(page, scenes[0]!);
     const mobile = page.getByRole("button", { name: /^Mobile launch / });
