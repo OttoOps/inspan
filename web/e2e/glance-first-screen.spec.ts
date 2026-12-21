@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, gateCards, liveStream, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
-import { asksFor, loadBoard, loadFlow, loadHistory } from "./load";
+import { boardState, FakeLayouts, fromMenu, gateCards, liveStream, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
+import { asksFor, loadBoard, loadFlow, loadHistory, mixedGlance } from "./load";
 import { setPrefs } from "./parity";
 
 interface Scene {
@@ -162,6 +162,132 @@ test("five visible answers in Glance", async ({ page, isMobile }, info) => {
   expect(misses).toBe(0);
 });
 
+test("the same mixed portfolio follows live worker recovery, closure and search at both widths", async ({ page, isMobile }) => {
+  const { board, flow, recovered, closed } = mixedGlance();
+  await page.clock.install();
+  await serveBoard(page, board, new FakeLayouts("glance"));
+  const emit = await liveStream(page, board);
+  await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const hero = page.getByRole("region", { name: "Initiative progress" });
+  const check = async (current: number, blocked: number, workers: number, tickets: number) => {
+    await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work " + current, "All groups 8"]);
+    await expect(hero.locator(".pg-work button")).toHaveText([workers + " workers running", tickets + " open tickets"]);
+    await expect(hero.locator(".pg-status")).toContainText(blocked ? blocked + " blocked" : "Unconfirmed");
+    const included = await hero.locator(".pg-scopes [aria-pressed=true]").textContent();
+    const counts = await hero.locator(".pg-status button").allTextContents();
+    expect(counts.reduce((n, text) => n + parseInt(text), 0)).toBe(included?.startsWith("Current") ? current : 8);
+    await expect(hero).toContainText("Last known");
+    await expect(page.locator(isMobile ? "#phone-tab-initiatives .side-count" : '[data-pane="initiatives"] .pane-count')).toHaveText("8");
+  };
+  await check(5, 2, 5, 6);
+  await expect(page.locator("tfoot tr[data-init]")).toContainText("Standalone");
+  await expect(page.locator("tbody tr[data-init]")).toHaveCount(7);
+  await emit(recovered);
+  await page.clock.fastForward(7000);
+  await check(5, 1, 6, 6);
+  await expect(hero.getByRole("button", { name: /Delivery/ })).toContainText("Blocked · 1 running");
+  await expect(page.locator("tbody tr[data-init]").nth(3)).toContainText("Delivery");
+  await emit(closed);
+  await page.clock.fastForward(7000);
+  await check(4, 0, 5, 5);
+  await hero.getByRole("button", { name: "All groups 8" }).click();
+  await check(4, 2, 5, 5);
+  await hero.getByRole("button", { name: "2 blocked" }).click();
+  await expect(page.locator("tbody tr[data-init] .ini-name")).toHaveText(["Delivery", "Unstarted"]);
+  await hero.getByRole("button", { name: "5 workers running" }).click();
+  await expect(page.getByRole("list", { name: "Running workers" }).getByRole("button")).toHaveCount(5);
+  if (isMobile) {
+    const tab = page.getByRole("tab", { name: "Initiatives, 8" });
+    await tab.tap();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("tbody tr[data-init]")).toHaveCount(7);
+    await expect(page.locator("tbody tr[data-init]").last()).toContainText("Released");
+    await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  }
+  if (isMobile) await page.getByRole("button", { name: /Glance, board views/ }).tap();
+  const box = await searchBox(page);
+  await box.fill("Balances");
+  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 1", "All groups 1"]);
+  await expect(hero.locator(".pg-status button")).toHaveText(["1 moving"]);
+  await expect(hero.locator(".pg-work button")).toHaveText(["3 workers running", "2 open tickets"]);
+  await expect(page.locator("tbody tr[data-init] .ini-name")).toHaveText(["Accounts"]);
+  await box.fill("Unstarted dependency");
+  await expect(hero.locator(".pg-dial button")).toHaveText("All 1");
+  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 0", "All groups 1"]);
+  await expect(hero.locator(".pg-status button")).toHaveText(["1 blocked"]);
+  await expect(hero.locator(".pg-work button")).toHaveText(["0 workers running", "0 open tickets"]);
+  await expect(page.getByText(/Nothing on the board matches/)).toHaveCount(0);
+  await box.fill("Released");
+  await expect(hero.locator(".pg-legend button")).toContainText("Completed");
+  await expect(hero.locator(".pg-summary")).toContainText("Unconfirmed");
+  if (!isMobile) {
+    await fromMenu(page, "Edit layout");
+    await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Initiatives" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(hero).toHaveCount(0);
+    await expect(page.getByText(/Nothing on the board matches/)).toBeVisible();
+  }
+});
+
+test("a held Blocked request keeps focus if another client resolves it", async ({ page, isMobile }) => {
+  const { board, flow } = mixedGlance();
+  const request = { ...gateCards(1)[0]!, ticket: "th-widgets-5", label: "widgets#5" };
+  const base = { ...board, cards: [request] };
+  await serveBoard(page, base, new FakeLayouts("glance"));
+  const emit = await liveStream(page, base);
+  await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const blocked = page.locator('.pg-status [data-state="blocked"]');
+  await blocked.press("Enter");
+  const ask = page.locator('tr[data-init="run-Delivery"] .ini-ask');
+  await ask.focus();
+  await emit({ ...board, rev: 2 });
+  await expect(ask).toHaveText("Request changed");
+  await expect(ask).toHaveAttribute("aria-disabled", "true");
+  await expect(ask).toBeFocused();
+  await ask.press("Enter");
+  await expect(ask).toBeFocused();
+  await expect(blocked).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Show updates", exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(blocked).toHaveAttribute("aria-pressed", "true");
+});
+
+test("individual stale reads recover, then closing the last moving group preserves the focused status", async ({ page, isMobile }) => {
+  const running = { thread: "run", label: "tools#1", repo: "acme/tools", issue: "acme/tools#1", status: "running", done: false };
+  const idle = { ...running, thread: "idle", label: "widgets#2", repo: "acme/widgets", issue: "acme/widgets#2", status: "idle" };
+  const worker = { thread: "worker", label: "Checks", status: "running", done: false };
+  const statusStale = { since: new Date().toISOString(), error: "read failed" };
+  const state = { ...boardState(), tree: [{ ...running, statusStale, workers: [{ ...worker, statusStale }] }, idle] };
+  await serveBoard(page, state, new FakeLayouts("glance"));
+  const emit = await liveStream(page, state);
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const hero = page.locator(".pg-hero");
+  await expect(hero).toContainText("Status unconfirmed");
+  await expect(hero.locator(".pg-status button")).toHaveText(["2 waiting"]);
+  await expect(hero.locator(".pg-work")).toContainText("0 workers running");
+  await emit({ ...state, tree: [{ ...running, workers: [worker] }, idle], rev: 2 });
+  const moving = hero.getByRole("button", { name: "1 moving" });
+  await expect(hero).not.toContainText("Status unconfirmed");
+  await expect(hero.locator(".pg-work")).toContainText("1 worker running");
+  await moving.press("Enter");
+  await expect(moving).toHaveAttribute("aria-pressed", "true");
+  await emit({ ...state, tree: [idle], rev: 3 });
+  const refresh = hero.getByRole("button", { name: "Show updates" });
+  await expect(refresh).toBeVisible();
+  await expect(moving).toBeFocused();
+  await expect(moving).toHaveAttribute("aria-pressed", "true");
+  await expect(hero).toContainText("No longer listed");
+  await refresh.click();
+  await expect(moving).toHaveCount(0);
+  await expect(hero.locator(".pg-status button")).toHaveText(["1 waiting"]);
+  await expect(hero).toBeFocused();
+});
+
 test.describe("phone dashboard", () => {
   test.skip(({ isMobile }) => !isMobile, "Phone layout");
 
@@ -230,7 +356,7 @@ test.describe("phone dashboard", () => {
     await expect(progress).toHaveAttribute("title", label);
     await expect(progress.locator(".sr")).toHaveText(label);
     await expect(page.locator("tr[data-init]").filter({ hasText: "Mobile launch" })).toHaveCount(1);
-    await expect(page.getByRole("button", { name: "View all 6 initiatives" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "View all 6 groups" })).toBeVisible();
   });
 
   const repo = "acme/widgets";
@@ -335,7 +461,7 @@ test.describe("phone dashboard", () => {
     await expect(page.getByRole("dialog")).toContainText("Waiting on dependencies");
     await page.goBack();
     await expect(mobile).toBeFocused();
-    await page.getByRole("button", { name: "View all 6 initiatives" }).tap();
+    await page.getByRole("button", { name: "View all 6 groups" }).tap();
     await expect(page.locator("tr[data-init]")).toHaveCount(6);
     await expect(page.locator("tr[data-init]").filter({ hasText: "Release 4" })).toContainText("Completed");
     await page.getByRole("button", { name: /Glance, board views/ }).tap();
@@ -529,8 +655,8 @@ test.describe("phone dashboard", () => {
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Mobile launch");
     await page.goBack();
     await expect(mobile).toBeFocused();
-    await page.getByRole("button", { name: /View all 3 initiatives/ }).tap();
-    await expect(page.getByRole("heading", { name: "All initiatives" })).toBeInViewport();
+    await page.getByRole("button", { name: /View all 3 groups/ }).tap();
+    await expect(page.getByRole("heading", { name: "All groups" })).toBeInViewport();
     const menu = page.getByRole("button", { name: /Glance, board views/ });
     await menu.tap();
     await expect(page.getByRole("tablist", { name: "Board views" })).toBeVisible();
@@ -557,7 +683,7 @@ test.describe("phone dashboard", () => {
     await expect(page.locator("[data-jump-card]")).toHaveCount(1);
     await page.screenshot({ path: info.outputPath("loaded.png"), scale: "css" });
     await page.locator(".pg-dial").tap();
-    await expect(page.getByRole("heading", { name: "All initiatives" })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "All groups" })).toBeFocused();
     expect(await page.locator("tr[data-init]").count()).toBeGreaterThan(3);
     await page.keyboard.press("/");
     await expect(page.getByRole("searchbox", { name: "Search the board" })).toBeFocused();
@@ -568,7 +694,7 @@ test.describe("phone dashboard", () => {
     const { state, emit } = await openBoard(page, scenes[0]!, true);
     await expect(page.locator(".pg-legend")).toContainText("1 open · ?");
     await expect(page.locator(".pg-legend")).toContainText("6/10+");
-    await expect(page.locator(".pg-rings")).toContainText("shown");
+    await expect(page.locator(".pg-dial button")).toHaveText("All 3");
     const item = page.locator(".pg-recent a").first();
     await item.focus();
     const h = state.history;

@@ -4,10 +4,10 @@ import { refKey, type FlowIndex } from "../panes/needs";
 import { AD_HOC, type Dispatch } from "../panes/tickets";
 import type { BoardFilter } from "./FilterProvider";
 
-export function matchingInitiatives(d: Dispatch, fx: FlowIndex, filter: BoardFilter, phone: boolean): Set<string> {
+export function matchingInitiatives(d: Dispatch, fx: FlowIndex, filter: BoardFilter, includeRollups: boolean): Set<string> {
   const all = [...d.groups, ...d.ticketless];
   const matches = new Set(all.filter(filter.group).map((g) => g.id));
-  if (!phone || !fx.enabled) return matches;
+  if (!includeRollups || !fx.enabled) return matches;
   const groups = new Map(all.map((g) => [g.id, g]));
   for (const [id, i] of fx.rollups) {
     if (id === AD_HOC || matches.has(id)) continue;

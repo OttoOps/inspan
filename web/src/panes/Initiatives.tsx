@@ -7,7 +7,7 @@ import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { matchingInitiatives } from "../filter/initiatives";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
-import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext } from "../layout/context";
 import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
 import { useRevealPane } from "../layout/nav";
@@ -15,12 +15,14 @@ import { focusStop } from "../layout/rowNav";
 import { measureFit } from "../layout/stackedDispatch";
 import { hm, stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
+import { isStale } from "../store/store";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { EvidenceLink, GlanceMovement, MOVE_WORD, whenTitle } from "./GlanceMovement";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
+import { glancePortfolio, type GlanceList, type GlanceScope } from "./glance";
 import { GlanceOverview } from "./GlanceOverview";
 import { Mark, type MarkState } from "./Mark";
 import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
@@ -40,7 +42,7 @@ interface InitView {
   place: Placer;
 }
 
-function useInitRows(now: number, phone = false): InitView | null {
+function useInitRows(now: number, portfolio: boolean): InitView | null {
   const view = useDispatch(now);
   const filter = useBoardFilter();
   const offline = useBoard((s) => (s.connection === "live" ? null : (s.boardAt ?? s.offlineSince ?? now)));
@@ -51,15 +53,15 @@ function useInitRows(now: number, phone = false): InitView | null {
     if (!view) return null;
     const { board, fx, d } = view;
     const ctx = healthCtx(d, fx, board.stallThresholdMins, view.now);
-    const all = initRows(d, ctx, phone);
+    const all = initRows(d, ctx, portfolio);
     const read = offline === null ? view.now : Math.min(view.now, offline);
     const t3Down = board.service?.t3?.connected === false;
     const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
     const asOf = offline === null ? null : read;
     const place = placerOf(d, fx);
     if (!filter.on) return { rows: all, all, inv, asOf, t3Down, filter, place };
-    const matches = matchingInitiatives(d, fx, filter, phone);
-    if (phone) {
+    const matches = matchingInitiatives(d, fx, filter, portfolio);
+    if (portfolio) {
       const rows = all.filter((x) => matches.has(x.id)).map((x) => ({
         ...x,
         asks: x.asks.filter((a) => filter.card(a.card)),
@@ -72,7 +74,7 @@ function useInitRows(now: number, phone = false): InitView | null {
     const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now))
       .map((x) => ({ ...x, asks: x.asks.map((a) => ({ ...a, nth: nth.get(cardKey(a.card)) ?? a.nth })) }));
     return { rows: rows.filter((x) => matches.has(x.id)), all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
-  }, [view, now, offline, graph, graphStale, filter, phone]);
+  }, [view, now, offline, graph, graphStale, filter, portfolio]);
 }
 
 const SINCE: Record<Investigation["kind"], [string, string]> = {
@@ -265,7 +267,7 @@ function MileCell({ mile, links }: { mile: Milestone | null; links: Links }) {
   );
 }
 
-function GlanceLine({ x, inspected, onInspect, jump, links }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump; links: Links }) {
+function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: GlanceRow; removed: ReadonlySet<string>; inspected: boolean; onInspect: OnInspect; jump: Jump; links: Links }) {
   const done = doneOf(x);
   const cap = capacityOf(x);
   const p = x.progress;
@@ -273,7 +275,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links }: { x: GlanceRow; in
   const asks = [...(sig?.ask ? x.asks.filter((a) => a.card.id !== sig.ask) : x.asks), ...x.offers];
   const ask = asks[0];
   const silent = sig?.kind === "silent";
-  const facts = silent ? x.aside.facts.filter((f) => !f.startsWith("Silent ")) : x.aside.facts;
+  const facts = x.stall && sig?.kind !== "stalled" ? [x.stall, ...x.aside.facts] : silent ? x.aside.facts.filter((f) => !f.startsWith("Silent ")) : x.aside.facts;
   const ph = x.phase;
   const wt = x.wait;
   const aside = ph ? `${ph.fact}, current activity ${ph.label}` : wt ? `${wt.fact}, ${wt.label.charAt(0).toLowerCase()}${wt.label.slice(1)}` : facts.slice(0, x.asks.length ? 1 : 2).join(" · ");
@@ -324,7 +326,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links }: { x: GlanceRow; in
         ) : null}
         {ask ? (
           <>
-            <AskLink card={ask.card} target={ask.nth ? `${ask.target} (${ask.nth})` : ask.target} text={askText} className="ini-ask" jump={jump} />
+            <AskLink card={ask.card} changed={removed.has(cardKey(ask.card))} target={ask.nth ? `${ask.target} (${ask.nth})` : ask.target} text={askText} className="ini-ask" jump={jump} />
             {asks.length > 1 ? <span className="ini-ask-more num">+{asks.length - 1} in Needs you</span> : null}
           </>
         ) : null}
@@ -429,6 +431,18 @@ function GoneRow({ id, name, height, span }: { id: string; name: string; height:
 }
 
 const NEWS_ROOM = 88;
+const SCOPE_LABEL: Record<GlanceList, string> = {
+  all: "All groups",
+  current: "Current work",
+  moving: "Moving groups",
+  blocked: "Blocked groups",
+  stalled: "Stalled groups",
+  needs: "Groups that need you",
+  waiting: "Waiting groups",
+  done: "Completed groups",
+  tickets: "Open tickets",
+  workers: "Running workers",
+};
 
 const invKey = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key);
 
@@ -466,9 +480,13 @@ export function Initiatives() {
   const moved = useMovement();
   const glance = useContext(GlanceContext);
   const phone = glance === "phone";
-  const shown = useInitRows(now, phone);
+  const portfolio = useContext(PhoneTabsContext) || !!glance;
+  const shown = useInitRows(now, portfolio);
+  const [chosen, choose] = useState<GlanceScope | null>(null);
+  const [pick, select] = useState<GlanceList>("all");
   const overview = useContext(GlanceOverviewSlot);
   const revealPane = useRevealPane();
+  const stale = useBoard(isStale);
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
@@ -536,8 +554,11 @@ export function Initiatives() {
   });
   useTightBody(pane, !!shown);
   if (!shown) return <p className="pane-note">Loading the board.</p>;
-  if (sig.current !== shown.filter.sig) {
-    sig.current = shown.filter.sig;
+  const signature = JSON.stringify([!!glance, shown.filter.sig]);
+  if (sig.current !== signature) {
+    sig.current = signature;
+    if (pick !== "all") select("all");
+    if (chosen) choose(null);
     frame.current = null;
   }
   const { rows, inv, asOf } = shown;
@@ -572,7 +593,7 @@ export function Initiatives() {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
   }
-  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...(phone && { includeRollup: true }) }, from);
+  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...(portfolio && { includeRollup: true }) }, from);
   const leaving = (key: string) => {
     const el = [...(pane.current?.querySelectorAll<HTMLElement>("tr[data-init]") ?? [])].find((r) => r.dataset.init === key);
     if (el) sizes.current.set(key, el.getBoundingClientRect().height);
@@ -581,9 +602,11 @@ export function Initiatives() {
   const row = ({ key, x, gone }: Kept<GlanceRow>) => {
     if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} />;
     const on = isInspected(current, { kind: "init", key: x.id });
-    return glance ? <GlanceLine key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
+    return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
   };
   const showHeld = () => {
+    select("all");
+    choose("all");
     land.current = arrived[0] ?? null;
     frame.current = null;
     hold.list.toTop();
@@ -603,23 +626,30 @@ export function Initiatives() {
     </button>
   ) : null;
   const total = bodySlots.length + footSlots.length;
-  const rollups = v?.initiatives ?? [];
+  const lists = glancePortfolio(bodySlots, footSlots, was ? ordered : null, chosen);
+  const status = lists.statuses.find(({ state }) => state === pick);
+  const scope = status?.state ?? (pick === "tickets" || pick === "workers" || pick === "current" ? pick : "all");
+  const work = scope === "workers" || scope === "tickets" ? lists[scope] : null;
+  const selected = status?.items ?? (scope === "current" ? lists.current : lists.all);
+  const show = (next: GlanceList, stay = false) => {
+    if (next === "all" || next === "current") choose(next);
+    select(next);
+    if (stay) return;
+    if (!phone) revealPane("initiatives");
+    requestAnimationFrame(() => {
+      const el = pane.current?.querySelector<HTMLElement>(next !== "all" ? ".ini-scope h2" : phone ? ".phone-heading" : "tr[data-init]");
+      if (el) focusStop(el);
+    });
+  };
   const progress = overview ? (
     <GlanceOverview
-      slots={phone ? [...bodySlots, ...footSlots] : bodySlots}
-      completed={phone || bodySlots.length ? [] : rollups.filter((r) => r.completed)}
+      lists={lists}
+      status={status}
+      refresh={() => { frame.current = null; bump(); }}
       filtered={shown.filter.on}
-      uncertain={!!(asOfNow || freshNow || t3Now || flow?.error || (flow && !flow.data) || arrived.length)}
+      uncertain={!!(stale || asOfNow || freshNow || t3Now || flow?.error || (flow && !flow.data) || arrived.length)}
       onInspect={onInspect}
-      onAll={() => {
-        if (!pane.current) return;
-        if (phone) return pane.current.querySelector<HTMLElement>(".phone-heading")?.focus();
-        revealPane("initiatives");
-        requestAnimationFrame(() => {
-          const first = pane.current?.querySelector<HTMLElement>("tbody tr[data-init]");
-          if (first) focusStop(first);
-        });
-      }}
+      onShow={show}
     />
   ) : null;
   return (
@@ -636,14 +666,30 @@ export function Initiatives() {
       </p>
       {target ? createPortal(<div {...hold.also}>{progress}</div>, target) : progress}
       {glance ? <GlanceMovement held={hold.held} moved={moved} /> : null}
-      {phone ? <h2 className="phone-heading" tabIndex={-1}>All initiatives</h2> : null}
+      {phone && scope === "all" ? <h2 className="phone-heading" tabIndex={-1}>All groups</h2> : null}
       {fresh ? (
         <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}
         </p>
       ) : null}
       <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={!!glance} />
-      {total === 0 ? (
+      {scope !== "all" ? (
+        <div className="ini-scope">
+          <h2 tabIndex={-1}>{SCOPE_LABEL[scope]} · {work ? work.count : selected.length}</h2>
+          <button type="button" onClick={() => show("all")}>All groups</button>
+        </div>
+      ) : null}
+      {work ? (
+        <ul className="ini-work" aria-label={SCOPE_LABEL[scope]}>
+          {work.items.map(({ x: link, gone }) => (
+            <li key={link.key} data-gone={gone ? "" : undefined}>
+              <button type="button" aria-disabled={gone} onClick={(event) => !gone && inspect(link.target, event.currentTarget)}>
+                {link.label}{gone ? " · No longer listed" : ""}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : total === 0 ? (
         <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
       ) : glance ? (
         <table className="ini-glance" aria-label="Initiatives">
@@ -662,8 +708,8 @@ export function Initiatives() {
               </th>
             </tr>
           </thead>
-          <tbody>{bodySlots.map(row)}</tbody>
-          {footSlots.length ? <tfoot>{footSlots.map(row)}</tfoot> : null}
+          <tbody>{selected.filter(({ x }) => !x.foot).map(row)}</tbody>
+          {selected.some(({ x }) => x.foot) ? <tfoot>{selected.filter(({ x }) => x.foot).map(row)}</tfoot> : null}
         </table>
       ) : (
         <table className="ini-tab" aria-label="Initiatives">
@@ -703,17 +749,20 @@ export function Initiatives() {
 
 export function useInitiativesSummary(): PaneSummary {
   const now = useNow(AGE_TICK_MS);
-  const shown = useInitRows(now);
+  const glance = useContext(GlanceContext);
+  const portfolio = useContext(PhoneTabsContext) || !!glance;
+  const shown = useInitRows(now, portfolio);
   return useMemo(() => {
     if (!shown) return { count: null, text: "Loading", urgency: null };
-    const active = shown.rows.filter((x) => !x.foot);
-    const total = shown.all.filter((x) => !x.foot).length;
-    const count = shown.filter.count(active.length, total);
-    const blocked = active.filter((x) => x.mark === "fail").length;
-    const needing = active.filter((x) => x.mark === "fail" || x.mark === "need").length;
+    const all = portfolio ? shown.rows : shown.rows.filter((x) => !x.foot);
+    const blocked = all.filter((x) => x.mark === "fail").length;
+    const total = portfolio ? shown.all.length : shown.all.filter((x) => !x.foot).length;
+    const count = shown.filter.count(all.length, total);
+    const needing = all.filter((x) => x.mark === "fail" || x.mark === "need").length;
     const folded = shown.inv.length ? `${shown.inv.length} to investigate` : undefined;
-    if (!active.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };
+    if (!all.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };
+    if (portfolio && blocked) return { count, text: `${blocked} blocked`, urgency: "blocker", folded };
     if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: blocked ? "blocker" : "gate", folded };
     return { count, text: "", urgency: null, folded };
-  }, [shown]);
+  }, [shown, portfolio]);
 }

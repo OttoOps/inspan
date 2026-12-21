@@ -14,6 +14,7 @@ export function useWorkbenchValue<T>(select: (controller: WorkbenchController) =
   return useSyncExternalStore(controller.subscribe, () => select(controller));
 }
 
+export const PhoneTabsContext = createContext(false);
 export const GlanceContext = createContext<boolean | "phone">(false);
 
 export function useGlance(): boolean {

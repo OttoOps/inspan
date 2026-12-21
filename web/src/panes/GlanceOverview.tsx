@@ -1,7 +1,6 @@
 import { useId, useRef } from "react";
-import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import { Icon } from "../layout/icons";
-import { useBoard } from "../store/react";
+import { glanceState, STATUS_LABEL, type glancePortfolio, type GlanceList } from "./glance";
 import { doneOf, type GlanceRow, type Kept } from "./initiatives";
 
 interface Entry {
@@ -18,28 +17,22 @@ interface Entry {
 
 function entry({ x, gone }: Kept<GlanceRow>): Entry {
   const d = doneOf(x);
-  const blocked = !gone && x.overview.mark === "fail";
+  const blocked = !gone && x.mark === "fail";
+  const state = glanceState(x);
+  const running = x.workers.length ? `${x.workers.length} running` : "";
+  const label = blocked ? "Blocked" : state === "stalled" ? "Stalled" : x.stale ? "Status unconfirmed" : "";
   return {
     id: x.id, name: x.name, progress: gone ? "" : d.n + d.rest, label: gone ? "" : d.label,
     done: x.done, total: !gone && d.bar && !x.more ? x.total : null, blocked,
-    status: gone ? "No longer listed" : blocked ? "Blocked" : x.workers ? `${x.workers} active` : x.overview.word,
+    status: gone ? "No longer listed" : [label, running].filter(Boolean).join(" · ") || x.word,
     inspect: !gone,
   };
-}
-
-function completedEntry(r: InitiativeRollup): Entry[] {
-  const { total, done, moreSubIssues } = r.progress;
-  if (!total || done !== total || moreSubIssues || r.progress.blocked || r.progress.failed) return [];
-  return [{ id: r.id, name: r.name, done, total, blocked: false, status: "Completed", inspect: false,
-    progress: `${done}/${total}`, label: `${done} of ${total} done` }];
 }
 
 const COLORS = [["var(--pg-mint)", "var(--s3)"], ["var(--pg-sky)", "var(--blue)"], ["var(--pg-violet)", "var(--s4)"]] as const;
 
 function Rings({ entries, onPick }: { entries: Entry[]; onPick: (id: string) => void }) {
   const id = useId();
-  const sized = entries.every((e) => e.total !== null);
-  const value = sized ? entries.reduce((n, e) => n + e.done, 0) : entries.length;
   return (
     <svg className="pg-rings" viewBox="0 0 200 200" aria-hidden="true">
       {entries.map((e, index) => {
@@ -68,55 +61,82 @@ function Rings({ entries, onPick }: { entries: Entry[]; onPick: (id: string) => 
           </g>
         );
       })}
-      <text x="100" y="101" fill="var(--header-fg)" textAnchor="middle" fontWeight="700" fontSize={value > 999 ? 20 : 31}>{value}</text>
-      <text x="100" y="119" fill="var(--pg-muted)" textAnchor="middle" fontSize="15">{sized ? "done" : "shown"}</text>
     </svg>
   );
 }
 
 interface OverviewProps {
-  slots: Kept<GlanceRow>[];
-  completed: InitiativeRollup[];
+  lists: ReturnType<typeof glancePortfolio>;
   filtered: boolean;
   uncertain: boolean;
   onInspect: (id: string, from: HTMLElement) => void;
-  onAll: () => void;
+  status: OverviewProps["lists"]["statuses"][number] | undefined;
+  refresh: () => void;
+  onShow: (list: GlanceList, stay?: boolean) => void;
 }
 
-export function GlanceOverview({ slots, completed, filtered, uncertain, onInspect, onAll }: OverviewProps) {
-  const running = useBoard((s) => s.board?.capacity?.activeRunningWorkers);
+export function GlanceOverview({ lists, status, refresh, filtered, uncertain, onInspect, onShow }: OverviewProps) {
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const inspectRing = (id: string) => {
     const button = buttons.current.get(id);
     if (button) onInspect(id, button);
   };
-  const rows = slots.map(entry);
-  const partial = uncertain || slots.some((s) => s.gone);
-  const blocked = rows.filter((x) => x.blocked);
-  const entries = (rows.length || filtered || partial ? rows : completed.flatMap(completedEntry)).slice(0, COLORS.length);
-  if (blocked[0] && !entries.some((e) => e.blocked)) entries[entries.length - 1] = blocked[0];
+  const rows = (status?.items ?? lists.included).map(entry);
+  const partial = uncertain || lists.stale;
+  const total = lists.all.length;
+  const blocked = lists.statuses.some(({ state }) => state === "blocked");
+  const workers = lists.workers.count;
+  const tickets = lists.tickets.count;
+  const entries = rows.slice(0, COLORS.length);
+  const firstBlock = rows.find((e) => e.blocked);
+  if (firstBlock && !entries.some((e) => e.blocked)) entries[entries.length - 1] = firstBlock;
   return (
-    <section className="pg-hero" aria-label="Initiative progress">
+    <section className="pg-hero" aria-label="Initiative progress" tabIndex={-1}>
       <div className="pg-summary">
-        <h2>Initiatives</h2>
-        <span title="Running workers across the board">
-          <Icon name="activity" />
-          {running ?? "?"} running
-        </span>
-        <span data-warn={blocked.length || partial ? "" : undefined}>
-          <Icon name={blocked.length || partial ? "blocker" : "clear"} small />
-          {blocked.length ? `${blocked.length} blocked` : partial ? "Unconfirmed" : "No blocks"}
-        </span>
+        <div className="pg-scopes" role="group" aria-label="Work included">
+          <button type="button" title="Initiatives with open tickets or queued work" aria-pressed={lists.scope === "current"} disabled={!lists.current.length} onClick={() => onShow("current")}>
+            Current work {lists.current.length}
+          </button>
+          <button type="button" title="Include standalone, unstarted and completed work" aria-pressed={lists.scope === "all"} onClick={() => onShow("all")}>
+            All groups {total}
+          </button>
+        </div>
+        <div className="pg-status" role="group" aria-label="Filter by group status">
+          {lists.statuses.map(({ state, items }) => (
+            <button type="button" key={state} data-state={state} data-warn={state === "blocked" ? "" : undefined} aria-pressed={status?.state === state}
+              onClick={(e) => onShow(status?.state === state ? lists.scope : state, e.detail === 0)}>
+              {items.length} {state === "needs" && items.length === 1 ? "needs you" : STATUS_LABEL[state]}
+            </button>
+          ))}
+          {!blocked ? <span>{partial ? "Unconfirmed" : lists.updates ? "On hold" : "No blocks"}</span> : null}
+        </div>
+        <div className="pg-work" role="group" aria-label="Across all matching groups">
+          <button type="button" disabled={!workers} onClick={() => onShow("workers")}>
+            <Icon name="activity" />{workers} {workers === 1 ? "worker" : "workers"} running
+          </button>
+          <button type="button" disabled={!tickets} onClick={() => onShow("tickets")}>
+            {tickets} open {tickets === 1 ? "ticket" : "tickets"}
+          </button>
+        </div>
       </div>
-      {partial || filtered ? <p>{[partial && "Last known", filtered && "Filtered initiatives · running is board-wide"].filter(Boolean).join(" · ")}</p> : null}
+      {partial || filtered ? (
+        <p>{[partial && "Last known", lists.stale && "Status unconfirmed", filtered && "Filtered"].filter(Boolean).join(" · ")}</p>
+      ) : null}
       {entries.length ? (
         <div className="pg-chart">
           <div className="pg-dial">
-            {rows.length ? (
-              <button type="button" onClick={onAll} aria-label={`View all ${rows.length} initiatives`}>
-                {rows.length > entries.length ? <span>All {rows.length} ›</span> : null}
+            {lists.updates ? (
+              <button type="button" title="Show updates" aria-label="Show updates" onClick={(e) => {
+                e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus();
+                refresh();
+              }}>
+                <Icon name="retry" />
               </button>
-            ) : null}
+            ) : (
+              <button type="button" onClick={() => onShow("all")} aria-label={`View all ${total} ${total === 1 ? "group" : "groups"}`}>
+                <span>All {total}</span>
+              </button>
+            )}
             <Rings entries={entries} onPick={inspectRing} />
           </div>
           <div className="pg-legend">
@@ -144,7 +164,7 @@ export function GlanceOverview({ slots, completed, filtered, uncertain, onInspec
             })}
           </div>
         </div>
-      ) : <p>{filtered ? "No matching initiatives" : partial ? "No progress available" : "No active initiatives"}</p>}
+      ) : <p>{filtered ? "No matching initiatives" : partial ? "No progress available" : "No initiatives"}</p>}
     </section>
   );
 }

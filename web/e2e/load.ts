@@ -357,3 +357,39 @@ export function loadFlow(initiatives: LoadInitiative[] = INITIATIVES) {
 }
 
 export const OPEN_PRS = loadTree().flatMap((t) => t.workers.flatMap((x) => (x.pr ? [x.pr.url] : [])));
+
+export function mixedGlance() {
+  const repo = "acme/widgets";
+  const group = (name: string, threads: number[], ready = 0): LoadInitiative => ({
+    id: "run-" + name, kind: "epic_run", name, repo, threads: threads.map(n => "th-widgets-" + n), done: 0, total: 3, ready,
+  });
+  const base = loadFlow([
+    group("Accounts", [1, 2]), group("Billing", [3]), group("Catalog", [4]), group("Delivery", [5]),
+    group("Queued", [], 1), group("Unstarted", []), { ...group("Released", []), done: 3 },
+  ]);
+  const dependency = (number: number, name: string) => ({
+    id: repo + "#" + number, repo, number, label: "widgets#" + number, title: name + " dependency",
+    state: "open", tracked: true, labels: [], track: "", subIssues: [], blockedBy: [repo + "#90"], unlocks: [],
+    flowList: null, ready: false, external: false, ticket: null, warnings: [], initiativeId: "run-" + name,
+  });
+  const nodes = [dependency(51, "Delivery"), dependency(52, "Delivery"), dependency(61, "Unstarted")];
+  const initiatives = base.initiatives.map(i => {
+    const graphWaiting = nodes.filter(n => n.initiativeId === i.id).map(n => n.id);
+    return { ...i, completed: i.name === "Released", progress: {
+      ...i.progress, graphWaiting, waiting: graphWaiting.length, failed: Number(i.name === "Accounts"),
+    } };
+  });
+  const flow = { ...base, initiatives, graph: { ...base.graph, nodes }, stale: true };
+  const tree = [
+    ticket("widgets", 1, "Balances", { workers: [worker("widgets", 1, "1/2", "running", 1), worker("widgets", 1, "2/2", "running", 1)] }),
+    ticket("widgets", 2, "Imports", { workers: [worker("widgets", 2, "1/1", "failed", 1)] }),
+    ticket("widgets", 3, "Fees", { workers: [worker("widgets", 3, "1/1", "running", 1)] }),
+    ticket("widgets", 4, "Inventory", { status: "running" }),
+    ticket("widgets", 5, "Shipping", { workers: [worker("widgets", 5, "1/1", "running", 1)] }),
+    { ...ticket("widgets", 6, "Loose ends", { workers: [worker("widgets", 6, "1/1", "running", 1)] }), label: "Cleanup", repo: "", issue: "" },
+  ];
+  const board = loadBoard([], tree);
+  const recovered = tree.map(t => t.label === "widgets#2" ? { ...t, workers: t.workers.map(w => ({ ...w, status: "running" })) } : t);
+  const closed = recovered.map(t => t.label === "widgets#5" ? { ...t, done: true, status: "done" } : t);
+  return { board, flow, recovered: { ...loadBoard([], recovered), rev: 2 }, closed: { ...loadBoard([], closed.filter(t => !t.done)), tree: closed, rev: 3 } };
+}

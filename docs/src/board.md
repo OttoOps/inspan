@@ -199,8 +199,11 @@ neutral count and flag a decision with the diamond and words beside it in
 the pane header,
 while red still marks a blocker: an initiative with an open blocker, error or
 escalation card turns the Initiatives count red, and a failed or blocked
-ticket turns the Issues in progress count red. A failed worker with no such
-card shows under Needs investigation and leaves the Initiatives count neutral. PRs in progress
+ticket turns the Issues in progress count red. In Glance and on the phone
+section bar, a failed worker or a blocked dependency also turns the
+Initiatives count red. In other desktop presets, a failed
+worker without an open card appears under Needs investigation and leaves
+the Initiatives count neutral. PRs in progress
 counts stay neutral, since a failing PR shows on its row. The phone section bar and the
 Workspace sidebar count the same way and add no mark of their own: the
 Needs you count already says a decision waits. A folded pane's header also says what its hidden body would
@@ -1618,26 +1621,44 @@ over the panes:
 
 #### Glance
 
-On a phone, tap the **Glance** tab for a dashboard.
+Glance counts the same work on a phone and a desktop. **Current work**
+counts initiatives with an open ticket or work in the flow queue.
+**All groups** adds the rest of the portfolio, including unstarted and
+completed initiatives and one group for standalone work. The Initiatives
+count and **All** in the center of the rings give that wider total.
 
-- **Initiatives** shows up to three initiatives, including a blocked one
-  when present. Read the rings from outside in, matching the names from top
-  to bottom. The center adds the done counts for those rings. A dotted track
-  means there is no exact fraction to draw. In that case the center counts
-  the entries shown. A **+** after a total marks a lower bound and **?**
-  means the total is unknown. An initiative can have all its counted
-  issues done while its launch is still pending. **Completed** appears
-  only when the flow confirms completion.
-- Tap a ring or its matching name to inspect that initiative. Tap the
-  center of the chart or **All** to reach the full list, including
-  initiatives waiting on dependencies before their first ticket starts
-  and completed initiatives from the latest sync.
-  The running count covers workers across the board. The blocked count
-  covers initiatives in the current view, including any below the rings.
-  A failed ticket or an external blocker counts even while another ticket
-  is running. The rings, list and inspector use the latest ticket state
-  while the dependency graph refreshes. Search narrows the links you see.
-  The status still covers the whole initiative.
+- Select a scope to see the groups it counts. Each group has one status
+  in that scope. Select **blocked**, for example, to see all the blocked
+  groups, including those below the first three. An initiative with two
+  blocked dependencies and a running worker counts once under **blocked**.
+  You can still see the worker running.
+- **Open tickets** and **workers running** cover all matching groups,
+  including Standalone. Open tickets include launches waiting to join
+  and epic watchers. A ticket with two running workers adds one ticket
+  and two workers. Select either count, then a ticket or worker to inspect it.
+- Search and filters narrow the portfolio. Each matching initiative keeps
+  all its tickets, workers and blockers, even when the filter hides a
+  decision link. **All groups** returns to the filtered list.
+- Glance uses the latest ticket and worker states while the flow refreshes.
+  **Last known** flags stale or incomplete data. **Unconfirmed** means
+  Glance cannot rule out a blocker. A worker whose status read failed
+  stays out of the running count until the next successful read.
+  If someone else resolves a request while you have the list on hold,
+  its link keeps focus and reads **Request changed**. Select **Show updates**
+  to refresh the list.
+
+The rings show up to three groups, including a blocked one when
+present. Read them from the outside in, matching the names from top to
+bottom. Select a ring or its name to inspect the group. A dotted
+ring means the total is unknown or incomplete. A **+** marks a lower
+bound and **?** means the total is unknown. An initiative can have every
+counted issue done while its launch still waits. Glance shows **Completed**
+once the flow confirms completion.
+
+On a phone, tap **Glance** to see the portfolio above the top decision
+and the last hour. The **Initiatives** tab opens the same portfolio in a
+table.
+
 - The decision card shows the top question, target and age. Tap it or press
   Enter to review the options and reply in **Needs you**. **Show all** opens
   the full cards in Glance and **Show fewer** folds them. Drafts and pending
@@ -1666,12 +1687,7 @@ the due count, or use Focus or Maximize on Needs you.
 
 The progress rings stay beside the decisions as you scroll through **Show
 all**. With nothing due or too little room, look at the top of
-**Initiatives**. Read the names in order, from the outer ring to the inner
-one. A dotted ring means the total is unknown or incomplete. Select a
-ring or its matching name to inspect that initiative. Select the center
-of the chart or **All** to jump to the first row of the full list.
-When desktop Glance shows only completed initiatives, the names and
-rings are read-only.
+**Initiatives**.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
@@ -5223,11 +5239,12 @@ The top level gains:
     each counted as blocked, never ready. A track whose issues wait in the
     flow queue before its first launch gets one, and so does an epic with
     queued work after its last ticket closed, or with only its root queued.
-    Standalone, a finished epic, and an initiative whose `ticketThreads` name
-    a ticket the board shows on another row get none, and neither does one
-    whose open issues are all outside the flow, or skipped with no run stalled
-    on them. These rows come after the initiatives with open tickets, in this
-    list's order, and before Standalone. A run or an epic reads done over
+    Outside Glance, the desktop table leaves out finished epics and initiatives whose open
+    issues are all outside the flow or skipped with no run stalled on them.
+    It also leaves out a queued row if another row holds its ticket.
+    Glance and the phone table include the rest of the flow's initiatives.
+    Initiatives with tickets come first, then queued work, then the other
+    initiatives. Standalone stays in the footer. A run or an epic reads done over
     total in Glance, the full table and the inspector alike, with a queued
     root counted in the total. Any other counts its open issues with no
     ticket, such as `2 open · ? total` in Glance and `2 open · ? total · 2
@@ -5240,7 +5257,9 @@ The top level gains:
     reference or title. A status filter matches it by its queued issues' flow
     state: ready, blocked or blocked: external, and the Project filter lists
     their repositories. When a ticket joins the initiative, its row turns into
-    a ticketed one in place, and it leaves once no queued work is left.
+    a ticketed one in place. Once the last ticket closes and no queued work
+    remains, the row leaves the other desktop presets. Glance and the
+    phone table keep it for as long as the flow lists the initiative.
   - The Initiatives table's attention column links each open card on the
     initiative back to Needs you by its ticket, such as `widgets#12
     decision` and `widgets#14 blocker`, so two asks stay apart. Two cards
