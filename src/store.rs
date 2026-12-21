@@ -1294,6 +1294,17 @@ enum ReportMatch {
     Launch,
 }
 
+fn report_nodes_at(tx: &Connection, slug: &str) -> Result<Vec<Option<String>>> {
+    let mut st = tx.prepare(
+        "SELECT DISTINCT json_extract(data, '$.github.nodeId')
+         FROM (SELECT data FROM new_issues UNION ALL SELECT data FROM launched_reports)
+         WHERE lower(coalesce(json_extract(data, '$.github.repo'), json_extract(data, '$.repo')))
+            || '#' || coalesce(json_extract(data, '$.github.number'), json_extract(data, '$.number')) = ?1
+         LIMIT 2",
+    )?;
+    Ok(st.query_map([slug], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+
 fn matching_report(
     tx: &Connection,
     table: &str,
@@ -1301,24 +1312,34 @@ fn matching_report(
     node: Option<&str>,
     which: ReportMatch,
 ) -> Result<Option<(i64, String)>> {
-    let (order, allow_unverified) = match which {
-        ReportMatch::Rereport => ("ASC", false),
-        ReportMatch::Launch => ("DESC", true),
+    let order = match which {
+        ReportMatch::Rereport => "ASC",
+        ReportMatch::Launch => "DESC",
     };
-    Ok(tx
-        .query_row(
+    let by_key = |key: &str| {
+        tx.query_row(
             &format!(
                 "SELECT rowid, data FROM {table}
-                 WHERE json_extract(data, '$.github.nodeId') = ?2
-                    OR ((?2 IS NULL OR (?3 AND json_extract(data, '$.github.nodeId') IS NULL))
-                        AND lower(coalesce(json_extract(data, '$.github.repo'), json_extract(data, '$.repo')))
-                            || '#' || coalesce(json_extract(data, '$.github.number'), json_extract(data, '$.number')) = ?1)
-                 ORDER BY (json_extract(data, '$.github.nodeId') IS ?2) DESC, rowid {order} LIMIT 1"
+                 WHERE key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n'
+                 ORDER BY rowid {order} LIMIT 1"
             ),
-            params![slug, node, allow_unverified],
+            [key],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?)
+        .optional()
+    };
+    if let Some(node) = node {
+        let verified = by_key(&node_key(node))?;
+        if verified.is_some() || matches!(which, ReportMatch::Rereport) {
+            return Ok(verified);
+        }
+    }
+    match report_nodes_at(tx, slug)?.as_slice() {
+        [Some(id)] if node.is_none() => Ok(by_key(&node_key(id))?),
+        [None] => Ok(by_key(slug)?),
+        _ if matches!(which, ReportMatch::Rereport) => Ok(by_key(slug)?),
+        _ => Ok(None),
+    }
 }
 
 fn restore_launched_in(tx: &Connection, key: &str, node: Option<&str>, which: ReportMatch) -> Result<Option<i64>> {
@@ -1458,6 +1479,8 @@ pub struct LoosePr {
     pub issue_ref: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_seq: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8706,6 +8729,10 @@ impl Store {
         Ok(rows.into_iter().map(|(i, n, at)| (i, (n.max(0) as u64, at))).collect())
     }
 
+    pub(crate) fn ambiguous_report_slug(&self, slug: &str) -> Result<bool> {
+        Ok(report_nodes_at(&self.lock(), slug)?.len() > 1)
+    }
+
     pub fn new_issue_add(&self, key: &str, issue: &NewIssue) -> Result<Option<i64>> {
         let key = issue.github.node_id.as_deref().map_or_else(|| key.to_owned(), node_key);
         let s = serde_json::to_string(issue)?;
@@ -8734,7 +8761,9 @@ impl Store {
     }
 
     pub(crate) fn new_issue_for(&self, slug: &str, node: Option<&str>) -> Result<Option<(i64, NewIssue)>> {
-        matching_report(&self.lock(), "new_issues", slug, node, ReportMatch::Rereport)?
+        let conn = self.lock();
+        let tx = conn.unchecked_transaction()?;
+        matching_report(&tx, "new_issues", slug, node, ReportMatch::Rereport)?
             .map(|(seq, data)| Ok((seq, serde_json::from_str(&data)?)))
             .transpose()
     }
@@ -8776,6 +8805,12 @@ impl Store {
     /// took again keeps both: the first stays under the key, the later one beside it under its id.
     pub fn new_issue_launch(&self, key: &str) -> Result<bool> {
         self.launch_report(key, key.strip_prefix("node:"))
+    }
+
+    pub(crate) fn launch_report_seq(&self, slug: &str, node: Option<&str>) -> Result<Option<i64>> {
+        let conn = self.lock();
+        let tx = conn.unchecked_transaction()?;
+        Ok(matching_report(&tx, "new_issues", slug, node, ReportMatch::Launch)?.map(|(seq, _)| seq))
     }
 
     pub(crate) fn launch_report(&self, slug: &str, node: Option<&str>) -> Result<bool> {
@@ -8880,6 +8915,15 @@ impl Store {
                 if let Some(node) = &github.node_id
                     && report.github.node_id.is_none()
                 {
+                    if table == "new_issues" && report.dismissed_at.is_none() {
+                        tx.execute(
+                            "UPDATE new_issues AS alias SET data = json_set(alias.data, '$.dismissedAt',
+                                json_extract(original.data, '$.dismissedAt'))
+                             FROM new_issues AS original WHERE original.key = ?1 AND alias.seq = ?2
+                                AND json_extract(original.data, '$.dismissedAt') IS NOT NULL",
+                            params![node_key(node), row],
+                        )?;
+                    }
                     key_verified_report(&tx, table, row, node)?;
                 }
                 changed = true;
@@ -8898,6 +8942,19 @@ impl Store {
         };
         self.commit(tx)?;
         Ok((changed, back))
+    }
+
+    pub(crate) fn reports_with_seq(&self) -> Result<Vec<(Option<i64>, NewIssue)>> {
+        let rows: Vec<(Option<i64>, String)> = self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT seq, data FROM (
+                    SELECT seq, data, 0 AS launched, rowid AS position FROM new_issues
+                    UNION ALL SELECT seq, data, 1, rowid FROM launched_reports
+                 ) ORDER BY launched, position DESC",
+            )?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })?;
+        rows.into_iter().map(|(seq, raw)| Ok((seq, serde_json::from_str(&raw)?))).collect()
     }
 
     pub fn launched_reports(&self) -> Result<Vec<NewIssue>> {
@@ -9289,6 +9346,7 @@ mod tests {
                 c.execute("INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)", [&verified])
             })
             .unwrap();
+        migrate_report_keys(&store.lock()).unwrap();
         assert_eq!(store.new_issue_restore_launched("acme/widgets#4", Some("I_new")).unwrap(), None);
         assert!(store.new_issue_restore_launched("acme/widgets#4", Some("I_old")).unwrap().is_some());
         store
@@ -9342,7 +9400,7 @@ mod tests {
         drop(store);
         let store = Store::open(dir.path()).unwrap();
         assert_eq!(store.new_issues_by_key().unwrap()[0].0, "node:I_new");
-        assert!(store.new_issue_launch("acme/widgets#4").unwrap());
+        assert!(store.launch_report("acme/widgets#4", Some("I_new")).unwrap());
         let keys: Vec<(String, String)> =
             store.launched_reports_by_key().unwrap().into_iter().map(|(k, stored, _)| (k, stored)).collect();
         let k = "acme/widgets#4".to_string();
@@ -9350,10 +9408,8 @@ mod tests {
 
         let (seq, back) = store.new_issue_restore_launched("acme/renamed#9", Some("I_new")).unwrap().unwrap();
         assert_eq!((seq, back.github.node_id.as_deref()), (7, Some("I_new")));
-        assert!(store.new_issue_launch(&k).unwrap());
-        let (seq, _) = store.new_issue_return_launched(&k, None).unwrap().unwrap();
-        assert_eq!(seq, 7, "the last one launched there");
-        assert!(store.new_issue_launch(&k).unwrap());
+        assert!(store.launch_report(&k, Some("I_new")).unwrap());
+        assert_eq!(store.new_issue_return_launched(&k, None).unwrap(), None, "two nodes share the address");
 
         let (seq, _) = store.new_issue_restore_launched(&k, Some("I_old")).unwrap().unwrap();
         assert_eq!(seq, 2);
@@ -9997,6 +10053,7 @@ mod tests {
             issue: "https://github.com/acme/widgets/issues/6".into(),
             issue_ref: "acme/widgets#6".into(),
             issue_node: None,
+            issue_seq: None,
             issue_title: None,
             title: None,
             source: LooseSource::Report,
@@ -10033,6 +10090,7 @@ mod tests {
             issue: "https://github.com/acme/widgets/issues/6".into(),
             issue_ref: "acme/widgets#6".into(),
             issue_node: None,
+            issue_seq: None,
             issue_title: None,
             title: None,
             source: LooseSource::Report,
@@ -10068,6 +10126,7 @@ mod tests {
             issue: "https://github.com/Acme/Widgets/issues/6".into(),
             issue_ref: "Acme/Widgets#6".into(),
             issue_node: None,
+            issue_seq: None,
             issue_title: None,
             title: None,
             source,
@@ -10122,6 +10181,7 @@ mod tests {
             issue: "https://github.com/acme/widgets/issues/6".into(),
             issue_ref: "acme/widgets#6".into(),
             issue_node: None,
+            issue_seq: None,
             issue_title: None,
             title: None,
             source: LooseSource::Closes,

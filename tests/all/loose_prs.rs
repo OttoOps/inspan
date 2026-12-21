@@ -274,10 +274,10 @@ async fn a_pr_goes_to_the_reported_issue_in_its_own_repo_or_the_one_named() {
 async fn a_loose_update_checks_dismissal_on_the_node_its_thread_reported() {
     let mut h = H::new();
     report_issue(&h, SOLO).await;
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
     let mut first = h.app.store.new_issue_get(1).unwrap().unwrap();
     first.github.node_id = Some("I_first".into());
     h.app.store.new_issue_update(1, &first).unwrap();
-    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
 
     let mut second = first;
     second.github.node_id = Some("I_second".into());
@@ -377,6 +377,7 @@ async fn a_github_outage_spends_github_rechecks_and_keeps_gitlab_ones_it_never_t
         issue: ISSUE.into(),
         issue_ref: "Acme/widgets#41".into(),
         issue_node: None,
+        issue_seq: None,
         issue_title: None,
         title: None,
         source: inspan::store::LooseSource::T3,
