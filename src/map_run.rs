@@ -16,9 +16,9 @@ use crate::clock::{parse_ts, plus_minutes};
 use crate::config::{FlowConfig, Launch, Outcome, TrackersConfig};
 use crate::flow::FlowView;
 use crate::flow_run::{
-    EpicLaunch, FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_STALLED,
-    RUN_START, RUN_WAITING, RunCard, RunCardClaim, RunChildAction, RunState, RunTarget, RunView, START_RUN,
-    plan_active_runs, tally,
+    EpicLaunch, FlowRun, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_STALLED, RUN_START,
+    RUN_WAITING, RunCard, RunCardClaim, RunChildAction, RunState, RunTarget, RunView, START_RUN, plan_active_runs,
+    tally, visible_runs,
 };
 use crate::harness::{HarnessError, LaunchStatus, Launched, ListThreads};
 use crate::jira::{JiraRead, JiraRef, Reason, Resolved, Verdict};
@@ -1144,11 +1144,8 @@ impl Wf {
     }
 
     pub(crate) fn forget_map_reads(&self, runs: &[FlowRun]) {
-        let maps: Vec<&FlowRun> = runs.iter().filter(|r| r.map().is_some()).collect();
-        let finished: Vec<i64> = maps.iter().filter(|r| !r.holds()).map(|r| r.seq).collect();
-        let shown = &finished[finished.len().saturating_sub(KEEP_FINISHED)..];
-        let kept: HashSet<i64> =
-            maps.iter().filter(|r| r.holds()).map(|r| r.seq).chain(shown.iter().copied()).collect();
+        let kept: HashSet<_> =
+            visible_runs(runs).filter(|r| matches!(r.target, RunTarget::Map { .. })).map(|r| r.seq).collect();
         self.map_reads.lock().unwrap_or_else(|e| e.into_inner()).retain(|seq, _| kept.contains(seq));
     }
 
@@ -2453,6 +2450,7 @@ impl Wf {
             state: RunState::Active,
             started_at: now.clone(),
             updated_at: now.clone(),
+            finished_at: None,
         });
         let mut changed = false;
         if run.project.is_none() && selected_project.is_some() {
@@ -2482,7 +2480,7 @@ impl Wf {
             }
         }
         if changed {
-            run.updated_at = now;
+            run.touch(now);
         }
         let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending, Own::default()).await?;
         let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
@@ -2636,7 +2634,7 @@ impl Wf {
                         updated = Some(latest);
                         return Ok(crate::store::MapEditDecision::Keep);
                     }
-                    latest.updated_at = edit_now.clone();
+                    latest.touch(edit_now.clone());
                     let serialized = serde_json::to_string(&latest)?;
                     updated = Some(latest);
                     Ok(crate::store::MapEditDecision::Update(serialized))
@@ -2843,7 +2841,8 @@ impl Wf {
                     .map(|c| MapMember::of(c).id())
                     .collect();
                 let graph_children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
-                let now = self.now();
+                let at = self.clock.now();
+                let now = crate::clock::iso(at);
                 let mut finished_run: Option<FlowRun> = None;
                 self.store.flow_run_finish_map(
                     run.seq,
@@ -2870,11 +2869,10 @@ impl Wf {
                             return Ok(None);
                         }
                         let (outcomes, excluded) = map_finish_outcomes(&latest, &map, graph, &plan, &trackers);
-                        latest.state = RunState::Done;
+                        latest.set_state(RunState::Done, at);
                         latest.unheard = true;
                         latest.map_outcomes = outcomes;
                         latest.map_excluded = excluded;
-                        latest.updated_at = now.clone();
                         let serialized = serde_json::to_string(&latest)?;
                         finished_run = Some(latest);
                         Ok(Some(serialized))
@@ -3251,7 +3249,7 @@ impl Wf {
                             m.launched = true;
                             m.failed = None;
                             m.dropped = false;
-                            latest.updated_at = now_ts.clone();
+                            latest.touch(now_ts.clone());
                             return Ok(Some(serde_json::to_string(&latest)?));
                         }
                         Ok(None)
@@ -3280,7 +3278,7 @@ impl Wf {
                         m.intent = None;
                         if m.failed.as_deref() != Some(why.as_str()) {
                             m.failed = Some(why.clone());
-                            latest.updated_at = now_ts.clone();
+                            latest.touch(now_ts.clone());
                             recorded = true;
                             return Ok(Some(serde_json::to_string(&latest)?));
                         }
@@ -3549,7 +3547,7 @@ impl Wf {
                 if !changed {
                     return Ok(None);
                 }
-                latest.updated_at = now.clone();
+                latest.touch(now.clone());
                 Ok(Some(serde_json::to_string(&latest)?))
             })?;
             if edited {
@@ -3910,7 +3908,7 @@ impl Wf {
                     latest.map_notices.retain(|_, by_child| !by_child.is_empty());
                 }
             }
-            latest.updated_at = now.clone();
+            latest.touch(now.clone());
             let serialized = serde_json::to_string(&latest)?;
             updated = Some(latest);
             Ok(Some(serialized))

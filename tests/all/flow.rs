@@ -7452,6 +7452,52 @@ async fn a_run_survives_a_restart() {
 }
 
 #[tokio::test]
+async fn the_board_keeps_finished_runs_by_finish_time() {
+    let h = flowing(1);
+    issue(&h, REPO, 1, &[LANE], 1);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    add_finished_runs(&h, json!({"kind": "lane", "lane": "beta"}));
+    h.clock.advance_minutes(11);
+    finish(&h, 1).await;
+
+    let runs = h.app.wf.run_list().await.unwrap();
+    assert_eq!(runs.len(), 10);
+    assert!(runs.iter().any(|r| r.id == "run-1" && r.state == inspan::flow_run::RunState::Done));
+    assert!(!runs.iter().any(|r| r.id == "run-11"));
+}
+
+pub(crate) fn add_finished_runs(h: &H, target: Value) {
+    for minute in (1..=10).rev() {
+        let run = json!({
+            "target": target, "members": [], "slots": 1,
+            "state": "done", "startedAt": T0, "updatedAt": at(minute)
+        });
+        h.app.store.flow_run_add(&run.to_string()).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn retrying_label_cleanup_does_not_make_an_old_cancel_recent() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.unreachable();
+    let failed = h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await;
+    assert!(!err_text(&failed).is_empty(), "{failed:?}");
+    h.github.clear_faults();
+    add_finished_runs(&h, json!({"kind": "lane", "lane": "beta"}));
+    h.clock.advance_minutes(11);
+
+    let runs = h.app.wf.run_list().await.unwrap();
+    assert_eq!(runs.len(), 11);
+    assert!(runs.iter().any(|r| r.id == "run-1" && !r.held.is_empty()));
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    let runs = h.app.wf.run_list().await.unwrap();
+    assert_eq!(runs.len(), 10);
+    assert!(!runs.iter().any(|r| r.id == "run-1"));
+}
+
+#[tokio::test]
 async fn pausing_a_run_from_the_board_stops_launches_until_it_resumes() {
     let h = flowing(1);
     for n in 1..=2 {

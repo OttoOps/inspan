@@ -358,6 +358,26 @@ async fn listed(h: &H) -> Value {
 }
 
 #[tokio::test]
+async fn the_board_keeps_the_last_map_read_for_a_late_finisher() {
+    let h = mapping(8, 2);
+    map(&h, &["PROJ-2"]);
+    child(&h, "PROJ-2", &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    crate::flow::add_finished_runs(&h, json!({"kind": "map", "site": SITE, "key": "PROJ-3"}));
+    crate::flow::add_finished_runs(&h, json!({"kind": "lane", "lane": "alpha"}));
+    h.clock.advance_minutes(11);
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    h.app.wf.refresh_map_runs().await;
+
+    let runs = h.app.wf.run_list().await.unwrap();
+    assert_eq!(runs.len(), 20);
+    let recent = runs.iter().find(|r| r.id == "run-1").unwrap();
+    assert_eq!(recent.map.as_ref().unwrap().title.as_deref(), Some("Ticket PROJ-1"));
+    assert!(!runs.iter().any(|r| r.id == "run-11"));
+}
+
+#[tokio::test]
 async fn a_map_run_on_the_board_shows_its_watcher_and_every_child_with_a_reason_and_its_controls_work() {
     let h = mapping(8, 2);
     let [a, b, c, d, e, f, g, last] = eight(&h);
