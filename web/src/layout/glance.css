@@ -214,6 +214,7 @@
 .pg-meta {
   color: var(--ask-color); display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0;
   & b { overflow-wrap: anywhere; }
+  & .pg-new { font-style: normal; font-weight: 680; color: var(--fg); }
   & span { flex: 1 1 0; color: var(--pg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   & time { margin-left: auto; }
 }

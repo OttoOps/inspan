@@ -1,0 +1,131 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { GraphNode } from "../src/api/generated/GraphNode";
+import { FakeLayouts, gateCards, liveStream, serveBoard } from "./board";
+import { loadBoard, loadFlow, loadHistory, loadTree } from "./load";
+
+const storage = "inspan.glance.visit.v1";
+const epoch = Date.parse(loadHistory().asOf);
+const ago = (minutes: number) => new Date(epoch - minutes * 60_000).toISOString();
+const subject = { id: "run-graph", kind: "epic_run" as const, name: "Diagram editor", repo: "acme/atlas", done: 1, total: 3, ready: 0, threads: ["th-atlas-602"] };
+
+function issue(repo: string, number: number, title: string, fields: Partial<GraphNode>): GraphNode {
+  return {
+    repo, number, title, id: `${repo}#${number}`, label: `${repo}#${number}`, url: `https://github.com/${repo}/issues/${number}`,
+    state: "open", tracked: true, labels: [], priority: null, milestone: null, track: "", trackBy: "", parent: null,
+    subIssues: [], moreSubIssues: false, blockedBy: [], moreBlockers: false, unlocks: [], flowList: null,
+    ready: false, external: false, ticket: null, warnings: [], ...fields,
+  };
+}
+
+function scene({ running = false, blocked = true, returned = false, stale = false, session = "service-example" } = {}) {
+  const ticket = { ...loadTree().find(t => t.thread === subject.threads[0])!, status: running ? "running" : "idle", title: "feat: trace critical paths" };
+  const flow = loadFlow([subject]);
+  const rollup = flow.initiatives[0]!;
+  const dep = issue("acme/tools", 79, "fix: restore image uploads", { state: blocked ? "open" : "closed" });
+  const work = issue(subject.repo, 604, "Enable new diagrams", { blockedBy: [dep.id], initiativeId: subject.id });
+  const graph = {
+    ...flow, stale, running: [], queue: [], graph: { ...flow.graph, nodes: [work, dep] },
+    initiatives: [{ ...rollup, progress: { ...rollup.progress, graphWaiting: blocked ? [work.id] : [], waiting: Number(blocked), running: Number(running) } }],
+  };
+  const event = {
+    kind: "merge" as const, id: "merge:github:acme/tools#84", repo: dep.repo, project: null, observedAt: ago(2), mergedAt: ago(3),
+    pr: { forge: "github", repo: dep.repo, number: 84, reference: "acme/tools#84", url: "https://github.com/acme/tools/pull/84", title: "fix: restore uploads for diagrams" },
+    tickets: [{ thread: "tools-79", missing: false, label: dep.label, issue: dep.id, part: null, initiative: null, done: true }],
+  };
+  const history = loadHistory(returned ? [event] : [], { asOf: returned ? ago(0) : ago(4) });
+  const cards = gateCards(returned ? 4 : 3).map((card, i) => ({ ...card, at: ago(i === 3 ? 1 : 20 - i) }));
+  const board = loadBoard(cards, [ticket], history);
+  return { state: { ...board, history, service: { ...board.service, modelsSession: session } }, graph };
+}
+
+async function open(page: Page, { state, graph }: ReturnType<typeof scene>) {
+  await page.clock.setFixedTime(new Date(state.history.asOf));
+  await serveBoard(page, state, new FakeLayouts("glance"));
+  const emit = await liveStream(page, state);
+  await page.route(/\/api\/flow$/, r => r.fulfill({ json: graph }));
+  await page.goto("./");
+  if (page.viewportSize()!.width <= 720) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  await expect(page.locator(".pg-hero .pg-summary")).toBeVisible();
+  return emit;
+}
+
+const observation = (page: Page) => page.evaluate(key => localStorage.getItem(key), storage);
+
+test("a return distinguishes a newly arrived request and a stopped task from a continuing block", async ({ page, context }) => {
+  await open(page, scene({ running: true }));
+  const current = page.locator('.pg-work[data-work="run-graph"]');
+  await expect(current).toContainText("Running · trace critical paths");
+  await expect(current).toContainText("Waiting on image uploads");
+  await expect.poll(() => observation(page)).not.toBeNull();
+  expect(await observation(page)).not.toMatch(/service-example|run-graph|acme|Diagram editor|uploads|paths|tok-/);
+  await page.goto("about:blank");
+
+  const next = await context.newPage();
+  await open(next, scene({ returned: true }));
+  const changes = next.locator(".pg-changes");
+  await expect(changes.locator("summary")).toContainText("Diagram editor · no longer running");
+  await expect(changes.locator("summary")).toContainText("1 new request");
+  await expect(next.locator(".pg-event")).toContainText("Merged · restore uploads for diagrams");
+  await changes.locator("summary").click();
+  await expect(changes).toContainText("blocked, also running → blocked");
+  await expect(changes).toContainText("1 merge");
+  await changes.getByRole("button", { name: "Review 1 new request" }).click();
+  const arrival = next.locator('.pg-question[data-ask="c3"]');
+  await expect(arrival).toBeFocused();
+  await expect(arrival.locator(".pg-new")).toHaveText("New");
+  await expect(next.locator('.pg-question[data-ask="c0"]')).not.toHaveAttribute("data-new");
+  await next.close();
+});
+
+test("a recorded merge cannot move a blocked route, and the reason opens its exact source", async ({ page }) => {
+  const fixture = scene({ returned: true });
+  await open(page, fixture);
+  const row = page.locator('.pg-work[data-work="run-graph"]');
+  await expect(row).toHaveAttribute("data-state", "blocked");
+  await expect(row).not.toContainText("Running");
+  await expect(page.locator(".pg-event")).toContainText("restore uploads for diagrams");
+  await row.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("acme/atlas#604");
+  await expect(dialog).toContainText("acme/tools#79 · fix: restore image uploads");
+  await dialog.getByRole("button", { name: "Inspect dependency acme/tools#79 · fix: restore image uploads" }).click();
+  await expect(dialog).toContainText("restore image uploads");
+  await expect(dialog.getByRole("link").filter({ hasText: /#79|GitHub/ }).first()).toHaveAttribute("href", "https://github.com/acme/tools/issues/79");
+});
+
+test("clearing a recorded dependency and running downstream work are separate transitions", async ({ page, context }) => {
+  await open(page, scene());
+  await expect.poll(() => observation(page)).not.toBeNull();
+  await page.goto("about:blank");
+
+  const next = await context.newPage();
+  const emit = await open(next, scene({ returned: true, blocked: false }));
+  const summary = next.locator(".pg-changes summary");
+  await expect(summary).toContainText("Diagram editor · unblocked, still waiting");
+  await expect(next.locator(".pg-flow .pg-pulse")).toHaveCount(0);
+  await emit(scene({ returned: true, blocked: false, running: true }).state);
+  await expect(summary).toContainText("Diagram editor · unblocked and running");
+  const pulse = next.locator('.pg-flow [data-state="moving"] .pg-pulse');
+  await expect(pulse).toHaveCSS("animation-name", "pg-travel");
+  await next.emulateMedia({ reducedMotion: "reduce" });
+  await expect(pulse).toBeHidden();
+  await expect(next.locator('.pg-work[data-work="run-graph"]')).toHaveAttribute("data-state", "moving");
+  await next.close();
+});
+
+test("a stale view never becomes a visit and a new service starts fresh", async ({ page, context }) => {
+  await open(page, scene({ stale: true }));
+  await expect(page.locator(".pg-hero")).toHaveAttribute("data-uncertain", "");
+  await page.waitForTimeout(1700);
+  expect(await observation(page)).toBeNull();
+  await page.goto("about:blank");
+  const first = await context.newPage();
+  await open(first, scene());
+  await expect.poll(() => observation(first)).not.toBeNull();
+  await first.close();
+  const other = await context.newPage();
+  await open(other, scene({ session: "other-board", returned: true, running: true }));
+  await expect.poll(() => observation(other)).toContain(String(epoch));
+  await expect(other.locator(".pg-changes")).toHaveCount(0);
+  await other.close();
+});

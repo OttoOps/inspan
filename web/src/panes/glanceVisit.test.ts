@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { history, merge, MIN, start } from "../test/history";
 import { NOW } from "../test/tickets";
 import type { PrefStorage } from "../theme/prefs";
-import { changedGroups, readVisit, recentActivity, saveVisit, VISIT_KEY, type Visit } from "./glanceVisit";
+import { transitionText } from "./GlanceChanges";
+import { arrivedSince, changedGroups, readVisit, recentActivity, saveVisit, VISIT_KEY, type Visit } from "./glanceVisit";
 import { movementOf } from "./movement";
 
 const id = "initiative 71";
@@ -22,6 +23,28 @@ describe("visits to Glance", () => {
     expect(change({ ...previous, groups: { [key]: running } })[0]?.now).toEqual(running);
     const sibling = { state: "blocked" as const, running: true };
     expect(change({ ...previous, groups: { [key]: sibling } })[0]?.now).toEqual(sibling);
+  });
+
+  it("describes the real change even when the group remains blocked", () => {
+    const before = { state: "blocked" as const, running: true };
+    const stopped = { ...before, running: false };
+    const waiting = { state: "waiting" as const, running: false };
+    const running = { state: "moving" as const, running: true };
+    expect(transitionText({ id, before, now: stopped })).toBe("no longer running");
+    expect(transitionText({ id, before: stopped, now: before })).toBe("now running");
+    expect(transitionText({ id, before: stopped, now: waiting })).toBe("unblocked, still waiting");
+    expect(transitionText({ id, before: stopped, now: running })).toBe("unblocked and running");
+  });
+
+  it("only flags current requests created within the observed interval", () => {
+    const window = { from: previous.through, to: NOW };
+    const iso = (at: number) => new Date(at).toISOString();
+    expect(arrivedSince(iso(window.from!), window)).toBe(false);
+    expect(arrivedSince(iso(NOW), window)).toBe(true);
+    expect(arrivedSince(iso(NOW + 1), window)).toBe(false);
+    expect(arrivedSince(iso(NOW - MIN), { ...window, from: null })).toBe(false);
+    expect(arrivedSince(iso(NOW - MIN), null)).toBe(false);
+    expect(arrivedSince("unknown", window)).toBe(false);
   });
 
   it("never infers completion for a vanished project or compares unrelated sessions", () => {
@@ -47,7 +70,7 @@ describe("visits to Glance", () => {
   it("ignores invalid, expired, unavailable and newer stored observations", () => {
     const data = new Map<string, string>();
     const store: PrefStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
-    for (const raw of ["", "null", "{", "[]", JSON.stringify({ ...previous, groups: { bad: {} } }), JSON.stringify({ ...previous, groups: { [key]: null } })]) {
+    for (const raw of ["", "null", "{", "[]", JSON.stringify({ ...previous, groups: 2 }), JSON.stringify({ ...previous, groups: { bad: {} } }), JSON.stringify({ ...previous, groups: { [key]: null } })]) {
       data.set(VISIT_KEY, raw);
       expect(readVisit(store, NOW)).toBeNull();
     }

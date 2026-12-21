@@ -616,13 +616,14 @@ function glanceQuestion(card: PlacedCard, decision: ReturnType<typeof useDecisio
   return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
 }
 
-export function RequestPreview({ card, now, initiative }: { card: PlacedCard; now: number; initiative?: string }) {
+export function RequestPreview({ card, now, initiative, arrived }: { card: PlacedCard; now: number; initiative?: string; arrived?: boolean }) {
   const decision = useDecision(card, true);
   const target = decision.target?.replace(/^issue /, "") ?? (decision.request ? decision.text : `Check target · ${card.label || card.id}`);
   return (
     <>
       <span className="pg-meta">
         <Icon name={isFail(card) ? "blocker" : "ask"} small />
+        {arrived ? <em className="pg-new">New</em> : null}
         <b>{target}</b>
         {initiative ? <span title={initiative}>{initiative}</span> : null}
         <time dateTime={card.at}>{age(card.at, now)}</time>

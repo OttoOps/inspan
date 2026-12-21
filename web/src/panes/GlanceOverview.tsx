@@ -8,7 +8,7 @@ import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
 import { glanceState, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
 import { GlanceChanges } from "./GlanceChanges";
-import { useGlanceVisit } from "./glanceVisit";
+import { arrivedSince, useGlanceVisit } from "./glanceVisit";
 import { GlanceProjects, Progress } from "./GlanceProjects";
 import { headline, projectNames } from "./glanceBrief";
 import { LastHour } from "./GlanceMovement";
@@ -98,7 +98,17 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const quiet = !uncertain && !changes && !selected && !d.attention.due.length && !d.attention.pending.length && !outside && !active &&
     counts.every(b => b.state === "done");
   const workName = (row: GlanceRow) => names.get(row.id) ?? row.name;
-  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, moved.movement, !uncertain && !filter.on && !changes && !selected);
+  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, moved.movement, !uncertain && !filter.on && !changes && !selected, held);
+  const requestsList = useRef<HTMLElement>(null);
+  const arrivals = since ? cards.filter(c => arrivedSince(c.at, since)).length : 0;
+  const showArrivals = () => {
+    expand(true);
+    requestAnimationFrame(() => {
+      const first = requestsList.current?.querySelector<HTMLButtonElement>(".pg-question[data-new]:not([aria-disabled])");
+      first?.focus({ preventScroll: true });
+      first?.scrollIntoView({ block: "center" });
+    });
+  };
   const reset = (next: GlanceScope) => {
     onShow(next, true);
     expand(false);
@@ -113,7 +123,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     },
   });
   const requests = cards.length ? (
-    <section className="pg-requests" data-blocker={isFail(cards[0]!) ? "" : undefined}>
+    <section className="pg-requests" ref={requestsList} data-blocker={isFail(cards[0]!) ? "" : undefined}>
       <h3>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></h3>
       {(more || selected || revealRestored ? cards : cards.slice(0, 3)).map(c => {
         const key = cardKey(c);
@@ -122,11 +132,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
         const linkParent = row && ((glanceState(row) === "needs" && !row.motion && !row.stall) || !visibleIds.has(row.id));
         return (
           <div className="pg-request" key={key}>
-            <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
+            <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} data-new={fresh && arrivedSince(fresh.at, since) ? "" : undefined} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
               onPreview?.(key);
               jump(fresh, e.currentTarget);
             } : undefined}>
-              {fresh ? <RequestPreview card={fresh} now={now} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
+              {fresh ? <RequestPreview card={fresh} now={now} arrived={arrivedSince(fresh.at, since)} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
             </button>
             {row && linkParent ? (
               <button type="button" className="pg-parent" title={row.name} aria-disabled={!fresh || undefined} onClick={fresh ? e => onInspect(row.id, e.currentTarget) : undefined}>
@@ -157,7 +167,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
             )}
           </div>
         </div>
-        <GlanceChanges since={since} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
+        <GlanceChanges since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
         <LastHour movement={moved.movement} view={view} onOpen={() => onDetails("history")} />
       </div>
       {uncertain || hidden || d.attention.pending.length ? (
