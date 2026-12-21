@@ -373,9 +373,15 @@ async fn model_switch_recovers_when_the_device_changes_during_discovery() {
 
 #[tokio::test]
 async fn a_launch_rechecks_the_weights_after_a_quant_swap_during_discovery() {
+    launch_across_swap((12, 0)).await;
+    launch_across_swap((8, 9)).await;
+}
+
+async fn launch_across_swap(compute: (u32, u32)) {
     let f = Fixture::quanted(Config::default()).await;
     crate::unridden::on_blackwell(&f);
     assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    f.host.gpus.lock().unwrap().as_mut().unwrap()[0].compute = Some(compute);
     link_fake(&f);
     control(&f, json!({ "apiModel": crate::unridden::DUO_API }));
     let old = f.manager.installed().unwrap().weights;
@@ -691,6 +697,22 @@ async fn an_answer_that_skips_a_question_is_refused() {
     let e = f.h.app.wf.decide(Decide { questions, ..ask() }).await.unwrap_err();
     assert!(e.to_string().contains("does not match"), "{e}");
     l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn a_decision_retries_startup_after_cleanup_releases_the_worker_lease() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    let lease = std::fs::File::open(f.root().join(".worker.inspan-lock")).unwrap();
+    lease.lock().unwrap();
+    let worker = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+    assert_eq!(worker.state, WorkerState::Unavailable);
+    drop(lease);
+
+    assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
+    until(f, WorkerState::Ready).await;
+    f.manager.shutdown_worker().await;
+    assert_eq!(lines(f, "launches.jsonl").len(), 1);
 }
 
 #[tokio::test]
