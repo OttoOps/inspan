@@ -1165,12 +1165,9 @@ impl Wf {
             return Ok(json!({"added": true, "restored": true, "issue": issue_view(seq, &back), "message": message}));
         }
         if let Some(verified) = filed
-            && let Some(created) = verified.created_at.as_deref()
-            && verified.repo.eq_ignore_ascii_case(&entry.repo)
-            && verified.number == number
             && let Some((seq, mut original)) = self.store.new_issue_for(&issue_key(issue), None)?
             && original.github.node_id.is_none()
-            && report_state::filed_just_before(created, &original.at)
+            && report_state::matches_filing(&original, &entry.repo, verified.number, verified.created_at.as_deref())
         {
             original.github.node_id.clone_from(&entry.github.node_id);
             original.github.repo_id.clone_from(&entry.github.repo_id);

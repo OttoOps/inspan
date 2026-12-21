@@ -2171,23 +2171,22 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     /// The link of the thread behind a loose row: for a pull request found by its closing
     /// reference, the thread that reported the issue it closes, else the thread that reported it.
     fn loose_thread_link(&self, row: &crate::store::LoosePr) -> Option<String> {
-        let (fresh, launched) = self.store.reports().ok()?;
-        let mut issues: Vec<crate::store::NewIssue> = fresh.into_iter().map(|(_, i)| i).collect();
-        issues.extend(launched);
+        let issues = self.store.reports_with_seq().ok()?;
         let (thread, stored) = match row.source {
             crate::store::LooseSource::Standalone => return None,
             crate::store::LooseSource::Closes => issues
                 .iter()
-                .filter(|i| {
-                    let (repo, number) = i.github.ask(i);
-                    row.matches_issue(&format!("{repo}#{number}"), i.github.node_id.as_deref())
+                .filter(|(seq, i)| match &i.github.node_id {
+                    Some(node) => row.issue_node.as_ref() == Some(node),
+                    None => seq.is_some() && *seq == row.issue_seq,
                 })
-                .min_by_key(|i| (i.github.node_id != row.issue_node, i.thread != row.thread))
-                .map(|i| (i.thread.clone(), i.thread_link.clone()))?,
+                .min_by_key(|(_, i)| (i.github.node_id != row.issue_node, i.thread != row.thread))
+                .map(|(_, i)| (i.thread.clone(), i.thread_link.clone()))?,
             crate::store::LooseSource::Report | crate::store::LooseSource::T3 => (row.thread.clone(), None),
         };
         let live = self.live_of(&thread).and_then(|l| l["link"].as_str().map(String::from));
-        live.or(stored).or_else(|| issues.into_iter().filter(|i| i.thread == thread).find_map(|i| i.thread_link))
+        live.or(stored)
+            .or_else(|| issues.into_iter().filter(|(_, i)| i.thread == thread).find_map(|(_, i)| i.thread_link))
     }
 
     fn set_card_pr(&self, c: &Card, pr: CardPr) -> Result<()> {

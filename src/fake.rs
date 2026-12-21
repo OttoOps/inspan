@@ -1997,7 +1997,10 @@ fn closing_page(st: &GhState, repo: &str, number: u64, field: &str, variables: &
                            "repository": {"id": st.repo_id(r), "nameWithOwner": r}})
         })
         .collect();
-    json!({"id": stored_issue_node_id(st, repo, number), "number": number, "repository":{"nameWithOwner":repo}, "closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}})
+    let created =
+        st.issues.get(&issue_key(repo, number)).map_or(json!("2026-11-17T12:00:00Z"), |i| i["createdAt"].clone());
+    json!({"id": stored_issue_node_id(st, repo, number), "number": number, "createdAt": created,
+        "repository":{"nameWithOwner":repo}, "closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}})
 }
 
 fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {

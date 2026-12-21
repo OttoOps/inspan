@@ -295,6 +295,27 @@ async fn a_retry_verifies_an_offline_filing_without_replacing_its_reporter() {
 }
 
 #[tokio::test]
+async fn a_redirected_retry_keeps_the_offline_filing_in_either_read_order() {
+    for reconcile_first in [false, true] {
+        let h = H::new();
+        result(&h.exec_as(WORKER, REPORT).await);
+        on_github(&h, "Acme/new", 41);
+        h.github.alias_repo("Acme/widgets", "Acme/new");
+        if reconcile_first {
+            h.app.wf.reconcile().await.unwrap();
+        }
+        let retry = result(&h.exec_as(TICKET, REPORT).await);
+        assert_eq!(retry["added"], false, "{retry}");
+        assert_eq!(retry["issue"]["id"], "n1");
+        assert_eq!(retry["issue"]["thread"], WORKER);
+        let reports = h.app.store.new_issues().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].1.github.repo.as_deref(), Some("Acme/new"));
+        assert_eq!(reports[0].1.github.node_id.as_deref(), h.github.issue("Acme/new", 41).unwrap()["id"].as_str());
+    }
+}
+
+#[tokio::test]
 async fn an_unverified_filing_cannot_absorb_a_later_issue_at_the_same_address() {
     for reconcile_first in [false, true] {
         let h = H::new();
