@@ -290,6 +290,19 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(work).not.toContainText("In the merge queue");
   });
 
+  test("keeps both snoozed waits in the work row and out of the decision list", async ({ page }) => {
+    const { state, flow } = snapshot({ ...scenes[1]!, asks: [] });
+    const cards = gateCards(2).map((card, i) => ({
+      ...card, ticket: state.tree[0]!.thread, label: i ? "Import" : "Export",
+      readyWhen: i ? "Staging is ready" : "Release window",
+      snoozedUntil: new Date(Date.now() + (i ? 15 : 45) * 60000).toISOString(),
+    }));
+    await show(page, { ...state, cards }, flow);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Dispatch" })).toContainText(/Import · Staging is ready · Wakes.*Export · Release window · Wakes/);
+    await expect(hero.locator(".pg-question")).toHaveCount(0);
+  });
+
   test("flags a failed standalone ticket outside Current work", async ({ page }) => {
     const { state, flow } = snapshot({ ...scenes[1]!, asks: [] });
     const failed = { thread: "standalone", label: "Import", title: "Restore orders", status: "failed", done: false };

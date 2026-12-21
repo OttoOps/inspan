@@ -114,6 +114,18 @@ describe("Glance work summaries", () => {
     expect(workReason(row!)).not.toContain("Waiting for CI");
   });
 
+  it("shows each distinct snoozed request in wake order without making it due", () => {
+    const flow = flowWith([{ ...base, ticketThreads: ["th-10", "th-11"] }], [node(10, base.id), node(11, base.id)]);
+    const later = card({ id: "later", ticket: "th-10", label: "Export", readyWhen: "Release window", snoozedUntil: minsAgo(-45) });
+    const first = card({ id: "first", ticket: "th-11", label: "Import", readyWhen: "Staging is ready", snoozedUntil: minsAgo(-15) });
+    const [row] = snapshot([ticket(10), ticket(11)], flow, [later, first, { ...first }]);
+    expect(glanceState(row!)).toBe("waiting");
+    expect(row!.asks).toHaveLength(0);
+    const reason = workReason(row!);
+    expect(reason).toMatch(/Import · Staging is ready · Wakes in 15m.*Export · Release window · Wakes in 45m/);
+    expect(reason.match(/Wakes/g)).toHaveLength(2);
+  });
+
   it("keeps a snoozed blocker and its wake condition out of the reply queue", () => {
     const deferred = card({ kind: "blocker", ticket: "th-10", readyWhen: "Staging is back", snoozedUntil: minsAgo(-60) });
     const [row] = snapshot([ticket(10)], undefined, [deferred]);

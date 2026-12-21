@@ -580,16 +580,16 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     const work = g.rows.filter((r) => !r.watcher);
     const uncertain = source.rows.find(r => unread(r.t));
     const last = uncertain && failureOf(uncertain.t);
-    const snoozes = [...snoozedOf(g), ...offersOf(g, ctx, ctx.snoozed ?? [])];
-    const snooze = snoozes.length && d.attention.waits.find(w => snoozes.includes(w.card));
+    const snoozes = new Set([...snoozedOf(g), ...offersOf(g, ctx, ctx.snoozed ?? [])].map(cardKey));
+    const waits = snoozes.size ? d.attention.waits.filter(w => snoozes.has(w.key)) : [];
     const delay = [
       uncertain && [uncertain.t.label, "Status unconfirmed", last && `Last known · ${last.reason}`].filter(Boolean).join(" · "),
       ...source.rows.flatMap(r => r.watcher ? [] : knownWaits(r.t)),
-      snooze && [snooze.target, snooze.reason, `Wakes ${wakeText(snooze.wakes, ctx.now)}`].filter(Boolean).join(" · "),
+      ...waits.map(w => [w.target, w.reason, `Wakes ${wakeText(w.wakes, ctx.now)}`].filter(Boolean).join(" · ")),
     ].filter(Boolean).join(" · ");
     if (includeRollups && !n && label.mark !== "fail") {
       if (offers.length) label = { mark: "need", word: "Needs you" };
-      else if (snooze) label = { mark: "idle", word: "Snoozed" };
+      else if (waits.length) label = { mark: "idle", word: "Snoozed" };
     }
     const motion = motionOf(g);
     if (includeRollups && !motion && (label.mark === "adv" ||
