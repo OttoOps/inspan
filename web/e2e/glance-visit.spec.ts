@@ -73,14 +73,43 @@ test("the focused comparison survives a live update until the operator refreshes
   await next.close();
 });
 
+function working(returned: boolean) {
+  const board = scene({ returned });
+  const worker = { thread: "diagram-current", status: "running", done: false, label: "Diagram tests", upAt: ago(10) };
+  board.state.tree = board.state.tree.map(t => ({ ...t, workers: [worker] }));
+  board.state.capacity.activeRunningWorkers = 1;
+  return board;
+}
+
+for (const returned of [false, true]) {
+  test(`disconnect preserves focus on running work on a ${returned ? "return" : "first"} visit`, async ({ page, context }) => {
+    if (returned) {
+      const first = await context.newPage();
+      await open(first, working(false));
+      await expect.poll(() => observation(first)).not.toBeNull();
+      await first.close();
+    }
+    const board = working(returned);
+    const { state } = board;
+    const emit = await open(page, board);
+    if (returned) await expect(page.locator(".pg-changes summary")).toBeVisible();
+    const running = page.locator(".pg-running-work");
+    await running.focus();
+    await emit({ ...state, rev: state.rev + 1, service: { ...state.service, t3: { connected: false } } });
+    await expect(page.locator(".pg-hero")).toHaveAttribute("data-uncertain", "");
+    await expect(running).toBeFocused();
+    await expect(running).toBeDisabled();
+    await expect(running).toContainText("Workers unconfirmed");
+    await expect(page.locator(".pg-hero .pg-update")).toBeVisible();
+    await emit({ ...state, rev: state.rev + 2 });
+    await expect(running).toBeEnabled();
+    await expect(running).toBeFocused();
+    await expect(running).toContainText("Diagram editor");
+    await expect(page.locator(".pg-hero .pg-update")).toHaveCount(0);
+  });
+}
+
 test("a history gap keeps the focused comparison button and the running project until refresh", async ({ page, context }) => {
-  function working(returned: boolean) {
-    const board = scene({ returned });
-    const worker = { thread: "diagram-current", status: "running", done: false, label: "Diagram tests", upAt: ago(10) };
-    board.state.tree = board.state.tree.map(t => ({ ...t, workers: [worker] }));
-    board.state.capacity.activeRunningWorkers = 1;
-    return board;
-  }
   const before = working(false);
   await open(page, before);
   await expect.poll(() => observation(page)).not.toBeNull();

@@ -152,7 +152,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const only = confirmed && running.length === 1 && running[0]!.current && workName(running[0]!).length < 24 ? running[0] : undefined;
   const named = brief && counts.length && confirmed && running.length <= 2 && running.map(workName).join(" and ").length < 32 ? running : [];
   const hadActivity = useRef(false);
-  const retired = held && changes && hadActivity.current && !named.length;
+  const retired = held && hadActivity.current && !confirmed;
   useLayoutEffect(() => { hadActivity.current = retired || named.length > 0; });
   const activity = retired || named.length ? (
     <button
@@ -163,7 +163,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       onClick={retired ? undefined : () => onShow("workers")}
     >
       <Icon name="activity" />
-      <strong>{retired ? "Workers changed" : "Running"}</strong>
+      <strong>{retired ? uncertain ? "Workers unconfirmed" : "Workers changed" : "Running"}</strong>
       <span>{retired ? "Show updates to refresh" : named.map(workName).join(" and ")}</span>
       {!retired ? <small>{active} {active === 1 ? "worker" : "workers"}</small> : null}
       <Icon name="chevron" small />
@@ -171,7 +171,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   ) : null;
   const snoozed = brief && !cards.length && d.attention.waits.length === 1 ? d.attention.waits[0] : null;
   const nothingDue = brief && !cards.length && !uncertain && !changes;
-  const update = changes || lostHistory ? (
+  const update = changes || lostHistory || retired ? (
     <button type="button" className="pg-update" onClick={e => {
       e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus({ preventScroll: true });
       refresh();
