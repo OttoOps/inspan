@@ -6141,18 +6141,7 @@ impl Wf {
             }
             _ => {}
         }
-        if let Some(seq) = after.new_issue_seq {
-            if let Err(e) = self.store.new_issue_launch_seq(seq) {
-                steps.left.new_issue_seq = Some(seq);
-                tracing::warn!("{label} launched, but taking report n{seq} off the new issues failed: {e:#}");
-            }
-        } else if let Some(key) = &after.new_issue
-            && let Err(e) = self.store.launch_report(key, after.status_node.as_deref())
-        {
-            steps.left.new_issue = Some(key.clone());
-            steps.left.status_node = after.status_node.clone();
-            tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
-        }
+        self.archive_launch_report(&label, &after, &mut steps.left);
         Ok((out, Some(steps)))
     }
 
@@ -6626,6 +6615,8 @@ impl Wf {
             Ok(l) => l,
             Err(u) => return Ok(Err(u)),
         };
+        let allow_closed =
+            !require_open && (new_issue_seq.is_none() || own.swap.is_some_and(|s| s.stuck.launch.allow_closed));
         let github_flow = flow
             .then(|| {
                 issue
@@ -6637,12 +6628,7 @@ impl Wf {
             drop(lock_guard);
             let verified_ids = if identity.issue_node.is_some() || require_open {
                 match self
-                    .check_launch_target(
-                        &iss.slug(),
-                        identity.issue_node.as_deref(),
-                        require_open,
-                        require_open || new_issue_seq.is_some(),
-                    )
+                    .check_launch_target(&iss.slug(), identity.issue_node.as_deref(), require_open, !allow_closed)
                     .await
                 {
                     Ok(ids) => ids,
@@ -6703,12 +6689,7 @@ impl Wf {
             if let Some(iss) = issue
                 && (identity.issue_node.is_some() || require_open)
                 && let Err((why, node_moved)) = self
-                    .check_launch_target(
-                        &iss.slug(),
-                        identity.issue_node.as_deref(),
-                        require_open,
-                        require_open || new_issue_seq.is_some(),
-                    )
+                    .check_launch_target(&iss.slug(), identity.issue_node.as_deref(), require_open, !allow_closed)
                     .await
             {
                 return Ok(Err(Unreserved::TargetChanged { why, node_moved }));
@@ -6752,6 +6733,7 @@ impl Wf {
                 client_request_id: Some(client_request_id),
                 new_issue_seq,
                 require_open,
+                allow_closed,
                 map_run: map_guard.clone(),
                 ..Default::default()
             },
@@ -7168,6 +7150,7 @@ impl Wf {
                 after: (!after.is_empty()).then(|| after.clone()),
                 new_issue_seq: after.new_issue_seq,
                 require_open,
+                allow_closed: p.launch.allow_closed && after.new_issue_seq.is_some(),
                 map_run: p.launch.map_run.clone(),
             };
             Ok(true)
@@ -7365,6 +7348,7 @@ impl Wf {
             client_request_id: p.launch.client_request_id,
             new_issue_seq: p.launch.new_issue_seq,
             require_open: p.launch.require_open,
+            allow_closed: p.launch.allow_closed,
             ..Default::default()
         };
         self.store.pending_bind_thread(&p, jira.as_ref().map(|id| (id, now.as_str())))
@@ -7561,6 +7545,21 @@ impl Wf {
         matches!(read, Ok(Ok(r)) if r.thread.id == expected)
     }
 
+    fn archive_launch_report(&self, label: &str, after: &AfterLaunch, left: &mut AfterLaunch) {
+        let node = after.status_node.as_deref();
+        let result = match (after.new_issue_seq, &after.new_issue) {
+            (Some(seq), _) => self.store.archive_launch_seq(seq, node),
+            (None, Some(key)) => self.store.launch_report(key, node),
+            _ => return,
+        };
+        if let Err(e) = result {
+            left.new_issue_seq = after.new_issue_seq;
+            left.new_issue = after.new_issue.clone();
+            left.status_node = after.status_node.clone();
+            tracing::warn!("{label} launched, but taking its report off the new issues failed: {e:#}");
+        }
+    }
+
     async fn run_after_launch(
         &self,
         label: &str,
@@ -7576,18 +7575,7 @@ impl Wf {
             left.epic_offer = Some(offer.clone());
             tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
         }
-        if let Some(seq) = after.new_issue_seq {
-            if let Err(e) = self.store.new_issue_launch_seq(seq) {
-                left.new_issue_seq = Some(seq);
-                tracing::warn!("{label} launched, but taking report n{seq} off the new issues failed: {e:#}");
-            }
-        } else if let Some(key) = &after.new_issue
-            && let Err(e) = self.store.launch_report(key, after.status_node.as_deref())
-        {
-            left.new_issue = Some(key.clone());
-            left.status_node = after.status_node.clone();
-            tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
-        }
+        self.archive_launch_report(label, after, &mut left);
         if let Some(ask) = &after.ask {
             let name = after.project_name.as_deref().unwrap_or(project_id);
             if !self.note_dispatch_on_ask(ask, label, project_id, name, &json!(thread), &json!(link)).await {
@@ -7651,7 +7639,7 @@ impl Wf {
                     .as_deref()
                     .or_else(|| p.launch.after.as_ref().and_then(|a| a.status_node.as_deref()));
                 let require_open = p.launch.require_open;
-                let reject_closed = require_open || p.launch.new_issue_seq.is_some();
+                let reject_closed = require_open || (p.launch.new_issue_seq.is_some() && !p.launch.allow_closed);
                 let github_check = match (slug, node) {
                     (Some(slug), Some(node)) => {
                         Some(self.check_launch_target_state(slug, Some(node), require_open, reject_closed).await)

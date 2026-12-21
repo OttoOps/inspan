@@ -139,12 +139,21 @@ impl Wf {
         if self.store.link_get(thread)?.is_some() {
             return Ok(None);
         }
-        let open: Vec<_> = self.open_reports()?.into_iter().filter(|(_, i)| i.thread == thread).collect();
         if let Some(named) = named {
             let Some(key) = parse_github_issue_only(named).map(|i| issue_key(&i)) else {
                 bail!("wf.pr: issue must be a GitHub issue this thread reported with wf.issue, got {named:?}");
             };
-            let mut matches = open.into_iter().filter(|(_, i)| issue_ref(i).eq_ignore_ascii_case(&key));
+            let current = |i: &NewIssue| {
+                let (repo, number) = i.github.ask(i);
+                i.github.node_id.is_some() && format!("{repo}#{number}").eq_ignore_ascii_case(&key)
+            };
+            let reports = self.store.reports_with_seq()?;
+            let verified = reports.iter().any(|(_, i)| current(i));
+            let mut matches = reports.into_iter().filter(|(_, i)| {
+                i.thread == thread
+                    && i.dismissed_at.is_none()
+                    && if verified { current(i) } else { issue_ref(i).eq_ignore_ascii_case(&key) }
+            });
             let first = matches.next();
             if matches.next().is_some() {
                 bail!("wf.pr: more than one open report matches {named}");
@@ -154,6 +163,7 @@ impl Wf {
                 None => bail!("wf.pr: {named} is not an open board issue this thread reported with wf.issue"),
             };
         }
+        let open: Vec<_> = self.open_reports()?.into_iter().filter(|(_, i)| i.thread == thread).collect();
         let same_repo = open.iter().position(|(_, i)| i.repo.eq_ignore_ascii_case(repo));
         Ok(same_repo.map_or_else(|| open.first().cloned(), |n| open.get(n).cloned()))
     }

@@ -313,6 +313,30 @@ async fn an_ambiguous_legacy_pr_update_needs_an_explicit_issue() {
 }
 
 #[tokio::test]
+async fn an_explicit_issue_distinguishes_verified_current_addresses_after_a_rename() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    let mut issue = h.app.store.new_issue_get(1).unwrap().unwrap();
+    issue.github.node_id = Some("I_old".into());
+    issue.github.repo = Some("Acme/renamed".into());
+    issue.github.number = Some(42);
+    h.app.store.new_issue_update(1, &issue).unwrap();
+    issue.github.node_id = Some("I_new".into());
+    issue.github.repo = Some("Acme/widgets".into());
+    issue.github.number = Some(41);
+    h.app.store.new_issue_add("acme/widgets#41", &issue).unwrap();
+    for (named, seq) in [("Acme/renamed#42", 1), ("Acme/widgets#41", 2)] {
+        h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD, "issue": named})).await;
+        assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_seq, Some(seq));
+    }
+    h.app.wf.dismiss_new_issue("n2").await.unwrap();
+    let err =
+        h.wf_err(SOLO, "pr", json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED, "issue": ISSUE})).await;
+    assert!(err.contains("not an open board issue"), "{err}");
+    assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_seq, Some(2));
+}
+
+#[tokio::test]
 async fn an_update_moves_off_a_dismissed_issue_and_hides_the_old_heads_readiness() {
     let h = H::new();
     report_issue(&h, SOLO).await;
