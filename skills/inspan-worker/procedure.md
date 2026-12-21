@@ -49,12 +49,11 @@ and `handoff` (step 6).
   Even with a live watch, read the current head, state, checks, conflicts,
   comments and review threads and handle missed events under step 4.
   On GitHub call T3's `pull_request_read` directly in this thread with
-  checks, comments and threads. Follow the cursors or use equivalent
-  forge reads. Match every page to the exact PR URL and the first
-  page's head. On mismatch discard the entire read. Use the uncached,
-  paginated forge read in
+  checks, comments and threads. Discard the response if the URL differs,
+  the head is missing or the conversation spans multiple pages.
+  Use the uncached, paginated forge read in
   [Confirm the PR watch](../inspan-workflow/SKILL.md#confirm-the-pr-watch)
-  by exact URL on any mismatch, truncation, remaining thread comments
+  by exact URL on any discarded response, truncation, remaining thread comments
   or incomplete checks, and always on resume or after a push. On GitLab use
   `glab mr view <iid> --output json`: its `state`, `sha`,
   `detailed_merge_status` (`conflict` is a conflict) and the MR's pipeline,
@@ -417,10 +416,11 @@ the App's PR authorship and review requirements in place.
    - T3 can take its first snapshot after the queued read and miss a
      conflict. Only for a confirmed live watch on an open PR, if that
      watch hasn't produced a wake, send the orchestrator
-     `await wf.send({ kind: "event", wake: true, body: "Watch registered for <URL> at <sha>. T3 may miss an initial conflict. Check the forge independently until the first watch wake or closure and relay conflicts to me." })`
+     `await wf.send({ kind: "event", wake: true, body: "Watch registered for <URL> at <sha>. T3 may miss an initial conflict. Confirm who will check the forge independently until the first watch wake or closure and relay conflicts to me." })`
      once from the queued turn. If the watch started but the check
      didn't queue, send this event immediately with the queue error
-     and request a manual read now.
+     and request a manual read now. Report independent checks as
+     unconfirmed until the orchestrator acknowledges them.
    - When the watch is unavailable, refused or unconfirmed on an open PR,
      send the orchestrator
      `await wf.send({ kind: "event", wake: true, body: "Watch unconfirmed for <URL> at <sha> (<reason>). Check manually and wake me to restore the watch." })`

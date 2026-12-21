@@ -282,15 +282,14 @@ read requires. T3 can resolve that pair on the project's own forge.
 {"repository": "acme/widgets", "number": 7, "include": ["checks", "comments", "threads"]}
 ```
 
-Save the first page's `headSha` as `head`. Check each page against that
-same SHA and the owned PR's canonical URL, following
-`conversation.nextCursor`. If any page fails this test, discard the
-entire read and start again on the forge by exact URL. Use the checks
-and conversation only once all pages pass.
+Use T3's response only if it passes this test for the owned PR's
+canonical URL. A conversation cursor tracks offsets. Deleting a comment
+can shift feedback between pages even at the same head. If the test
+fails, discard the entire response and read the forge by exact URL.
 
 ```js
-(pr, url, head) => pr.url === url && !!head && pr.headSha === head && !!pr.checks && !pr.checks.incomplete &&
-  !!pr.conversation && !pr.conversation.truncated && !pr.unresolvedThreadsTruncated &&
+(pr, url) => pr.url === url && !!pr.headSha && !!pr.checks && !pr.checks.incomplete &&
+  pr.conversation?.nextCursor === null && !pr.conversation.truncated && !pr.unresolvedThreadsTruncated &&
   !pr.conversation.reviewThreads?.some(thread => thread.moreComments)
 ```
 
@@ -381,7 +380,8 @@ asynchronously and exposes no completion flag. Even after a clean
 queued read, a conflict in that first snapshot can go without a wake.
 Until a wake from this registration or closure, flag that gap with the
 URL and head and arrange independent conflict checks with the requester
-or orchestrator. You still own the fix. Recheck the forge on every wake
+or orchestrator. Say who agreed to check or state that the gap remains.
+You still own the fix. Recheck the forge on every wake
 and immediately before reporting ready or acting on merge approval.
 
 If the PR ended, follow the delivery instructions. Report every failure
