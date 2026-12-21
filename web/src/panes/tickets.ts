@@ -16,6 +16,7 @@ export interface PrReadiness {
 export interface TreePr {
   url?: string | null;
   number?: number | null;
+  head?: string | null;
   state?: string | null;
   verdict?: string | null;
   repository?: string | null;
