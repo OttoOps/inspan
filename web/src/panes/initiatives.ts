@@ -102,6 +102,7 @@ const PR_WAITS = {
 interface PrWait {
   code: keyof typeof PR_WAITS;
   ref: string;
+  lastKnown?: string;
 }
 
 function prWaits(node: TreeWorker): PrWait[] {
@@ -114,7 +115,9 @@ function prWaits(node: TreeWorker): PrWait[] {
     const repo = prRepoName(pr);
     const ref = pr.number ? `${host ? host + "/" : ""}${repo}#${pr.number}` : "";
     if (target && refKey(ref) === refKey(target)) {
-      if (head && pr.head && (head.startsWith(pr.head) || pr.head.startsWith(head))) waits[0] = { code, ref: target };
+      if (head && pr.head && (head.startsWith(pr.head) || pr.head.startsWith(head))) {
+        waits[0] = { code: "readiness", ref: target, lastKnown: code === "ci" ? "CI pending" : "Queued for merge" };
+      }
     } else waits.push({ code, ref });
   }
   return waits;
@@ -479,9 +482,9 @@ function knownWaits(t: Ticket): string[] {
     if (node.status !== "waiting" && node.status !== "idle") return [];
     if (node.gate === "review") return [name + " · " + WAIT_LABELS.review];
     const waits = prWaits(node);
-    return waits.map(({ code, ref }, i) => {
+    return waits.map(({ code, ref, lastKnown }, i) => {
       const label = node.readyWait && i > 0 && code === "ci" ? "Checks pending" : PR_WAITS[code].label;
-      return [name, waits.length > 1 && ref, label].filter(Boolean).join(" · ");
+      return [name, waits.length > 1 && ref, label, lastKnown && "Last known", lastKnown].filter(Boolean).join(" · ");
     });
   });
 }

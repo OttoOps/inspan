@@ -274,7 +274,7 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(hero.locator(".pg-work").filter({ hasText: "Dispatch" })).toContainText("Waiting for CI");
   });
 
-  test("waits for the current commit before showing a merge queue entry", async ({ page }) => {
+  test("shows queue evidence only for the matching commit and marks it as last known", async ({ page }) => {
     const { state, flow } = snapshot({ ...scenes[1]!, asks: [] });
     const observed = (head: string) => ({ ...state, tree: [{
       ...state.tree[0]!,
@@ -284,9 +284,10 @@ test.describe("the same dashboard on both layouts", () => {
     const emit = await show(page, observed("7654321"), flow);
     const work = page.locator(".pg-work").filter({ hasText: "Dispatch" });
     await expect(work).toContainText("Waiting for PR readiness");
-    await expect(work).not.toContainText("merge queue");
+    await expect(work).not.toContainText(/queue/i);
     await emit(observed("abcdef1"));
-    await expect(work).toContainText("In the merge queue");
+    await expect(work).toContainText("Waiting for PR readiness · Last known · Queued for merge");
+    await expect(work).not.toContainText("In the merge queue");
   });
 
   test("flags a failed standalone ticket outside Current work", async ({ page }) => {

@@ -72,7 +72,7 @@ describe("Glance work summaries", () => {
     expect(row!.waits[0]?.label).toBe("Merge queue");
   });
 
-  it.each([true, false])("keeps the explicit CI wait ahead of a different queued PR (primary %s)", primary => {
+  it.each([true, false])("keeps last-known CI for the readiness target separate from a queued PR (primary %s)", primary => {
     const checks = pr(55, { head: "abcdef1234567", readiness: { checks: "pending" } });
     const queued = pr(55, { url: "https://github.com/acme/tools/pull/55", state: "queued" });
     const build = worker("build", {
@@ -80,8 +80,20 @@ describe("Glance work summaries", () => {
       pr: primary ? checks : queued, otherPrs: [primary ? queued : checks],
     });
     const [row] = snapshot([ticket(10, { workers: [build] })]);
-    expect(row!.waits[0]?.code).toBe("ci");
-    expect(workReason(row!)).toMatch(/build label.*acme\/widgets#55.*Waiting for CI.*acme\/tools#55.*In the merge queue/);
+    expect(row!.waits[0]?.code).toBe("readiness");
+    expect(workReason(row!)).toMatch(/build label.*acme\/widgets#55.*Waiting for PR readiness.*Last known.*CI pending.*acme\/tools#55.*In the merge queue/);
+  });
+
+  it.each(["open", "queued"])("keeps a same-commit %s observation separate from the reason for a new wait", state => {
+    const build = worker("build", {
+      status: "waiting", readyWait: { pr: "acme/widgets#55", head: "abcdef1", since: minsAgo(1) },
+      pr: pr(55, { head: "abcdef1", state, readiness: { checks: "pending" } }),
+    });
+    const [row] = snapshot([ticket(10, { workers: [build] })]);
+    expect(row!.waits[0]?.label).toBe("PR readiness");
+    expect(workReason(row!)).toContain("Waiting for PR readiness · Last known");
+    expect(workReason(row!)).toContain(state === "queued" ? "Queued for merge" : "CI pending");
+    expect(workReason(row!)).not.toMatch(/In the merge queue|Waiting for CI/);
   });
 
   it.each(["7654321", null, ""])("keeps readiness generic when the checks head is %s", head => {
