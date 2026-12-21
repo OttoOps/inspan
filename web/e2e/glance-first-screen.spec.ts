@@ -325,6 +325,37 @@ for (const focused of ["Accounts", "Delivery"]) {
   });
 }
 
+test("two successive closures cannot put another initiative under a stationary pointer", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Mouse hover");
+  const tree = mixedGlance().recovered.tree.slice(0, 5).map((t, i) => ({ ...t, workers: [], status: i < 2 ? "running" : "blocked" }));
+  const flow = loadFlow(tree.map(t => ({
+    id: t.thread, name: t.label, repo: t.repo, kind: "epic_run", threads: [t.thread], done: 0, total: 1, ready: 0,
+  })));
+  const board = loadBoard([], tree);
+  await serveBoard(page, board, new FakeLayouts("glance"));
+  const emit = await liveStream(page, board);
+  await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+  await page.goto("./");
+  const hero = page.locator(".pg-hero");
+  const names = hero.locator(".pg-legend b");
+  await expect(names).toHaveText(["widgets#1", "widgets#2", "widgets#3"]);
+  const first = hero.locator(".pg-legend button").first();
+  await first.focus();
+  const ring = hero.locator(".pg-rings g").last();
+  const box = (await ring.locator("circle").first().boundingBox())!;
+  const x = box.x + box.width, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await expect(ring.locator(".pg-ring-hit:hover title")).toHaveText("Inspect widgets#3");
+  for (const n of [3, 4]) {
+    await emit({ ...board, rev: n, tree: tree.filter((_, i) => i < 2 || i >= n) });
+    await expect(hero.locator('[data-state="blocked"]')).toHaveText(`${5 - n} blocked`);
+    await expect(names).toHaveText(["widgets#1", `widgets#${n + 1}`, "widgets#3"]);
+    await expect(first).toBeFocused();
+  }
+  await page.mouse.click(x, y);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("count controls retain focus when their last item leaves", async ({ page, isMobile }) => {
   const worker = { thread: "worker", label: "Checks", status: "running", done: false };
   const work = { thread: "t", label: "tools#1", repo: "acme/tools", issue: "acme/tools#1", status: "running", done: false, workers: [worker] };

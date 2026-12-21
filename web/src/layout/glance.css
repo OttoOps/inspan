@@ -88,7 +88,7 @@
 .pg-dial button { grid-area: 1 / 1; display: grid; place-items: center; min-width: 0; }
 .pg-dial span { max-width: 40%; overflow-wrap: anywhere; font: 700 clamp(11px, 11cqw, 17px)/1.1 var(--sans); color: var(--header-fg); }
 .pg-rings { grid-area: 1 / 1; z-index: 1; pointer-events: none; width: 100%; display: block; max-width: 176px; margin-inline: auto; }
-.pg-ring-hit { pointer-events: stroke; cursor: pointer; stroke: transparent; }
+.pg-ring-hit { cursor: pointer; }
 .pg-ring-hit:hover { stroke: var(--header-fg); stroke-opacity: .18; }
 .pg-legend {
   & > * {
