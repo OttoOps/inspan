@@ -168,13 +168,13 @@ describe("Needs you in Glance", () => {
   it("keeps the first complete answer when the second one is cut short", async () => {
     const text = 'Done. Reply "publish" now or "hold until the replication checks fi...'.padStart(403, "x");
     await mount(boardState({ cards: [card({ text })] }));
-    expect(screen.getByRole("article")).toHaveAccessibleName('widgets#12, Reply "publish" now or…');
+    expect(screen.getByRole("article")).toHaveAccessibleName('widgets#12, Reply "publish" now…');
   });
 
   it("keeps a complete answer after long status prose but omits the unfinished alternative", async () => {
     const text = 'Done. Then answer "ready" or "defer until the late...'.padStart(403, "x");
     await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text, options: ["ready", "defer until the late files arrive"] })] }));
-    expect(screen.getByRole("button", { name: /answer "ready"/i }).querySelector("strong")).toHaveTextContent(/^Then answer "ready" or…$/);
+    expect(screen.getByRole("button", { name: /answer "ready"/i }).querySelector("strong")).toHaveTextContent(/^Then answer "ready"…$/);
   });
 
   it("keeps evidence navigation when a request replaces the original headline", async () => {
@@ -200,6 +200,26 @@ describe("Needs you in Glance", () => {
     const text = "reply ‘hold’.” Action: publish the pilot.";
     await mount(boardState({ cards: [card({ text, glanceText })] }));
     expect(screen.getByRole("article")).toHaveAccessibleName("widgets#12, Publish the pilot.");
+  });
+
+  it.each([true, "phone"] as const)("compares the original here link before formatting the request (%s)", async (on) => {
+    const prUrl = "https://github.com/acme/widgets/pull/81";
+    const text = `Checks passed on ${prUrl}.`;
+    const glanceText = `${text}\n\nPlease approve the pilot, here: https://github.com/acme/widgets/pull/82`;
+    await mountPane(<Glance on={on} />, boardState({ cards: [card({ text, glanceText, prUrl })] }));
+    const preview = on === "phone" ? screen.getByRole("button", { name: /Please approve/ }) : screen.getByRole("article");
+    expect(preview).toHaveTextContent("Which one");
+    expect(preview).toHaveTextContent("acme/widgets#82");
+    expect(within(preview).queryByRole("link", { name: /Open PR/ })).toBeNull();
+  });
+
+  it("uses the complete target after the short preview was cut mid-number", async () => {
+    const prefix = "Passed. Please approve PR #8".padStart(400, "x");
+    const text = prefix + "...";
+    const glanceText = prefix + "1 for the pilot.";
+    await mount(boardState({ cards: [card({ text, glanceText })] }));
+    expect(screen.getByRole("article")).toHaveTextContent("PR acme/widgets#81");
+    expect(screen.getByRole("article")).not.toHaveTextContent("Which PR?");
   });
 
   it("can fold two asks after Show all moves focus to the second one", async () => {
