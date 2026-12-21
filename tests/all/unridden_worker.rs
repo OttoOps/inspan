@@ -707,6 +707,11 @@ async fn a_decision_retries_startup_after_cleanup_releases_the_worker_lease() {
     lease.lock().unwrap();
     let worker = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
     assert_eq!(worker.state, WorkerState::Unavailable);
+    let reason = worker.reason.unwrap();
+    let test = f.manager.test_worker(&f.h.app.wf.unridden_run_config()).await;
+    assert!(test.message.unwrap().contains(&reason));
+    let decision = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert!(decision.to_string().contains(&reason), "{decision}");
     drop(lease);
 
     assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
