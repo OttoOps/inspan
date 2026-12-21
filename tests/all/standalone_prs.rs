@@ -479,6 +479,33 @@ async fn the_first_takeover_after_a_rename_checks_names_even_if_closing_paginati
 }
 
 #[tokio::test]
+async fn a_stalled_owner_does_not_hide_a_rename_during_takeover() {
+    let h = H::new();
+    let new = "acme/gizmos";
+    for repo in [REPO, new] {
+        h.github.set_repo_id(repo, "original");
+        h.github.set_pr(repo, 7, github_pr(HEAD, "DIRTY", false));
+    }
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    h.github.alias_repo(REPO, new);
+    h.fake.set_prs(TICKET, vec![pull_request(new, 7, "open"), pull_request("aaa/other", 7, "open")]);
+    h.tick(2).await;
+    h.github.fault(Rule::on("closingPrs").gate(&Gate::new()));
+    h.github.fault(Rule::on("openPrs").call(1).gate(&Gate::new()));
+    let before = reads_of(&h, "openPrs");
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    assert!(h.app.wf.reconcile().await.is_err());
+    assert_eq!(start.elapsed().as_secs(), 60);
+    assert_eq!(reads_of(&h, "openPrs"), before + 2);
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().is_none());
+    assert!(h.app.store.pr_seen_get(REPO, 7).unwrap().is_some());
+}
+
+#[tokio::test]
 async fn a_ticket_claim_under_a_renamed_repo_clears_the_old_closing_row_even_if_discovery_fails() {
     let h = H::new();
     h.github.set_repo_id(REPO, "original");

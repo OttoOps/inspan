@@ -5424,8 +5424,9 @@ so a slow page on one doesn't delay the other. With multiple owners, it
 runs up to eight queries at a time. When a ticket or worker links a pull
 request that could match a closing row, or has already taken one over,
 the board gives closing discovery up to 30 seconds of the minute.
-That leaves time to check repository names
-and whether the pull request should return to PRs in progress. A failed
+That leaves time to check repository names and whether the pull request
+should return to PRs in progress. The board checks up to four batches of
+names at once so one slow owner can leave others time to answer. A failed
 name check leaves a verified rename in place. The board drops an old name
 when GitHub reports it missing or identifies a different repository.
 

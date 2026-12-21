@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use crate::board::{BOARD, compact_pr, parse_github_issue_only, pr_list, pr_open, with_verdict};
@@ -22,6 +23,7 @@ const CLOSING_ISSUES_PER_PASS: usize = 100;
 pub(crate) const LOOSE_STANDALONE: usize = 50;
 const STANDALONE_REPOS_PER_PASS: usize = 50;
 const REPO_NAMES_PER_BATCH: usize = 50;
+const NAME_BATCHES_IN_FLIGHT: usize = 4;
 
 /// The logins whose pull requests count as the board's own: the user `gh` runs as, and the bot of
 /// the GitHub App inspan routes agent traffic through.
@@ -436,19 +438,16 @@ impl Wf {
         let discovered: HashSet<_> = found.iter().map(|c| (c.pr.key(), c.repo_id.clone())).collect();
         let mut names: Vec<_> =
             discovered.into_iter().map(|(name, id)| (name.clone(), Named::Is { name, id })).collect();
-        for repos in owners.values() {
-            for chunk in repos.chunks(REPO_NAMES_PER_BATCH) {
-                if crate::github::check_deadline().is_err() {
-                    return Ok(names);
-                }
-                let read = match crate::github::owner_read(self.host.open_changes(&[], chunk)).await {
-                    Ok(read) => read,
-                    Err(e) => {
-                        tracing::warn!("closing pull requests: repository names unavailable: {e:#}");
-                        continue;
-                    }
-                };
-                names.extend(read.names);
+        let reads: Vec<_> = owners
+            .values()
+            .flat_map(|repos| repos.chunks(REPO_NAMES_PER_BATCH))
+            .map(|chunk| crate::github::owner_read(self.host.open_changes(&[], chunk)))
+            .collect();
+        let mut reads = stream::iter(reads).buffer_unordered(NAME_BATCHES_IN_FLIGHT);
+        while let Some(result) = reads.next().await {
+            match result {
+                Ok(read) => names.extend(read.names),
+                Err(e) => tracing::warn!("closing pull requests: repository names unavailable: {e:#}"),
             }
         }
         Ok(names)
