@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.126.0](https://github.com/OttoOps/inspan/compare/v0.125.1...v0.126.0) - 2026-12-21
+
+### Added
+
+- refresh release offers on push (ADR-0092)
+
+### Fixed
+
+- *(workflow)* pin PR leases and loose issues
+- *(workflow)* require a confirmed PR watch
+- align Glance count scope across widths
+- refresh offer when reopening failed update
+- *(unridden)* set Glimmer's measured Metal memory
+
+### Other
+
+- announce releases with OIDC (ADR-0092)
+- *(unridden)* tighten Glimmer check wording
+- *(unridden)* note unmeasured CUDA 12 inference
+- *(unridden)* record Glimmer CUDA 12 installs
+
 ## [0.125.1](https://github.com/OttoOps/inspan/compare/v0.125.0...v0.125.1) - 2026-12-21
 
 ### Fixed
