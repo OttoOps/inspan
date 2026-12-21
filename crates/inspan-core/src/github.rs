@@ -122,6 +122,7 @@ pub const ISSUE_STATUS: &str = "query IssueStatus($owner: String!, $name: String
   }
 }";
 
+pub const FLOW_TICKETS: &str = "query FlowTickets(";
 pub const SET_ISSUE_STATUS: &str = "mutation SetIssueStatus($issueId: ID!, $statusId: ID!) {
   setIssueStatus(input: { issueId: $issueId, statusId: $statusId }) {
     issue { id status { id name } }

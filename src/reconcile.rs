@@ -4,7 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, Card, NewCard, gh_name};
+use crate::board::{BOARD, Card, NewCard};
 use crate::clock::{local_clock, parse_ts};
 use crate::codehost::{Change, ChangeRef, CodeHost, Forge, Landed, Landing, Read, State, Viewed};
 use crate::config::{ForgeKind, Forges};
@@ -13,6 +13,8 @@ use crate::merge_answer::Answered;
 use crate::reach::ReachPoint;
 use crate::sentinels::Sentinel;
 use crate::store::{MergeWait, PrSeen, WaitStatus, Wake};
+use crate::tracker::at_host_start;
+pub use crate::tracker::pr_refs;
 use crate::wf::{Wf, header};
 
 pub const GITHUB: &str = "github";
@@ -76,29 +78,6 @@ pub struct CardStage {
     pub scope: String,
 }
 
-pub fn pr_refs(text: &str) -> Vec<(String, String, u64)> {
-    let mut out: Vec<(String, String, u64)> = Vec::new();
-    for (i, m) in text.match_indices("github.com/") {
-        if !at_host_start(&text[..i]) {
-            continue;
-        }
-        let rest = &text[i + m.len()..];
-        let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.')))
-            .unwrap_or(rest.len());
-        let parts: Vec<&str> = rest[..end].split('/').collect();
-        if let [owner, repo, "pull", n, ..] = parts.as_slice()
-            && gh_name(owner)
-            && gh_name(repo)
-            && let Some(n) = n.trim_end_matches('.').parse::<u64>().ok().filter(|n| (1..=i32::MAX as u64).contains(n))
-            && !out.iter().any(|(o, r, k)| o.eq_ignore_ascii_case(owner) && r.eq_ignore_ascii_case(repo) && *k == n)
-        {
-            out.push((owner.to_string(), repo.to_string(), n));
-        }
-    }
-    out
-}
-
 fn is_sha(s: &str) -> bool {
     (7..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
 }
@@ -141,15 +120,6 @@ fn merge_request_refs(text: &str, host: &str, out: &mut Vec<ChangeRef>) {
             }
         }
     }
-}
-
-fn at_host_start(before: &str) -> bool {
-    let before = before.strip_suffix("www.").unwrap_or(before);
-    before.ends_with("://")
-        || before
-            .chars()
-            .last()
-            .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | '@')))
 }
 
 fn approved_head(body: &str) -> Option<String> {

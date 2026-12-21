@@ -82,7 +82,7 @@ pub struct UpdateRefused {
 impl UpdateProgress {
     pub fn new(stage: UpdateStage, to: Option<String>) -> UpdateProgress {
         UpdateProgress {
-            id: crate::platform::random_id(),
+            id: crate::ids::random_id(),
             stage,
             from: Version::current().to_string(),
             to,

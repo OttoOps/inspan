@@ -8,12 +8,6 @@ pub const STORE_FILE: &str = "store.db";
 pub const ENV_PREFIX: &str = "INSPAN_";
 pub const LEGACY_ENV_PREFIX: &str = "T3CM_";
 
-pub fn random_id() -> String {
-    let mut b = [0u8; 12];
-    let _ = getrandom::fill(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
 pub fn legacy_env_renames(
     vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Vec<(String, std::ffi::OsString)> {

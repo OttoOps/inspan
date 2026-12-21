@@ -5359,8 +5359,8 @@ impl Snapshot {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn capture_before_with_hooks<C, R>(
+    #[cfg(any(test, feature = "test-faults"))]
+    pub fn capture_before_with_hooks<C, R>(
         folders: &Folders,
         root: &Path,
         listed: &[String],

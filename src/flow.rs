@@ -40,7 +40,8 @@ const REPO_READ_CONCURRENCY: usize = 4;
 const LOCAL_REPO_CONCURRENCY: usize = 4;
 
 const FLOW_QUEUED: &str = "flow_queued";
-pub const FLOW_TICKETS: &str = "query FlowTickets(";
+
+pub use crate::github::FLOW_TICKETS;
 
 macro_rules! issue_fields {
     () => {

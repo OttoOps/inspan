@@ -753,24 +753,6 @@ impl T3Client for HttpT3 {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_runtime_requires_proof_of_ownership() {
-        let server = ProcessIdentity::capture(std::process::id()).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
-        let now = jiff::Timestamp::now();
-        assert!(!server.started_by(jiff::Timestamp::UNIX_EPOCH));
-        for record in [
-            json!({}),
-            json!({"startedAt": "invalid"}),
-            json!({"startedAt": "2100-01-01T00:00:00Z"}),
-            json!({"ownerId": "owner", "startedAt": now.to_string()}),
-        ] {
-            assert!(!owns_runtime(&server, home, &record), "{record}");
-        }
-    }
-
     #[test]
     fn legacy_labels_cover_the_store_and_its_pre_rename_path() {
         let root = tempfile::tempdir().unwrap();

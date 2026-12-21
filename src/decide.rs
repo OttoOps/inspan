@@ -152,6 +152,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::typesafe::Answer;
 
     #[test]
     fn an_unset_provider_follows_the_typesafe_switch() {

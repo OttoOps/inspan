@@ -363,3 +363,35 @@ pub fn parse_remote(url: &str) -> Option<Remote> {
     }
     Some(Remote { host, path: parts.join("/") })
 }
+
+pub fn pr_refs(text: &str) -> Vec<(String, String, u64)> {
+    let mut out: Vec<(String, String, u64)> = Vec::new();
+    for (i, m) in text.match_indices("github.com/") {
+        if !at_host_start(&text[..i]) {
+            continue;
+        }
+        let rest = &text[i + m.len()..];
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.')))
+            .unwrap_or(rest.len());
+        let parts: Vec<&str> = rest[..end].split('/').collect();
+        if let [owner, repo, "pull", n, ..] = parts.as_slice()
+            && gh_name(owner)
+            && gh_name(repo)
+            && let Some(n) = n.trim_end_matches('.').parse::<u64>().ok().filter(|n| (1..=i32::MAX as u64).contains(n))
+            && !out.iter().any(|(o, r, k)| o.eq_ignore_ascii_case(owner) && r.eq_ignore_ascii_case(repo) && *k == n)
+        {
+            out.push((owner.to_string(), repo.to_string(), n));
+        }
+    }
+    out
+}
+
+pub fn at_host_start(before: &str) -> bool {
+    let before = before.strip_suffix("www.").unwrap_or(before);
+    before.ends_with("://")
+        || before
+            .chars()
+            .last()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | '@')))
+}

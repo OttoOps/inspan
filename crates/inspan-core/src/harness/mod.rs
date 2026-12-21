@@ -11,6 +11,8 @@ pub use types::*;
 use crate::config::HarnessKind;
 use crate::t3::{BoxFut, T3Client, T3Error};
 
+pub const ACTIVE: &[&str] = &["preparing", "queued", "starting", "running"];
+
 pub type Result<T> = std::result::Result<T, HarnessError>;
 
 #[derive(Debug, Clone, PartialEq)]

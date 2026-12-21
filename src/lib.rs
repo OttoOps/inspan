@@ -1,8 +1,8 @@
 pub use inspan_core::{
     agent_github, agent_link, capabilities, catalog, claude_usage, clock, codehost, codex_mcp, config, config_edit,
-    desktop, drift, family, field, github, github_app, gitlab, gitlab_host, harness, platform, policy_fingerprint,
-    reach, report_state, review_text, sentinels, setup, skills, slots, t3, t3_server, tailscale, theme, tracker,
-    truncate, types, unridden_config, unridden_pins, upgrade, upstream,
+    desktop, drift, fake, family, field, github, github_app, gitlab, gitlab_host, harness, platform,
+    policy_fingerprint, reach, report_state, review_text, sentinels, setup, skills, slots, t3, t3_server, tailscale,
+    theme, tracker, truncate, types, unridden_config, unridden_pins, upgrade, upstream,
 };
 use inspan_core::{flow_body, flow_git, jira_flow_body};
 
@@ -30,7 +30,6 @@ pub mod drain;
 pub mod editor;
 pub mod escalate;
 pub mod exception;
-pub mod fake;
 pub mod flow;
 mod flow_bulk;
 mod flow_rollup;

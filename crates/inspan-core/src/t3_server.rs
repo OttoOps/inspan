@@ -132,3 +132,27 @@ fn newest_binary(dir: &Path, prefix: Option<&str>, name: &str) -> Option<PathBuf
         .filter(|p| p.is_file())
         .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_runtime_requires_proof_of_ownership() {
+        let server = ProcessIdentity::capture(std::process::id()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let now = jiff::Timestamp::now();
+        assert!(!server.started_by(jiff::Timestamp::UNIX_EPOCH));
+        for record in [
+            json!({}),
+            json!({"startedAt": "invalid"}),
+            json!({"startedAt": "2100-01-01T00:00:00Z"}),
+            json!({"ownerId": "owner", "startedAt": now.to_string()}),
+        ] {
+            assert!(!owns_runtime(&server, home, &record), "{record}");
+        }
+    }
+}

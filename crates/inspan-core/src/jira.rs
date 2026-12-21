@@ -519,7 +519,7 @@ impl<'de> Deserialize<'de> for Gap {
 }
 
 impl Gap {
-    pub(crate) fn absent(field: &'static str) -> Gap {
+    pub fn absent(field: &'static str) -> Gap {
         Gap { field, why: GapKind::Absent }
     }
 

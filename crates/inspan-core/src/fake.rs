@@ -26,7 +26,7 @@ impl SeqIds {
     }
 }
 
-impl crate::board::IdSource for SeqIds {
+impl crate::ids::IdSource for SeqIds {
     fn next_id(&self) -> String {
         let n = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         format!("{}{n:04}", self.prefix)
@@ -109,7 +109,7 @@ impl State {
     fn begin_run(&mut self, id: &str, minutes: Option<i64>) {
         let now = self.now();
         let Some(th) = self.threads.get_mut(id) else { return };
-        let running = crate::wf::ACTIVE.contains(&th["status"].as_str().unwrap_or(""));
+        let running = crate::harness::ACTIVE.contains(&th["status"].as_str().unwrap_or(""));
         if !running {
             let seq = self.run_seq.entry(id.to_string()).or_insert(1);
             *seq += 1;
@@ -252,15 +252,15 @@ type LookupHook = Box<dyn FnOnce() -> BoxFut<'static, ()> + Send>;
 
 #[derive(Default)]
 pub struct FakeRemotes {
-    origins: Mutex<BTreeMap<String, crate::board::Origin>>,
+    origins: Mutex<BTreeMap<String, crate::remotes::Origin>>,
     hooks: Mutex<Vec<(String, usize, Option<LookupHook>)>>,
-    push_origins: Mutex<BTreeMap<String, crate::board::PushOrigins>>,
+    push_origins: Mutex<BTreeMap<String, crate::remotes::PushOrigins>>,
     worktrees: Mutex<BTreeMap<String, Option<Vec<String>>>>,
 }
 
 impl FakeRemotes {
     pub fn set(&self, root: &str, url: &str) {
-        self.origins.lock().unwrap().insert(root.into(), crate::board::Origin::Url(url.into()));
+        self.origins.lock().unwrap().insert(root.into(), crate::remotes::Origin::Url(url.into()));
     }
 
     pub fn before_lookup(&self, root: &str, nth: usize, hook: impl FnOnce() -> BoxFut<'static, ()> + Send + 'static) {
@@ -268,19 +268,19 @@ impl FakeRemotes {
     }
 
     pub fn set_unavailable(&self, root: &str) {
-        self.origins.lock().unwrap().insert(root.into(), crate::board::Origin::Unavailable);
+        self.origins.lock().unwrap().insert(root.into(), crate::remotes::Origin::Unavailable);
     }
 
     pub fn set_push(&self, root: &str, url: &str) {
-        self.push_origins.lock().unwrap().insert(root.into(), crate::board::PushOrigins::Urls(vec![url.into()]));
+        self.push_origins.lock().unwrap().insert(root.into(), crate::remotes::PushOrigins::Urls(vec![url.into()]));
     }
 
     pub fn set_push_urls(&self, root: &str, urls: Vec<String>) {
-        self.push_origins.lock().unwrap().insert(root.into(), crate::board::PushOrigins::Urls(urls));
+        self.push_origins.lock().unwrap().insert(root.into(), crate::remotes::PushOrigins::Urls(urls));
     }
 
     pub fn set_push_unavailable(&self, root: &str) {
-        self.push_origins.lock().unwrap().insert(root.into(), crate::board::PushOrigins::Unavailable);
+        self.push_origins.lock().unwrap().insert(root.into(), crate::remotes::PushOrigins::Unavailable);
     }
 
     pub fn set_worktree_branches(&self, root: &str, branches: Vec<String>) {
@@ -292,17 +292,17 @@ impl FakeRemotes {
     }
 }
 
-impl crate::board::Remotes for FakeRemotes {
+impl crate::remotes::Remotes for FakeRemotes {
     fn origin<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<String>> {
         Box::pin(async move {
             match self.origins.lock().unwrap().get(root).cloned() {
-                Some(crate::board::Origin::Url(url)) => Some(url),
+                Some(crate::remotes::Origin::Url(url)) => Some(url),
                 _ => None,
             }
         })
     }
 
-    fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::Origin> {
+    fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::remotes::Origin> {
         Box::pin(async move {
             let due: Vec<LookupHook> = self
                 .hooks
@@ -318,19 +318,19 @@ impl crate::board::Remotes for FakeRemotes {
             for hook in due {
                 hook().await;
             }
-            self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent)
+            self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::remotes::Origin::Absent)
         })
     }
 
-    fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::PushOrigins> {
+    fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::remotes::PushOrigins> {
         Box::pin(async move {
             if let Some(push) = self.push_origins.lock().unwrap().get(root).cloned() {
                 return push;
             }
             match self.origins.lock().unwrap().get(root).cloned() {
-                Some(crate::board::Origin::Url(url)) => crate::board::PushOrigins::Urls(vec![url]),
-                Some(crate::board::Origin::Absent) | None => crate::board::PushOrigins::Absent,
-                Some(crate::board::Origin::Unavailable) => crate::board::PushOrigins::Unavailable,
+                Some(crate::remotes::Origin::Url(url)) => crate::remotes::PushOrigins::Urls(vec![url]),
+                Some(crate::remotes::Origin::Absent) | None => crate::remotes::PushOrigins::Absent,
+                Some(crate::remotes::Origin::Unavailable) => crate::remotes::PushOrigins::Unavailable,
             }
         })
     }
@@ -1012,7 +1012,7 @@ impl FakeT3 {
                 if !url.is_empty() {
                     let entry = st.prs.entry(id.clone()).or_default();
                     if !entry.iter().any(|p| p["url"].as_str() == Some(url.as_str())) {
-                        let pr = if let Some((o, r, n)) = crate::reconcile::pr_refs(&url).into_iter().next() {
+                        let pr = if let Some((o, r, n)) = crate::tracker::pr_refs(&url).into_iter().next() {
                             pull_request(&format!("{o}/{r}"), n, "open")
                         } else if let Some((host, rest)) = url.split_once("://").and_then(|(_, s)| s.split_once('/'))
                             && let Some((path, tail)) = rest.split_once("/-/merge_requests/")
@@ -1093,7 +1093,7 @@ impl FakeT3 {
                 };
                 let now = st.now().map(iso);
                 if let Some(th) = st.threads.get_mut(&id) {
-                    let running = crate::wf::ACTIVE.contains(&th["status"].as_str().unwrap_or(""));
+                    let running = crate::harness::ACTIVE.contains(&th["status"].as_str().unwrap_or(""));
                     match args["action"].as_str() {
                         Some("settle") if running => {
                             return Err(T3Error::Tool(format!(
@@ -2130,7 +2130,7 @@ fn operation(query: &str) -> &'static str {
     if query.starts_with("query FlowBranchMerged(") {
         return "flowBranchMerged";
     }
-    if query.starts_with(crate::flow::FLOW_TICKETS) {
+    if query.starts_with(crate::github::FLOW_TICKETS) {
         return "flowTickets";
     }
     for op in [

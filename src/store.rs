@@ -9356,6 +9356,7 @@ pub(crate) fn saved_graph_plannable(refresh: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report_state::ReportGithub;
 
     #[test]
     fn an_identity_keeps_an_issue_node_only_beside_its_own_issue() {

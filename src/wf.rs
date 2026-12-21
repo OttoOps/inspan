@@ -18,6 +18,7 @@ use crate::codehost::CodeHost;
 use crate::config::{CLOSING, Config, LinkParams, UP_KINDS};
 use crate::escalate::{CardEscalation, EscalationReason};
 use crate::github::GitHub;
+pub use crate::harness::ACTIVE;
 use crate::harness::{Delivery, HarnessError, Message, ReadThread, Thread, to_json};
 use crate::issues::{FileIssuesArgs, IssueArgs, IssueStatusArgs};
 use crate::merge::MergeArgs;
@@ -28,7 +29,6 @@ use crate::t3::T3Client;
 use crate::tokens::{T3Tokens, TokenSource};
 use crate::usage::UsageSource;
 
-pub const ACTIVE: &[&str] = &["preparing", "queued", "starting", "running"];
 pub const ENDED_BADLY: &[&str] = &["failed", "interrupted", "cancelled"];
 pub const WATCHER: &str = "inspan";
 pub const LEGACY_WATCHER: &str = "t3cm";

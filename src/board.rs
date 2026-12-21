@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -24,7 +23,6 @@ use crate::harness::{
 };
 use crate::issues::{NewIssueView, issue_key};
 use crate::moves::Offer;
-pub(crate) use crate::platform::random_id;
 use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
@@ -32,10 +30,12 @@ use crate::store::{
     AfterLaunch, AskLaunch, BoardContext, DroppedLaunch, Identity, LaunchAfter, LaunchModel, LaunchStage, Link, LinkPr,
     ModelOverrides, Pending, PendingLaunch, PickHold, ScratchLaunch, UnsentBrief,
 };
-use crate::t3::{BoxFut, truncate_chars};
+use crate::t3::truncate_chars;
 use crate::theme::schema::ThemeFile;
 use crate::triage::Disposition;
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, LEGACY_WATCHER, WATCHER, Wf, capped, count, header};
+pub use inspan_core::ids::*;
+pub use inspan_core::remotes::*;
 pub use inspan_core::tracker::*;
 
 #[derive(Debug)]
@@ -68,156 +68,6 @@ const REPO_CHECK_TRIES: usize = 3;
 const ANSWER_CAP: usize = 1500;
 const CARD_CONTEXT_CHARS: usize = 12000;
 const PROJECT_RETRY_MINS: f64 = 30.0;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Origin {
-    Url(String),
-    Absent,
-    Unavailable,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PushOrigins {
-    Urls(Vec<String>),
-    Absent,
-    Unavailable,
-}
-
-pub trait Remotes: Send + Sync {
-    fn origin<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<String>>;
-
-    fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
-        Box::pin(async move {
-            match self.origin(root).await {
-                Some(url) => Origin::Url(url),
-                None => Origin::Absent,
-            }
-        })
-    }
-
-    fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, PushOrigins> {
-        Box::pin(async move {
-            match self.origin_lookup(root).await {
-                Origin::Url(url) => PushOrigins::Urls(vec![url]),
-                Origin::Absent => PushOrigins::Absent,
-                Origin::Unavailable => PushOrigins::Unavailable,
-            }
-        })
-    }
-
-    fn worktree_branches<'a>(&'a self, _root: &'a str) -> BoxFut<'a, Option<Vec<String>>> {
-        Box::pin(async { Some(Vec::new()) })
-    }
-}
-
-pub struct GitRemotes;
-
-impl GitRemotes {
-    async fn git_remote_urls(root: &str, push_all: bool) -> PushOrigins {
-        let mut args = vec!["-C", root, "remote", "get-url"];
-        if push_all {
-            args.push("--push");
-            args.push("--all");
-        }
-        args.push("origin");
-        let run = tokio::process::Command::from(crate::platform::git())
-            .args(&args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), run).await else {
-            return PushOrigins::Unavailable;
-        };
-        if out.status.success() {
-            let urls: Vec<String> = String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            return if urls.is_empty() { PushOrigins::Absent } else { PushOrigins::Urls(urls) };
-        }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if (out.status.code() == Some(2) && stderr.contains("No such remote"))
-            || stderr.contains("not a git repository")
-        {
-            PushOrigins::Absent
-        } else {
-            PushOrigins::Unavailable
-        }
-    }
-}
-
-impl Remotes for GitRemotes {
-    fn origin<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<String>> {
-        Box::pin(async move {
-            match self.origin_lookup(root).await {
-                Origin::Url(url) => Some(url),
-                Origin::Absent | Origin::Unavailable => None,
-            }
-        })
-    }
-
-    fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
-        Box::pin(async move {
-            match Self::git_remote_urls(root, false).await {
-                PushOrigins::Urls(mut urls) => urls.drain(..).next().map_or(Origin::Absent, Origin::Url),
-                PushOrigins::Absent => Origin::Absent,
-                PushOrigins::Unavailable => Origin::Unavailable,
-            }
-        })
-    }
-
-    fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, PushOrigins> {
-        Box::pin(async move { Self::git_remote_urls(root, true).await })
-    }
-
-    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<Vec<String>>> {
-        Box::pin(async move {
-            let mut out_branches = Vec::new();
-            let refs = tokio::process::Command::from(crate::platform::git())
-                .args(["-C", root, "for-each-ref", "--format=%(refname)", "refs/heads"])
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .env("LC_ALL", "C")
-                .stdin(Stdio::null())
-                .kill_on_drop(true)
-                .output();
-            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), refs).await else {
-                return None;
-            };
-            if !out.status.success() {
-                return None;
-            }
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                if let Some(b) = line.trim().strip_prefix("refs/heads/").filter(|s| !s.is_empty()) {
-                    out_branches.push(b.to_string());
-                }
-            }
-            let wt = tokio::process::Command::from(crate::platform::git())
-                .args(["-C", root, "worktree", "list", "--porcelain"])
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .env("LC_ALL", "C")
-                .stdin(Stdio::null())
-                .kill_on_drop(true)
-                .output();
-            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), wt).await else {
-                return None;
-            };
-            if !out.status.success() {
-                return None;
-            }
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                if let Some(b) = line.strip_prefix("branch refs/heads/").map(str::trim).filter(|s| !s.is_empty())
-                    && !out_branches.iter().any(|existing| existing == b)
-                {
-                    out_branches.push(b.to_string());
-                }
-            }
-            Some(out_branches)
-        })
-    }
-}
 
 pub fn checked_identity(
     method: &str,
@@ -1183,18 +1033,6 @@ impl<'a> Launching<'a> {
 impl Drop for Launching<'_> {
     fn drop(&mut self) {
         self.wf.launching_set().remove(&self.key);
-    }
-}
-
-pub trait IdSource: Send + Sync {
-    fn next_id(&self) -> String;
-}
-
-pub struct RandomIds;
-
-impl IdSource for RandomIds {
-    fn next_id(&self) -> String {
-        random_id()
     }
 }
 

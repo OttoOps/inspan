@@ -832,6 +832,8 @@ pub fn pool_in(config: &Config, name: &str) -> Result<PoolConfig> {
 
 #[cfg(test)]
 mod prop_tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::config::InstanceConfig;
     use arbitrary::Unstructured;
