@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "../layout/icons";
 import { activityLabel, glanceState, type glancePortfolio, type GlanceState } from "./glance";
 import { taskTitle, workBrief, workEvidence } from "./glanceBrief";
@@ -18,6 +18,9 @@ interface ProjectsProps {
   affected: ReadonlySet<string>;
   phone: boolean;
   hasRequests: boolean;
+  brief: boolean;
+  named: GlanceRow[];
+  held: boolean;
   selected: GlanceState | null;
   onSelect: (state: GlanceState, event: MouseEvent) => void;
   onInspect: (id: string, from: HTMLElement) => void;
@@ -34,11 +37,11 @@ export function Progress({ row }: { row: GlanceRow }) {
   );
 }
 
-function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow> }) {
+function WorkRow({ slot: { x, gone }, names, onInspect, named }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow>; named?: GlanceRow[] }) {
   const state = glanceState(x);
   const name = names.get(x.id) ?? x.name;
   const why = workBrief(x, name);
-  const concurrent = state === "blocked" && x.motion;
+  const concurrent = state === "blocked" && x.motion && !named?.includes(x);
   return (
     <button
       type="button"
@@ -63,13 +66,17 @@ function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "n
 }
 
 export function GlanceProjects(props: ProjectsProps) {
-  const { bands, phone, names, affected, onSelect, onInspect, selected, hasRequests } = props;
+  const { bands, phone, names, affected, onSelect, onInspect, selected, hasRequests, brief } = props;
   const priority = ({ x }: Kept<GlanceRow>) => x.stall ? 0 : x.motion ? 1 : affected.has(x.id) ? 2 : x.delay ? 3 : 4;
   const [expanded, expand] = useState<GlanceState | null>(null);
+  const occupied = useRef(new Map<GlanceState, number>());
   const count = (state: GlanceState) => bands.find(b => b.state === state)?.items.length ?? 0;
   const stuck = count("blocked") + count("stalled");
   const changedBlock = bands.some(b => b.state === "blocked" && b.items.some(s => affected.has(s.x.id)));
-  const stuckLimit = !phone ? 4 : !hasRequests || count("stalled") || changedBlock ? 2 : 1;
+  const both = count("stalled") || changedBlock || (!hasRequests && !brief);
+  const shortBlocks = !hasRequests && bands.every(b => b.state !== "blocked" || b.items.every(s =>
+    !s.x.motion && !s.x.stall && !s.x.dependency && workBrief(s.x).length <= 40));
+  const stuckLimit = !phone && (!brief || shortBlocks) ? 4 : both ? 2 : 1;
   const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
   const size = bands.reduce((sum, b) => sum + b.count, 0);
   const dense = size > 16;
@@ -80,6 +87,7 @@ export function GlanceProjects(props: ProjectsProps) {
     const key: GlanceState = issue ? "blocked" : state;
     const candidates = items.filter(s => {
       if (s === parallel) return false;
+      if (brief && state === "waiting" && !affected.has(s.x.id) && !s.x.stall && !s.x.motion && !s.x.ready) return false;
       if (!hasRequests || s.x.motion || s.x.stall || affected.has(s.x.id)) return true;
       if (state === "waiting" && bands.length === 1) return true;
       if ((state === "needs" || state === "waiting") && s.x.delay) {
@@ -90,13 +98,22 @@ export function GlanceProjects(props: ProjectsProps) {
       return state !== "waiting";
     });
     const total = issue ? stuck : candidates.length;
-    const simple = hasRequests || (phone && size > 5 && stuck > 0);
+    const simple = brief || hasRequests || (phone && size > 5 && stuck > 0);
     const limit = issue ? stuckLimit : state === "moving" ? (dense ? 1 : 3) : simple ? 1 : 3;
     const open = expanded === key;
-    const control = !selected && total > limit && (state !== "stalled" || !count("blocked"));
+    const combined = issue && count("blocked") && count("stalled");
+    const control = !selected && total > limit && (!brief || combined) && (state !== "stalled" || !count("blocked"));
     const quota = blocked && count("stalled") ? limit - 1 : state === "stalled" ? Math.max(1, limit - count("blocked")) : limit;
-    const shown = selected ? items : open ? candidates : candidates.sort((a, b) => priority(a) - priority(b)).slice(0, quota);
-    return { state, key, total, control, open, shown, index };
+    const ordered = candidates.sort((a, b) => priority(a) - priority(b));
+    let end = props.held ? Math.max(quota, occupied.current.get(state) ?? 0) : quota;
+    if (props.held && ordered.slice(0, end).every(s => s.gone)) {
+      end = Math.max(end, ordered.findIndex(s => !s.gone) + 1);
+    }
+    const shown = selected ? items : open ? candidates : ordered.slice(0, end);
+    return { state, key, total, control, open, shown, index, end };
+  });
+  useLayoutEffect(() => {
+    occupied.current = new Map(rows.map(b => [b.state, b.end]));
   });
 
   return (
@@ -124,7 +141,7 @@ export function GlanceProjects(props: ProjectsProps) {
               {!selected && shown.length ? (
                 <>
                   <h3 className="sr">{state === "needs" && shown.some(s => s.x.stall) ? "What’s stuck and needs you" : heading[state]}</h3>
-                  {shown.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />)}
+                  {shown.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} named={props.named} />)}
                 </>
               ) : null}
             </section>
@@ -136,7 +153,7 @@ export function GlanceProjects(props: ProjectsProps) {
           </div>
         ) : null}
       </div>
-      {!selected && waits.length ? (
+      {!brief && !selected && waits.length ? (
         <section className="pg-other">
           <h3>Also waiting</h3>
           {waits.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />)}

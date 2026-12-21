@@ -153,9 +153,11 @@ test("a snooze leaves nothing due while work outside the current projects stays 
 
 test("the request count expands to the remaining decisions without losing focus", async ({ page }) => {
   await open(page, scene({ returned: true }));
-  const requests = page.locator(".pg-requests");
+  const requests = page.locator(".pg-hero");
   const more = requests.getByRole("button", { name: "See all 4 requests" });
   await expect(requests.locator(".pg-request")).toHaveCount(3);
+  await expect(requests.locator(".pg-front .pg-request")).toHaveCount(1);
+  await expect(requests.locator(".pg-follow .pg-request")).toHaveCount(2);
   await more.focus();
   await page.keyboard.press("Enter");
   const less = requests.getByRole("button", { name: "Show fewer requests" });

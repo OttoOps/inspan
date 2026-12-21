@@ -1,5 +1,6 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cardKey } from "../api/board";
+import { wakeTime } from "./snooze";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
@@ -99,11 +100,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     : [];
   const affected = downstream(all, fx, new Set(related));
   const lead = headline(all, scope === "current", uncertain, asks.length);
-  const running = all.filter(s => !s.gone && s.x.workers.length);
-  const other = !selected && scope === "current" && !uncertain && !filter.on && !changes
-    ? lists.all.items.find(s => !s.gone && !s.x.current && s.x.motion)?.x
-    : null;
-  const only = running.length === 1 && running[0]!.x.workers.length === active ? names.get(running[0]!.key) : null;
+  const running = lists.all.items.filter(s => !s.gone && s.x.workers.length).map(s => s.x);
+  const extras = !selected && scope === "current" && !uncertain && !filter.on && !changes
+    ? lists.all.items.filter(s => !s.gone && !s.x.current && s.x.motion)
+    : [];
+  const other = (extras.find(s => s.x.workers.length) ?? extras[0])?.x;
   const calm = !uncertain && !filter.on && !changes && !selected && !d.attention.due.length && !d.attention.pending.length &&
     !other && !outside && !d.attention.waits.length && active != null && counts.every(b => b.state === "done" || b.state === "moving") &&
     (active === 0 || counts.some(b => b.state === "moving"));
@@ -133,97 +134,137 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       else onShow(list);
     },
   });
+  const busy = cards.length > 2 || (!cards.length && all.filter(s => glanceState(s.x) !== "done").length > 3);
+  const brief = busy && !selected && !filter.on && !more && !revealRestored && !d.attention.pending.length && !calm &&
+    counts.some(b => b.state === "moving" || b.state === "blocked" || b.state === "stalled");
+  const confirmed = !changes && !uncertain && !filter.on && active && running.reduce((n, row) => n + row.workers.length, 0) === active;
+  const only = confirmed && running.length === 1 && running[0]!.current && workName(running[0]!).length < 24 ? running[0] : undefined;
+  const named = brief && confirmed && running.length <= 2 && running.map(workName).join(" and ").length < 32 ? running : [];
+  const snoozed = brief && !cards.length && d.attention.waits.length === 1 ? d.attention.waits[0] : null;
+  const nothingDue = brief && !cards.length && !uncertain && !changes;
+  const deferOther = brief && other && (!other.workers.length || named.includes(other));
+  const extraWork = other ? (
+    <button type="button" className="pg-elsewhere" onClick={e => onInspect(other.id, e.currentTarget)}>
+      <span><b>{workName(other)}</b> · {activityLabel(other)} · {taskTitle(other.motion)}</span>
+      <Icon name="chevron" small />
+    </button>
+  ) : null;
+  const context = (row: GlanceRow, fresh: boolean) => (
+    <button type="button" className="pg-parent" title={row.name} aria-disabled={!fresh || undefined} onClick={fresh ? e => onInspect(row.id, e.currentTarget) : undefined}>
+      <span>{workName(row)}</span>
+      <Progress row={row} />
+    </button>
+  );
+  const preview = (more || selected || revealRestored ? cards : cards.slice(0, 3)).map((c, i) => {
+    const key = cardKey(c);
+    const fresh = byKey.get(key);
+    const row = cardRows.get(key);
+    const linkParent = row && ((glanceState(row) === "needs" && !row.motion && !row.stall) || !visibleIds.has(row.id));
+    const parent = row && linkParent ? context(row, !!fresh) : null;
+    const below = brief && i === 0 && row && visibleIds.has(row.id);
+    return { parent: below ? parent : null, item: (
+      <div className="pg-request" key={key} data-blocker={isFail(c) ? "" : undefined}>
+        <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} data-new={fresh && arrivedSince(fresh.at, since) ? "" : undefined} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
+          onPreview?.(key);
+          jump(fresh, e.currentTarget);
+        } : undefined}>
+          {fresh ? <RequestPreview card={fresh} now={now} brief={brief && i === 0} arrived={arrivedSince(fresh.at, since)} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
+        </button>
+        {below ? null : parent}
+      </div>
+    ) };
+  });
+  const showCount = brief && cards.length > 3;
   const requests = cards.length ? (
     <section className="pg-requests" ref={requestsList}>
       <header className="pg-request-heading">
-        <h3>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></h3>
+        <h3>{showCount ? "For you" : <>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></>}</h3>
         {!selected && cards.length > 3 ? (
-          <button type="button" className="pg-link" aria-expanded={more} onClick={() => expand(!more)}>
-            {more ? "Show fewer" : "See all"}<span className="sr">{more ? " requests" : ` ${cards.length} requests`}</span>
+          <button type="button" className="pg-link" aria-expanded={more} aria-label={more ? "Show fewer requests" : `See all ${cards.length} requests`} onClick={() => expand(!more)}>
+            {more ? "Show fewer" : showCount ? <>All {cards.length} requests <Icon name="chevron" small /></> : "See all"}
           </button>
         ) : null}
       </header>
-      {(more || selected || revealRestored ? cards : cards.slice(0, 3)).map(c => {
-        const key = cardKey(c);
-        const fresh = byKey.get(key);
-        const row = cardRows.get(key);
-        const linkParent = row && ((glanceState(row) === "needs" && !row.motion && !row.stall) || !visibleIds.has(row.id));
-        return (
-          <div className="pg-request" key={key} data-blocker={isFail(c) ? "" : undefined}>
-            <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} data-new={fresh && arrivedSince(fresh.at, since) ? "" : undefined} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
-              onPreview?.(key);
-              jump(fresh, e.currentTarget);
-            } : undefined}>
-              {fresh ? <RequestPreview card={fresh} now={now} arrived={arrivedSince(fresh.at, since)} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
-            </button>
-            {row && linkParent ? (
-              <button type="button" className="pg-parent" title={row.name} aria-disabled={!fresh || undefined} onClick={fresh ? e => onInspect(row.id, e.currentTarget) : undefined}>
-                <span>{workName(row)}</span>
-                <Progress row={row} />
-              </button>
-            ) : null}
-          </div>
-        );
-      })}
+      {brief ? preview[0]?.item : preview.map(p => p.item)}
     </section>
   ) : null;
   return (
     <section className="pg-hero" data-calm={calm ? "" : undefined} data-quiet={quiet ? "" : undefined} data-uncertain={uncertain ? "" : undefined} tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
-      <div className="pg-intro">
-        <div className="pg-heading" ref={heading}>
-          <h1><span data-state={lead.tone}>{lead.focus}</span>{lead.rest}</h1>
-          <div className="pg-workers">
-            <h2>{offline ? "Board offline" : down || unconfirmed ? "Worker status unconfirmed" : workers}</h2>
-            {changes ? (
-              <button type="button" className="pg-update" onClick={e => {
-                e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus({ preventScroll: true });
-                refresh();
-              }}>Show updates</button>
-            ) : (
-              <span>{filter.on ? "Board-wide workers · Filtered work" : only && only.length < 24 ? `in ${only}` : !active && idle ? `${idle} idle ${idle === 1 ? "ticket" : "tickets"}` : null}</span>
-            )}
+      <div className="pg-front" data-brief={brief ? "" : undefined}>
+        <div className="pg-intro">
+          <div className="pg-heading" ref={heading}>
+            <h1><span data-state={lead.tone}>{lead.focus}</span>{lead.rest}</h1>
+            <div className="pg-workers">
+              <h2>{offline ? "Board offline" : down || unconfirmed ? "Worker status unconfirmed" : workers}</h2>
+              {changes ? (
+                <button type="button" className="pg-update" onClick={e => {
+                  e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus({ preventScroll: true });
+                  refresh();
+                }}>Show updates</button>
+              ) : named.length === 1 ? (
+                <button type="button" className="pg-focus" title={taskTitle(named[0]!.motion)} onClick={e => onInspect(named[0]!.id, e.currentTarget)}>in {workName(named[0]!)} <Icon name="chevron" small /></button>
+              ) : named.length ? (
+                <button type="button" className="pg-focus" onClick={() => onShow("workers")}>in {named.map(workName).join(" and ")} <Icon name="chevron" small /></button>
+              ) : (
+                <span>{filter.on ? "Board-wide workers · Filtered work" : only ? `in ${workName(only)}` : !brief && !active && idle ? `${idle} idle ${idle === 1 ? "ticket" : "tickets"}` : null}</span>
+              )}
+            </div>
           </div>
+          <GlanceChanges since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
+          <LastHour movement={moved.movement} view={view} brief={brief} onOpen={() => onDetails("history")} />
         </div>
-        <GlanceChanges since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
-        <LastHour movement={moved.movement} view={view} onOpen={() => onDetails("history")} />
-      </div>
-      {uncertain || hidden || d.attention.pending.length ? (
-        <div className="pg-note" role="status">
-          {offline || down ? `Last known work · ${workers}` : unconfirmed ? `Last known · ${workers}` : null}
-          {stale && !offline ? " Board stale · Check sync" : syncing ? " Updating initiatives" : null}
-          {hidden ? ` ${hidden} due, hidden by the filter` : null}
-          {d.attention.pending.length ? <button type="button" onClick={() => onDetails("needs")}>{d.attention.pending.length} pending · Review replies</button> : null}
-        </div>
-      ) : null}
-      {!uncertain && !changes && !selected && clearance ? <p className="pg-clear">{clearance}</p> : null}
-      {other ? (
-        <button type="button" className="pg-elsewhere" onClick={e => onInspect(other.id, e.currentTarget)}>
-          <span><b>{workName(other)}</b> · {activityLabel(other)} · {taskTitle(other.motion)}</span>
-          <Icon name="chevron" small />
-        </button>
-      ) : null}
-      {!all.length ? <p className="pg-clear">{filter.on ? "No matching initiatives" : uncertain ? "Progress unconfirmed" : "No current initiatives"}</p> : null}
-      <div className="pg-columns">
-        {counts.length ? (
-          <GlanceProjects
-            key={scope}
-            names={names}
-            bands={counts}
-            affected={affected}
-            selected={selected}
-            phone={phone}
-            hasRequests={!!cards.length}
-            onInspect={onInspect}
-            onSelect={(state, event) => {
-              const keyboard = event.detail === 0;
-              const stayInOverview = phone ? !keyboard : keyboard;
-              onShow(state === selected ? scope : state, stayInOverview || state === selected);
-              expand(false);
-            }}
-          />
+        {uncertain || hidden || d.attention.pending.length ? (
+          <div className="pg-note" role="status">
+            {offline || down ? `Last known work · ${workers}` : unconfirmed ? `Last known · ${workers}` : null}
+            {stale && !offline ? " Board stale · Check sync" : syncing ? " Updating initiatives" : null}
+            {hidden ? ` ${hidden} due, hidden by the filter` : null}
+            {d.attention.pending.length ? <button type="button" onClick={() => onDetails("needs")}>{d.attention.pending.length} pending · Review replies</button> : null}
+          </div>
         ) : null}
-        {requests}
+        {!nothingDue && !uncertain && !changes && !selected && clearance ? <p className="pg-clear">{clearance}</p> : null}
+        {!deferOther ? extraWork : null}
+        {!all.length ? <p className="pg-clear">{filter.on ? "No matching initiatives" : uncertain ? "Progress unconfirmed" : "No current initiatives"}</p> : null}
+        <div className="pg-columns">
+          {counts.length ? (
+            <GlanceProjects
+              key={scope}
+              names={names}
+              bands={counts}
+              affected={affected}
+              selected={selected}
+              phone={phone}
+              brief={brief}
+              named={named}
+              held={held}
+              hasRequests={!!cards.length}
+              onInspect={onInspect}
+              onSelect={(state, event) => {
+                const keyboard = event.detail === 0;
+                const stayInOverview = phone ? !keyboard : keyboard;
+                onShow(state === selected ? scope : state, stayInOverview || state === selected);
+                expand(false);
+              }}
+            />
+          ) : null}
+          {requests}
+        </div>
+        {nothingDue ? (
+          <button type="button" className="pg-nothing" onClick={() => onDetails("needs")}>
+            <strong>Nothing due</strong>
+            {!outside && !counts.some(b => b.state === "blocked") ? <span className="pg-clear">No blocks</span> : null}
+            <span>{snoozed ? `1 snoozed until ${wakeTime(snoozed.wakes, now)}` : d.attention.waits.length ? `${d.attention.waits.length} snoozed` : "View Needs you"}</span>
+            <Icon name="chevron" small />
+          </button>
+        ) : null}
       </div>
+      {deferOther ? extraWork : null}
+      {brief && preview.length > 1 ? (
+        <section className="pg-follow">
+          {preview[0]?.parent}
+          <h3>Also waiting for you</h3>
+          {preview.slice(1).map(p => p.item)}
+        </section>
+      ) : null}
       {selected ? <button type="button" className="pg-link" onClick={() => reset(scope)}>Clear status filter</button> : null}
       {outside && !uncertain && !changes && !selected ? (
         <button type="button" className="pg-link" onClick={() => reset("all")}>

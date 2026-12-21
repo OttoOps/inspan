@@ -49,9 +49,12 @@ function left(ms: number): string {
   return `${Math.floor(h / 24)}d`;
 }
 
+export function wakeTime(until: number, now: number): string {
+  return new Date(until).toDateString() === new Date(now).toDateString() ? hmAt(until) : ymdhm(new Date(until).toISOString());
+}
+
 export function wakeText(until: number, now: number): string {
-  const when = new Date(until).toDateString() === new Date(now).toDateString() ? hmAt(until) : ymdhm(new Date(until).toISOString());
-  return `in ${left(until - now)}, at ${when}`;
+  return `in ${left(until - now)}, at ${wakeTime(until, now)}`;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");

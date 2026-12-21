@@ -10,6 +10,19 @@ export function taskTitle(text: string): string {
   return title.replace(/^(?:build|chore|ci|docs|feat|fix|perf|refactor|style|test)(?:\([^()\n]+\))?:\s+/i, "") || title;
 }
 
+export function requestIntent(text: string): string {
+  if (text.length > 360 || /\b(no|never|not|without|unless|only|before|after|if|until|instead|except|when|once|while|don't|do|then|must)\b/i.test(text)) return text;
+  const alternatives = text.replace(/\.$/, "").split(/,? or /i);
+  if (alternatives.length !== 2) return text;
+  const image = /^(?:send|share|post|provide|upload|attach) (?:a|an) (?:screenshot|photo|image) (?:showing|of) ((?:your|the) [\w -]+)$/i.exec(alternatives[0]!);
+  const reply = /^(send|paste|share|provide|post) (?:this|that) ([\w-]+)( and (?:your|the|a|an) [\w -]+)?$/i.exec(alternatives[1]!);
+  if (!image || !reply) return text;
+  const subject = image[1]!.split(/ and /i)[0]!;
+  if (subject.split(" ").at(-1)?.toLowerCase() !== reply[2]!.toLowerCase()) return text;
+  const verb = reply[1]!;
+  return verb[0]!.toUpperCase() + verb.slice(1) + " " + subject + (reply[3] ?? "");
+}
+
 function projectTopic(name: string): string {
   const title = compact(name).replace(/^Epic:\s+/i, "");
   const topic = /^([^:]{3,32}):\s+\S/.exec(title)?.[1];
