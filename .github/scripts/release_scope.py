@@ -23,8 +23,10 @@ OTHER_LINUX = [
     {"target": "aarch64-unknown-linux-musl", "os": "ubuntu-24.04-arm"},
 ]
 MAC = {"target": "aarch64-apple-darwin", "os": "macos-15"}
+RELEASED = [INSTALLED, *OTHER_LINUX, MAC]
 
 BUILD_PATHS = {
+    ".github/workflows/release-build.yml",
     ".github/workflows/release.yml",
     ".github/scripts/release_scope.py",
     "Cargo.lock",
@@ -59,7 +61,7 @@ def release_bump(base: str) -> bool:
 
 def scope(event: str) -> tuple[bool, list[dict[str, str]]]:
     if event != "pull_request":
-        return True, [INSTALLED, *OTHER_LINUX, MAC]
+        return True, RELEASED
     base = pr_base()
     targets = [INSTALLED]
     if needs_every_linux(base):

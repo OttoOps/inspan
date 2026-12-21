@@ -71,3 +71,56 @@ jobs:
           --git-token "$GITHUB_TOKEN"
           --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           --forge github
+
+  plan-release-build:
+    name: plan release build
+    needs: release-pr
+    if: github.repository_owner == 'OttoOps'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.plan.outputs.ref }}
+      tree: ${{ steps.plan.outputs.tree }}
+      version: ${{ steps.plan.outputs.version }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Find the release commit on top of this push
+        id: plan
+        run: |
+          python3 .github/scripts/release_ahead.py plan >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  release-build:
+    name: release build
+    needs: plan-release-build
+    if: needs.plan-release-build.outputs.ref != ''
+    concurrency:
+      group: release-build-${{ needs.plan-release-build.outputs.version || github.run_id }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ needs.plan-release-build.outputs.ref }}
+      version: ${{ needs.plan-release-build.outputs.version }}
+      targets: ${{ needs.plan-release-build.outputs.targets }}
+
+  release-build-ready:
+    name: release build ready
+    needs: [plan-release-build, release-build]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo "$TREE" > tree.txt
+        env:
+          TREE: ${{ needs.plan-release-build.outputs.tree }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-tree-${{ needs.plan-release-build.outputs.tree }}
+          path: tree.txt
+          if-no-files-found: error
+          retention-days: 7

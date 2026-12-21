@@ -81,7 +81,10 @@ last tag. While the version is `0.x`, `feat` or a breaking change (`!` or a
 `BREAKING CHANGE:` footer) bumps the minor version and anything else the
 patch. From `1.0`, a breaking change bumps the major version. Merging
 that pull request tags the release, and the tag starts the release
-workflow, which builds, signs and publishes it (ADR 0017).
+workflow, which signs, tests and publishes it (ADR 0017). `main` builds the
+archives while the release pull request is open; the tag builds them itself
+when they aren't there
+([ADR 0100](../docs/adr/0100-build-a-release-on-main-before-its-tag.md)).
 
 ## What this project will and will not take
 

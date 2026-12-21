@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/workflows/release-build.yml
       - Cargo.toml
       - Cargo.lock
       - build.rs
@@ -20,6 +21,7 @@ on:
       - .github/scripts/is_release_bump.py
       - .github/scripts/changelog_notes.py
       - .github/scripts/macos_scope.py
+      - .github/scripts/release_ahead.py
       - .github/scripts/release_scope.py
 
 permissions: {}
@@ -36,9 +38,11 @@ jobs:
     name: version
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      prebuilt: ${{ steps.prebuilt.outputs.run }}
       build: ${{ steps.scope.outputs.build }}
       targets: ${{ steps.scope.outputs.targets }}
       installs: ${{ steps.scope.outputs.installs }}
@@ -69,135 +73,62 @@ jobs:
         run: |
           python3 .github/scripts/release_scope.py >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
-
-  web:
-    name: web
-    needs: version
-    if: needs.version.outputs.build == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: web/.nvmrc
-      - run: npm ci
-      - run: npm run build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: web-dist
-          path: web/dist
-          if-no-files-found: error
-          retention-days: 1
+      - name: Find the archives main already built from this tree
+        id: prebuilt
+        if: startsWith(github.ref, 'refs/tags/v')
+        timeout-minutes: 30
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release_ahead.py find >> "$GITHUB_OUTPUT"
 
   build:
-    name: build (${{ matrix.target }})
-    needs: [version, web]
-    if: needs.version.outputs.build == 'true'
+    name: build
+    needs: version
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.prebuilt == ''
     permissions:
       contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ github.sha }}
+      version: ${{ needs.version.outputs.version }}
+      targets: ${{ needs.version.outputs.targets }}
+
+  promote:
+    name: promote (${{ matrix.target }})
+    needs: version
+    if: needs.version.outputs.prebuilt != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.version.outputs.targets) }}
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
     env:
-      TARGET: ${{ matrix.target }}
-      VERSION: ${{ needs.version.outputs.version }}
       ARCHIVE: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}
       LEGACY: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
-      INSPAN_REQUIRE_WEB: "1"
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: web-dist
-          path: web/dist
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Install Linux build tools
-        if: runner.os == 'Linux'
-        run: |
-          pkgs=(mold)
-          if [[ "$TARGET" == *-musl ]]; then
-            pkgs+=(musl-tools)
-          fi
-          sudo apt-get update && sudo apt-get install -y "${pkgs[@]}"
-          mold --version
-          echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-          save-if: false
-      - run: cargo build --profile dist --locked --target "$TARGET" --bin inspan
-      - name: Locate the binary
-        run: |
-          case "$TARGET" in
-            *-windows-*) echo "BIN=target/$TARGET/dist/inspan.exe" >> "$GITHUB_ENV"; echo "EXE=.exe" >> "$GITHUB_ENV" ;;
-            *) echo "BIN=target/$TARGET/dist/inspan" >> "$GITHUB_ENV"; echo "EXE=" >> "$GITHUB_ENV" ;;
-          esac
-      - name: Verify mold linked the binary
-        if: runner.os == 'Linux'
-        run: |
-          comment=$(readelf -p .comment "$BIN")
-          printf '%s\n' "$comment"
-          grep -q 'mold ' <<< "$comment"
-      - name: The binary runs and reports the version
-        run: test "$("$BIN" --version)" = "inspan $VERSION"
-      - name: Under the t3cm name it prints the notice and runs
-        run: |
-          shim="$RUNNER_TEMP/t3cm$EXE"
-          cp "$BIN" "$shim"
-          test "$("$shim" --version 2> "$RUNNER_TEMP/notice.txt")" = "t3cm $VERSION"
-          cat "$RUNNER_TEMP/notice.txt"
-          grep -q 't3cm is now inspan' "$RUNNER_TEMP/notice.txt"
-      - name: macOS signing happens on tags
-        if: runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/v')
-        run: echo "::notice title=macOS signing skipped::$ARCHIVE holds an unsigned binary. The sign-macos job signs and notarizes the macOS builds on v* tags only, in the release environment."
-      - name: Package
-        env:
-          COPYFILE_DISABLE: "1"
-        run: |
-          mkdir -p "dist/$ARCHIVE" "dist/$LEGACY"
-          cp "$BIN" README.md LICENSE NOTICE "dist/$ARCHIVE/"
-          case "$TARGET" in
-            *-linux-*) cp deploy/inspan.service "dist/$ARCHIVE/" ;;
-            *-apple-darwin) cp deploy/com.ottoops.inspan.plist "dist/$ARCHIVE/" ;;
-            *-windows-*) cp deploy/install.ps1 "dist/$ARCHIVE/" ;;
-          esac
-          cp "$BIN" "dist/$LEGACY/t3cm$EXE"
-          cp README.md LICENSE NOTICE "dist/$LEGACY/"
-          cd dist
-          for stem in "$ARCHIVE" "$LEGACY"; do
-            case "$TARGET" in
-              *-windows-*) 7z a -tzip "$stem.zip" "$stem" ;;
-              *) tar -czf "$stem.tar.gz" "$stem" ;;
-            esac
-          done
+          name: ${{ env.ARCHIVE }}
+          path: dist
+          run-id: ${{ needs.version.outputs.prebuilt }}
+          github-token: ${{ github.token }}
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ (endsWith(matrix.target, '-apple-darwin') && startsWith(github.ref, 'refs/tags/v')) && 'unsigned-' || '' }}${{ env.ARCHIVE }}
+          name: ${{ endsWith(matrix.target, '-apple-darwin') && 'unsigned-' || '' }}${{ env.ARCHIVE }}
           path: |
-            dist/${{ env.ARCHIVE }}.*
-            dist/${{ env.LEGACY }}.*
+            dist/${{ env.ARCHIVE }}.tar.gz
+            dist/${{ env.LEGACY }}.tar.gz
           if-no-files-found: error
 
   sign-macos:
     name: sign (${{ matrix.target }})
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [version, build]
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v')
+      && (needs.build.result == 'success' || needs.promote.result == 'success') }}
+    needs: [version, build, promote]
     environment: release
     permissions: {}
     strategy:
@@ -366,10 +297,11 @@ jobs:
   checksums:
     name: checksums
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success'
+      ${{ !cancelled()
+      && (needs.build.result == 'success' || needs.promote.result == 'success')
       && (needs.sign-macos.result == 'success'
       || (needs.sign-macos.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v'))) }}
-    needs: [build, sign-macos]
+    needs: [build, promote, sign-macos]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -644,7 +576,7 @@ jobs:
 
   attest:
     name: attest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && needs.checksums.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: checksums
     runs-on: ubuntu-latest
     permissions:
@@ -661,7 +593,9 @@ jobs:
 
   publish:
     name: publish
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ${{ !cancelled() && needs.attest.result == 'success' && needs.install.result == 'success'
+      && startsWith(github.ref, 'refs/tags/v') }}
     needs: [version, attest, install]
     runs-on: ubuntu-latest
     permissions:
@@ -699,7 +633,9 @@ jobs:
   notify:
     name: Notify Inspan services
     needs: publish
-    if: github.repository == 'OttoOps/inspan' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ${{ !cancelled() && needs.publish.result == 'success' && github.repository == 'OttoOps/inspan'
+      && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     continue-on-error: true
