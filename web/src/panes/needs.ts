@@ -766,9 +766,11 @@ export function mergeRowTarget(card: PlacedCard): Change | null {
     const n = Number(digits);
     const mr = sigil === "!";
     if (type && /^m/i.test(type) !== mr) return null;
-    const repo = path ?? inRepo;
+    const repo = path ?? inRepo?.replace(/\.+$/, "");
     const target = repo ? { ...namedChange(repo, n, mr), short: !repo.includes("/") } : type || mr ? { n, mr } : { n };
-    const link = here ?? known;
+    const adjacent = urlChange(/^\s*\(?\s*(https?:\/\/\S+)/i.exec(rest)?.[1] ?? "");
+    if (adjacent && here && !exact(adjacent, here)) return null;
+    const link = here ?? adjacent ?? known;
     if (link) return same(target, link) ? link : null;
     return target;
   }
