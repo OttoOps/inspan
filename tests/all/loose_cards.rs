@@ -1383,7 +1383,9 @@ async fn queued_checks_pause_and_report_a_late_refusal_once() {
     let conflict = queued_checks(&h).await;
     let slow = Gate::new();
     h.fake.fault(Rule::on("t3_thread_send").call(1).gate(&slow));
-    h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::refused("cannot queue checks")));
+    h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::refused(
+        r#"t3_thread_send: {"code":"orchestration_error","message":"Unable to send to thread launch:1: cannot queue checks"}"#,
+    )));
     tokio::time::timeout(std::time::Duration::from_secs(10), slow.arrived()).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_secs(31)).await;
     slow.release();
@@ -1422,6 +1424,59 @@ async fn queued_checks_refused_after_replacement_leave_the_new_launch_alone() {
     assert!(sent_checks_task(&h, "launch:2"));
 }
 
+fn block_error_cards(h: &H) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_card BEFORE INSERT ON waiting WHEN json_extract(NEW.data, '$.kind') = 'error'
+         BEGIN SELECT RAISE(ABORT, 'board full'); END;",
+    )
+    .unwrap();
+    db
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_refusal_survives_a_retry_that_cannot_read_the_thread() {
+    let h = H::new();
+    let conflict = queued_checks(&h).await;
+    let db = block_error_cards(&h);
+    h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::refused("cannot queue checks")));
+    board_pass(&h, 2).await;
+    assert!(error_cards(&h).is_empty());
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").fail(Failure::down("lost connection")));
+    let err = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("lost connection"), "{err}");
+    h.fake.clear_faults_on("t3_thread_read");
+    board_pass(&h, 3).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    db.execute_batch("DROP TRIGGER no_card").unwrap();
+    h.peer().wf.board_tick().await.unwrap();
+    board_pass(&h, 4).await;
+    let stopped = error_cards(&h);
+    assert_eq!(stopped.len(), 1);
+    assert!(stopped[0].text.contains("cannot queue checks"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_retry_an_uncertain_result_with_the_same_request_id() {
+    for error in [
+        r#"t3_thread_send: {"_tag":"OrchestratorMcpFailure","code":"orchestration_error","message":"Unable to load thread launch:1 in project widgets."}"#,
+        "t3_thread_send: orchestration_error: Message m1 was accepted on thread launch:1 without a durable run projection.",
+    ] {
+        let h = H::new();
+        queued_checks(&h).await;
+        h.fake.fault(Rule::on("t3_thread_send").call(1).fail_after_effect(Failure::refused(error)));
+        board_pass(&h, 2).await;
+        assert_eq!(pending_fix(&h)["backgroundPaused"], false);
+        assert!(error_cards(&h).is_empty());
+        board_pass(&h, 3).await;
+        let sent = h.fake.sent();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0]["clientRequestId"].is_string());
+        assert_eq!(sent[0]["clientRequestId"], sent[1]["clientRequestId"]);
+        assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn queued_checks_survive_a_thread_stopping_before_the_send_returns() {
     for foreground in [false, true] {
@@ -1429,6 +1484,7 @@ async fn queued_checks_survive_a_thread_stopping_before_the_send_returns() {
         let conflict = queued_checks(&h).await;
         let slow = Gate::new();
         h.fake.fault(Rule::on("t3_thread_send").call(1).gate_after_effect(&slow));
+        let db = block_error_cards(&h);
         let attempt = async {
             if foreground {
                 h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
@@ -1443,10 +1499,16 @@ async fn queued_checks_survive_a_thread_stopping_before_the_send_returns() {
         };
         tokio::join!(attempt, stop);
         assert!(h.app.store.link_get("launch:1").unwrap().is_none());
-        assert_eq!(error_cards(&h).len(), 1);
+        assert!(error_cards(&h).is_empty());
         h.fake.set_launch_initial_status(None);
         h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
         assert!(sent_checks_task(&h, "launch:2"));
+        db.execute_batch("DROP TRIGGER no_card").unwrap();
+        h.peer().wf.board_tick().await.unwrap();
+        board_pass(&h, 3).await;
+        let stopped = error_cards(&h);
+        assert_eq!(stopped.len(), 1);
+        assert!(stopped[0].text.contains("stopped during delivery"));
     }
 }
 
@@ -1470,6 +1532,7 @@ async fn queued_checks_added_during_the_final_read_are_drained_before_tracking()
     tokio::join!(board_pass(&h, 2), enqueue);
     assert!(h.app.store.link_get("launch:1").unwrap().is_none());
     assert_eq!(pending_fix(&h)["pendingExtraSends"][1]["clientRequestId"], "new-cause");
+    assert_eq!(pending_fix(&h)["slotHeld"], true);
     board_pass(&h, 3).await;
     assert_eq!(h.fake.sent().iter().filter(|m| m["clientRequestId"] == "new-cause").count(), 1);
     assert!(h.app.store.link_get("launch:1").unwrap().is_some());
@@ -1480,13 +1543,11 @@ async fn queued_checks_refusal_retries_pause_and_card_writes_without_resending()
     let h = H::new();
     queued_checks(&h).await;
     let peer = h.peer();
-    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    let db = block_error_cards(&h);
     db.execute_batch(
         "CREATE TRIGGER no_pause BEFORE UPDATE ON meta
          WHEN NEW.key = 'loose_fix:acme/widgets#7' AND json_extract(NEW.value, '$.backgroundPaused') = 1
-         BEGIN SELECT RAISE(ABORT, 'disk is full'); END;
-         CREATE TRIGGER no_card BEFORE INSERT ON waiting WHEN json_extract(NEW.data, '$.kind') = 'error'
-         BEGIN SELECT RAISE(ABORT, 'board full'); END;",
+         BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
     )
     .unwrap();
     h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::refused("cannot queue checks")));

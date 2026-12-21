@@ -33,6 +33,20 @@ impl HarnessError {
         matches!(self, HarnessError::Tool(m) if m.to_lowercase().contains("not found"))
     }
 
+    pub(crate) fn is_uncertain_send(&self) -> bool {
+        let HarnessError::Tool(message) = self else { return false };
+        let body = message.strip_prefix("t3_thread_send:").unwrap_or(message).trim();
+        let projection_error = |detail: &str| {
+            detail.starts_with("Unable to load thread ") || detail.ends_with("without a durable run projection.")
+        };
+        if let Some(detail) = body.strip_prefix("orchestration_error:") {
+            return projection_error(detail.trim());
+        }
+        serde_json::from_str::<serde_json::Value>(body).is_ok_and(|error| {
+            error["code"] == "orchestration_error" && error["message"].as_str().is_some_and(projection_error)
+        })
+    }
+
     pub(crate) fn is_thread_not_found(&self, thread: &str) -> bool {
         let HarnessError::Tool(message) = self else { return false };
         let body = message

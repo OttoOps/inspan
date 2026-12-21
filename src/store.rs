@@ -2259,12 +2259,30 @@ impl Store {
     where
         F: FnOnce(Option<&str>, Option<&str>) -> (Option<Option<String>>, Option<Option<String>>),
     {
+        self.meta_update_pair_notifying(first, second, None, f)
+    }
+
+    pub(crate) fn meta_update_pair_notifying<F>(
+        &self,
+        first: &str,
+        second: &str,
+        notice: Option<(&str, &str)>,
+        f: F,
+    ) -> Result<(bool, bool)>
+    where
+        F: FnOnce(Option<&str>, Option<&str>) -> (Option<Option<String>>, Option<Option<String>>),
+    {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let a = Self::meta_row(&tx, first)?;
         let b = Self::meta_row(&tx, second)?;
         let (next_a, next_b) = f(a.as_deref(), b.as_deref());
         let changed = (Self::write_meta_row(&tx, first, next_a)?, Self::write_meta_row(&tx, second, next_b)?);
+        if changed.0
+            && let Some((key, value)) = notice
+        {
+            tx.execute("INSERT INTO meta (key, value) VALUES (?1, ?2)", params![key, value])?;
+        }
         self.commit(tx)?;
         Ok(changed)
     }
@@ -2324,14 +2342,13 @@ impl Store {
         &self,
         key: &str,
         expected: &str,
-        next: &str,
         label: &str,
         text: &str,
         now: &str,
     ) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if tx.execute("UPDATE meta SET value = ?3 WHERE key = ?1 AND value = ?2", params![key, expected, next])? == 0 {
+        if tx.execute("DELETE FROM meta WHERE key = ?1 AND value = ?2", params![key, expected])? == 0 {
             return Ok(false);
         }
         let owner = crate::board::BOARD;
