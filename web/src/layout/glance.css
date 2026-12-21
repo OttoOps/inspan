@@ -23,7 +23,7 @@
   & > .top:has(.glance-menu[aria-expanded="false"]) + .tele:not(:focus-within):not(:has(.stale, .conn:not([data-tone="ok"]), .fbar[data-open], .fb-n, .fb-new, [aria-expanded="true"])) { display: none; }
   & .phone-bar { order: 2; border-top: 1px solid var(--border); border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
 }
-@media (max-width: 389px) {
+@media (max-width: 409px) {
   .app:has(.phone-page[role="tabpanel"]) > .top {
     & .glance-menu { font-size: 22px; gap: 5px; }
     & .tools .hbtn[data-composer] { padding-inline: 7px; }
@@ -420,6 +420,7 @@
 }
 @media (max-height: 640px) and (max-width: 480px) {
   .phone-overview .pg-hero {
+    & .pg-front[data-overview] h1 { font-size: clamp(20px, 6.8cqw, 24px); }
     & .pg-columns { margin-top: 4px; gap: 3px; }
     & .pg-parallel { margin-bottom: 0; }
     & .pg-hour { padding-top: 4px; }
