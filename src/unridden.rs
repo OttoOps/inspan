@@ -1889,6 +1889,7 @@ impl Manager {
         let mut rec = self.load_record()?;
         let old_active = rec.active.clone();
         let old_runtime = rec.runtime.clone();
+        let mut replaced = Vec::new();
         let mut moved = Vec::new();
         if plan.fetch_model {
             match self.place(job, &rec, plan, files, &mut moved).await {
@@ -1897,7 +1898,8 @@ impl Manager {
                         rec.models.values_mut().for_each(|m| m.restamp(&placed));
                     }
                     if let Some(old) = rec.models.insert(plan.model.id.clone(), record) {
-                        rec.retired.extend(old.files());
+                        replaced = old.files();
+                        replaced.retain(|f| !Self::named(&rec, &f.file));
                     }
                     rec.prune_retired();
                 }
@@ -1943,6 +1945,8 @@ impl Manager {
             undo(&moved);
             return Err(Stop::Failed(anyhow!("Model files changed during the install. Retry the install.")));
         }
+        let deferred = rec.retired.len();
+        rec.retired.extend(replaced);
         match self.write_record_on(&rec, Some(&cfg)) {
             Ok(true) => {}
             Ok(false) => {
@@ -1964,11 +1968,11 @@ impl Manager {
         {
             self.runtime.reconcile_install(&spec).await;
         }
-        if !rec.retired.is_empty()
+        if rec.retired.len() > deferred
             && !linked(&self.root.join(MODELS))
             && let Ok(Some(_lease)) = self.take_worker_lease().await
         {
-            for old in std::mem::take(&mut rec.retired) {
+            for old in rec.retired.split_off(deferred) {
                 if self.remove_written(&old).await.is_err() {
                     rec.retired.push(old);
                 }

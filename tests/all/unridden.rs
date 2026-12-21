@@ -2133,16 +2133,32 @@ async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_quant_swap_keeps_the_old_weights_while_a_launch_holds_the_worker_lease() {
+    swap_and_remove_retired_weights(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_quant_swap_leaves_linked_weights_for_explicit_removal_even_with_a_free_lease() {
+    swap_and_remove_retired_weights(true).await;
+}
+
+#[cfg(unix)]
+async fn swap_and_remove_retired_weights(linked: bool) {
     let f = Fixture::quanted(Config::default()).await;
     on_blackwell(&f);
-    let shared = f.h.dir.path().join("shared-models");
-    std::fs::create_dir_all(&shared).unwrap();
-    std::fs::create_dir_all(f.root()).unwrap();
-    std::os::unix::fs::symlink(&shared, f.root().join("models")).unwrap();
+    if linked {
+        let shared = f.h.dir.path().join("shared-models");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(f.root()).unwrap();
+        std::os::unix::fs::symlink(&shared, f.root().join("models")).unwrap();
+    }
     assert_eq!(f.install("duo").await.stage, JobStage::Done);
     let old = f.model(&f.nvfp4, "duo-nvfp4");
-    let lease = std::fs::File::open(f.root().join(".worker.inspan-lock")).unwrap();
-    lease.lock().unwrap();
+    let lease = (!linked).then(|| {
+        let lease = std::fs::File::open(f.root().join(".worker.inspan-lock")).unwrap();
+        lease.lock().unwrap();
+        lease
+    });
 
     assert_eq!(f.install_quant("duo", Some(UD_Q4_K_XL)).await.stage, JobStage::Done);
     assert_eq!(f.manager.installed().unwrap().weights, sha(&f.duo_ud));
@@ -2150,7 +2166,7 @@ async fn a_quant_swap_keeps_the_old_weights_while_a_launch_holds_the_worker_leas
 
     drop(lease);
     assert_eq!(f.install("small").await.stage, JobStage::Done);
-    assert!(old.exists(), "a later install cannot assume exclusive use of a linked folder");
+    assert!(old.exists(), "an unrelated install must not delete previously deferred files");
     f.twin(f.manifest.clone()).remove_all().await.unwrap();
     assert!(!old.exists());
 }
