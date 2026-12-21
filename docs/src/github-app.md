@@ -553,10 +553,11 @@ call's environment in any case, so the `gh` link passes the call through and
 never overrides its choice. `inspan update` does the same, also when an
 agent runs it. The service uses an installation token when the repositories
 in a call share an owner and the installation reaches them all. For reported
-issues, closing pull requests and standalone pull requests, the board splits
-each owner's batch by repository access. It queries the repositories the App
-can reach with its token and the rest separately with your login. This also
-applies to repository names the board checks for renames.
+issues, closing and standalone pull requests, and pull request readiness,
+the board splits each owner's batch by repository access. It uses the App
+token for repositories the App can reach and sends a separate query with
+your login for the rest. It does the same when it checks for renamed
+repositories.
 Writes that name only node IDs, such as adding a
 label, linking issues or setting an issue's status, use the repository they
 change, and both repositories when they link two issues; the installation

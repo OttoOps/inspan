@@ -2352,6 +2352,8 @@ case "$input" in
     *ReportStates*) cat "$repo.issue" ;;
     *ClosingPrs*) cat "$repo.closing" ;;
     *OpenPrs*) cat "$repo.open" ;;
+    *Viewer*) echo '{"data":{"viewer":{"login":"board-user"}}}' ;;
+    *Reconcile*) cat "$repo.ready" ;;
     *) exit 1 ;;
 esac
 "#,
@@ -2365,12 +2367,14 @@ esac
                 "closedAt": null, "createdAt": NOW});
             let answer = if repo == "a" { issue } else { json!({"issue":issue}) };
             let pr = json!({"number": number, "url": format!("https://github.com/{name}/pull/{number}"),
-                "repository": repository, "state": "OPEN"});
+                "repository": repository, "state": "OPEN", "author": {"login": "board-user"}});
             let write =
                 |op, data| std::fs::write(dir.join(format!("{repo}.{op}")), json!({"data":data}).to_string()).unwrap();
             write("issue", json!({"q0":answer, "q1":{"issue":null}}));
             write("closing", json!({"r0":{"i0":{"closedByPullRequestsReferences":{"nodes":[pr]}}}}));
             write("open", json!({"r0":{"nameWithOwner":name,"pullRequests":{"nodes":[pr]}}, "n0":repository}));
+            let ready = inspan::fake::github_pr(&repo.repeat(40), "CLEAN", false);
+            write("ready", json!({"p0":{"id":repo, "pullRequest": ready}}));
         }
         let mut cmd = command(&std::env::current_exe().unwrap(), &cli.config, dir);
         cmd.args(["--exact", "github_app::owner_reads_split_by_app_reachability", "--nocapture"])
@@ -2433,6 +2437,32 @@ esac
     assert_eq!(held.changes, open.changes[1..]);
     assert_eq!(held.names.len(), 1);
     assert_eq!(held.names["acme/b"], names.names["acme/b"]);
+
+    let h = crate::common::H::new_memory();
+    let board = inspan::app::App::with_host(
+        Config::from_value(json!({"flow":{"repos":repos}})).unwrap(),
+        h.app.store.clone(),
+        h.fake.clone(),
+        h.clock.clone(),
+        h.remotes.clone(),
+        Arc::new(inspan::github::GhCli::default()),
+        h.desktop.clone(),
+    );
+    board.wf.reconcile().await.unwrap();
+    let snapshot = board.wf.snapshot().unwrap();
+    let rows = snapshot["loosePrs"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (repo, number) in [("a", 1), ("b", 2)] {
+        let url = format!("https://github.com/acme/{repo}/pull/{number}");
+        let row = rows.iter().find(|r| r["url"] == url).unwrap();
+        assert_eq!(row["readiness"]["mergeStateStatus"], "CLEAN");
+        let calls = std::fs::read_to_string(format!("{repo}.calls")).unwrap();
+        let ready = calls.lines().find(|line| line.contains("query Reconcile")).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(ready).unwrap()["variables"],
+            json!({"o0":"acme","r0":repo,"n0":number})
+        );
+    }
 
     std::fs::write("b.fail", "").unwrap();
     assert!(matches!(
