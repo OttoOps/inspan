@@ -373,8 +373,16 @@ export function askAt(body: string): AskAt | null {
 }
 
 const REQUEST = /^(?:please|choose|decide|confirm|approve|pick|authorize|select|(?:can|could|would|will) you|(?:I|we) need (?:you to|your))\b/i;
-const REPLY = /^(?:reply|answer|say)\s+(?:with\b|["“'‘`])/i;
+const REPLY = /^(?:then )?(?:reply|answer|say)(?:…|\s+(?:with\b|["“'‘`]))/i;
 const COMMAND = /^(?:review|merge|retry|rerun|deploy|publish|ship|allow|start|release|open|run|hold|accept)\s+(?:(?:the|this|it|PR|MR)\b|#\d)/i;
+const CONDITION = /^(?:do not|don['’]t|only|until|unless|if|before|after|wait|otherwise|never|but|except|provided|once)\b/i;
+const quotedProse = new RegExp(PROSE_QUOTES, "gu");
+const requestMask = (s: string) => masked(s.replace(/\\[\\"'“”‘’`]/g, "xx").replace(quotedProse, (q) => "x".repeat(q.length)));
+
+export function trimCutQuote(text: string): string {
+  const at = requestMask(text).search(/["“`]|(?<![\p{L}\p{N}])['‘]/u);
+  return at < 0 ? text : text.slice(0, at).trimEnd() + "…";
+}
 
 export function requestText(body: string): string | null {
   const text = body.replace(/\r\n?/g, "\n");
@@ -383,7 +391,7 @@ export function requestText(body: string): string | null {
   let marked: string | null = null;
   for (const p of paragraphs(text)) {
     let prose = text.slice(p.from, p.to);
-    let m = masked(prose).replace(new RegExp(PROSE_QUOTES, "gu"), (q) => "x".repeat(q.length));
+    let m = requestMask(prose);
     const mark = markAt([m]);
     if (mark) {
       const after = mark.at + mark.len;
@@ -392,7 +400,7 @@ export function requestText(body: string): string | null {
       marked = flat(prose);
       question = command = null;
     }
-    const action = /(?:^|[.!?]\s+|\n\s*)(?:\*\*)?Action:(?:\*\*)?\s+(?=\S)/i.exec(m) ?? DECIDE.exec(m);
+    const action = /(?:^|\s)(?:\*\*)?Action:(?:\*\*)?\s+(?=\S)/i.exec(m) ?? DECIDE.exec(m);
     if (action) return flat(prose.slice(action.index + action[0].length).replace(/^\s*:\s*/, ""));
     const call = CALL.exec(m);
     if (call) {
@@ -403,8 +411,11 @@ export function requestText(body: string): string | null {
     for (const end of [...ends(m).map((e) => e.index + 1), m.length]) {
       const sentence = flat(prose.slice(start, end));
       if (REPLY.test(sentence)) return flat(prose.slice(start));
-      if (m[end - 1] === "?" && /\p{L}{2}/u.test(sentence)) question = sentence;
-      else if (REQUEST.test(sentence) || COMMAND.test(sentence)) command = sentence;
+      const tail = prose.slice(end).trimStart();
+      const instruction = CONDITION.test(tail) || REPLY.test(tail) || REQUEST.test(tail) ? flat(prose.slice(start)) : sentence;
+      if (REQUEST.test(sentence)) return instruction;
+      if (m[end - 1] === "?" && /\p{L}{2}/u.test(sentence)) question = instruction;
+      else if (COMMAND.test(sentence)) command = instruction;
       start = end;
     }
   }

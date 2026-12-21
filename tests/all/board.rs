@@ -126,6 +126,31 @@ fn quoted_text_off_the_action_line_makes_no_button() {
 }
 
 #[tokio::test]
+async fn glance_keeps_context_missing_from_the_first_line_or_a_quoted_marker() {
+    let long = format!("{}Please confirm the pilot rollout. {}", "Checked. ".repeat(50), "x".repeat(2000));
+    for body in [
+        "Checks passed.\n\nPlease confirm the pilot rollout.",
+        "Earlier “**ACTION NEEDED:** reply ‘hold’.” Action: publish the pilot.",
+        &long,
+        GATE,
+    ] {
+        let h = H::new();
+        join_board(&h, TICKET, "widgets#41").await;
+        h.wf(TICKET, "send", json!({"kind": "gate", "body": body})).await;
+        let card = &snapshot(&h)["cards"][0];
+        assert_eq!(card["text"], card_text(body));
+        assert_eq!(card["options"], json!(reply_options(body)));
+        if body == long {
+            let preview = card["glanceText"].as_str().unwrap();
+            assert!(preview.contains("Please confirm the pilot rollout."));
+            assert_eq!(preview.chars().count(), 2003);
+        } else {
+            assert_eq!(card["glanceText"].as_str(), (body != GATE).then_some(body));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_gate_to_the_board_becomes_a_card_with_its_reply_buttons() {
     let h = H::new();
     join_board(&h, TICKET, "widgets#41").await;

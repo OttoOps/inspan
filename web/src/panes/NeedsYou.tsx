@@ -18,7 +18,7 @@ import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/R
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -581,11 +581,11 @@ function useLevelTargets(pane: { current: HTMLElement | null }) {
   );
 }
 
-function useDecision(card: PlacedCard) {
-  const pill = tilePr(card);
+function useDecision(card: PlacedCard, request: string | null = null) {
+  const pill = tilePr(card) ?? (request ? tilePr({ ...card, text: request }) : null);
   const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
   const tree = useBoard((s) => s.board?.tree);
-  return decisionOf(card, pill, tree ?? [], pillUrl);
+  return decisionOf(card, pill, tree ?? [], pillUrl, request);
 }
 
 function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
@@ -608,28 +608,29 @@ function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
   );
 }
 
-function phoneQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>) {
-  const request = glanceRequest(card);
-  if (request) return plain(isMergeGate(card) && !tileAsk(card, request) ? decision.text : request);
+function phoneQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>, request: string | null) {
+  if (request) return plain(request);
   const text = tileText(card, parseAsk(card, true), "");
   return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
 }
 
 function NextQuestion({ card }: { card: PlacedCard }) {
-  const decision = useDecision(card);
-  return <span className="pg-next">Next · {phoneQuestion(card, decision)}</span>;
+  const request = glanceRequest(card);
+  const decision = useDecision(card, request);
+  return <span className="pg-next">Next · {phoneQuestion(card, decision, request)}{request ? ` · ${decision.target ?? decision.text}` : null}</span>;
 }
 
 function PhoneQuestion({ card, now }: { card: PlacedCard; now: number }) {
-  const decision = useDecision(card);
-  const target = decision.target?.replace(/^issue /, "") ?? `Check target · ${card.label || card.id}`;
+  const request = glanceRequest(card);
+  const decision = useDecision(card, request);
+  const target = decision.target?.replace(/^issue /, "") ?? (request ? decision.text : `Check target · ${card.label || card.id}`);
   const elapsed = age(card.at, now);
   return (
     <>
       <span className="pg-target" data-long={target.length + elapsed.length > 20 ? "" : undefined}>
         <span>{target}</span> · {elapsed}
       </span>
-      <strong>{phoneQuestion(card, decision)}</strong>
+      <strong>{phoneQuestion(card, decision, request)}</strong>
       <span className="pg-arrow" aria-hidden="true">→</span>
     </>
   );
@@ -819,9 +820,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const showDismiss = !!card.loosePr && dismissable(card);
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
-  const decision = useDecision(card);
   const request = useGlance() ? glanceRequest(card) : null;
+  const decision = useDecision(card, request);
   const { heading, lead, rest } = tileText(card, ask, title);
+  const evidence = request ? evidenceRefs(card, request) : rest;
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
   const openMore: Opener = useRef(null);
@@ -1428,7 +1430,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       ) : null}
       <div className="nc-body">
         <RefTab.Provider value={-1}>
-          <p className="nc-q nc-open" data-esc={card.escalation ? "" : undefined} data-loose={card.loosePr ? "" : undefined} title={rest && !parked ? plain(card.text) : undefined} onClick={openDetails}>
+          <p className="nc-q nc-open" data-esc={card.escalation ? "" : undefined} data-loose={card.loosePr ? "" : undefined} title={evidence && !parked ? plain(card.text) : undefined} onClick={openDetails}>
             {parked && failed ? (
               <>
                 {replying ? (
@@ -1440,8 +1442,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   {failed.error}
                 </span>
               </>
-            ) : rest && !request ? (
-              <RefText text={rest} />
+            ) : evidence ? (
+              <RefText text={evidence} />
             ) : null}
           </p>
         </RefTab.Provider>

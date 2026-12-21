@@ -7,7 +7,7 @@ import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
-import { askAt, gateBody, type Inline, mdInline, PROSE_QUOTES as QUOTED, requestText } from "./markdown";
+import { ACT_MAX, askAt, gateBody, type Inline, mdInline, PROSE_QUOTES as QUOTED, requestText, trimCutQuote } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, exception: 1, report: 2 };
@@ -626,10 +626,10 @@ const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*
 
 const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
 
-const clippedPreview = (text: string) => text.endsWith("...") && [...text].length === CARD_CHARS + 3;
+const clippedPreview = (text: string, limit = CARD_CHARS) => text.endsWith("...") && [...text].length === limit + 3;
 
-function clipOf(text: string, own: Change | null, gate: boolean): { at: number; kind: string; part: string } | null {
-  const preview = clippedPreview(text);
+function clipOf(text: string, own: Change | null, gate: boolean, limit = CARD_CHARS): { at: number; kind: string; part: string } | null {
+  const preview = clippedPreview(text, limit);
   const url = preview ? CUT_URL.exec(text) : null;
   if (url) return { at: url.index, kind: url[1]?.toLowerCase() === "pull" ? "PR" : "MR", part: "link" };
   const m = preview ? CLIPPED.exec(text) : null;
@@ -789,13 +789,15 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
 
 export function glanceRequest(card: PlacedCard): string | null {
   if (card.exception || card.loosePr || card.escalation || card.kind === "report") return null;
-  const source = card.ask || card.text;
-  const preview = clippedPreview(source)
-    ? source.replace(/\b((?:reply|answer|say)(?: with)?)\s+(?:"[^"]*|“[^”]*|'[^']*|‘[^’]*|`[^`]*)(?:\.\.\.)$/i, "$1…")
-    : source;
-  const text = requestText(preview) ?? (card.ask || preview !== source ? preview : null);
-  if (!text) return null;
+  const source = card.ask || card.glanceText || card.text;
+  const preview = clippedPreview(source, card.glanceText ? ACT_MAX : CARD_CHARS) ? trimCutQuote(source) : source;
+  const text = requestText(preview) ?? card.ask;
+  if (!text) return preview !== card.text ? tidy(preview.split("\n")[0] ?? "") : null;
   return parseAsk({ ...card, text }, true, false).ask || null;
+}
+
+export function evidenceRefs(card: PlacedCard, request: string): string {
+  return (card.text.match(REF_TOK) ?? []).filter((ref) => !request.includes(ref)).join(" ");
 }
 
 export interface Decision {
@@ -931,10 +933,11 @@ function repoChange(repo: string, n: number, mr: boolean): Change {
 }
 
 export function decisionOf(
-  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options" | "loosePr" | "exception">>,
+  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options" | "loosePr" | "exception" | "glanceText">>,
   pill: TilePr | null,
   tree: readonly JsonValue[],
   boardUrl: string | null = null,
+  request: string | null = null,
 ): Decision {
   const merge = isMergeGate(card);
   const step = stepOf(card, tree);
@@ -959,13 +962,15 @@ export function decisionOf(
     const names = [...new Set(all)];
     return names.length > 1 ? unclear(`Which one: ${names.slice(0, -1).join(", ")} or ${names.at(-1)}?`) : unclear(`Which ${names[0] ?? "change"}? More than one has that name.`);
   };
-  const asked = (card.options ?? []).flatMap((text) => changesIn({ ...card, text }, (u) => u));
+  const choices = [...(card.options ?? []), ...(request ? [request] : [])];
+  const asked = choices.flatMap((text) => changesIn({ ...card, text }, (u) => u));
   const pick = (c: Change, target: string, url: string | null): Decision => {
     const odd = asked.filter((o) => !same(o, c));
     return odd.length ? either([...new Set([target, ...candidates(odd, full)])]) : said(target, url);
   };
   const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
-  const clip = clipOf(card.text, own, card.kind === "gate");
+  const clip = clipOf(card.text, own, card.kind === "gate") ??
+    (request && card.glanceText ? clipOf(card.glanceText, own, card.kind === "gate", ACT_MAX) : null);
   if (clip) return unclear(`Which ${clip.kind}? Its ${clip.part} may be cut short.`);
   const at = pill?.url ? urlChange(pill.url) : null;
   if (at) return merge && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
@@ -993,7 +998,7 @@ export function decisionOf(
     if (repo.includes("/")) return pick(repoChange(repo, pill.n, mr), `${f.change} ${repo}${f.sigil}${pill.n}`, linkOf(repoChange(repo, pill.n, mr)));
     return unclear(`${merge ? "Merge" : "Which repository has"} ${f.change} ${f.sigil}${pill.n}${merge ? " from which repository" : ""}?`);
   }
-  const told = [card.text, ...(card.options ?? [])];
+  const told = [card.text, ...choices];
   const found = told.flatMap((text, i) => changesIn({ ...card, text }, i ? (u) => u : wholeUrl(card)));
   const names = candidates(found, full);
   if (names.length > 1) return either(names);
