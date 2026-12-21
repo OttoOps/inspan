@@ -6084,6 +6084,7 @@ impl Wf {
         let after = AfterLaunch {
             epic_offer: epic_offer.clone(),
             new_issue_seq: report_seq,
+            report_launch_id: report_seq.map(|_| launch_id.clone()),
             status: moved.clone(),
             status_node: status_node.clone(),
             check_open_prs,
@@ -6141,7 +6142,7 @@ impl Wf {
             }
             _ => {}
         }
-        self.archive_launch_report(&label, &after, &mut steps.left);
+        self.archive_launch_report(&label, &thread, &after, &mut steps.left);
         Ok((out, Some(steps)))
     }
 
@@ -7545,14 +7546,12 @@ impl Wf {
         matches!(read, Ok(Ok(r)) if r.thread.id == expected)
     }
 
-    fn archive_launch_report(&self, label: &str, after: &AfterLaunch, left: &mut AfterLaunch) {
-        let node = after.status_node.as_deref();
-        let result = match (after.new_issue_seq, &after.new_issue) {
-            (Some(seq), _) => self.store.archive_launch_seq(seq, node),
-            (None, Some(key)) => self.store.launch_report(key, node),
-            _ => return,
-        };
-        if let Err(e) = result {
+    fn archive_launch_report(&self, label: &str, thread: &str, after: &AfterLaunch, left: &mut AfterLaunch) {
+        if after.new_issue_seq.is_none() && after.new_issue.is_none() {
+            return;
+        }
+        if let Err(e) = self.store.archive_after_launch(thread, after) {
+            left.report_launch_id = after.report_launch_id.clone();
             left.new_issue_seq = after.new_issue_seq;
             left.new_issue = after.new_issue.clone();
             left.status_node = after.status_node.clone();
@@ -7575,7 +7574,7 @@ impl Wf {
             left.epic_offer = Some(offer.clone());
             tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
         }
-        self.archive_launch_report(label, after, &mut left);
+        self.archive_launch_report(label, thread, after, &mut left);
         if let Some(ask) = &after.ask {
             let name = after.project_name.as_deref().unwrap_or(project_id);
             if !self.note_dispatch_on_ask(ask, label, project_id, name, &json!(thread), &json!(link)).await {

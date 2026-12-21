@@ -154,14 +154,18 @@ impl Wf {
                     && i.dismissed_at.is_none()
                     && if verified { current(i) } else { issue_ref(i).eq_ignore_ascii_case(&key) }
             });
-            let first = matches.next();
-            if matches.next().is_some() {
-                bail!("wf.pr: more than one open report matches {named}");
-            }
-            return match first {
-                Some(i) => Ok(Some(i)),
-                None => bail!("wf.pr: {named} is not an open board issue this thread reported with wf.issue"),
+            let Some(mut selected) = matches.next() else {
+                bail!("wf.pr: {named} is not an open board issue this thread reported with wf.issue");
             };
+            for candidate in matches {
+                if selected.1.github.node_id.is_none() || selected.1.github.node_id != candidate.1.github.node_id {
+                    bail!("wf.pr: more than one open report matches {named}");
+                }
+                if issue_ref(&candidate.1).eq_ignore_ascii_case(&key) {
+                    selected = candidate;
+                }
+            }
+            return Ok(Some(selected));
         }
         let open: Vec<_> = self.open_reports()?.into_iter().filter(|(_, i)| i.thread == thread).collect();
         let same_repo = open.iter().position(|(_, i)| i.repo.eq_ignore_ascii_case(repo));

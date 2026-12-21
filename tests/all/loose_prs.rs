@@ -313,6 +313,22 @@ async fn an_ambiguous_legacy_pr_update_needs_an_explicit_issue() {
 }
 
 #[tokio::test]
+async fn an_explicit_issue_prefers_the_exact_filing_among_aliases_of_one_node() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    report(&h, SOLO, "Acme/old#41").await;
+    for seq in [1, 2] {
+        let mut issue = h.app.store.new_issue_get(seq).unwrap().unwrap();
+        issue.github.node_id = Some("I_same".into());
+        issue.github.repo = Some("Acme/widgets".into());
+        issue.github.number = Some(41);
+        h.app.store.new_issue_update(seq, &issue).unwrap();
+    }
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD, "issue": ISSUE})).await;
+    assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_seq, Some(1));
+}
+
+#[tokio::test]
 async fn an_explicit_issue_distinguishes_verified_current_addresses_after_a_rename() {
     let h = H::new();
     report_issue(&h, SOLO).await;
