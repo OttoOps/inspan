@@ -1528,3 +1528,46 @@ fn codex_repairs_managed_paths_and_merges_forwarded_names() {
     }
     assert!(steps::update_entries(&env).unwrap().lines.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn install_sh_picks_apple_silicon_and_refuses_an_intel_mac() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let install = |arch: &str, translated: &str, args: &[&str]| {
+        let scratch = tempfile::tempdir().unwrap();
+        let fakes = scratch.path().join("fakes");
+        std::fs::create_dir(&fakes).unwrap();
+        for (name, body) in [
+            ("uname", format!("case \"$1\" in -s) echo Darwin ;; -m) echo {arch} ;; esac")),
+            ("sysctl", format!("echo {translated}")),
+            ("curl", "exit 22".to_string()),
+        ] {
+            let path = fakes.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let out = Command::new("bash")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/install.sh"))
+            .args(["--files-only", "--no-workflow"])
+            .args(args)
+            .env_clear()
+            .env("HOME", scratch.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+
+    let version = ["--version", "v1.2.3"];
+    for args in [&version[..], &[]] {
+        let intel = install("x86_64", "0", args);
+        assert!(intel.contains("no release build for Intel Macs; use --from-source"), "{intel}");
+        assert!(!intel.contains("download failed") && !intel.contains("could not reach"), "{intel}");
+    }
+    for (arch, translated) in [("arm64", "0"), ("x86_64", "1")] {
+        let said = install(arch, translated, &version);
+        assert!(said.contains("inspan-1.2.3-aarch64-apple-darwin.tar.gz"), "{said}");
+    }
+}

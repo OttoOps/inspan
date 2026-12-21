@@ -68,7 +68,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           linux_targets='[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-24.04-arm"},{"target":"x86_64-unknown-linux-musl","os":"ubuntu-latest"},{"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm"}]'
-          mac_targets='[{"target":"aarch64-apple-darwin","os":"macos-15"},{"target":"x86_64-apple-darwin","os":"macos-15"}]'
+          mac_targets='[{"target":"aarch64-apple-darwin","os":"macos-15"}]'
           linux_installs='[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl","ext":"tar.gz"}]'
           mac_installs='[{"os":"macos-15","target":"aarch64-apple-darwin","ext":"tar.gz"}]'
           macos=true
@@ -173,19 +173,14 @@ jobs:
           printf '%s\n' "$comment"
           grep -q 'mold ' <<< "$comment"
       - name: The binary runs and reports the version
-        if: matrix.target != 'x86_64-apple-darwin'
         run: test "$("$BIN" --version)" = "inspan $VERSION"
       - name: Under the t3cm name it prints the notice and runs
-        if: matrix.target != 'x86_64-apple-darwin'
         run: |
           shim="$RUNNER_TEMP/t3cm$EXE"
           cp "$BIN" "$shim"
           test "$("$shim" --version 2> "$RUNNER_TEMP/notice.txt")" = "t3cm $VERSION"
           cat "$RUNNER_TEMP/notice.txt"
           grep -q 't3cm is now inspan' "$RUNNER_TEMP/notice.txt"
-      - name: The cross-built binary is x86_64
-        if: matrix.target == 'x86_64-apple-darwin'
-        run: test "$(lipo -archs "$BIN")" = x86_64
       - name: macOS signing happens on tags
         if: runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/v')
         run: echo "::notice title=macOS signing skipped::$ARCHIVE holds an unsigned binary. The sign-macos job signs and notarizes the macOS builds on v* tags only, in the release environment."
@@ -226,7 +221,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+        target: [aarch64-apple-darwin]
     runs-on: macos-15
     env:
       TARGET: ${{ matrix.target }}
@@ -352,7 +347,6 @@ jobs:
           done
           exit 1
       - name: A quarantined copy runs
-        if: matrix.target == 'aarch64-apple-darwin'
         run: |
           copy="$RUNNER_TEMP/quarantined/inspan"
           mkdir -p "$(dirname "$copy")"

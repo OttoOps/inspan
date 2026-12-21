@@ -38,8 +38,9 @@ bash install.sh --version v0.4.0    # a given release
 
 On Linux the installer picks the static musl build, which runs on any distro.
 `--target x86_64-unknown-linux-gnu` (or `aarch64-unknown-linux-gnu`) picks the
-glibc build, which needs glibc 2.39 or newer. On a Mac it picks the Mac's own
-architecture, under Rosetta too.
+glibc build, which needs glibc 2.39 or newer. On a Mac it picks the Apple
+silicon build, under Rosetta too. Releases have no Intel Mac build, so on an
+Intel Mac clone the repository and run `bash deploy/install.sh --from-source`.
 
 Releases sign the macOS binaries with a Developer ID and notarize them with
 Apple, so Gatekeeper lets them run when a browser download quarantines the
