@@ -501,6 +501,18 @@
     & .pg-request .pg-question strong { font-size: 22px; }
   }
 }
+@media (max-height: 800px) {
+  @container dashboard (min-width: 721px) {
+    .pg-hero .pg-front[data-brief]:has(.pg-lane:not(:empty) ~ .pg-lane:not(:empty)) {
+      padding-block: 6px 12px;
+      & .pg-columns { padding-block: 10px; }
+      & .pg-lane { padding-bottom: 5px; }
+      & .pg-work { padding-block: 3px 6px; }
+      & .pg-summary button { min-height: 36px; font-size: 19px; }
+      & .pg-running-work { padding-block: 8px; margin-top: 6px; }
+    }
+  }
+}
 @container dashboard (max-width: 720px) {
   .pg-hero .pg-front[data-brief] {
     min-height: calc(100cqh + var(--pg-pad, 0px));
