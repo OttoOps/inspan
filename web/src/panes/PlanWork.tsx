@@ -94,7 +94,6 @@ function useReadAgain(setSaid: (s: Said) => void) {
     else setSaid({ text: "Read the flow again.", bad: false });
   }), [store, setSaid]);
   return useCallback(() => {
-    if (reading.current) return;
     setSaid({ text: "Reading the flow again...", bad: false });
     reading.current = "queued";
     store.refreshFlow({ force: true }).catch((e: unknown) => {

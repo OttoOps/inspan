@@ -278,19 +278,21 @@ describe("Plan work", () => {
     expect(opener()).not.toHaveAttribute("data-drafted");
   });
 
-  it("reports a read asked for twice once it finishes", async () => {
+  it("replaces a pending planner retry on a second press and reports the latest read", async () => {
     const { user, dlg, api } = await mount();
     let finish: (v: FlowView) => void = () => {};
     vi.mocked(api.flow).mockImplementation(() => new Promise((r) => (finish = r)));
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#77{Enter}");
     const again = within(dlg.querySelector('.pl-item[data-issue="acme/widgets#77"]') as HTMLElement).getByRole("button", { name: "Read the flow again" });
     await user.click(again);
+    const first = vi.mocked(api.flow).mock.lastCall?.[0]?.signal;
     await user.click(again);
+    expect(first?.aborted).toBe(true);
     await settle();
     expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Reading the flow again...");
     await act(async () => finish(view()));
     await settle();
-    expect(api.flow).toHaveBeenCalledTimes(2);
+    expect(api.flow).toHaveBeenCalledTimes(3);
     expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Read the flow again.");
   });
 
