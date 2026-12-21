@@ -442,7 +442,11 @@ impl Wf {
     pub(crate) async fn learn_closing_prs(&self) -> Result<bool> {
         let claims = self.store.closing_claims()?;
         let (found, names, states) = crate::github::owner_read(async {
-            let found = self.closing_found().await;
+            let found = if claims.is_empty() {
+                self.closing_found().await
+            } else {
+                crate::github::owner_read_for(crate::github::OWNER_READ_LIMIT / 2, self.closing_found()).await
+            };
             let discovered = found.as_deref().unwrap_or_default();
             let names = self.closing_names(discovered, &claims).await?;
             let states = self.released_states(&claims, discovered, &names).await?;
@@ -478,8 +482,24 @@ impl Wf {
         for claim in &claims {
             let row = &claim.row;
             let Some(id) = row.repo_id.as_deref() else { continue };
+            let mut retained = claim.aliases.clone();
+            for (asked, result) in &names {
+                match result {
+                    Named::Is { id: other, .. } if other == id => {}
+                    Named::Is { name, .. } => {
+                        retained.remove(asked);
+                        retained.remove(name);
+                    }
+                    Named::Gone => {
+                        retained.remove(asked);
+                    }
+                }
+            }
             changed |= match closing_claim(id, linked.get(&row.number), &names) {
-                ClaimState::Shown(repo, aliases) => self.store.closing_claim_refresh(claim, &repo, &aliases)?,
+                ClaimState::Shown(repo, aliases) => {
+                    retained.extend(aliases);
+                    self.store.closing_claim_refresh(claim, &repo, &retained)?
+                }
                 ClaimState::Free(repo) if states.contains_key(&claim.seq) => {
                     let url = self.host.url(&ChangeRef::github(&repo, row.number));
                     self.store.closing_claim_release(
@@ -491,7 +511,7 @@ impl Wf {
                         LOOSE_TOTAL,
                     )?
                 }
-                _ => self.store.closing_claim_refresh(claim, &row.repo, &BTreeSet::new())?,
+                _ => self.store.closing_claim_refresh(claim, &row.repo, &retained)?,
             };
         }
         if changed && found.is_err() {

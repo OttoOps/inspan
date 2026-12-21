@@ -516,29 +516,36 @@ tokio::task_local! {
 }
 
 tokio::task_local! {
-    static OWNER_DEADLINE: Instant;
+    static OWNER_DEADLINE: (Instant, Duration);
 }
 
-const OWNER_READ_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) const OWNER_READ_LIMIT: Duration = Duration::from_secs(60);
 
 pub(crate) fn read_deadline() -> Option<Instant> {
-    OWNER_DEADLINE.try_with(|at| *at).ok()
+    OWNER_DEADLINE.try_with(|(at, _)| *at).ok()
 }
 
 pub(crate) fn check_deadline() -> Result<()> {
-    if read_deadline().is_some_and(|at| Instant::now() >= at) {
-        bail!("GitHub gave no answer in {}s", OWNER_READ_LIMIT.as_secs());
+    if let Ok((at, limit)) = OWNER_DEADLINE.try_with(|deadline| *deadline)
+        && Instant::now() >= at
+    {
+        bail!("GitHub gave no answer in {}s", limit.as_secs());
     }
     Ok(())
 }
 
 pub(crate) async fn owner_read<T>(read: impl Future<Output = Result<T>>) -> Result<T> {
+    owner_read_for(OWNER_READ_LIMIT, read).await
+}
+
+pub(crate) async fn owner_read_for<T>(limit: Duration, read: impl Future<Output = Result<T>>) -> Result<T> {
     check_deadline()?;
-    let at = read_deadline().unwrap_or_else(|| Instant::now() + OWNER_READ_LIMIT);
+    let deadline = (Instant::now() + limit, limit);
+    let (at, limit) = OWNER_DEADLINE.try_with(|outer| deadline.min(*outer)).unwrap_or(deadline);
     OWNER_DEADLINE
-        .scope(at, tokio::time::timeout_at(at, read))
+        .scope((at, limit), tokio::time::timeout_at(at, read))
         .await
-        .map_err(|_| anyhow!("GitHub gave no answer in {}s", OWNER_READ_LIMIT.as_secs()))?
+        .map_err(|_| anyhow!("GitHub gave no answer in {}s", limit.as_secs()))?
 }
 
 pub(crate) struct OwnerBatch {

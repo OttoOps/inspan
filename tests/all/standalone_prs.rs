@@ -479,6 +479,20 @@ async fn a_ticket_claim_under_a_renamed_repo_clears_the_old_closing_row_even_if_
     h.app.wf.reconcile().await.unwrap();
     assert!(loose(&h).is_empty());
 
+    let before = reads_of(&h, "openPrs");
+    assert!(h.app.store.pr_seen_get(REPO, 7).unwrap().is_some());
+    h.github.fault(Rule::on("closingPrs").gate(&Gate::new()));
+    h.github.fault(Rule::on("openPrs").gate(&Gate::new()));
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    assert!(h.app.wf.reconcile().await.is_err());
+    assert_eq!(start.elapsed().as_secs(), 60);
+    assert_eq!(reads_of(&h, "openPrs"), before + 1);
+    assert!(h.app.store.pr_seen_get(REPO, 7).unwrap().is_some());
+    tokio::time::resume();
+    h.github.clear_faults_on("closingPrs");
+    h.github.clear_faults_on("openPrs");
+
     h.github.set_repo_id(REPO, "replacement");
     h.github.unalias_repo(REPO);
     h.github.set_closing(REPO, 50, &[]);

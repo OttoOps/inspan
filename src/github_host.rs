@@ -767,10 +767,14 @@ impl CodeHost for GithubHost {
             for chunk in ours.chunks(BATCH) {
                 let repos: Vec<_> = chunk.iter().map(|r| r.repo.as_str()).collect();
                 let mut ordered = Vec::new();
-                for batch in owner_batches(&*self.0, &repos).await {
-                    batches += 1;
+                let groups = owner_batches(&*self.0, &repos).await;
+                batches += groups.len();
+                let reads = groups.iter().map(|batch| async move {
                     let refs: Vec<_> = batch.indices.iter().map(|&i| chunk[i]).collect();
-                    match batch.run(self.closing_batch(&refs, &batch.indices)).await {
+                    batch.run(self.closing_batch(&refs, &batch.indices)).await
+                });
+                for read in futures_util::future::join_all(reads).await {
+                    match read {
                         Ok(found) => ordered.extend(found),
                         Err(e) => failed.push(e),
                     }
