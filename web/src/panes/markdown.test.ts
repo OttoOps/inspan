@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergePr, parseAsk, tilePr } from "./needs";
-import { actionText, askAt, askCovered, gateBody, gateParts, mdBlocks, mdPlain, mdTableRows, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
+import { actionText, askAt, askCovered, gateBody, gateParts, mdBlocks, mdPlain, mdTableRows, optWhy, requestText, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
 
 describe("mdBlocks inline work", () => {
   it("parses long hostile lines in linear time", () => {
@@ -177,6 +177,23 @@ describe("askAt", () => {
   it("skips questions in code, links and fences, and leaves a decide paragraph alone", () => {
     expect(askAt("See `a?b` and https://x.test/?q=1 now.\n```\nwhy?\n```")).toBeNull();
     expect(askAt("**Decide:** Ship it?\nMore detail. Why?")).toBeNull();
+  });
+});
+
+describe("Glance request text", () => {
+  it.each([
+    ["Build v1.2 passed. Check logs at https://example.org/run?q=ok. Approve the staging rollout.", "Approve the staging rollout."],
+    ["**ACTION NEEDED:** Checks passed. Hold the release or publish it? The pilot is waiting.", "Hold the release or publish it?"],
+    ["Tests passed. Your call: ship the pilot, or wait.", "Ship the pilot, or wait?"],
+    ["Tests passed.\n**Decide:** Keep the pilot paused?", "Keep the pilot paused?"],
+    ["Did the checks pass? Yes. Reply with the rollout date.", "Reply with the rollout date."],
+    ['Tests passed. Reply "ready?" to ask for a second review.', 'Reply "ready?" to ask for a second review.'],
+    ['Tests passed. Reply "retry" to rerun the suite, or "hold" to wait.', 'Reply "retry" to rerun the suite, or "hold" to wait.'],
+    ["Tests passed. Only after the backup, should we deploy to staging?", "Only after the backup, should we deploy to staging?"],
+    ["The check printed `Approve the build.`\n```\nReply \"yes\".\n```\nPlease review the logs.", "Please review the logs."],
+    ["Tests passed. No approval has been given.", null],
+  ])("reads the request in %s", (text, expected) => {
+    expect(requestText(text)).toBe(expected);
   });
 });
 

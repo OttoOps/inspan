@@ -371,6 +371,31 @@ export function askAt(body: string): AskAt | null {
   return null;
 }
 
+const REQUEST = /^(?:please|choose|decide|confirm|approve|pick|authorize|select|(?:can|could|would|will) you|(?:I|we) need (?:you to|your))\b/i;
+const REPLY = /^(?:reply|answer|say)\s+(?:with\b|["“'‘`])/i;
+const COMMAND = /^(?:review|merge|retry|rerun|deploy|publish|ship|allow|start|release|open|run|hold|accept)\s+(?:(?:the|this|it|PR|MR)\b|#\d)/i;
+
+export function requestText(body: string): string | null {
+  const text = body.replace(/\r\n?/g, "\n");
+  const found = askAt(text);
+  const source = found?.how === "action" ? found.text : text;
+  const ask = found?.how === "action" ? askAt(source) : found;
+  if (ask?.how === "call") return ask.text;
+  for (const p of paragraphs(source)) {
+    const prose = source.slice(p.from, p.to);
+    const decide = DECIDE.exec(prose);
+    if (decide) return flat(prose.slice(decide.index + decide[0].length).replace(/^\s*:\s*/, ""));
+    const m = masked(prose).replace(new RegExp(QUOTED, "gu"), (q) => "x".repeat(q.length));
+    let start = 0;
+    for (const end of [...ends(m).map((e) => e.index + 1), m.length]) {
+      const sentence = flat(prose.slice(start, end));
+      if ((!ask || p.from + end >= ask.end) && (REQUEST.test(sentence) || REPLY.test(sentence) || COMMAND.test(sentence))) return sentence;
+      start = end;
+    }
+  }
+  return ask?.text ?? found?.text ?? null;
+}
+
 export function gateBody(text: string, found: AskAt | null = null): string {
   const t0 = text.replace(/\r\n?/g, "\n");
   if (found && found.how !== "action") {
