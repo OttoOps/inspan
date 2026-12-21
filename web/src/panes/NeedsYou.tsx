@@ -26,6 +26,7 @@ import { useOpenFull } from "./FullMessage";
 import { BottleneckBadge } from "./BottleneckBadge";
 import { textClipped, useAnswerDetail, useAnswerWhy, type AnswerHandlers } from "./AnswerDetail";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
+import { requestIntent } from "./glanceBrief";
 import "./needs.css";
 import { CardLink, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { refIndex, tokPrs } from "./refs";
@@ -616,8 +617,10 @@ function glanceQuestion(card: PlacedCard, decision: ReturnType<typeof useDecisio
   return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
 }
 
-export function RequestPreview({ card, now, initiative, arrived }: { card: PlacedCard; now: number; initiative?: string; arrived?: boolean }) {
+export function RequestPreview({ card, now, initiative, arrived, brief }: { card: PlacedCard; now: number; initiative?: string; arrived?: boolean; brief?: boolean }) {
   const decision = useDecision(card, true);
+  const question = glanceQuestion(card, decision);
+  const action = brief && card.kind === "gate" && !card.options?.length ? requestIntent(question) : question;
   const target = decision.target?.replace(/^issue /, "") ?? (decision.request ? decision.text : `Check target · ${card.label || card.id}`);
   return (
     <>
@@ -628,7 +631,7 @@ export function RequestPreview({ card, now, initiative, arrived }: { card: Place
         {initiative ? <span title={initiative}>{initiative}</span> : null}
         <time dateTime={card.at}>{age(card.at, now)}</time>
       </span>
-      <strong>{glanceQuestion(card, decision)}</strong>
+      <strong title={action !== question ? question : undefined}>{action}</strong>
       <Icon name="chevron" small />
     </>
   );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { flowWith, node, NOW, rollup, ticket, worker } from "../test/tickets";
 import { glancePortfolio, glanceState } from "./glance";
-import { downstream, headline, projectNames, taskTitle, workBrief, workEvidence } from "./glanceBrief";
+import { downstream, headline, projectNames, requestIntent, taskTitle, workBrief, workEvidence } from "./glanceBrief";
 import { glanceRows, initRows, type GlanceRow } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { dispatchOf, healthCtx } from "./tickets";
@@ -21,6 +21,22 @@ function group(titles: (string | null)[] = [], moreBlockers = false) {
 const kept = (x: GlanceRow) => ({ key: x.id, x, gone: false });
 
 describe("project summaries", () => {
+  it("offers a complete reply path for a choice between an image and text", () => {
+    expect(requestIntent("Share a photo of the pending order and its barcode, or paste that order and the receipt number."))
+      .toBe("Paste the pending order and the receipt number");
+    expect(requestIntent("Upload an image of the latest build or send this build")).toBe("Send the latest build");
+  });
+
+  it("retains conditions, unrelated evidence, extra choices and ambiguous references", () => {
+    for (const original of [
+      "Send a screenshot showing the current branch or paste that name and the job link",
+      "Send a screenshot showing the current branch or paste that branch only after review",
+      "Send a screenshot showing the current branch or paste that branch or wait",
+      "Send a screenshot showing the current branch or paste that branch. Do not include the job link.",
+      "If possible share your branch or skip this step.",
+    ]) expect(requestIntent(original)).toBe(original);
+  });
+
   it("uses the actual open requirements and retains exact drill-down evidence", () => {
     const row = group(["feat(release): build the installer packages for Linux", "Create a signing key on the staging host"]);
     expect(glanceState(row)).toBe("blocked");

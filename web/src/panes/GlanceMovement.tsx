@@ -73,7 +73,7 @@ export function whenTitle(e: HistoryEvent): string {
   return merged ? `Inspan saw it merged ${seen}; merged ${merged} ${onForge(e.pr?.url)}` : `Inspan saw it merged ${seen}`;
 }
 
-function changeName(e: HistoryEvent, { board, d, fx }: DispatchView, match: (e: HistoryEvent, i: number) => boolean) {
+function changeName(e: HistoryEvent, { board, d, fx }: DispatchView, match: (e: HistoryEvent, i: number) => boolean, brief?: boolean) {
   if (e.pr?.title) return taskTitle(e.pr.title);
   const tickets = [...d.tickets, ...ticketsOf(board.settled.tickets)];
   if (e.pr) {
@@ -87,11 +87,11 @@ function changeName(e: HistoryEvent, { board, d, fx }: DispatchView, match: (e: 
   const issue = ref?.issue && fx.nodes.get(refKey(ref.issue))?.title;
   const name = taskTitle(issue || (ticket && titleOf(ticket)) || ticketName(ref));
   if (!e.pr) return name || ticketName(leadTicket(e));
-  if (!name || name === e.pr.reference) return e.pr.reference;
+  if (!name || name === e.pr.reference || (brief && name.length > 48)) return e.pr.reference;
   return `${e.pr.reference} · ${name}`;
 }
 
-export function LastHour({ movement: m, view, onOpen }: { movement: Movement | null; view: DispatchView; onOpen: () => void }) {
+export function LastHour({ movement: m, view, onOpen, brief }: { movement: Movement | null; view: DispatchView; onOpen: () => void; brief?: boolean }) {
   const { historyTicket } = useBoardFilter();
   const last = m?.events[0];
   const elapsed = last && age(last.observedAt, view.now);
@@ -101,7 +101,7 @@ export function LastHour({ movement: m, view, onOpen }: { movement: Movement | n
     : m ? moveSay(m) : "Loading";
   return (
     <button type="button" className="pg-hour" onClick={onOpen}>
-      <span className="pg-counts">
+      <span className={brief && last && !partial ? "pg-counts sr" : "pg-counts"}>
         <strong>Last hour</strong>
         <span>{counts}</span>
         {partial ? <span>Partial</span> : null}
@@ -109,7 +109,7 @@ export function LastHour({ movement: m, view, onOpen }: { movement: Movement | n
       {last ? (
         <span className="pg-event" title={whenTitle(last)}>
           <Icon name={last.kind === "merge" ? "prs" : "resume"} />
-          <b>{MOVE_WORD[last.kind]} · {changeName(last, view, historyTicket)}</b>
+          <b>{MOVE_WORD[last.kind]} · {changeName(last, view, historyTicket, brief)}</b>
           <time dateTime={last.observedAt}>{elapsed && elapsed !== "now" ? `${elapsed} ago` : elapsed}</time>
         </span>
       ) : null}
