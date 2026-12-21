@@ -35,13 +35,13 @@ the expected weights.
 | Install | Quant picked | Bytes verified | Start to installed |
 | --- | --- | ---: | ---: |
 | `auto` | NVFP4 | 17,227,783,183 | 190.0 s |
-| `ud-q4_k_xl` named | UD-Q4_K_XL | 16,555,310,159 | 190.7 s |
+| `ud-q4-k-xl` named | UD-Q4_K_XL | 16,555,310,159 | 190.7 s |
 
 Both installed `build.json` files list CUDA architectures `80;86;89;90;120`
 and ship `libcublas.so.12`, `libcublasLt.so.12` and `libcudart.so.12`.
 
 Glimmer inference on the CUDA 12 worker remains unmeasured. The run needs
-about 24 GB of free VRAM, and [#1449](https://github.com/OttoOps/inspan/issues/1449)
+24,000 MiB of free VRAM, and [#1449](https://github.com/OttoOps/inspan/issues/1449)
 tracks it.
 
 ### Compute capability 10.0
@@ -60,8 +60,8 @@ tracks adding 10.0 to `cuda_archs` once a release ships them.
 On 2026-12-20, an install into an empty scratch folder on the M4 Pro
 MacBook Pro described under [macOS machine and software](#macos-machine-and-software)
 selected the released `macos-arm64-metal` worker and UD-Q4_K_XL. It
-downloaded and verified all 15,709,015,795 bytes in 219.9 s, at about
-68 MB/s, then provisioned Python and activated the expected weights. The
+downloaded and verified all 15,709,015,795 bytes, provisioned Python and
+activated the expected weights, 219.9 s from start to installed. The
 check called Inspan's install and worker code directly, built from
 `69d2b27`, with normal apps open.
 
