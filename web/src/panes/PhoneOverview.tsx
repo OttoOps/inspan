@@ -1,5 +1,4 @@
 import { useId } from "react";
-import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import { Icon } from "../layout/icons";
 import { useBoard } from "../store/react";
 import { doneOf, type GlanceRow, type Kept } from "./initiatives";
@@ -16,23 +15,15 @@ interface Entry {
   inspect: boolean;
 }
 
-function entry({ x, gone }: Kept<GlanceRow>, rollup?: InitiativeRollup): Entry {
+function entry({ x, gone }: Kept<GlanceRow>): Entry {
   const d = doneOf(x);
-  const blocked = !gone && (x.mark === "fail" || x.sig?.kind === "blocker" || x.sig?.kind === "failed" || x.sig?.kind === "stuck" || x.progress.segs.some(([s]) => s === "g-blk") ||
-    !!(rollup?.progress.blocked || rollup?.progress.failed));
+  const blocked = !gone && x.mark === "fail";
   return {
     id: x.id, name: x.name, progress: gone ? "" : d.n + d.rest, label: gone ? "" : d.label,
     done: x.done, total: !gone && d.bar && !x.more ? x.total : null, blocked,
     status: gone ? "No longer listed" : blocked ? "Blocked" : x.workers ? `${x.workers} active` : x.word,
     inspect: !gone,
   };
-}
-
-function completed(r: InitiativeRollup): Entry[] {
-  const { total, done, moreSubIssues } = r.progress;
-  if (!total || done !== total || moreSubIssues || r.progress.blocked || r.progress.failed) return [];
-  return [{ id: r.id, name: r.name, done, total, blocked: false, status: "Completed", inspect: false,
-    progress: `${done}/${total}`, label: `${done} of ${total} done` }];
 }
 
 const COLORS = [["var(--pg-mint)", "var(--s3)"], ["var(--pg-sky)", "var(--blue)"], ["var(--pg-violet)", "var(--s4)"]] as const;
@@ -72,20 +63,18 @@ function Rings({ entries }: { entries: Entry[] }) {
 
 interface OverviewProps {
   slots: Kept<GlanceRow>[];
-  rollups: InitiativeRollup[];
   filtered: boolean;
   uncertain: boolean;
   onInspect: (id: string, from: HTMLElement) => void;
   onAll: () => void;
 }
 
-export function PhoneOverview({ slots, rollups, filtered, uncertain, onInspect, onAll }: OverviewProps) {
+export function PhoneOverview({ slots, filtered, uncertain, onInspect, onAll }: OverviewProps) {
   const running = useBoard((s) => s.board?.capacity?.activeRunningWorkers);
-  const byId = new Map(rollups.map((r) => [r.id, r]));
-  const rows = slots.map((slot) => entry(slot, byId.get(slot.key)));
+  const rows = slots.map(entry);
   const partial = uncertain || slots.some((s) => s.gone);
   const blocked = rows.filter((x) => x.blocked);
-  const entries = (rows.length || filtered || partial ? rows : rollups.flatMap(completed)).slice(0, COLORS.length);
+  const entries = rows.slice(0, COLORS.length);
   if (blocked[0] && !entries.some((e) => e.blocked)) entries[entries.length - 1] = blocked[0];
   return (
     <section className="pg-hero" aria-label="Initiative progress">
@@ -103,12 +92,10 @@ export function PhoneOverview({ slots, rollups, filtered, uncertain, onInspect, 
       {partial || filtered ? <p>{[partial && "Last known", filtered && "Filtered initiatives · running is board-wide"].filter(Boolean).join(" · ")}</p> : null}
       {entries.length ? (
         <div className="pg-chart">
-          {rows.length ? (
-            <button type="button" className="pg-dial" onClick={onAll} aria-label={`View all ${rows.length} initiatives`}>
-              <Rings entries={entries} />
-              {rows.length > entries.length ? <span>All {rows.length} ›</span> : null}
-            </button>
-          ) : <Rings entries={entries} />}
+          <button type="button" className="pg-dial" onClick={onAll} aria-label={`View all ${rows.length} initiatives`}>
+            <Rings entries={entries} />
+            {rows.length > entries.length ? <span>All {rows.length} ›</span> : null}
+          </button>
           <div className="pg-legend">
             {entries.map((e) => {
               const label = (

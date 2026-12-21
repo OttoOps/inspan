@@ -1089,7 +1089,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const { ctx } = env;
   const g = hit.g;
   const graphStale = useBoard((s) => s.flow.error !== null || s.flow.data?.stale === true);
-  const x = initRowOf(g, ctx);
+  const x = initRowOf(hit, ctx);
   const launch = new Map(g.rows.map((r) => [r.key, r.t.thread ? "" : `~${r.t.launchId ?? ""}`]));
   const askKey = new Map([...ctx.d.attention.open, ...g.rows.flatMap((r) => [...r.cards, ...r.pending, ...r.snoozed])].map((c) => [c.id, cardKey(c)]));
   const asks = useHeld(g.id, x ? initAsks(g, x, ctx) : [], (a) => cardKey(a.c));
@@ -1324,7 +1324,9 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
 }
 
 function Crumb({ hit, env, onClose }: { hit: Hit; env: Env; onClose: () => void }) {
-  const g = hitGroup(hit, env.ctx);
+  const { origin } = useInspector();
+  const source = origin?.kind === "init" && origin.includeRollup ? origin : null;
+  const g = hitGroup(hit, env.ctx, source?.key);
   const item = hit.kind !== "init" ? hitLabel(hit) : "";
   const here = (text: string) => (
     <span aria-current="page" title={text}>
@@ -1342,7 +1344,7 @@ function Crumb({ hit, env, onClose }: { hit: Hit; env: Env; onClose: () => void 
         {g ? (
           <li>
             {item ? (
-              <Btn className="insp-link" onClick={() => env.go({ kind: "init", key: g.id })}>
+              <Btn className="insp-link" onClick={() => env.go(source?.key === g.id ? source : { kind: "init", key: g.id })}>
                 {zoomName(g)}
               </Btn>
             ) : (
@@ -1358,7 +1360,7 @@ function Crumb({ hit, env, onClose }: { hit: Hit; env: Env; onClose: () => void 
 
 function headParts(hit: Hit, sub: InspectTarget, ctx: Ctx): { id: string; tag: string; ids: ReturnType<typeof ticketIds> } {
   if (hit.kind === "init") {
-    const x = initRowOf(hit.g, ctx);
+    const x = initRowOf(hit, ctx);
     return { id: x ? x.meta || x.name : zoomName(hit.g), tag: x?.tag ?? "", ids: null };
   }
   if (hit.kind === "card") return { id: hit.c.label || `Card ${hit.c.id}`, tag: "", ids: null };

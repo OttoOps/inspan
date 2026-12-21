@@ -7,22 +7,23 @@ import { at, history, merge, MIN, start, tix } from "../test/history";
 import { NOW, ticket } from "../test/tickets";
 import { periodsOf } from "./PhoneTimeline";
 import { gapText, moveNotes, moveSay } from "./GlanceMovement";
-import { evidenceOf, fresher, heldMile, milestones, movementOf, nextChange, threadLinks, type Placer, type Scope } from "./movement";
+import { evidenceOf, fresher, heldMile, milestones, moveKey, movementOf, nextChange, threadLinks, type Movement, type Placer, type Scope } from "./movement";
 
 const ids = (h: DispatchHistory, now = NOW) => movementOf(h, now).events.map((e) => e.id);
 
 describe("phone timeline", () => {
   it("bins observed changes, including both ends, once in the filtered hour", () => {
     const h = history([merge(1, 60), start("a", 58), start("b", 2.1), merge(2, 1), merge(2, 0), start("c", 0)]);
-    const periods = periodsOf(movementOf(h, NOW));
+    const chart = (m: Movement) => periodsOf(m.from, m.events.map((x) => ({ key: moveKey(x), x, gone: false })));
+    const periods = chart(movementOf(h, NOW));
     expect(periods).toHaveLength(30);
     expect(periods[0]?.merge).toBe(1);
     expect(periods[1]?.start).toBe(1);
     expect(periods[28]?.start).toBe(1);
     expect(periods[29]).toMatchObject({ label: "Last 2 minutes", merge: 1, start: 1 });
     const filtered = movementOf(h, NOW, { on: true, history: (e) => e.kind === "start" });
-    expect(periodsOf(filtered).flatMap((p) => [...p.keys])).toHaveLength(3);
-    expect(periodsOf(movementOf(h, NOW + MIN))[0]?.merge).toBe(0);
+    expect(chart(filtered).flatMap((p) => [...p.keys])).toHaveLength(3);
+    expect(chart(movementOf(h, NOW + MIN))[0]?.merge).toBe(0);
   });
 });
 

@@ -1,37 +1,42 @@
 import { useRef, useState, type PointerEvent } from "react";
-import { moveKey, type Movement } from "./movement";
+import type { HistoryEvent } from "../api/generated/HistoryEvent";
+import { hmAt } from "../shell/time";
+import type { Kept } from "./initiatives";
 
 const COUNT = 30;
 const INTERVAL = 120_000;
 
-export function periodsOf(m: Movement) {
+export function periodsOf(from: number, slots: readonly Kept<HistoryEvent>[], frozen = false) {
+  const clock = frozen ? Array.from({ length: COUNT + 1 }, (_, i) => hmAt(from + i * INTERVAL)) : null;
   const periods = Array.from({ length: COUNT }, (_, i) => ({
-    label: i === COUNT - 1 ? "Last 2 minutes" : `${(COUNT - i) * 2} to ${(COUNT - i - 1) * 2} min ago`,
+    label: clock ? `${clock[i]} to ${clock[i + 1]}`
+      : i === COUNT - 1 ? "Last 2 minutes" : `${(COUNT - i) * 2} to ${(COUNT - i - 1) * 2} min ago`,
     keys: new Set<string>(), merge: 0, start: 0,
   }));
-  for (const e of m.events) {
-    const at = Math.floor((Date.parse(e.observedAt) - m.from) / INTERVAL);
+  for (const { x, key, gone } of slots) {
+    const at = Math.floor((Date.parse(x.observedAt) - from) / INTERVAL);
     const period = periods[Math.min(COUNT - 1, at)];
     if (!period) continue;
-    period[e.kind]++;
-    period.keys.add(moveKey(e));
+    if (!gone) period[x.kind]++;
+    period.keys.add(key);
   }
   return periods;
 }
 
 interface TimelineProps {
   periods: ReturnType<typeof periodsOf>;
+  heldFrom: number | null;
   selected: number | null;
   choose: (i: number | null) => void;
 }
 
-export function PhoneTimeline({ periods, selected, choose }: TimelineProps) {
+export function PhoneTimeline({ periods, heldFrom, selected, choose }: TimelineProps) {
   const [hover, setHover] = useState<number | null>(null);
   const origin = useRef(0);
   const dragged = useRef(false);
   const current = hover ?? selected;
   const inspect = current === null ? null : periods[current];
-  const max = Math.max(1, ...periods.map((p) => p.keys.size));
+  const max = Math.max(1, ...periods.map((p) => p.merge + p.start));
   const index = (e: PointerEvent<HTMLButtonElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     return Math.min(COUNT - 1, Math.max(0, Math.floor(COUNT * (e.clientX - box.left) / box.width)));
@@ -81,7 +86,11 @@ export function PhoneTimeline({ periods, selected, choose }: TimelineProps) {
           </span>
         ))}
       </span>
-      <span className="pg-scale" aria-hidden="true"><span>60m</span><span>45m</span><span>30m</span><span>15m</span><span>Now</span></span>
+      <span className="pg-scale" aria-hidden="true">
+        {[60, 45, 30, 15, 0].map((mins) => (
+          <span key={mins}>{heldFrom !== null ? hmAt(heldFrom + (60 - mins) * 60_000) : mins ? `${mins}m` : "Now"}</span>
+        ))}
+      </span>
       <span className="pg-readout" role="status" data-side={(current ?? 0) < COUNT / 2 ? "left" : "right"}>
         {hover !== null && inspect ? <><b>{inspect.label}</b>{inspect.merge} merged · {inspect.start} started</> : null}
       </span>

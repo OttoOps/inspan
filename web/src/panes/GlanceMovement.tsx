@@ -119,16 +119,16 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) 
   );
 }
 
-function Recent({ e, links, now }: { e: HistoryEvent; links: Links; now: number }) {
+function Recent({ e, links, now, gone }: { e: HistoryEvent; links: Links; now: number; gone: Gone }) {
   const ev = evidenceOf(e, links);
   const lead = leadTicket(e);
   const name = ticketName(lead) || ev?.text || e.pr?.reference || "a PR";
   return (
-    <li className="pg-recent" data-move={moveKey(e)} data-kind={e.kind} tabIndex={-1}>
+    <li className="pg-recent" data-move={moveKey(e)} data-kind={e.kind} data-gone={gone ? "" : undefined} tabIndex={-1}>
       <Icon name={e.kind === "merge" ? "prs" : "resume"} />
       <span>
         {ev ? <EvidenceLink e={e} ev={ev} className="pg-evidence" title={name}>{name}</EvidenceLink> : <b>{name}</b>}
-        <span>{MOVE_WORD[e.kind]}{lead?.initiative ? ` · ${lead.initiative}` : ""}</span>
+        <span>{MOVE_WORD[e.kind]}{gone ? GONE_TEXT[gone] : lead?.initiative ? ` · ${lead.initiative}` : ""}</span>
       </span>
       <time dateTime={e.observedAt} title={whenTitle(e)}>{age(e.observedAt, now)}</time>
     </li>
@@ -158,11 +158,16 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
   const seenSig = useRef(sig);
   const id = useId();
   const section = useRef<HTMLElement>(null);
-  const frame = useRef<string[] | null>(null);
+  const focusedRow = useRef<HTMLElement | null>(null);
+  const frame = useRef<{ keys: string[]; from: number } | null>(null);
   const last = useRef(new Map<string, HistoryEvent>());
   const land = useRef<string | null>(null);
   const [, bump] = useReducer((x: number) => x + 1, 0);
   useLayoutEffect(() => {
+    const focused = focusedRow.current;
+    if (phone && focused?.isConnected && document.activeElement === document.body && !focused.querySelector("a")) {
+      focused.focus({ preventScroll: true });
+    }
     const to = land.current;
     if (to === null) return;
     land.current = null;
@@ -175,16 +180,18 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
     seenSig.current = sig;
     frame.current = null;
   }
-  const periods = phone && m.events.length ? periodsOf(m) : null;
-  if ((!periods || filterChanged) && selected !== null) setSelected(null);
-  const period = selected !== null ? periods?.[selected] : undefined;
   const showList = open || phone;
   const was = showList && held && m.state !== "unknown" ? frame.current : null;
   if (was) for (const e of m.events) if (last.current.has(moveKey(e))) last.current.set(moveKey(e), e);
-  const slots = keepSlots(m.events, was, moveKey, last.current);
+  const slots = keepSlots(m.events, was?.keys ?? null, moveKey, last.current);
   const placed = new Set(slots.map((x) => x.key));
   const arrived = m.events.map(moveKey).filter((k) => !placed.has(k));
-  frame.current = showList ? slots.map((x) => x.key) : null;
+  const windowFrom = was?.from ?? m.from;
+  const heldFrom = windowFrom !== m.from ? windowFrom : null;
+  const periods = phone && slots.length ? periodsOf(windowFrom, slots, heldFrom !== null) : null;
+  if ((!periods || filterChanged) && selected !== null) setSelected(null);
+  const period = selected !== null ? periods?.[selected] : undefined;
+  frame.current = showList ? { keys: slots.map((x) => x.key), from: windowFrom } : null;
   if (!was) last.current = new Map(m.events.map((e) => [moveKey(e), e]));
   const goneOf = (e: HistoryEvent): Gone => (Date.parse(e.observedAt) < m.from ? "hour" : "listed");
   const partial = m.gaps.length > 0 || m.offline !== null ||
@@ -242,7 +249,7 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
         ) : null}
       </div>
       {periods ? (
-        <PhoneTimeline key={sig} periods={periods} selected={selected} choose={(i) => {
+        <PhoneTimeline key={sig} periods={periods} heldFrom={heldFrom} selected={selected} choose={(i) => {
           setSelected(i);
           setOpen(false);
         }} />
@@ -251,15 +258,31 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
         <div id={id} className="mv-body">
           {phone && slots.length ? (
             <div className="pg-latest">
-              <h3>{open ? "All changes" : period ? period.label : "Latest"}</h3>
+              <div className={period ? "pg-interval" : undefined}>
+                {period && selected !== null ? (
+                  <button type="button" aria-label="Previous interval" aria-disabled={selected === 0} onClick={() => setSelected(Math.max(0, selected - 1))}>‹</button>
+                ) : null}
+                <div aria-live="polite" aria-atomic="true">
+                  <h3>{period?.label ?? (open ? "All changes" : "Latest")}</h3>
+                  {period ? <span>{period.merge} merged · {period.start} started</span> : null}
+                </div>
+                {period && selected !== null && periods ? (
+                  <button type="button" aria-label="Next interval" aria-disabled={selected === periods.length - 1} onClick={() => setSelected(Math.min(periods.length - 1, selected + 1))}>›</button>
+                ) : null}
+              </div>
               <button type="button" onClick={toggle}>{open ? "Show less" : "See all"}</button>
             </div>
           ) : null}
           {period && !visible.length ? <p className="mv-note">No listed changes in this interval.</p> : null}
           {visible.length ? (
-            <ol className="mv-list" aria-label="Changes in the last hour">
-              {visible.map(({ key, x, gone }) => phone && !open && !gone ? (
-                <Recent key={key} e={x} links={links} now={m.from + 60 * 60_000} />
+            <ol
+              className="mv-list"
+              aria-label="Changes in the last hour"
+              onFocus={(e) => { focusedRow.current = e.target.closest("a")?.closest("[data-move]") ?? null; }}
+              onBlur={(e) => { if (e.target.isConnected) focusedRow.current = null; }}
+            >
+              {visible.map(({ key, x, gone }) => phone && !open ? (
+                <Recent key={key} e={x} links={links} now={m.from + 60 * 60_000} gone={gone ? goneOf(x) : null} />
               ) : (
                 <Row key={key} e={x} links={links} gone={gone ? goneOf(x) : null} />
               ))}

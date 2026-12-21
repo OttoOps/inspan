@@ -608,9 +608,14 @@ function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
   );
 }
 
-function phoneQuestion(card: PlacedCard) {
+function phoneQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>) {
   const text = tileText(card, parseAsk(card, true), "");
-  return plain(text.said || text.lead);
+  return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
+}
+
+function NextQuestion({ card }: { card: PlacedCard }) {
+  const decision = useDecision(card);
+  return <span className="pg-next">Next · {phoneQuestion(card, decision)}</span>;
 }
 
 function PhoneQuestion({ card, now }: { card: PlacedCard; now: number }) {
@@ -622,7 +627,7 @@ function PhoneQuestion({ card, now }: { card: PlacedCard; now: number }) {
       <span className="pg-target" data-long={target.length + elapsed.length > 20 ? "" : undefined}>
         <span>{target}</span> · {elapsed}
       </span>
-      <strong>{phoneQuestion(card)}</strong>
+      <strong>{phoneQuestion(card, decision)}</strong>
       <span className="pg-arrow" aria-hidden="true">→</span>
     </>
   );
@@ -2495,7 +2500,7 @@ export function NeedsYou() {
                           data-hidden={JSON.stringify(hidden)}
                           onClick={canFold ? toggleAll : undefined}
                         >
-                          {nextAsk && "card" in nextAsk ? <span className="pg-next">Next · {phoneQuestion(nextAsk.card)}</span> : null}
+                          {nextAsk && "card" in nextAsk ? <NextQuestion card={nextAsk.card} /> : null}
                           {whole ? "Show fewer" : "Show all"}
                         </button>
                       </div>

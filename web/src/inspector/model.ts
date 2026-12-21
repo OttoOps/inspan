@@ -7,7 +7,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardKey, cardThread, decisionOf } from "../api/board";
 import { changeNum, forgeLabel, gitlabIssueUrl, onForge } from "../forge";
 import { wakeAt } from "../panes/attention";
-import { initRows, investigations, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
+import { initRows, investigations, rollupGroup, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
 import { issueLayout, markOf, noteBy, noteOf as noteText, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
@@ -47,7 +47,7 @@ export interface Ctx {
 }
 
 export type Hit =
-  | { kind: "init"; g: TicketGroup }
+  | { kind: "init"; g: TicketGroup; includeRollup?: boolean }
   | { kind: "ticket"; t: Ticket; settled: boolean }
   | { kind: "card"; c: PlacedCard }
   | { kind: "issue"; n: GraphNode }
@@ -74,10 +74,14 @@ export function resolve(t: InspectTarget, c: Ctx): InspectTarget {
 
 export const graphNode = (c: Ctx, id: string | null | undefined): GraphNode | null => (id ? (c.fx.nodes.get(refKey(id)) ?? null) : null);
 
+function initiativeGroup(c: Ctx, id: string, includeRollup = false): TicketGroup | null {
+  return c.d.groups.find((g) => g.id === id) ?? c.d.ticketless.find((g) => g.id === id) ?? (includeRollup ? rollupGroup(id, c.fx) : null);
+}
+
 export function find(t: InspectTarget, c: Ctx): Hit | null {
   if (t.kind === "init") {
-    const g = c.d.groups.find((x) => x.id === t.key) ?? c.d.ticketless.find((x) => x.id === t.key);
-    return g ? { kind: "init", g } : null;
+    const g = initiativeGroup(c, t.key, t.includeRollup);
+    return g ? { kind: "init", g, includeRollup: t.includeRollup } : null;
   }
   if (t.kind === "issue") {
     const n = graphNode(c, t.key);
@@ -698,14 +702,14 @@ function rankSuggested(list: DepEntry[], edges: readonly GraphEdge[], repo: stri
 
 export const zoomName = (g: TicketGroup) => (g.kind === AD_HOC ? "Standalone" : g.name);
 
-export function hitGroup(h: Hit, c: Ctx): TicketGroup | null {
+export function hitGroup(h: Hit, c: Ctx, rollupId?: string): TicketGroup | null {
   if (h.kind === "init") return h.g;
   if (h.kind === "new") return null;
   const th = h.kind === "ticket" ? h.t.thread : h.kind === "card" ? cardThread(h.c) : (h.n.ticket?.thread ?? null);
   const g = th ? c.d.groups.find((x) => x.rows.some((r) => r.t.thread === th)) : undefined;
   if (g) return g;
-  const n = nodeOfHit(h, c);
-  return (n?.initiativeId && (c.d.groups.find((x) => x.id === n.initiativeId) ?? c.d.ticketless.find((x) => x.id === n.initiativeId))) || null;
+  const id = nodeOfHit(h, c)?.initiativeId;
+  return id ? initiativeGroup(c, id, id === rollupId) : null;
 }
 
 export function hitLabel(h: Hit): string {
@@ -716,8 +720,9 @@ export function hitLabel(h: Hit): string {
   return "";
 }
 
-export function initRowOf(g: TicketGroup, c: Ctx): InitRow | null {
-  return initRows(c.d, healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now)).find((x) => x.id === g.id) ?? null;
+export function initRowOf(hit: Hit & { kind: "init" }, c: Ctx): InitRow | null {
+  const ctx = healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now);
+  return initRows(c.d, ctx, hit.includeRollup).find((x) => x.id === hit.g.id) ?? null;
 }
 
 export const slotsText = (x: InitRow) => `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
@@ -829,7 +834,7 @@ export function externalThreads(c: Ctx): Set<string> {
 }
 
 export function headOf(h: Hit, c: Ctx): string {
-  if (h.kind === "init") return initRowOf(h.g, c)?.name ?? zoomName(h.g);
+  if (h.kind === "init") return initRowOf(h, c)?.name ?? zoomName(h.g);
   if (h.kind === "issue") return h.n.title || h.n.label || h.n.id;
   if (h.kind === "new") return h.i.title || h.i.label;
   if (h.kind === "card") return cardView(h.c).ask.ask || h.c.label || `Card ${h.c.id}`;

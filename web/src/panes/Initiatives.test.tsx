@@ -9,7 +9,7 @@ import { FilterProvider } from "../filter/FilterProvider";
 import { boardState, card } from "../test/fixtures";
 import { at, capacity, issue, wait } from "../test/flow";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
-import { GlanceContext } from "../layout/context";
+import { GlanceContext, PhoneOverviewSlot } from "../layout/context";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { glanceRows, initRows, investigations, keepSlots, launchOf, placerOf } from "./initiatives";
 import { FlowIndex } from "./needs";
@@ -1327,6 +1327,25 @@ describe("Initiatives with queued work and no ticket", () => {
     cleanup();
     await glance({ flow: true, tree })({ flow: { ...rootedFlow(), queue: [], skipped: [] } });
     expect(part("run-7", "ini-g-state")).toHaveTextContent("2 blocked · run stalled");
+  });
+
+  it("keeps stalled queue members out of the phone's ready results", async () => {
+    const { user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar phone />
+        <GlanceContext.Provider value="phone">
+          <PhoneOverviewSlot.Provider value={document.createElement("div")}>
+            <Initiatives />
+          </PhoneOverviewSlot.Provider>
+        </GlanceContext.Provider>
+      </FilterProvider>,
+      boardState({ flow: true, tree }),
+      { flow: rootedFlow() },
+    );
+    expect(part("run-7", "ini-g-health")).toHaveTextContent("Blocked");
+    await user.click(screen.getByRole("button", { name: "Status filter" }));
+    await user.click(screen.getByRole("checkbox", { name: "ready to launch" }));
+    expect(ids()).toEqual(["epic:acme/widgets#50"]);
   });
 
   it("leaves an epic's root to the initiative its graph node names", async () => {
