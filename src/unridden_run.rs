@@ -693,14 +693,7 @@ impl Manager {
                 Some("the worker runs a model that is no longer active; the next start replaces it".into()),
             ),
             Phase::Ready => view(WorkerState::Ready, None),
-            Phase::Contended => view(
-                WorkerState::Unavailable,
-                Some(
-                    "the Unridden worker lock on this folder is held: another inspan service runs a worker from it \
-                     or is removing it, or a process from the last worker has not exited"
-                        .into(),
-                ),
-            ),
+            Phase::Contended => view(WorkerState::Unavailable, Some(LEASE_BUSY.into())),
             Phase::Failed(why) => view(WorkerState::Unavailable, Some(why)),
             _ if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
             Phase::Stopped => view(WorkerState::Stopped, None),
@@ -1014,9 +1007,12 @@ impl Manager {
                 return Asked::refused(DecideError::unavailable("the local model is stopped; start it in Settings"));
             }
             (Phase::Failed(why), _) => return Asked::refused(DecideError::unavailable(why)),
-            _ => {
+            (phase, _) => {
                 if !matches!(usage, WorkerUse::Test(_)) {
                     tokio::spawn(self.clone().start_if_idle(cfg.clone()));
+                }
+                if phase == Phase::Contended {
+                    return Asked::refused(DecideError::unavailable(LEASE_BUSY));
                 }
                 return Asked::refused(DecideError::unavailable("the local model is not running yet; it is starting"));
             }
@@ -1184,6 +1180,8 @@ impl Manager {
     }
 }
 
+const LEASE_BUSY: &str = "the Unridden worker lock was busy at startup: another inspan service may be using the \
+                          folder, files may be changing, or a process from the last worker may still be running";
 const WRONG_WEIGHTS: &str = "the worker answered with weights other than the pinned digest, so inspan stopped it";
 const BACKEND_DOWN: &str =
     "the worker's model backend stopped, so inspan stopped the worker; start it again in Settings";

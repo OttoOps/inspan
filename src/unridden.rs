@@ -2492,8 +2492,9 @@ async fn holds(job: &Job, path: &Path, size: u64, sha256: &str) -> Result<bool, 
 }
 
 async fn unchanged(path: &Path, size: u64, sha256: &str) -> Result<bool> {
+    let before = stamp(path);
     match holds(&Job::quiet(), path, size, sha256).await {
-        Ok(same) => Ok(same),
+        Ok(same) => Ok(same && before.is_some() && stamp(path) == before),
         Err(Stop::Failed(e)) => Err(e),
         Err(Stop::Cancelled) => Ok(false),
     }
@@ -2543,6 +2544,27 @@ fn gigabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_digest_cannot_authorize_removal_after_the_path_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model");
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&path, b"pinned").unwrap();
+        std::fs::write(&replacement, b"pinned").unwrap();
+        let sha = hex(&Sha256::digest(b"pinned"));
+        let runtime = tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).build().unwrap();
+        runtime.block_on(async {
+            let (resume, wait) = std::sync::mpsc::channel();
+            let _blocked = tokio::task::spawn_blocking(move || wait.recv());
+            let mut check = std::pin::pin!(unchanged(&path, 6, &sha));
+            assert!(futures_util::FutureExt::now_or_never(check.as_mut()).is_none());
+            std::fs::rename(replacement, &path).unwrap();
+            resume.send(()).unwrap();
+            assert!(!check.await.unwrap());
+        });
+    }
 
     #[test]
     fn a_move_into_an_empty_name_never_replaces_a_file_that_appeared_there() {
