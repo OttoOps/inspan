@@ -9,15 +9,19 @@ export const SEL_MODE_KEY = "graph:sel-mode";
 export const BULK_KEY = "graph:bulk";
 export const LAUNCH_SEEN_KEY = "graph:launch-seen";
 
+export interface GraphPick {
+  id: string;
+  node?: string | null;
+}
+
 export interface LaunchSeen {
-  sel: readonly string[];
+  sel: readonly GraphPick[];
   key: string;
 }
 
 export type BulkAsk = { action: "addToFlow" } | { action: "removeFromFlow" } | { action: "launch" } | { action: "setTrack"; track: string | null } | { action: "setPriority"; priority: string | null };
 
-export interface BulkFailure {
-  id: string;
+export interface BulkFailure extends GraphPick {
   name: string;
   error: string;
 }
@@ -30,8 +34,11 @@ export const selectable = (n: GNode | undefined): n is GNode => !!n && !!refOf(n
 
 export const launchable = (n: GNode) => !n.ticket && n.state !== "closed";
 
-export function liveSel(sel: readonly string[], nodes: Nodes): string[] {
-  return sel.filter((id) => selectable(nodes.get(id)));
+export function liveSel(sel: readonly GraphPick[], nodes: Nodes): GraphPick[] {
+  return sel.filter(({ id, node }) => {
+    const current = nodes.get(id);
+    return selectable(current) && (current.node ?? null) === (node ?? null);
+  });
 }
 
 export function addSel(sel: readonly string[], ids: readonly string[]): string[] {
@@ -99,13 +106,13 @@ export function bulkPending(ask: BulkAsk, n: number): string {
   }
 }
 
-export function bulkSummary(ask: BulkAsk, res: BulkFlowResponse, sent: ReadonlyMap<string, { id: string; name: string }>): BulkShown {
+export function bulkSummary(ask: BulkAsk, res: BulkFlowResponse, sent: ReadonlyMap<string, GraphPick & { name: string }>): BulkShown {
   const total = res.results.length;
   const failed: BulkFailure[] = res.results
     .filter((r) => !r.ok)
     .map((r) => {
       const at = sent.get(r.issue);
-      return { id: at?.id ?? r.issue, name: at?.name ?? r.issue, error: `${r.permission ? "[permission] " : ""}${r.error || r.status}` };
+      return { id: at?.id ?? r.issue, node: at?.node, name: at?.name ?? r.issue, error: `${r.permission ? "[permission] " : ""}${r.error || r.status}` };
     });
   const unchanged = res.results.filter((r) => r.ok && r.status === "unchanged").length;
   const done = total - failed.length;

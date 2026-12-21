@@ -157,6 +157,27 @@ describe("Plan work", () => {
     expect(within(dlg).queryByRole("button", { name: /Retry/ })).toBeNull();
   });
 
+  it.each(["addToFlow", "launch"] as const)("requires a new pick when %s returns a replacement after a refusal", async (action) => {
+    const flow = view();
+    flow.graph!.nodes.find((n) => n.number === 5)!.node = "I_new";
+    const bulkFlow = vi.fn(async () => ({ ok: false, action, results: [{ issue: "acme/widgets#5", ok: false, status: "error", permission: false, error: "Another issue" }], flow }));
+    const { user, dlg } = await mount(bulkFlow as never);
+    const pick = () => user.type(within(dlg).getByRole("searchbox"), "acme/widgets#5{Enter}");
+    const submit = () => user.click(within(dlg).getByRole("button", { name: action === "launch" ? "Launch 1 issue now" : "Add 1 issue to the queue" }));
+    await pick();
+    await submit();
+    await settle();
+    expect(bulkFlow).toHaveBeenCalledWith({ action, issues: [{ issue: "acme/widgets#5", node: "I_five" }] });
+    expect(within(dlg).queryByRole("button", { name: /Retry/ })).toBeNull();
+    expect(dlg).toHaveTextContent("Remove it and pick it again");
+    expect(within(dlg).getByRole("button", { name: "Launch now" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(dlg).getByRole("button", { name: "Add to the queue" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(within(dlg).getByRole("button", { name: "Remove acme/widgets#5 from the plan" }));
+    await pick();
+    await submit();
+    expect(bulkFlow).toHaveBeenLastCalledWith({ action, issues: [{ issue: "acme/widgets#5", node: "I_new" }] });
+  });
+
   it("launches the picked issues through the bulk action", async () => {
     const { user, dlg, bulkFlow } = await mount();
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "https://github.com/acme/widgets/issues/1{Enter}");

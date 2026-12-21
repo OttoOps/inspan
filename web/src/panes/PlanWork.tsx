@@ -103,8 +103,10 @@ function useReadAgain(setSaid: (s: Said) => void) {
   }, [store, setSaid]);
 }
 
+type PlanPick = Pick<PlanItem, "key" | "ref" | "node">;
+
 function useDraft() {
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<PlanPick[]>([]);
   const [results, setResults] = useState<ReadonlyMap<string, ItemResult>>(new Map());
   const [byAction, setByAction] = useState<ReadonlyMap<string, ItemResult>>(new Map());
   const [said, setSaid] = useState<Said | null>(null);
@@ -291,9 +293,14 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
 
   const items = useMemo(
     () =>
-      picked.flatMap((r) => {
-        const i = planItem(r, ctx);
+      picked.flatMap<PlanItem>(({ ref, node }) => {
+        const i = planItem(ref, ctx);
         if (!i) return [];
+        if (node && node !== i.node) {
+          const changed = { ok: false, why: "Remove it and pick it again to confirm the issue." };
+          const line = i.node ? "This reference now points at another issue." : "The flow can no longer verify this issue.";
+          return [{ ...i, node, title: null, url: null, state: "locked", word: "Changed", line, lineSegs: undefined, order: null, blockers: [], subIssues: 0, add: changed, launch: changed }];
+        }
         const held = (word: string) => ({ ok: false, why: `Its last ${word} is not confirmed yet. Remove it from the plan to clear this.` });
         const reading = { ok: false, why: "The flow is being read again, so its launch policy may change. Add it once the read lands." };
         const old = { ok: false, why: "The last flow read failed, so the launch policy shown may be out of date. Read the flow again first." };
@@ -311,6 +318,12 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
       }),
     [picked, ctx, byAction, snap.loading, unread],
   );
+  useEffect(() => {
+    const known = new Map(items.filter((i) => i.node).map((i) => [i.key, i.node]));
+    if (picked.some((p) => !p.node && known.has(p.key))) {
+      setPicked((prev) => prev.map((p) => (!p.node && known.has(p.key) ? { ...p, node: known.get(p.key) } : p)));
+    }
+  }, [items, picked, setPicked]);
   const keys = useMemo(() => new Set(items.map((i) => i.key)), [items]);
   const pool = useMemo(() => candidates(v), [v]);
   const found = useMemo(() => search(pool, text), [pool, text]);
@@ -332,13 +345,13 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
 
   const pick = useCallback(
     (refs: readonly string[]) => {
-      const have = new Set(picked.flatMap((r) => planItem(r, ctx)?.key ?? []));
-      const add: string[] = [];
-      for (const r of refs) {
-        const k = planItem(r, ctx)?.key;
-        if (!k || have.has(k)) continue;
-        have.add(k);
-        add.push(r);
+      const have = new Set(picked.map((p) => p.key));
+      const add: PlanPick[] = [];
+      for (const ref of refs) {
+        const item = planItem(ref, ctx);
+        if (!item || have.has(item.key)) continue;
+        have.add(item.key);
+        add.push({ ref, key: item.key, node: item.node });
       }
       if (add.length) setPicked((p) => [...p, ...add]);
       return add.length;
@@ -347,7 +360,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
   );
 
   const drop = (key: string) => {
-    setPicked((p) => p.filter((r) => planItem(r, ctx)?.key !== key));
+    setPicked((p) => p.filter((r) => r.key !== key));
     setResults((prev) => {
       if (!prev.has(key)) return prev;
       const next = new Map(prev);

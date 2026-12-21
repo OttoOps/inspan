@@ -49,7 +49,7 @@ describe("graph selection", () => {
 
   it("keeps the selected issues still drawn and drops those that left", () => {
     const { nodes } = graph();
-    expect(liveSel([id(9), id(2), id(1)], nodes)).toEqual([id(2), id(1)]);
+    expect(liveSel([{ id: id(9) }, { id: id(2) }, { id: id(1) }], nodes)).toEqual([{ id: id(2) }, { id: id(1) }]);
   });
 
   it("selects only GitHub issues and launches only open issues with no ticket", () => {

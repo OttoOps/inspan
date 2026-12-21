@@ -48,7 +48,7 @@ import { useOpenRun } from "./RunDialog";
 import { useTraceAsk } from "./trace";
 import { readZoomPref, saveZoomPref, zoomLead, zoomModel, zoomModeOf, zoomName, zoomTop, type ZoomPref, type ZoomState } from "./zoom";
 import { useGraphModel } from "./summary";
-import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, LAUNCH_SEEN_KEY, launchable, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown, type LaunchSeen } from "./select";
+import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, LAUNCH_SEEN_KEY, launchable, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown, type GraphPick, type LaunchSeen } from "./select";
 import { BulkResult, SelBar, type SelField } from "./Selection";
 import "./graph.css";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -57,7 +57,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MARKERS = ["base", "body", "git", "code", "up", "down"] as const;
 const STEP: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -1e9, End: 1e9 };
 const ZOOM0: Omit<ZoomState, "pref"> = { view: null, open: null, trace: null };
-const NO_SEL: string[] = [];
+const NO_SEL: GraphPick[] = [];
 const typing = (t: EventTarget | null) => t instanceof Element && !!t.closest("input, textarea, select, [contenteditable]");
 
 function Legend({ adv, onToggle }: { adv: Advisory; onToggle: (k: keyof Advisory) => void }) {
@@ -197,7 +197,7 @@ export function GraphPane() {
   const cardGo = useContext(CardGo);
   const [zpref, setZpref] = useState<ZoomPref>(readZoomPref);
   const [zs, setZs] = usePaneMemory<Omit<ZoomState, "pref">>("graph:zoom", ZOOM0);
-  const [sel, setSel] = usePaneMemory<string[]>(SEL_KEY, NO_SEL);
+  const [sel, setSel] = usePaneMemory(SEL_KEY, NO_SEL);
   const [anchor, setAnchor] = usePaneMemory<string | null>(SEL_ANCHOR_KEY, null);
   const [selecting, setSelecting] = usePaneMemory<boolean>(SEL_MODE_KEY, false);
   const [bulkShown, setBulkShown] = usePaneMemory<BulkShown | null>(BULK_KEY, null);
@@ -223,22 +223,24 @@ export function GraphPane() {
   const marks = useMemo(() => markGraph(hot, nodes, shown.edges, adv), [hot, nodes, shown.edges, adv]);
   const order = shown.lay.seq.filter((id) => nodes.has(id));
   const rover = active && order.includes(active) ? active : (order[0] ?? null);
-  const picked = useMemo(() => liveSel(sel, nodes), [sel, nodes]);
-  const pruned = useRef<readonly string[] | null>(null);
+  const selected = useMemo(() => liveSel(sel, nodes), [sel, nodes]);
+  const picked = useMemo(() => selected.map((p) => p.id), [selected]);
+  const capture = useCallback((ids: readonly string[]) => ids.map((id) => ({ id, node: nodes.get(id)?.node })), [nodes]);
+  const pruned = useRef<GraphPick[] | null>(null);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const bulk = useMemo(() => {
     const ns = picked.flatMap((id) => nodes.get(id) ?? []);
     const go = live ? ns.filter(launchable) : [];
-    return { canOptIn: ns.some((n) => !!n.optIn && !n.optIn.locked), canEdit: data.mode === "flow", launch: go.length, launchKey: JSON.stringify(go.map((n) => [n.id, n.node])), launchNames: go.map((n) => n.label || n.id) };
+    return { canOptIn: ns.some((n) => !!n.optIn && !n.optIn.locked), canEdit: data.mode === "flow", launch: go.length, launchKey: go.map((n) => n.id).join(" "), launchNames: go.map((n) => n.label || n.id) };
   }, [picked, nodes, data.mode, live]);
   useEffect(() => {
     if (!live) return;
-    if (picked.length !== sel.length) {
-      pruned.current = picked;
-      setSel(picked);
+    if (selected.length !== sel.length) {
+      pruned.current = selected;
+      setSel(selected);
     }
     if (anchor && !selectable(nodes.get(anchor))) setAnchor(null);
-  }, [live, picked, sel, anchor, nodes, setSel, setAnchor]);
+  }, [live, selected, sel, anchor, nodes, setSel, setAnchor]);
   const tracks = useMemo(() => [...new Set(data.nodes.flatMap((n) => (n.trackBy === "label" && n.track ? [n.track] : [])))].sort(), [data.nodes]);
 
   const zm = useMemo(() => (ctx ? zoomModel(data, ctx) : null), [data, ctx]);
@@ -345,22 +347,22 @@ export function GraphPane() {
     (id: string, how: "toggle" | "range") => {
       if (!selectable(nodes.get(id))) return setSaid(`${label(id)} cannot be selected: it is not a ${FLOW_FORGE.name} issue.`);
       const next = how === "toggle" ? toggleSel(picked, id) : rangeSel(picked, shown.lay, nodes, anchor, id);
-      setSel(next);
+      setSel(capture(next));
       if (how === "toggle") setAnchor(id);
       selSaid(next);
     },
-    [nodes, label, picked, shown.lay, anchor, setSel, setAnchor, selSaid],
+    [nodes, label, picked, shown.lay, anchor, capture, setSel, setAnchor, selSaid],
   );
 
   const selectLane = useCallback(
     (i: number) => {
       const ids = laneIds(shown.lay, i, nodes);
       const next = addSel(picked, ids);
-      setSel(next);
+      setSel(capture(next));
       if (ids[0]) setAnchor(ids[0]);
       selSaid(next, `Selected lane ${shown.lay.lanes[i]?.name ?? ""}. `);
     },
-    [shown.lay, nodes, picked, setSel, setAnchor, selSaid],
+    [shown.lay, nodes, picked, capture, setSel, setAnchor, selSaid],
   );
 
   const clearSel = useCallback(() => {
@@ -389,7 +391,7 @@ export function GraphPane() {
         setSeen({ sel, key: bulk.launchKey });
         return notice(bulk.launch ? `A refresh changed the issues to launch: ${bulk.launchNames.join(", ")}. Press Launch again to start them.` : "None of the selected issues can be launched now.");
       }
-      const sent = new Map<string, { id: string; name: string; ref: string; node: GNode["node"] }>();
+      const sent = new Map<string, GraphPick & { name: string; ref: string }>();
       for (const id of picked) {
         const n = nodes.get(id);
         const ref = n ? refOf(n) : null;
@@ -767,10 +769,10 @@ export function GraphPane() {
           shown={bulkShown}
           onSelectFailed={() => {
             if ("err" in bulkShown) return;
-            const next = liveSel(bulkShown.failed.map((f) => f.id), nodes);
+            const next = liveSel(bulkShown.failed, nodes);
             setSel(next);
-            setAnchor(next[0] ?? null);
-            selSaid(next);
+            setAnchor(next[0]?.id ?? null);
+            selSaid(next.map((p) => p.id));
           }}
           onClose={() => {
             focusFirst(paneEl.current?.querySelector<HTMLElement>(".gsel button"), selBtn.current, box.current);
