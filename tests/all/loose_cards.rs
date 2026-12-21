@@ -1367,6 +1367,7 @@ async fn queued_checks_retry_only_the_delivery_write() {
         Rule::on("t3_thread_send").nth(inspan::fake::Nth::From(2)).fail(Failure::down("unexpected second send")),
     );
     board_pass(&h, 2).await;
+    h.peer().wf.board_tick().await.unwrap();
     board_pass(&h, 3).await;
     assert!(sent_checks_task(&h, "launch:1"));
     assert!(h.app.store.link_get("launch:1").unwrap().is_none());
@@ -1419,6 +1420,91 @@ async fn queued_checks_refused_after_replacement_leave_the_new_launch_alone() {
     h.fake.update("launch:2", json!({"status": "running"}));
     board_pass(&h, 3).await;
     assert!(sent_checks_task(&h, "launch:2"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_survive_a_thread_stopping_before_the_send_returns() {
+    for foreground in [false, true] {
+        let h = H::new();
+        let conflict = queued_checks(&h).await;
+        let slow = Gate::new();
+        h.fake.fault(Rule::on("t3_thread_send").call(1).gate_after_effect(&slow));
+        let attempt = async {
+            if foreground {
+                h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+            } else {
+                board_pass(&h, 2).await;
+            }
+        };
+        let stop = async {
+            tokio::time::timeout(std::time::Duration::from_secs(2), slow.arrived()).await.unwrap();
+            h.fake.update("launch:1", json!({"status": "failed"}));
+            slow.release();
+        };
+        tokio::join!(attempt, stop);
+        assert!(h.app.store.link_get("launch:1").unwrap().is_none());
+        assert_eq!(error_cards(&h).len(), 1);
+        h.fake.set_launch_initial_status(None);
+        h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert!(sent_checks_task(&h, "launch:2"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_added_during_the_final_read_are_drained_before_tracking() {
+    let h = H::new();
+    queued_checks(&h).await;
+    let peer = h.peer();
+    let read = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").call(2).gate_after_effect(&read));
+    let enqueue = async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), read.arrived()).await.unwrap();
+        let mut rec = pending_fix(&h);
+        assert_eq!(rec["pendingExtraSends"][0]["delivered"], true);
+        rec["pendingExtraSends"].as_array_mut().unwrap().push(json!({
+            "cause": "threads", "head": HEAD, "prompt": "Resolve review threads", "clientRequestId": "new-cause"
+        }));
+        peer.store.meta_set(PENDING_FIX, &rec.to_string()).unwrap();
+        read.release();
+    };
+    tokio::join!(board_pass(&h, 2), enqueue);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_none());
+    assert_eq!(pending_fix(&h)["pendingExtraSends"][1]["clientRequestId"], "new-cause");
+    board_pass(&h, 3).await;
+    assert_eq!(h.fake.sent().iter().filter(|m| m["clientRequestId"] == "new-cause").count(), 1);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_refusal_retries_pause_and_card_writes_without_resending() {
+    let h = H::new();
+    queued_checks(&h).await;
+    let peer = h.peer();
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_pause BEFORE UPDATE ON meta
+         WHEN NEW.key = 'loose_fix:acme/widgets#7' AND json_extract(NEW.value, '$.backgroundPaused') = 1
+         BEGIN SELECT RAISE(ABORT, 'disk is full'); END;
+         CREATE TRIGGER no_card BEFORE INSERT ON waiting WHEN json_extract(NEW.data, '$.kind') = 'error'
+         BEGIN SELECT RAISE(ABORT, 'board full'); END;",
+    )
+    .unwrap();
+    h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::refused("cannot queue checks")));
+    board_pass(&h, 2).await;
+    peer.wf.board_tick().await.unwrap();
+    assert_eq!(pending_fix(&h)["backgroundPaused"], false);
+    db.execute_batch("DROP TRIGGER no_pause").unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(pending_fix(&h)["backgroundPaused"], true);
+    assert_eq!(pending_fix(&h)["slotHeld"], false);
+    assert!(error_cards(&h).is_empty());
+    db.execute_batch("DROP TRIGGER no_card").unwrap();
+    peer.wf.board_tick().await.unwrap();
+    board_pass(&h, 3).await;
+    let stopped = error_cards(&h);
+    assert_eq!(stopped.len(), 1);
+    assert!(stopped[0].text.contains("cannot queue checks"));
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_send").count(), 1);
 }
 
 #[tokio::test(start_paused = true)]
