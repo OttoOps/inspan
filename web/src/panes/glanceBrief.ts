@@ -58,6 +58,7 @@ export function workBrief(row: GlanceRow) {
     return [row.phase?.label, motion || row.launch, row.delay].filter(Boolean).join(" · ");
   }
   if (state === "done") return "";
+  if (state === "needs" && row.delay && !row.stall) return row.delay;
   if (state === "stalled" && !row.stall && row.sig?.kind === "silent" && row.sig.mins !== null) {
     return workReason(row).replace(`${row.sig.work} · `, "");
   }
@@ -97,6 +98,11 @@ export function headline(items: readonly Kept<GlanceRow>[], current: boolean, un
   const done = count("done");
   const part = (n: number) => total === 1 || total === n ? String(n) : `${n} of ${total}`;
   const subjects = (n: number) => ` ${noun}${total === 1 ? "" : "s"} ${n === 1 ? "is" : "are"}`;
+  if (blocked === 1) {
+    const project = live.find(s => glanceState(s.x) === "blocked")!;
+    const name = projectNames(items).get(project.key);
+    if (name && name.length <= 20 && !project.x.foot) return { focus: name, rest: " has a blocker", tone: "blocked" };
+  }
   if (blocked) return { focus: part(blocked), rest: ` ${noun}${total === 1 ? "" : "s"} ${blocked === 1 ? "has" : "have"} blockers`, tone: "blocked" };
   if (stalled) return { focus: part(stalled), rest: `${subjects(stalled)} stalled`, tone: "stalled" };
   if (needs || due) return { focus: String(due || needs), rest: due ? due === 1 ? " request needs you" : " requests need you" : ` ${noun}${needs === 1 ? " needs" : "s need"} you`, tone: "needs" };

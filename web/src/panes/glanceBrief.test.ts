@@ -59,9 +59,10 @@ describe("project summaries", () => {
   });
 
   it("counts a blocked project with live work once and never leads with clearance on stale data", () => {
-    const row = group(["Deployment key"]);
+    const row = { ...group(["Deployment key"]), name: "Release distribution and rollback" };
     const items = [kept(row), kept({ ...group(), id: "other" }), { ...kept(row), gone: true }];
     expect(headline(items, true, false, 4)).toMatchObject({ focus: "1 of 2", tone: "blocked" });
+    expect(headline([kept({ ...row, name: "Downloads" })], true, false, 0)).toEqual({ focus: "Downloads", rest: " has a blocker", tone: "blocked" });
     expect(headline(items, false, true, 0)).toEqual({ focus: "Last known work", rest: "" });
   });
 });

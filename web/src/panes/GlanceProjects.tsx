@@ -1,0 +1,136 @@
+import { useState, type MouseEvent } from "react";
+import { Icon } from "../layout/icons";
+import { glanceState, type glancePortfolio, type GlanceState } from "./glance";
+import { taskTitle, workBrief, workEvidence } from "./glanceBrief";
+import { GlanceStream } from "./GlanceStream";
+import { doneOf, type GlanceRow, type Kept } from "./initiatives";
+
+type Band = ReturnType<typeof glancePortfolio>["statuses"][number];
+
+interface ProjectsProps {
+  bands: Band[];
+  names: Map<string, string>;
+  phone: boolean;
+  hasRequests: boolean;
+  selected: GlanceState | null;
+  onSelect: (state: GlanceState, event: MouseEvent<HTMLButtonElement>) => void;
+  onInspect: (id: string, from: HTMLElement) => void;
+}
+
+export function Progress({ row }: { row: GlanceRow }) {
+  const d = doneOf(row);
+  return (
+    <span className="pg-progress" title={d.label}>
+      {d.bar && !row.more && row.total ? <progress aria-hidden="true" value={row.done} max={row.total} /> : null}
+      <span aria-hidden="true">{d.n}{row.total === null ? " open" : d.rest}</span>
+      <span className="sr">{d.label}</span>
+    </span>
+  );
+}
+
+function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow> }) {
+  const state = glanceState(x);
+  const why = workBrief(x);
+  const concurrent = state === "blocked" && x.motion && !why.includes("Running · ");
+  return (
+    <button
+      type="button"
+      className="pg-work"
+      data-state={state}
+      data-work={x.id}
+      aria-disabled={gone || undefined}
+      title={gone ? undefined : `${x.name} · ${workEvidence(x)}`}
+      onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
+    >
+      <span className="pg-name">{names.get(x.id) ?? x.name}</span>
+      {state === "needs" && x.motion && !gone ? <span className="pg-running">Running</span> : null}
+      {gone ? null : <Progress row={x} />}
+      <span className="pg-why">
+        <span className="sr">{x.word} · </span>
+        {gone ? "No longer listed" : why}
+        {!gone && concurrent ? <span className="pg-running">Running · {taskTitle(x.motion)}</span> : null}
+      </span>
+      <Icon name="chevron" small />
+    </button>
+  );
+}
+
+function priority({ x }: Kept<GlanceRow>) {
+  if (x.stall) return 0;
+  if (x.motion) return 1;
+  return 2;
+}
+
+export function GlanceProjects(props: ProjectsProps) {
+  const { bands, phone, names, onSelect, onInspect, selected, hasRequests } = props;
+  const [expanded, expand] = useState<GlanceState | null>(null);
+  const count = (state: GlanceState) => bands.find(b => b.state === state)?.items.length ?? 0;
+  const stuck = count("blocked") + count("stalled");
+  const stuckLimit = phone && hasRequests ? (count("stalled") ? 2 : 1) : 4;
+  const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
+  const dense = bands.reduce((sum, b) => sum + b.count, 0) > 16;
+  const waits: Kept<GlanceRow>[] = [];
+  const rows = bands.map(({ items, state }, index) => {
+    const blocked = state === "blocked";
+    const issue = blocked || state === "stalled";
+    const key: GlanceState = issue ? "blocked" : state;
+    const candidates = items.filter(s => {
+      if (s === parallel) return false;
+      if (!hasRequests || s.x.motion || s.x.stall) return true;
+      if ((state === "needs" || state === "waiting") && s.x.delay) {
+        waits.push(s);
+        return false;
+      }
+      if (state === "needs") return !s.x.asks.length && !s.x.offers.length;
+      return state !== "waiting";
+    });
+    const total = issue ? stuck : candidates.length;
+    const limit = issue ? stuckLimit : state === "moving" ? (dense ? 1 : 3) : hasRequests ? 1 : 3;
+    const open = expanded === key;
+    const control = !selected && total > limit && (state !== "stalled" || !count("blocked"));
+    const quota = blocked && count("stalled") ? limit - 1 : state === "stalled" ? Math.max(1, limit - count("blocked")) : limit;
+    const shown = selected ? items : open ? candidates : candidates.sort((a, b) => priority(a) - priority(b)).slice(0, quota);
+    return { state, key, total, control, open, shown, index };
+  });
+
+  return (
+    <div className="pg-groups" data-filtered={selected || undefined}>
+      <div className="pg-panel">
+        {parallel && !selected ? (
+          <div className="pg-parallel">
+            <WorkRow slot={parallel} names={names} onInspect={onInspect} />
+          </div>
+        ) : null}
+        {dense ? (
+          <div className="pg-distribution" aria-hidden="true">
+            {bands.map(({ state, count }) => <span key={state} data-state={state} data-dim={selected && selected !== state ? "" : undefined} style={{ flexGrow: count }} />)}
+          </div>
+        ) : null}
+        <div className="pg-map" style={{ gridTemplateRows: `repeat(${bands.length}, auto auto)` }}>
+          <GlanceStream bands={bands} selected={selected} onSelect={(state, e) => { expand(null); onSelect(state, e); }} />
+          {rows.map(({ state, key, index, control, total, open }) => control ? (
+            <button type="button" className="pg-rest" key={state} style={{ gridRow: index * 2 + 1 }} aria-expanded={open} onClick={() => expand(open ? null : key)}>
+              {open ? "Show fewer" : `See all ${total}`}
+            </button>
+          ) : null)}
+          {rows.map(({ state, index, shown }) => (
+            <div className="pg-lane" key={state} data-state={state} style={{ gridRow: index * 2 + 2 }}>
+              {!selected ? shown.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />) : null}
+            </div>
+          ))}
+        </div>
+        {selected ? (
+          <div className="pg-list">
+            {bands.find(b => b.state === selected)?.items.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />)}
+          </div>
+        ) : null}
+      </div>
+      {!selected && waits.length ? (
+        <section className="pg-other">
+          <h3>Also waiting</h3>
+          {waits.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />)}
+        </section>
+      ) : null}
+    </div>
+  );
+}
