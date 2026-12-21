@@ -2539,6 +2539,48 @@ fn closing_page(numbers: &[u64], next: Option<&str>) -> String {
     json!({"data": {"r0": {"i0": {"closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}}}}}).to_string()
 }
 
+#[tokio::test]
+async fn a_stalled_app_page_does_not_hold_up_the_login_query() {
+    use inspan::codehost::{ChangeRef, CodeHost};
+    use tokio::sync::Notify;
+
+    struct Mixed {
+        setup: Setup,
+        user_read: Notify,
+    }
+
+    impl inspan::github::GitHub for Mixed {
+        fn batch_app(&self) -> anyhow::Result<Option<GithubApp>> {
+            Ok(Some(self.setup.app()))
+        }
+
+        fn graphql<'a>(&'a self, _: &'a str, vars: Value) -> inspan::t3::BoxFut<'a, anyhow::Result<Value>> {
+            Box::pin(async move {
+                let page = if vars["r0"] == "widgets" {
+                    if vars["a0"] == "next" {
+                        self.user_read.notified().await;
+                        closing_page(&[6], None)
+                    } else {
+                        closing_page(&[5], Some("next"))
+                    }
+                } else {
+                    self.user_read.notify_one();
+                    closing_page(&[7], None)
+                };
+                Ok(serde_json::from_str(&page)?)
+            })
+        }
+    }
+
+    let setup = Setup::new().await;
+    setup.fake.select(11, &["widgets"]);
+    let host = inspan::github_host::GithubHost::new(Arc::new(Mixed { setup, user_read: Notify::new() }));
+    let issues = [ChangeRef::github("acme/gizmos", 2), ChangeRef::github("acme/widgets", 1)];
+    let found =
+        tokio::time::timeout(std::time::Duration::from_secs(5), host.closing_prs(&issues)).await.unwrap().unwrap();
+    assert_eq!(found.iter().map(|c| (c.issue.number, c.pr.number)).collect::<Vec<_>>(), [(2, 7), (1, 5), (1, 6)]);
+}
+
 async fn closing_read_as(failing_first: bool) -> (Vec<u64>, Vec<String>, Arc<Fake>, Vec<String>) {
     use inspan::codehost::{ChangeRef, CodeHost};
     let fake = Fake::new();

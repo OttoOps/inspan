@@ -5419,8 +5419,16 @@ read. Your login might lack access to a pull request the App can still see.
 The board keeps results from completed queries and pages when a later one
 fails or times out.
 
-For closing pull requests, the board takes up to 100 GitHub issues from open
-tickets and New issues for one owner. It takes the remaining issues and other
+For closing pull requests, the board starts the App and login queries
+together so a slow page on one doesn't delay the other. When a ticket or
+worker has taken over a closing pull request, the board gives discovery
+up to 30 seconds of the minute. That leaves time to check repository names
+and whether the pull request should return to PRs in progress. A failed
+name check leaves a verified rename in place. The board drops an old name
+when GitHub reports it missing or identifies a different repository.
+
+The board takes up to 100 GitHub issues from open tickets and New issues
+for one owner. It takes the remaining issues and other
 owners in turn on later checks. It groups the issues by repository, reads
 `closedByPullRequestsReferences` and adds any open pull requests the board
 doesn't already show to PRs in progress. Each page holds up to 100 references
