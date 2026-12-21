@@ -79,21 +79,26 @@ const actKey = (key: string, action: PlanAction) => `${action} ${key}`;
 
 function useReadAgain(setSaid: (s: Said) => void) {
   const store = useBoardStore();
-  const snap = useBoard((s) => s.flow);
-  const reading = useRef(false);
-  useEffect(() => {
-    if (!reading.current || snap.loading) return;
-    reading.current = false;
+  const reading = useRef<"queued" | "loading" | null>(null);
+  useEffect(() => store.subscribe(() => {
+    if (!reading.current) return;
+    const snap = store.getState().flow;
+    if (snap.loading) {
+      reading.current = "loading";
+      return;
+    }
+    if (reading.current === "queued") return;
+    reading.current = null;
     if (snap.error) setSaid({ text: `Could not read the flow: ${errText(snap.error)}`, bad: true });
     else if (snap.data?.stale) setSaid({ text: `Could not read the flow from GitHub, so the planner still shows the last read.`, bad: true });
     else setSaid({ text: "Read the flow again.", bad: false });
-  }, [snap, setSaid]);
+  }), [store, setSaid]);
   return useCallback(() => {
     if (reading.current) return;
     setSaid({ text: "Reading the flow again...", bad: false });
-    reading.current = true;
+    reading.current = "queued";
     store.refreshFlow({ force: true }).catch((e: unknown) => {
-      reading.current = false;
+      reading.current = null;
       setSaid({ text: `Could not read the flow: ${errText(e)}`, bad: true });
     });
   }, [store, setSaid]);
@@ -457,7 +462,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
           {unread ? (
             <p className="pl-meta">
               The last flow read failed, so this may be out of date and Add to the queue waits for a fresh read.{" "}
-              <button type="button" className="ni-btn" data-quiet="" aria-disabled={snap.loading || undefined} onClick={() => !snap.loading && readAgain()}>
+              <button type="button" className="ni-btn" data-quiet="" onClick={readAgain}>
                 Read the flow again
               </button>
             </p>

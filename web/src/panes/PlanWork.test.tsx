@@ -304,6 +304,35 @@ describe("Plan work", () => {
     expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Could not read the flow: Timed out");
   });
 
+  it("lets the policy retry replace a stalled background read after a failure", async () => {
+    const { user, dlg, api, store } = await mount();
+    const flow = vi.mocked(api.flow);
+    flow.mockRejectedValueOnce(new ApiError("network", "Offline")).mockImplementationOnce(() => new Promise(() => {}));
+    await act(() => store.refreshFlow());
+    act(() => void store.refreshFlow());
+    const pending = flow.mock.lastCall?.[0]?.signal;
+    await user.click(within(dlg).getByRole("button", { name: "Read the flow again" }));
+    expect(pending?.aborted).toBe(true);
+    expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Read the flow again.");
+  });
+
+  it("waits for a retry queued during a save even if a run action updates the snapshot", async () => {
+    const { user, dlg, api, store } = await mount();
+    const flow = vi.mocked(api.flow);
+    flow.mockResolvedValueOnce(view({ runs: [run("r1", "active")] })).mockRejectedValueOnce(new ApiError("network", "Offline"));
+    await act(() => store.refreshFlow());
+    await act(() => store.refreshFlow());
+    let finish!: () => void;
+    vi.mocked(api.editEdge).mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve({ ok: true, flow: null }))));
+    vi.mocked(api.runAction).mockResolvedValueOnce({ run: { id: "r1", state: "paused" } });
+    act(() => void store.editEdge({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "parent" }));
+    await user.click(within(dlg).getByRole("button", { name: "Read the flow again" }));
+    await act(async () => { await store.runAction("r1", "pause"); });
+    expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Reading the flow again...");
+    await act(async () => finish());
+    expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Read the flow again.");
+  });
+
   it("reports a failed retry even if another background read starts as it finishes", async () => {
     const { user, dlg, api, store } = await mount();
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#77{Enter}");
