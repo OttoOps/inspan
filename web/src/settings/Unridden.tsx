@@ -9,6 +9,7 @@ import {
   flavorName,
   forQuant,
   installedAny,
+  isDeviceRefusal,
   jobLine,
   memoryLine,
   modelName,
@@ -273,7 +274,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
 
   const off = busy !== "" || !!confirm;
   const headline: Line = !status.supported
-    ? { text: "This machine can't run a local model.", tone: "bad" }
+    ? { text: isDeviceRefusal(status.refused) ? "Check the Unridden device setting." : "This machine can't run a local model.", tone: "bad" }
     : installing
       ? { text: `Installing ${modelName(status, job.model)}.`, tone: "" }
       : !status.models.some((m) => m.installed)
@@ -441,7 +442,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               </div>
               {short(v, status.free) ? <p className="md-msg bad">Not enough free disk space. Free some up in {status.folder}, then reopen Settings.</p> : null}
               {v.refused && (!m.installed || swap || !runs || repair) ? <p className="md-msg bad">{v.refused}</p> : null}
-              {m.installed && !swap && !runs && !v.refused ? (
+              {repair && !runs && !v.refused ? (
                 <p className="md-msg bad">The installed worker can&apos;t run {several ? `${m.name} ${pickName}` : m.name}. Repair runtime rebuilds it for this machine.</p>
               ) : null}
             </li>

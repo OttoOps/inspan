@@ -299,6 +299,18 @@ describe("Unridden settings", () => {
     expect(installUnridden).toHaveBeenCalledWith("e4b", "ud-q4-k-xl");
   });
 
+  it.each(["2", "GPU-2"])("points to the device setting when GPU %s is missing", async (device) => {
+    const refused = `decisions.unridden.device is "${device}", and nvidia-smi lists no such GPU (it lists 0 (GPU-0))`;
+    const status = installed("e4b", true);
+    const models = status.models.map((m) => ({ ...m, recommended: null, required: 0, quants: [quantOf(m, { runs: false })] }));
+    setup({ ...status, runtime: { version: status.version, flavor: "cuda12" }, models, supported: false, refused }, wk("installed"));
+    expect(await screen.findByText(refused)).toBeVisible();
+    expect(state()).toBe("Check the Unridden device setting.");
+    expect(screen.getByText(/Set decisions\.unridden\.device to .*auto.*cpu/)).toBeVisible();
+    expect(screen.queryByText(/Repair runtime|Pick Hosted or Off/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Make Gemma 4 26B-A4B active" })).toBeDisabled();
+  });
+
   it("refuses an unsupported platform before anything downloads, and never offers a hosted fallback", async () => {
     const api = setup(st({ machine: "acme-mac", platform: "macos-x64", supported: false, refused: INTEL_MAC, flavor: null, models: [model("e4b", { required: 0, downloads: [] }), model("26b-a4b", { required: 0, downloads: [] })] }));
     await waitFor(() => expect(state()).toBe("This machine can't run a local model."));

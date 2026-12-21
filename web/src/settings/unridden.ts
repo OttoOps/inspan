@@ -86,7 +86,15 @@ export function failureHint(error: string | null): string {
   return "Retry the install, or remove Unridden and install again.";
 }
 
+export function isDeviceRefusal(refused: string | null): boolean {
+  return refused?.includes("decisions.unridden.device") ?? false;
+}
+
 export function refusalHint(refused: string): string {
+  if (isDeviceRefusal(refused)) {
+    const hint = 'Set decisions.unridden.device to "auto" or "cpu".';
+    return refused.includes("nvidia-smi") ? `${hint} To select a specific GPU, use a supported index or UUID from nvidia-smi.` : hint;
+  }
   if (/libgomp/.test(refused)) return "Install OpenMP with the system's package manager, then reopen Settings.";
   if (/glibc/.test(refused)) return "Run inspan on a newer Linux to use a local model, or pick Hosted or Off.";
   if (/Rosetta/.test(refused)) return "On an Apple Silicon Mac, install the Apple Silicon build of inspan. On an Intel Mac, pick Hosted or Off.";
