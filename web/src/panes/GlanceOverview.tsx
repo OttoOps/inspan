@@ -18,11 +18,11 @@ interface Entry {
 
 function entry({ x, gone }: Kept<GlanceRow>): Entry {
   const d = doneOf(x);
-  const blocked = !gone && x.mark === "fail";
+  const blocked = !gone && x.overview.mark === "fail";
   return {
     id: x.id, name: x.name, progress: gone ? "" : d.n + d.rest, label: gone ? "" : d.label,
     done: x.done, total: !gone && d.bar && !x.more ? x.total : null, blocked,
-    status: gone ? "No longer listed" : blocked ? "Blocked" : x.workers ? `${x.workers} active` : x.word,
+    status: gone ? "No longer listed" : blocked ? "Blocked" : x.workers ? `${x.workers} active` : x.overview.word,
     inspect: !gone,
   };
 }

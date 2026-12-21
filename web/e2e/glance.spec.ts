@@ -1867,6 +1867,8 @@ test("desktop Glance shows live progress beside the decision and drills into the
   const chart = moves(page).getByRole("button", { name: /Inspect two-minute intervals/ });
   await expect(pane(page, "needs").locator(".pg-rings")).toBeInViewport({ ratio: 1 });
   await expect(progress.getByRole("button", { name: "View all 21 initiatives" })).toBeVisible();
+  await expect(progress.locator(".pg-summary")).toContainText("1 blocked");
+  await expect(progress.getByRole("button", { name: /Search reindex/ })).toContainText("Blocked");
   await expect(chart).toBeInViewport({ ratio: 1 });
   await expect(line(page).getByRole("button", { name: "Show all 2" })).toBeInViewport();
   await page.screenshot({ path: info.outputPath("desktop.png") });
@@ -1883,11 +1885,13 @@ test("desktop Glance shows live progress beside the decision and drills into the
   await stop.hover();
   await chart.blur();
   const before = await stop.boundingBox();
-  await emit(effortBoard([], efforts().tree, busyHour()));
+  const recovered = efforts().tree.map((t) => (t as { thread: string }).thread === "th-50" ? work(50) : t);
+  await emit(effortBoard([], recovered, busyHour()));
   await expect(line(page)).toContainText("Nothing needs you now");
   expect(await stop.boundingBox()).toEqual(before);
   await away(page);
   await expect(ini(page).locator(".pg-rings")).toBeInViewport({ ratio: 1 });
+  await expect(progress.locator(".pg-summary")).toContainText("No blocks");
   await page.screenshot({ path: info.outputPath("quiet.png") });
   await progress.getByRole("button", { name: /View all/ }).click();
   await expect(ini(page).locator("tbody tr[data-init]").first()).toBeFocused();
