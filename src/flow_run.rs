@@ -28,7 +28,7 @@ pub const RUN_STALLED: &str = "stalled";
 pub(crate) const RUN_CONFLICT_WHY: &str = "Waits for a launch that changes the same files";
 pub(crate) const STALLED_WHY: &str = "Its ticket closed while the issue is still open";
 const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
-pub(crate) const KEEP_FINISHED: usize = 10;
+const KEEP_FINISHED: usize = 10;
 const NOTICE_TRIES: usize = 3;
 pub const START_RUN: &str = "start run";
 pub const SPLIT_SERIALLY: &str = "split serially";
@@ -172,6 +172,25 @@ pub struct FlowRun {
     pub state: RunState,
     pub started_at: String,
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
+
+pub(crate) fn visible_runs(runs: &[FlowRun]) -> impl Iterator<Item = &FlowRun> {
+    let mut github = BTreeSet::new();
+    let mut maps = BTreeSet::new();
+    for run in runs.iter().filter(|r| !r.holds()) {
+        let recent = if matches!(run.target, RunTarget::Map { .. }) { &mut maps } else { &mut github };
+        let finish = run.finished_at.as_deref().unwrap_or(&run.updated_at);
+        recent.insert((crate::clock::parse_ts(finish), run.seq));
+        if recent.len() > KEEP_FINISHED {
+            recent.pop_first();
+        }
+    }
+    let recent: HashSet<_> = github.into_iter().chain(maps).map(|(_, seq)| seq).collect();
+    runs.iter().filter(move |r| {
+        r.holds() || recent.contains(&r.seq) || (r.state == RunState::Cancelled && !r.opted_in.is_empty())
+    })
 }
 
 impl FlowRun {
@@ -181,6 +200,21 @@ impl FlowRun {
 
     pub fn holds(&self) -> bool {
         matches!(self.state, RunState::Active | RunState::Paused)
+    }
+
+    pub(crate) fn touch(&mut self, now: String) {
+        if !self.holds() && self.finished_at.is_none() {
+            self.finished_at = Some(self.updated_at.clone());
+        }
+        self.updated_at = now;
+    }
+
+    pub(crate) fn set_state(&mut self, state: RunState, at: jiff::Timestamp) {
+        self.touch(crate::clock::iso(at));
+        self.state = state;
+        if !self.holds() {
+            self.finished_at.get_or_insert_with(|| at.to_string());
+        }
     }
 
     pub(crate) fn held(&self) -> Vec<&RunIssue> {
@@ -254,6 +288,7 @@ impl FlowRun {
     pub(crate) fn summary(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
+            o.remove("finishedAt");
             o.remove("within");
             o.remove("tracked");
             o.remove("told");
@@ -1309,11 +1344,6 @@ impl Wf {
 
     pub(crate) fn run_views(&self, view: &FlowView) -> Result<Vec<RunView>> {
         let runs = self.flow_runs()?;
-        let kind = |r: &FlowRun| usize::from(r.map().is_some());
-        let mut finished = [0usize; 2];
-        for r in runs.iter().filter(|r| !r.holds()) {
-            finished[kind(r)] += 1;
-        }
         let none = HashSet::new();
         let held_threads = self.held_tickets()?;
         let held = held_run_keys(view, &held_threads);
@@ -1321,16 +1351,8 @@ impl Wf {
         let (links, pending) = if mapped { self.store.open_links_and_pending()? } else { (Vec::new(), Vec::new()) };
         let maps = if mapped { Some(self.map_board(&runs, view, &links, &pending, &held_threads)?) } else { None };
         let mut out = Vec::new();
-        let mut seen_finished = [0usize; 2];
-        for run in &runs {
+        for run in visible_runs(&runs) {
             let still_held = if run.holds() { Vec::new() } else { run.held_keys() };
-            if !run.holds() {
-                let k = kind(run);
-                seen_finished[k] += 1;
-                if finished[k] - seen_finished[k] >= KEEP_FINISHED && still_held.is_empty() {
-                    continue;
-                }
-            }
             if let Some(v) = maps.as_ref().and_then(|board| self.map_run_view(run, board)) {
                 out.push(v);
                 continue;
@@ -1397,8 +1419,7 @@ impl Wf {
             tracing::info!("flow: run {} waits a pass to finish: GitHub moved or could not place its issues", run.id());
             return Ok(());
         }
-        run.state = RunState::Done;
-        run.updated_at = self.now();
+        run.set_state(RunState::Done, self.clock.now());
         let open = |k: &String| !key_done(k, entries, closed, &read_ok);
         let warn: Vec<String> = run
             .nested
@@ -1618,7 +1639,7 @@ impl Wf {
                 saved.warned.push(n.key());
             }
         }
-        saved.updated_at = self.now();
+        saved.touch(self.now());
         self.save_run(&saved)
     }
 
@@ -2949,6 +2970,7 @@ impl Wf {
             state: RunState::Paused,
             started_at: now.clone(),
             updated_at: now,
+            finished_at: None,
         };
         run.seq = self.store.flow_run_add(&serde_json::to_string(&run)?)?;
         tracing::info!(
@@ -2989,7 +3011,11 @@ impl Wf {
             }
         }
         run.members.retain(|m| !failed.contains(&m.key()));
-        run.state = if run.members.is_empty() { RunState::Cancelled } else { RunState::Active };
+        if run.members.is_empty() {
+            run.set_state(RunState::Cancelled, self.clock.now());
+        } else {
+            run.state = RunState::Active;
+        }
         self.save_run(&run)?;
         if !failed.is_empty() {
             tracing::warn!(run = %run.id(), "flow run {}: {} issues could not be opted in: {}", run.id(), failed.len(), json!(outcomes));
@@ -3069,7 +3095,8 @@ impl Wf {
         };
         let map_cancel = (action == RunAction::Cancel).then(|| run.map()).flatten();
         if let Some(map) = run.map() {
-            let now = self.now();
+            let at = self.clock.now();
+            let now = crate::clock::iso(at);
             let mut saved = None;
             if action == RunAction::Cancel {
                 let cancel_fresh = self
@@ -3123,9 +3150,8 @@ impl Wf {
                             open_links,
                             pending,
                         );
-                        latest.state = to;
+                        latest.set_state(to, at);
                         latest.control_epoch = latest.control_epoch.saturating_add(1);
-                        latest.updated_at = now.clone();
                         let data = serde_json::to_string(&latest)?;
                         saved = Some(latest);
                         Ok(Some(data))
@@ -3136,9 +3162,8 @@ impl Wf {
                     let mut latest: FlowRun = serde_json::from_str(raw)?;
                     latest.seq = run.seq;
                     allowed(&latest)?;
-                    latest.state = to;
+                    latest.set_state(to, at);
                     latest.control_epoch = latest.control_epoch.saturating_add(1);
-                    latest.updated_at = now.clone();
                     let data = serde_json::to_string(&latest)?;
                     saved = Some(latest);
                     Ok(Some(data))
@@ -3150,8 +3175,7 @@ impl Wf {
             self.map_refresh.forget(run.seq);
             self.changed();
         } else {
-            run.state = to;
-            run.updated_at = self.now();
+            run.set_state(to, self.clock.now());
             self.save_run_keeping_notice(&mut run, notice.is_some() && !retry).await?;
         }
         let mut opt_out = None;

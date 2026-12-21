@@ -2911,7 +2911,7 @@ impl Store {
             expected_thread: None,
         });
         member.failed = None;
-        run.updated_at = now.to_string();
+        run.touch(now.to_string());
         tx.execute(
             "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3)",
             params![row.parent, row.label, serde_json::to_string(row)?],
@@ -3262,7 +3262,7 @@ impl Store {
                             intent.dispatched = false;
                             intent.launch_namespace = None;
                             intent.expected_thread = None;
-                            run.updated_at = now.to_string();
+                            run.touch(now.to_string());
                             tx.execute(
                                 "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
                                 params![guard.run_seq, serde_json::to_string(&run)?],
@@ -3299,7 +3299,7 @@ impl Store {
                     intent.dispatched = true;
                     intent.launch_namespace = namespace.map(String::from);
                     intent.expected_thread = expected.map(String::from);
-                    run.updated_at = now.to_string();
+                    run.touch(now.to_string());
                     tx.execute(
                         "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
                         params![guard.run_seq, serde_json::to_string(&run)?],
@@ -7900,7 +7900,7 @@ impl Store {
                 }
             }
             run.ticket_epoch = run.ticket_epoch.saturating_add(1);
-            run.updated_at = now.to_string();
+            run.touch(now.to_string());
             tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&run)?])?;
             changed += 1;
         }
@@ -7938,7 +7938,7 @@ impl Store {
         {
             m.failed = Some(why.to_string());
         }
-        run.updated_at = now.to_string();
+        run.touch(now.to_string());
         tx.execute(
             "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
             params![guard.run_seq, serde_json::to_string(&run)?],
