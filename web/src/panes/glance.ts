@@ -8,8 +8,8 @@ export function glanceState(row: GlanceRow): GlanceState {
   const { mark, word } = row;
   if (mark === "fail") return "blocked";
   if (row.stall || row.sig?.kind === "stalled") return "stalled";
-  if (row.motion || row.launching) return "moving";
   if (mark === "need") return "needs";
+  if (row.motion || row.launching) return "moving";
   if (mark === "pause" || row.sig?.kind === "silent") return "stalled";
   return word === "Completed" ? "done" : "waiting";
 }
@@ -28,17 +28,22 @@ function counted<T>(items: Kept<T>[]) {
 export function glancePortfolio(body: Kept<GlanceRow>[], foot: Kept<GlanceRow>[], live: GlanceRow[] | null, chosen: GlanceScope | null) {
   const slots = [...body, ...foot];
   const work = (scope: "tickets" | "workers") => {
-    const current = live && new Set(live.flatMap((row) => row[scope].map((link) => link.key)));
-    return counted(slots.flatMap(({ x, gone }) => x[scope].map((link) => ({
-      key: link.key, x: { ...link, label: `${x.name} · ${link.label}` }, gone: gone || (current !== null && !current.has(link.key)),
-    }))));
+    const latest = live && new Map(live.flatMap(row => row[scope].map(link => [link.key, link] as const)));
+    return counted(slots.flatMap(({ x, gone }) => x[scope].map(link => {
+      const target = latest?.get(link.key)?.target ?? link.target;
+      return {
+        key: link.key, x: { ...link, target, label: `${x.name} · ${link.label}` },
+        gone: latest ? !latest.has(link.key) : gone,
+      };
+    })));
   };
   const tickets = work("tickets");
   const workers = work("workers");
-  const current = slots.filter(({ x }) => x.current);
-  const scope = chosen ?? (current.length || !slots.length ? "current" : "all");
-  const included = scope === "current" ? current : slots;
-  const statuses = STATES.map(state => ({ state, items: included.filter(({ x }) => glanceState(x) === state) })).filter(list => list.items.length);
+  const current = counted(slots.filter(({ x }) => x.current));
+  const all = counted(slots);
+  const scope = chosen ?? (current.items.length || !slots.length ? "current" : "all");
+  const included = scope === "current" ? current : all;
+  const statuses = STATES.map(state => ({ state, ...counted(included.items.filter(({ x }) => glanceState(x) === state)) })).filter(list => list.items.length);
   const changed = live && new Map(live.map(row => [row.id, row]));
   const requests = (row: GlanceRow) => [...row.asks, ...row.offers].map(a => cardKey(a.card));
   const due = live && new Set(live.flatMap(requests));
@@ -47,7 +52,8 @@ export function glancePortfolio(body: Kept<GlanceRow>[], foot: Kept<GlanceRow>[]
     slots.length !== changed.size || slots.some(({ x }) => {
       const row = changed.get(x.id);
       return !row || row.current !== x.current || row.stale !== x.stale || glanceState(row) !== glanceState(x) ||
-        row.tickets.length !== x.tickets.length || row.workers.length !== x.workers.length || row.motion !== x.motion;
+        row.tickets.length !== x.tickets.length || row.workers.length !== x.workers.length || row.motion !== x.motion ||
+        row.asks.length !== x.asks.length || row.offers.length !== x.offers.length;
     }));
-  return { scope, current, all: slots, included, statuses, workers, tickets, updates, removed, stale: slots.some(({ x }) => x.stale) };
+  return { scope, current, all, included, statuses, workers, tickets, updates, removed, stale: slots.some(({ x }) => x.stale) };
 }

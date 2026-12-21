@@ -231,6 +231,31 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
   }
 });
 
+test("an arriving request on a held blocked group is available through Show updates", async ({ page, isMobile }) => {
+  const { board, flow } = mixedGlance();
+  await serveBoard(page, board, new FakeLayouts("glance"));
+  const emit = await liveStream(page, board);
+  await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+  if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const blocked = page.locator('.pg-status [data-state="blocked"]');
+  await blocked.press("Enter");
+  const heading = page.getByRole("heading", { name: "Blocked groups · 2" });
+  if (isMobile) {
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+  }
+  await heading.focus();
+  const request = { ...gateCards(1)[0]!, ticket: "th-widgets-5", label: "widgets#5" };
+  await emit({ ...board, rev: 2, cards: [request] });
+  const ask = page.locator('tr[data-init="run-Delivery"] .ini-ask');
+  await expect(ask).toHaveCount(0);
+  await page.getByRole("button", { name: "Show updates", exact: true }).click();
+  await expect(ask).toHaveText("widgets#5 decision");
+  await expect(blocked).toHaveAttribute("aria-pressed", "true");
+});
+
 test("a held Blocked request keeps focus if another client resolves it", async ({ page, isMobile }) => {
   const { board, flow } = mixedGlance();
   const request = { ...gateCards(1)[0]!, ticket: "th-widgets-5", label: "widgets#5" };
@@ -242,8 +267,10 @@ test("a held Blocked request keeps focus if another client resolves it", async (
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   const blocked = page.locator('.pg-status [data-state="blocked"]');
   await blocked.press("Enter");
+  if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
   const ask = page.locator('tr[data-init="run-Delivery"] .ini-ask');
   await ask.focus();
+  await expect(ask).toBeFocused();
   await emit({ ...board, rev: 2 });
   await expect(ask).toHaveText("Request changed");
   await expect(ask).toHaveAttribute("aria-disabled", "true");
@@ -254,6 +281,32 @@ test("a held Blocked request keeps focus if another client resolves it", async (
   await page.getByRole("button", { name: "Show updates", exact: true }).click();
   await expect(ask).toHaveCount(0);
   await expect(blocked).toHaveAttribute("aria-pressed", "true");
+});
+
+test("closing the last ticket keeps its focused request until refresh and drops its group count", async ({ page, isMobile }) => {
+  const request = { ...gateCards(1)[0]!, ticket: "gone", label: "tools#1" };
+  const gone = { thread: "gone", label: "tools#1", repo: "acme/tools", issue: "acme/tools#1", status: "blocked", done: false };
+  const keep = { ...gone, thread: "keep", label: "widgets#2", repo: "acme/widgets", issue: "acme/widgets#2", status: "idle" };
+  const state = { ...boardState(), cards: [request], tree: [gone, keep] };
+  await serveBoard(page, state, new FakeLayouts("glance"));
+  const emit = await liveStream(page, state);
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const blocked = page.locator('.pg-status [data-state="blocked"]');
+  await blocked.press("Enter");
+  if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
+  const ask = page.locator('.ini-glance .ini-ask');
+  await ask.focus();
+  await expect(ask).toBeFocused();
+  await emit({ ...state, cards: [], tree: [keep], rev: 2 });
+  await expect(ask).toHaveText("Request changed");
+  await expect(ask).toHaveAttribute("aria-disabled", "true");
+  await expect(ask).toBeFocused();
+  await expect(blocked).toHaveText("0 blocked");
+  await expect(page.locator(".pg-scopes button")).toHaveText(["Current work 1", "All groups 1"]);
+  await page.getByRole("button", { name: "Show updates", exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(blocked).toHaveCount(0);
 });
 
 test("individual stale reads recover, then closing the last moving group preserves the focused status", async ({ page, isMobile }) => {
@@ -271,14 +324,20 @@ test("individual stale reads recover, then closing the last moving group preserv
   await expect(hero.locator(".pg-status button")).toHaveText(["2 waiting"]);
   await expect(hero.locator(".pg-work")).toContainText("0 workers running");
   await emit({ ...state, tree: [{ ...running, workers: [worker] }, idle], rev: 2 });
-  const moving = hero.getByRole("button", { name: "1 moving" });
+  const moving = hero.locator('.pg-status [data-state="moving"]');
+  await expect(moving).toHaveText("1 moving");
   await expect(hero).not.toContainText("Status unconfirmed");
   await expect(hero.locator(".pg-work")).toContainText("1 worker running");
   await moving.press("Enter");
   await expect(moving).toHaveAttribute("aria-pressed", "true");
+  if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
+  await moving.focus();
   await emit({ ...state, tree: [idle], rev: 3 });
   const refresh = hero.getByRole("button", { name: "Show updates" });
   await expect(refresh).toBeVisible();
+  await expect(moving).toHaveText("0 moving");
+  await expect(moving).toHaveAttribute("aria-disabled", "true");
+  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 1", "All groups 1"]);
   await expect(moving).toBeFocused();
   await expect(moving).toHaveAttribute("aria-pressed", "true");
   await expect(hero).toContainText("No longer listed");
@@ -456,7 +515,7 @@ test.describe("phone dashboard", () => {
 
   test("shows graph blockers, unfinished roots and all completed initiatives without tickets", async ({ page }) => {
     const { hero, mobile, startSibling } = await openBlockedInitiative(page);
-    await expect(hero.getByText("Offered root").locator("..")).toContainText("Needs you");
+    await expect(hero.getByText("Offered root").locator("..")).not.toContainText("Needs you");
     await mobile.tap();
     await expect(page.getByRole("dialog")).toContainText("Waiting on dependencies");
     await page.goBack();

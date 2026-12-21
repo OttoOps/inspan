@@ -2081,6 +2081,17 @@ test("desktop Glance opens completed work and restores focus when there are no a
   await expect(ini(page).locator("tr[data-init]")).toBeFocused();
 });
 
+test("keyboard status selection reveals Initiatives behind the Issues tab", async ({ page }) => {
+  const { board, flow } = mixedGlance();
+  await open(page, [], { state: { ...board, cards: [ask(0, { ticket: "th-widgets-3" })] }, flow });
+  const blocked = page.locator('.pg-status [data-state="blocked"]');
+  await page.getByRole("tab", { name: "Issues in progress", exact: true }).click();
+  await expect(ini(page)).toBeHidden();
+  await blocked.press("Enter");
+  await expect(ini(page).getByRole("heading", { name: "Blocked groups · 2" })).toBeVisible();
+  await expect(blocked).toBeFocused();
+});
+
 test("portfolio counts reveal only the work they count and return to the full list", async ({ page }) => {
   const { board, flow } = mixedGlance();
   await open(page, [], { state: board, flow });

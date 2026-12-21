@@ -20,7 +20,7 @@ function entry({ x, gone }: Kept<GlanceRow>): Entry {
   const blocked = !gone && x.mark === "fail";
   const state = glanceState(x);
   const running = x.workers.length ? `${x.workers.length} running` : "";
-  const label = blocked ? "Blocked" : state === "stalled" ? "Stalled" : x.stale ? "Status unconfirmed" : "";
+  const label = blocked ? "Blocked" : state === "stalled" ? "Stalled" : state === "needs" ? "Needs you" : x.stale ? "Status unconfirmed" : "";
   return {
     id: x.id, name: x.name, progress: gone ? "" : d.n + d.rest, label: gone ? "" : d.label,
     done: x.done, total: !gone && d.bar && !x.more ? x.total : null, blocked,
@@ -81,10 +81,10 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
     const button = buttons.current.get(id);
     if (button) onInspect(id, button);
   };
-  const rows = (status?.items ?? lists.included).map(entry);
+  const rows = (status?.items ?? lists.included.items).map(entry);
   const partial = uncertain || lists.stale;
-  const total = lists.all.length;
-  const blocked = lists.statuses.some(({ state }) => state === "blocked");
+  const total = lists.all.count;
+  const blocked = lists.statuses.some(({ state, count }) => state === "blocked" && count > 0);
   const workers = lists.workers.count;
   const tickets = lists.tickets.count;
   const entries = rows.slice(0, COLORS.length);
@@ -94,18 +94,18 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
     <section className="pg-hero" aria-label="Initiative progress" tabIndex={-1}>
       <div className="pg-summary">
         <div className="pg-scopes" role="group" aria-label="Work included">
-          <button type="button" title="Initiatives with open tickets or queued work" aria-pressed={lists.scope === "current"} disabled={!lists.current.length} onClick={() => onShow("current")}>
-            Current work {lists.current.length}
+          <button type="button" title="Initiatives with open tickets or queued work" aria-pressed={lists.scope === "current"} disabled={!lists.current.count} onClick={() => onShow("current")}>
+            Current work {lists.current.count}
           </button>
           <button type="button" title="Include standalone, unstarted and completed work" aria-pressed={lists.scope === "all"} onClick={() => onShow("all")}>
             All groups {total}
           </button>
         </div>
         <div className="pg-status" role="group" aria-label="Filter by group status">
-          {lists.statuses.map(({ state, items }) => (
-            <button type="button" key={state} data-state={state} data-warn={state === "blocked" ? "" : undefined} aria-pressed={status?.state === state}
-              onClick={(e) => onShow(status?.state === state ? lists.scope : state, e.detail === 0)}>
-              {items.length} {state === "needs" && items.length === 1 ? "needs you" : STATUS_LABEL[state]}
+          {lists.statuses.map(({ state, count }) => (
+            <button type="button" key={state} data-state={state} data-warn={state === "blocked" ? "" : undefined} aria-pressed={status?.state === state} aria-disabled={!count || undefined}
+              onClick={(e) => count > 0 && onShow(status?.state === state ? lists.scope : state, e.detail === 0)}>
+              {count} {state === "needs" && count === 1 ? "needs you" : STATUS_LABEL[state]}
             </button>
           ))}
           {!blocked ? <span>{partial ? "Unconfirmed" : lists.updates ? "On hold" : "No blocks"}</span> : null}

@@ -1631,7 +1631,8 @@ count and **All** in the center of the rings give that wider total.
   in that scope. Select **blocked**, for example, to see all the blocked
   groups, including those below the first three. An initiative with two
   blocked dependencies and a running worker counts once under **blocked**.
-  You can still see the worker running.
+  You can still see the worker running. If a group needs a decision
+  while a worker runs, **Needs you** takes priority over **moving**.
 - **Open tickets** and **workers running** cover all matching groups,
   including Standalone. Open tickets include launches waiting to join
   and epic watchers. A ticket with two running workers adds one ticket
@@ -1643,7 +1644,8 @@ count and **All** in the center of the rings give that wider total.
   **Last known** flags stale or incomplete data. **Unconfirmed** means
   Glance cannot rule out a blocker. A worker whose status read failed
   stays out of the running count until the next successful read.
-  If someone else resolves a request while you have the list on hold,
+- While you hold the list, a group that leaves keeps its place and drops
+  out of the counts. If someone else resolves the request you’ve focused,
   its link keeps focus and reads **Request changed**. Select **Show updates**
   to refresh the list.
 
