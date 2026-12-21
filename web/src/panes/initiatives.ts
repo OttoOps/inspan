@@ -132,10 +132,26 @@ export interface Wait {
   source: string;
 }
 
+interface Prerequisite {
+  id: string;
+  title: string | null;
+  basePr?: number;
+}
+
 export interface DependencyBlock {
   issue: GraphNode;
+  unlisted: boolean;
   confirmed: boolean;
-  requirements: { id: string; title: string | null }[];
+  requirements: Prerequisite[];
+}
+
+export function requirementLabel({ id, title, basePr }: Prerequisite) {
+  return [id, title, basePr && `Stacked on PR #${basePr}`].filter(Boolean).join(" · ");
+}
+
+export function dependencyRemainder({ unlisted, requirements }: DependencyBlock, shown: number) {
+  if (unlisted) return " + more";
+  return requirements.length > shown ? ` +${requirements.length - shown} more` : "";
 }
 
 interface GroupStatus {
@@ -444,7 +460,8 @@ function withRollups(groups: TicketGroup[], fx: FlowIndex): TicketGroup[] {
 
 export function graphBlocked(n: GraphNode | null | undefined, fx: FlowIndex): boolean {
   if (!n || n.state === "closed") return false;
-  return n.external || n.flowList === "blocked" || (n.blockedBy ?? []).some((id) => fx.nodes.get(refKey(id))?.state !== "closed");
+  return n.external || n.flowList === "blocked" || fx.stackBases.has(refKey(n.id)) ||
+    (n.blockedBy ?? []).some((id) => fx.nodes.get(refKey(id))?.state !== "closed");
 }
 
 function confirmedTicket(ticket: Ticket): Ticket {
@@ -519,13 +536,23 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode | Dependen
     const n = fx.nodes.get(key);
     if (!n || !graphBlocked(n, fx)) continue;
     blocked.push(n);
-    const deps = (n.blockedBy ?? []).filter((id) => fx.nodes.get(refKey(id))?.state !== "closed");
-    if (deps.length) return {
-      issue: n,
-      confirmed: !n.moreBlockers && !n.warnings?.some(w => w.kind === "unresolved" && (!w.role || w.role === "blocker")) &&
-        deps.every(id => fx.nodes.get(refKey(id))?.state === "open"),
-      requirements: deps.map(id => ({ id, title: fx.nodes.get(refKey(id))?.title ?? null })),
+    const deps = new Map<string, Prerequisite>();
+    const add = (id: string, basePr?: number | null) => {
+      const ref = refKey(id);
+      const node = fx.nodes.get(ref);
+      if (!basePr && node?.state === "closed") return;
+      if (!deps.has(ref) || basePr) deps.set(ref, { id: node?.id ?? id, title: node?.title ?? null, basePr: basePr ?? undefined });
     };
+    for (const id of n.blockedBy ?? []) add(id);
+    for (const edge of fx.stackBases.get(key) ?? []) add(edge.to, edge.basePr);
+    if (!deps.size) continue;
+    const requirements = [...deps.values()];
+    const unlisted = n.moreBlockers || !!n.warnings?.some(w => w.kind === "unresolved" && (!w.role || w.role === "blocker"));
+    const confirmed = !unlisted && requirements.every(({ id, basePr }) => {
+      const state = fx.nodes.get(refKey(id))?.state;
+      return state === "open" || (state === "closed" && !!basePr);
+    });
+    return { issue: n, unlisted, confirmed, requirements };
   }
   if (blocked.length > 1 && blocked.every(n => n.external)) return `${blocked.length} issues have external blockers`;
   const first = blocked[0];
@@ -545,7 +572,7 @@ function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, held: ReadonlySe
     if (!("requirements" in blocker)) return { ...status, queuedIssue: blocker };
     const { issue, requirements } = blocker;
     const first = requirements[0]!;
-    const others = requirements.length > 1 ? ` +${requirements.length - 1} more` : "";
+    const others = dependencyRemainder(blocker, 1);
     const description = `${issue.label} needs ${shortRef(first.id)}${others}${first.title ? ` · ${first.title}` : ""}`;
     return { ...status, dependency: blocker, blocker: description };
   }

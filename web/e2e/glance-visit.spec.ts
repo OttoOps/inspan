@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { GraphEdge } from "../src/api/generated/GraphEdge";
 import type { GraphNode } from "../src/api/generated/GraphNode";
 import { FakeLayouts, gateCards, liveStream, serveBoard } from "./board";
 import { loadBoard, loadFlow, loadHistory, loadTree } from "./load";
@@ -24,7 +25,7 @@ function scene({ running = false, blocked = true, returned = false, stale = fals
   const dep = issue("acme/tools", 79, "fix: restore image uploads", { state: blocked ? "open" : "closed" });
   const work = issue(subject.repo, 604, "Enable new diagrams", { blockedBy: [dep.id], initiativeId: subject.id });
   const graph = {
-    ...flow, stale, running: [], queue: [], graph: { ...flow.graph, nodes: [work, dep] },
+    ...flow, stale, running: [], queue: [], graph: { ...flow.graph, nodes: [work, dep], edges: [] as GraphEdge[] },
     initiatives: [{ ...rollup, progress: { ...rollup.progress, graphWaiting: blocked ? [work.id] : [], waiting: Number(blocked), running: Number(running) } }],
   };
   const event = {
@@ -218,6 +219,35 @@ for (const [reason, symbolic] of [["unknown dependency status", false], ["a prev
     await next.close();
   });
 }
+
+test("a stacked PR replacing an issue keeps the prerequisite count steady", async ({ page, context }) => {
+  function sample(returned: boolean) {
+    const board = scene({ returned });
+    const graph = board.graph.graph;
+    const work = graph.nodes[0]!;
+    const old = issue("acme/tools", 80, "Cache support", { state: returned ? "closed" : "open" });
+    const base = issue("acme/tools", 81, "Export support", {});
+    graph.nodes.push(old, base);
+    work.blockedBy.push(old.id);
+    if (returned) graph.edges.push({ from: work.id, to: base.id, kind: "prStack", source: "git", basePr: 90 });
+    return board;
+  }
+  await open(page, sample(false));
+  await expect.poll(() => observation(page)).not.toBeNull();
+  await page.close();
+  const next = await context.newPage();
+  await open(next, sample(true));
+  await expect(next.locator(".pg-changes summary")).toContainText("1 new request");
+  await expect(next.locator(".pg-changes")).not.toContainText("fewer prerequisite");
+  const row = next.locator('.pg-work[data-work="run-graph"]');
+  await expect(row).toContainText("Export support");
+  await row.click();
+  const dialog = next.getByRole("dialog");
+  await expect(dialog).toContainText("PR #90");
+  await dialog.getByRole("button", { name: /Inspect dependency acme\/tools#81/ }).click();
+  await expect(dialog.getByRole("link").filter({ hasText: /#81|GitHub/ }).first()).toHaveAttribute("href", "https://github.com/acme/tools/issues/81");
+  await next.close();
+});
 
 test("partial merge history still marks arrivals without recounting the same second", async ({ page, context }) => {
   function partial(returned: boolean) {

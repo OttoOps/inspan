@@ -1,5 +1,5 @@
 import { activityLabel, glanceState, workReason, type GlanceState } from "./glance";
-import type { DependencyBlock, GlanceRow, Kept } from "./initiatives";
+import { dependencyRemainder, requirementLabel, type DependencyBlock, type GlanceRow, type Kept } from "./initiatives";
 import { plain, refKey, shortRef, type FlowIndex } from "./needs";
 import { minsText } from "./tickets";
 
@@ -51,14 +51,14 @@ function dependencyTopic(label: string) {
   return topic.split(" ").length >= 2 && topic.length <= 52 ? topic : text;
 }
 
-export function dependencyReason({ issue, requirements }: DependencyBlock) {
+export function dependencyReason(dependency: DependencyBlock) {
+  const { requirements } = dependency;
   const visible = requirements.slice(0, 2);
   const collision = (names: string[]) => names.length === 2 && names[0]!.toLowerCase() === names[1]!.toLowerCase();
   let labels = visible.map(({ id, title }) => title ? dependencyTopic(title) : shortRef(id));
   if (collision(labels)) labels = visible.map(({ id, title }) => title ? taskTitle(title) : id);
   if (collision(labels)) labels = visible.map(({ id }) => id);
-  const extra = requirements.length - labels.length;
-  const suffix = extra ? ` +${extra} more` : issue.moreBlockers ? " + more" : "";
+  const suffix = dependencyRemainder(dependency, labels.length);
   const first = labels[0]!;
   const standalone = labels.length === 1 && !suffix && first === requirements[0]!.title && /\b(?:needs?|unavailable|is|are|has|have|failed|blocked|waiting)\b/i.test(first);
   return { prefix: standalone ? "" : "Waiting on ", labels, suffix };
@@ -112,9 +112,9 @@ export function workBrief(row: GlanceRow, name?: string) {
 export function workEvidence(row: GlanceRow) {
   const dependency = row.dependency;
   if (!dependency) return workReason(row);
-  const requirements = dependency.requirements.map(({ id, title }) => [id, title].filter(Boolean).join(" · "));
+  const requirements = dependency.requirements.map(requirementLabel);
   return [
-    `${dependency.issue.id} needs ${requirements.join(", ")}${dependency.issue.moreBlockers ? " and more" : ""}`,
+    `${dependency.issue.id} needs ${requirements.join(", ")}${dependency.unlisted ? " and more" : ""}`,
     row.stall,
     row.motion && `${activityLabel(row)} · ${row.motion}`,
     row.delay,
