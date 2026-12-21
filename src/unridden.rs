@@ -2704,4 +2704,18 @@ mod tests {
             "error sending request for url (https://cdn.example/f"
         );
     }
+
+    #[tokio::test]
+    #[ignore = "downloads the pinned runtime source from GitHub"]
+    async fn the_pinned_runtime_source_downloads_and_matches_its_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Manifest::pinned().runtime.source;
+        let done = match Manager::new(dir.path().to_path_buf()).fetch(&Job::quiet(), &source, 0).await {
+            Ok(done) => done,
+            Err(Stop::Failed(e)) => panic!("{e:#}"),
+            Err(Stop::Cancelled) => panic!("cancelled"),
+        };
+        assert_eq!(std::fs::metadata(&done).unwrap().len(), source.size);
+        assert_eq!(hex(&Sha256::digest(std::fs::read(&done).unwrap())), source.sha256);
+    }
 }

@@ -73,7 +73,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-unridden = { git = "https://github.com/OttoOps/unridden", tag = "v0.6.1", optional = true, features = ["server"] }
+unridden = { git = "https://github.com/OttoOps/sidepull", tag = "v0.6.1", optional = true, features = ["server"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 directories = "6"

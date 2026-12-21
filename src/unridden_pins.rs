@@ -293,7 +293,7 @@ impl Manifest {
     }
 
     pub fn pinned() -> Manifest {
-        let release = format!("https://github.com/OttoOps/unridden/releases/download/v{UNRIDDEN_VERSION}");
+        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{UNRIDDEN_VERSION}");
         let worker = |platform: &str, flavor: Flavor, size: u64, sha256: &str| {
             let name = format!("unridden-worker-{UNRIDDEN_VERSION}-{platform}-{}.tar.gz", flavor.as_str());
             let cuda = matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13);
@@ -322,7 +322,7 @@ impl Manifest {
                 cuda_archs: vec![(8, 0), (8, 6), (8, 9), (9, 0), (12, 0)],
                 source: Artifact::new(
                     "source",
-                    &format!("https://codeload.github.com/OttoOps/unridden/tar.gz/{UNRIDDEN_COMMIT}"),
+                    &format!("{release}/sidepull-source-{UNRIDDEN_VERSION}.tar.gz"),
                     2_401_804,
                     "aae687c58ec60b61a36110a9e46da082546b474a4d4a3dd9397401b60756c651",
                     "Apache-2.0",
@@ -515,13 +515,13 @@ mod tests {
                 "unridden-worker-0.6.1-macos-arm64-metal.tar.gz",
             ]
         );
-        let release = format!("https://github.com/OttoOps/unridden/releases/download/v{UNRIDDEN_VERSION}/");
+        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{UNRIDDEN_VERSION}/");
         assert!(m.runtime.workers.iter().all(|w| w.artifact.url.starts_with(&release)));
         assert_eq!(
             m.runtime.source.url,
-            format!("https://codeload.github.com/OttoOps/unridden/tar.gz/{UNRIDDEN_COMMIT}")
+            "https://github.com/OttoOps/sidepull/releases/download/v0.6.1/sidepull-source-0.6.1.tar.gz"
         );
-        let pin = format!("git+https://github.com/OttoOps/unridden?tag=v{UNRIDDEN_VERSION}#{UNRIDDEN_COMMIT}");
+        let pin = format!("git+https://github.com/OttoOps/sidepull?tag=v{UNRIDDEN_VERSION}#{UNRIDDEN_COMMIT}");
         assert!(include_str!("../Cargo.lock").contains(&pin));
         assert_eq!(m.runtime.worker(MACOS_ARM64, Flavor::Metal).unwrap().size, 5_565_135);
         assert!(m.runtime.uv(MACOS_ARM64).unwrap().url.ends_with("uv-aarch64-apple-darwin.tar.gz"));
