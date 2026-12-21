@@ -340,7 +340,7 @@ impl Wf {
                         let thread = current.as_ref().unwrap_or(wait).thread.as_deref();
                         let ticket = thread.and_then(|x| self.board_ticket_of(x));
                         let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
-                        self.record_merge(&out.repo, out.pr, pr.ended.as_deref(), &named);
+                        self.record_merge(&out.repo, out.pr, pr.ended.as_deref(), &named, pr.title.as_deref());
                     }
                 }
                 if now != head {
@@ -481,7 +481,7 @@ impl Wf {
                 self.merged_at(at, commit.as_deref().unwrap_or_default())?;
                 let ticket = at.caller.and_then(|c| self.board_ticket_of(c));
                 let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
-                self.record_merge(&out.repo, out.pr, None, &named);
+                self.record_merge(&out.repo, out.pr, None, &named, pr.title.as_deref());
                 let extra = match ours {
                     true => json!({"commit": commit, "method": method.to_lowercase()}),
                     false => json!({"commit": commit}),

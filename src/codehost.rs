@@ -93,6 +93,7 @@ pub struct ClosingIssue {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
+    pub title: Option<String>,
     pub repo_id: Option<String>,
     pub id: Option<String>,
     pub state: State,

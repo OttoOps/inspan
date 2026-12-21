@@ -60,6 +60,9 @@ pub struct HistoryPr {
     pub number: u64,
     pub reference: String,
     pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub title: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -125,6 +128,7 @@ impl DispatchHistory {
                 text(&mut pr.repo);
                 text(&mut pr.reference);
                 text(&mut pr.url);
+                opt(&mut pr.title);
             }
             for t in &mut e.tickets {
                 text(&mut t.thread);
@@ -253,9 +257,20 @@ impl Wf {
         gaps
     }
 
-    pub(crate) fn record_merge(&self, repo: &str, pr: u64, merged_at: Option<&str>, tickets: &[&str]) {
+    pub(crate) fn record_merge(
+        &self,
+        repo: &str,
+        pr: u64,
+        merged_at: Option<&str>,
+        tickets: &[&str],
+        title: Option<&str>,
+    ) {
         let now = self.now();
-        match self.store.merge_seen(repo, pr, &now, merged_at, tickets) {
+        let title = title
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| crate::review_text::clip(&self.redact(s.to_string()), 240));
+        match self.store.merge_seen_with_title(repo, pr, &now, merged_at, tickets, title.as_deref()) {
             Ok(true) => {
                 self.changed();
             }
@@ -302,6 +317,7 @@ impl Wf {
                 number: m.pr,
                 reference: format!("{key}#{}", m.pr),
                 url: self.host.url(&change),
+                title: m.title.clone(),
             }),
             tickets,
             repo: json!(key),
@@ -353,6 +369,7 @@ mod tests {
                 number: 7,
                 reference: "acme/cred-9#7".into(),
                 url: "https://github.com/acme/cred-9/pull/7".into(),
+                title: Some("Rotate cred-9".into()),
             }),
             tickets: vec![HistoryTicket {
                 thread: "mcp:cred-9".into(),

@@ -1033,7 +1033,7 @@ impl Wf {
                 .filter_map(|x| self.board_ticket_of(x))
                 .collect();
             let named: Vec<&str> = named.iter().map(String::as_str).collect();
-            self.record_merge(&t.repo, t.number, o.ended.as_deref(), &named);
+            self.record_merge(&t.repo, t.number, o.ended.as_deref(), &named, o.title.as_deref());
         }
         if !later(&end, since) {
             self.reach.hit(if merged {
@@ -1641,7 +1641,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         if queued.is_none() {
             let ticket = w.thread.as_deref().and_then(|x| self.board_ticket_of(x));
             let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
-            self.record_merge(&t.repo, t.number, None, &named);
+            self.record_merge(&t.repo, t.number, None, &named, o.title.as_deref());
         }
         if !self.store.merge_wait_swap(&sent)? && !self.sentinel(Sentinel::AdvanceIgnoresSwapResult) {
             return Ok(());

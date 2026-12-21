@@ -3776,6 +3776,31 @@ async fn history_keys_merges_by_forge_repo_and_number() {
 }
 
 #[tokio::test]
+async fn history_preserves_a_readable_bounded_title_from_the_observed_merge() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "gated");
+    h.app.wf.reconcile().await.unwrap();
+    h.clock.set(&at(70));
+    let title = format!(" Restore   exports\nfor {}", "試".repeat(400));
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"state":"MERGED", "mergeCommit":{"oid": MOVED}, "mergedAt":at(66), "title": title}),
+    );
+    h.app.wf.reconcile().await.unwrap();
+
+    let got = history(&h);
+    let pr = &got["events"][0]["pr"];
+    assert_eq!(pr["reference"], "acme/widgets#7");
+    let observed = pr["title"].as_str().unwrap();
+    assert!(observed.starts_with("Restore exports for 試"));
+    assert!(observed.ends_with('…'));
+    assert_eq!(observed.chars().count(), 240);
+}
+
+#[tokio::test]
 async fn history_keeps_standalone_merges_and_marks_missing_tickets() {
     let h = setup(merge_and_deploy());
     h.app.wf.reconcile().await.unwrap();

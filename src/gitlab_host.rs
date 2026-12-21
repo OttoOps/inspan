@@ -11,7 +11,7 @@ use crate::gitlab::{GitLab, Rest, Target, project_id};
 use crate::t3::BoxFut;
 
 const BATCH: usize = 10;
-const MR_FIELDS: &str = "id state draft diffHeadSha detailedMergeStatus mergedAt squashOnMerge mergeCommitSha \
+const MR_FIELDS: &str = "id title state draft diffHeadSha detailedMergeStatus mergedAt squashOnMerge mergeCommitSha \
 sourceBranch targetBranch sourceProject { fullPath } targetProject { fullPath } \
 headPipeline { status ref } mergeTrainCar { status index }";
 const QUEUED: &[&str] = &["idle", "fresh", "stale", "merging"];
@@ -229,6 +229,7 @@ impl GitlabHost {
             _ => None,
         };
         Ok(Change {
+            title: mr["title"].as_str().map(String::from),
             repo_id: None,
             id: mr["id"].as_str().map(String::from),
             state,
