@@ -7,7 +7,8 @@ import { forgeLabel, onForge } from "../forge";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { GlanceContext } from "../layout/context";
 import { Icon } from "../layout/icons";
-import { age } from "./needs";
+import { age, refKey } from "./needs";
+import { taskTitle } from "./glanceBrief";
 import { loosePrs, prIdentity } from "./prs";
 import { ticketsOf, titleOf } from "./tickets";
 import type { DispatchView } from "./useDispatch";
@@ -72,18 +73,22 @@ export function whenTitle(e: HistoryEvent): string {
   return merged ? `Inspan saw it merged ${seen}; merged ${merged} ${onForge(e.pr?.url)}` : `Inspan saw it merged ${seen}`;
 }
 
-function changeName(e: HistoryEvent, { board, d }: DispatchView, match: (e: HistoryEvent, i: number) => boolean) {
+function changeName(e: HistoryEvent, { board, d, fx }: DispatchView, match: (e: HistoryEvent, i: number) => boolean) {
+  if (e.pr?.title) return taskTitle(e.pr.title);
   const tickets = [...d.tickets, ...ticketsOf(board.settled.tickets)];
   if (e.pr) {
     const id = prIdentity(e.pr.url);
     const prs = tickets.flatMap(t => [t, ...t.workers ?? []].flatMap(w => [w.pr, ...w.otherPrs ?? []]));
     const known = [...prs, ...loosePrs(board.loosePrs)].find(p => p?.title && p.url && prIdentity(p.url) === id);
-    if (known?.title) return known.title;
+    if (known?.title) return taskTitle(known.title);
   }
   const ref = e.tickets.find((t, i) => !t.missing && match(e, i));
   const ticket = ref && tickets.find(t => t.thread === ref.thread);
-  const name = (ticket && titleOf(ticket)) || ticketName(ref);
-  return e.pr ? [e.pr.reference, name].filter(Boolean).join(" · ") : name || ticketName(leadTicket(e));
+  const issue = ref?.issue && fx.nodes.get(refKey(ref.issue))?.title;
+  const name = taskTitle(issue || (ticket && titleOf(ticket)) || ticketName(ref));
+  if (!e.pr) return name || ticketName(leadTicket(e));
+  if (!name || name === e.pr.reference) return e.pr.reference;
+  return `${e.pr.reference} · ${name}`;
 }
 
 export function LastHour({ movement: m, view, onOpen }: { movement: Movement | null; view: DispatchView; onOpen: () => void }) {
@@ -141,7 +146,7 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) 
   const lead = leadTicket(e);
   const tickets = e.tickets.map(ticketName).filter(Boolean);
   const text = ev?.text ?? (e.kind === "merge" ? (e.pr?.reference ?? "a PR") : ticketName(lead) || "a ticket");
-  const rest = e.kind === "merge" ? tickets.join(", ") : lead?.part ? `PR ${lead.part}` : "";
+  const rest = e.kind === "merge" ? [e.pr?.title, tickets.join(", ")].filter(Boolean).join(" · ") : lead?.part ? `PR ${lead.part}` : "";
   return (
     <li className="mv-row" data-move={moveKey(e)} data-kind={e.kind} data-gone={gone ? "" : undefined} tabIndex={-1}>
       <time className="mv-t num" dateTime={e.observedAt} title={whenTitle(e)}>
@@ -166,7 +171,7 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) 
 function Recent({ e, links, now, gone }: { e: HistoryEvent; links: Links; now: number; gone: Gone }) {
   const ev = evidenceOf(e, links);
   const lead = leadTicket(e);
-  const name = ticketName(lead) || ev?.text || e.pr?.reference || "a PR";
+  const name = e.pr?.title || ticketName(lead) || ev?.text || e.pr?.reference || "a PR";
   return (
     <li className="pg-recent" data-move={moveKey(e)} data-kind={e.kind} data-gone={gone ? "" : undefined} tabIndex={-1}>
       <Icon name={e.kind === "merge" ? "prs" : "resume"} />
