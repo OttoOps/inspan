@@ -3783,7 +3783,7 @@ async fn history_preserves_a_readable_bounded_title_from_the_observed_merge() {
     assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "gated");
     h.app.wf.reconcile().await.unwrap();
     h.clock.set(&at(70));
-    let title = format!(" Restore   exports\nfor {}", "試".repeat(400));
+    let title = format!(" Restore   exports\nwith Bearer SYNTHETIC_TITLE_EXAMPLE for {}", "試".repeat(400));
     h.github.update_pr(
         REPO,
         7,
@@ -3795,7 +3795,10 @@ async fn history_preserves_a_readable_bounded_title_from_the_observed_merge() {
     let pr = &got["events"][0]["pr"];
     assert_eq!(pr["reference"], "acme/widgets#7");
     let observed = pr["title"].as_str().unwrap();
-    assert!(observed.starts_with("Restore exports for 試"));
+    assert!(observed.starts_with("Restore exports with "));
+    assert!(!observed.contains("SYNTHETIC_TITLE_EXAMPLE"));
+    let saved = h.app.store.dispatch_history(&at(60), &at(70), 1).unwrap();
+    assert_eq!(saved.merges[0].title.as_deref(), Some(observed));
     assert!(observed.ends_with('…'));
     assert_eq!(observed.chars().count(), 240);
 }

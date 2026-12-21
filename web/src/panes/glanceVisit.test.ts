@@ -35,6 +35,8 @@ describe("visits to Glance", () => {
     expect(transitionText({ id, before: stopped, now: waiting })).toBe("unblocked, still waiting");
     expect(transitionText({ id, before: stopped, now: running })).toBe("unblocked and running");
     expect(transitionText({ id, before: waiting, now: running })).toBe("worker now running");
+    expect(transitionText({ id, before: { ...running, state: "needs" }, now: running })).toBe("no longer needs you, worker still running");
+    expect(transitionText({ id, before: { ...running, state: "stalled" }, now: running })).toBe("no longer stalled, worker still running");
     expect(transitionText({ id, before: waiting, now: { ...running, activity: "ticket" } })).toBe("ticket now active");
   });
 
@@ -48,6 +50,19 @@ describe("visits to Glance", () => {
     expect(transitionText({ id, before: worker, now: { ...ticket, state: "moving" } })).toBe("unblocked, ticket active");
   });
 
+  it("counts workers and remaining prerequisites independently on the same blocked issue", () => {
+    const blocked = { ...previous.groups[key]!, issue: "d".repeat(32), prerequisites: 2, workers: 1, activity: "worker" as const };
+    const first = { ...previous, groups: { [key]: blocked } };
+    const compare = (now: Partial<typeof blocked>) => changedGroups(first, {
+      ...first, at: NOW, groups: { [key]: { ...blocked, ...now } },
+    }, [id], [key]).map(transitionText);
+    expect(compare({ workers: 2 })).toEqual(["2 workers, still blocked"]);
+    expect(compare({ prerequisites: 1 })).toEqual(["1 fewer prerequisite, still blocked"]);
+    expect(compare({ prerequisites: 4 })).toEqual(["2 more prerequisites, still blocked"]);
+    expect(compare({ prerequisites: 1, issue: "e".repeat(32) })).toEqual([]);
+    expect(compare({ prerequisites: undefined, issue: undefined })).toEqual([]);
+  });
+
   it("only flags current requests created within the observed interval", () => {
     const window = { from: previous.through, to: NOW };
     const iso = (at: number) => new Date(at).toISOString();
@@ -57,6 +72,10 @@ describe("visits to Glance", () => {
     expect(arrivedSince(iso(NOW - MIN), { ...window, from: null })).toBe(false);
     expect(arrivedSince(iso(NOW - MIN), null)).toBe(false);
     expect(arrivedSince("unknown", window)).toBe(false);
+    const tied = { ...window, added: new Set(["card:arrived"]) };
+    expect(arrivedSince(iso(window.from!), tied, "card:arrived")).toBe(true);
+    expect(arrivedSince(iso(window.from!), tied, "card:seen")).toBe(false);
+    expect(arrivedSince(iso(window.from! - 1), tied, "card:arrived")).toBe(false);
   });
 
   it("never infers completion for a vanished project or compares unrelated sessions", () => {
@@ -77,11 +96,21 @@ describe("visits to Glance", () => {
       { gaps: [{ kind: "watcher" as const, since: null }] }, { starts: { count: 3, exact: true } },
       { merges: { count: 1, exact: false } },
     ]) expect(recentActivity(previous, { ...m, ...variant })).toBeNull();
+    const added = new Set(["event:start:t2"]);
+    expect(recentActivity(previous, m, added)).toEqual({ merges: 1, starts: 2 });
+    expect(recentActivity({ ...previous, incompleteHistory: true }, m, added)).toEqual({ merges: 1, starts: 1 });
   });
 
   it("ignores invalid, expired, unavailable and newer stored observations", () => {
     const data = new Map<string, string>();
     const store: PrefStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    for (const invalid of [
+      { boundary: ["raw"] }, { boundary: Array(257).fill(key) }, { incompleteHistory: 1 },
+      ...[{ workers: -1 }, { prerequisites: 0.5 }, { issue: "raw" }].map(v => ({ groups: { [key]: { ...previous.groups[key], ...v } } })),
+    ]) {
+      data.set(VISIT_KEY, JSON.stringify({ ...previous, ...invalid }));
+      expect(readVisit(store, NOW)).toBeNull();
+    }
     for (const raw of ["", "null", "{", "[]", JSON.stringify({ ...previous, groups: 2 }), JSON.stringify({ ...previous, groups: { bad: {} } }), JSON.stringify({ ...previous, groups: { [key]: null } })]) {
       data.set(VISIT_KEY, raw);
       expect(readVisit(store, NOW)).toBeNull();

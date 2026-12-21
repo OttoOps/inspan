@@ -69,6 +69,13 @@ describe("project summaries", () => {
     }
   });
 
+  it("keeps distinct prerequisites identifiable after abbreviating their titles", () => {
+    const pair = group(["Enable release signing on Linux", "Enable release signing on Windows"]);
+    expect(workBrief(pair)).toMatch(/Linux.*Windows/);
+    const duplicate = group(["Add signing key", "Add signing key"]);
+    expect(workBrief(duplicate)).toMatch(/#80.*#81/);
+  });
+
   it("preserves unknowns, conditions, negative statements and incomplete counts", () => {
     const reason = "Enable receipt signing only after rollback tests";
     expect(workBrief(group([reason, null], true))).toBe("Waiting on " + reason + " and widgets#81 + more");

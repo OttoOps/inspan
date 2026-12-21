@@ -51,6 +51,96 @@ async function open(page: Page, { state, graph }: ReturnType<typeof scene>) {
 
 const observation = (page: Page) => page.evaluate(key => localStorage.getItem(key), storage);
 
+test("the focused comparison survives a live update until the operator refreshes", async ({ page, context }) => {
+  await open(page, scene());
+  await expect.poll(() => observation(page)).not.toBeNull();
+  await page.close();
+  const next = await context.newPage();
+  const emit = await open(next, scene({ returned: true, blocked: false }));
+  const summary = next.locator(".pg-changes summary");
+  await expect(summary).toContainText("unblocked, still waiting");
+  await summary.focus();
+  await emit(scene({ returned: true, blocked: false, running: true }).state);
+  const refresh = next.getByRole("button", { name: "Show updates", exact: true }).first();
+  await expect(refresh).toBeVisible();
+  await expect(summary).toBeFocused();
+  await expect(summary).toContainText("unblocked, still waiting");
+  await summary.press("Enter");
+  await expect(next.locator(".pg-then").getByRole("button", { name: /Diagram editor/ })).toBeDisabled();
+  await refresh.click();
+  await expect(summary).toContainText("unblocked, ticket active");
+  await expect(next.locator(".pg-then").getByRole("button", { name: /Diagram editor/ })).toBeEnabled();
+  await next.close();
+});
+
+test("partial merge history still marks arrivals without recounting the same second", async ({ page, context }) => {
+  function partial(returned: boolean) {
+    const board = scene({ returned });
+    board.state.history.staleAfter = ago(10);
+    board.state.cards = gateCards(returned ? 4 : 3).map((card, index) => ({ ...card, at: ago(index >= 2 ? 4 : 20) }));
+    return board;
+  }
+  await open(page, partial(false));
+  await expect.poll(() => observation(page)).not.toBeNull();
+  await page.close();
+  const next = await context.newPage();
+  await open(next, partial(true));
+  const comparison = next.locator(".pg-changes");
+  await expect(comparison.locator("summary")).toContainText("1 new request");
+  await comparison.locator("summary").click();
+  await expect(comparison).not.toContainText("1 merge");
+  await comparison.getByRole("button", { name: "Review 1 new request" }).click();
+  await expect(next.locator('.pg-question[data-ask="c3"]')).toBeFocused();
+  await expect(next.locator('.pg-question[data-ask="c2"]')).not.toHaveAttribute("data-new");
+  await next.close();
+});
+
+test("two visits distinguish merges at the previous timestamp", async ({ page, context }) => {
+  const earlier = scene({ returned: true });
+  earlier.state.cards = scene().state.cards;
+  const first = { ...earlier.state.history.events[0]!, observedAt: ago(4), mergedAt: ago(4) };
+  earlier.state.history = loadHistory([first], { asOf: ago(4) });
+  await open(page, earlier);
+  await expect.poll(() => observation(page)).not.toBeNull();
+  await page.close();
+  const next = await context.newPage();
+  const later = scene({ returned: true });
+  later.state.cards = earlier.state.cards;
+  const pr = { ...first.pr!, number: 85, url: "https://github.com/acme/tools/pull/85", reference: "acme/tools#85" };
+  later.state.history = loadHistory([first, { ...first, id: "merge:github:acme/tools#85", pr }], { asOf: ago(0) });
+  await open(next, later);
+  await expect(next.locator(".pg-changes summary")).toContainText("1 merge");
+  await next.close();
+});
+
+test("a project can lose a prerequisite and gain a worker while still blocked", async ({ page, context }) => {
+  function change(returned: boolean) {
+    const { state, graph } = scene({ returned });
+    const workers = Array.from({ length: returned ? 2 : 1 }, (_, i) => ({
+      thread: `diagram-worker-${i}`, status: "running", done: false, label: "Trace critical paths", upAt: ago(8),
+    }));
+    const [work, first] = graph.graph.nodes;
+    const second = issue("acme/tools", 80, "Prepare export formats", { state: returned ? "closed" : "open" });
+    const nodes = [{ ...work!, blockedBy: [first!.id, second.id] }, first!, second];
+    const live = { ...state, tree: state.tree.map(t => ({ ...t, workers })), capacity: { ...state.capacity, activeRunningWorkers: workers.length } };
+    return { state: live, graph: { ...graph, graph: { ...graph.graph, nodes } } };
+  }
+  await open(page, change(false));
+  await expect.poll(() => observation(page)).not.toBeNull();
+  expect(await observation(page)).not.toMatch(/diagram-worker|run-graph|acme|uploads|export/);
+  await page.close();
+  const next = await context.newPage();
+  await open(next, change(true));
+  const summary = next.locator(".pg-changes summary");
+  await expect(summary).toContainText("1 fewer prerequisite");
+  await expect(summary).toContainText("2 workers");
+  await expect(summary).not.toContainText("unblocked");
+  await summary.click();
+  await expect(next.locator(".pg-then")).toContainText("1 worker → 2 workers");
+  await expect(next.locator(".pg-then")).toContainText("2 prerequisites → 1 prerequisite");
+  await next.close();
+});
+
 test("a return distinguishes a newly arrived request and a stopped task from a continuing block", async ({ page, context }) => {
   await open(page, scene({ running: true }));
   const current = page.locator('.pg-work[data-work="run-graph"]');

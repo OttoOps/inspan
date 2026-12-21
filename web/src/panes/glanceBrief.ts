@@ -52,7 +52,11 @@ function dependencyTopic(label: string) {
 }
 
 export function dependencyReason({ issue, requirements }: DependencyBlock) {
-  const labels = requirements.slice(0, 2).map(({ id, title }) => title ? dependencyTopic(title) : shortRef(id));
+  const visible = requirements.slice(0, 2);
+  const collision = (names: string[]) => names.length === 2 && names[0]!.toLowerCase() === names[1]!.toLowerCase();
+  let labels = visible.map(({ id, title }) => title ? dependencyTopic(title) : shortRef(id));
+  if (collision(labels)) labels = visible.map(({ id, title }) => title ? taskTitle(title) : id);
+  if (collision(labels)) labels = visible.map(({ id }) => id);
   const extra = requirements.length - labels.length;
   const suffix = extra ? ` +${extra} more` : issue.moreBlockers ? " + more" : "";
   const first = labels[0]!;

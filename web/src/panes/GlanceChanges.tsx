@@ -1,7 +1,8 @@
+import { useLayoutEffect, useRef } from "react";
 import { hmAt, stamp } from "../shell/time";
 import { Icon } from "../layout/icons";
 import type { GlanceState } from "./glance";
-import type { Transition, useGlanceVisit } from "./glanceVisit";
+import { prerequisiteDelta, workerCountChanged, type Transition, type useGlanceVisit } from "./glanceVisit";
 
 const label: Record<GlanceState, string> = {
   moving: "moving", blocked: "blocked", stalled: "stalled", needs: "needs you", waiting: "waiting", done: "complete",
@@ -13,11 +14,24 @@ function status({ state, activity }: Transition["now"]) {
   return work ? `${label[state]}, ${work}` : label[state];
 }
 
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
 export function transitionText({ before, now }: Transition) {
   if (before.state === now.state) {
+    const delta = prerequisiteDelta(before, now);
+    const countChanged = workerCountChanged(before, now);
+    if (delta || (countChanged && before.activity === now.activity)) {
+      const change = delta ? `${Math.abs(delta)} ${delta < 0 ? "fewer" : "more"} prerequisite${Math.abs(delta) === 1 ? "" : "s"}` : "";
+      const workers = countChanged ? count(now.workers!, "worker") : "";
+      return [change, workers, now.state === "blocked" && "still blocked"].filter(Boolean).join(", ");
+    }
     if (now.activity === "worker") return now.state === "blocked" ? "worker running, still blocked" : "worker now running";
     if (before.activity === "worker") return now.activity === "ticket" ? "worker stopped, ticket active" : "no worker running";
     return now.activity === "ticket" ? "ticket now active" : "ticket no longer active";
+  }
+  if (now.state === "moving" && now.activity && now.activity === before.activity) {
+    const change = before.state === "needs" ? "no longer needs you" : before.state === "blocked" ? "unblocked" : `no longer ${label[before.state]}`;
+    return `${change}, ${now.activity === "worker" ? "worker still running" : "ticket still active"}`;
   }
   if (before.state === "blocked") {
     if (now.state === "moving" && now.activity === "worker") return "unblocked and running";
@@ -34,6 +48,7 @@ export function transitionText({ before, now }: Transition) {
 const priority: Record<GlanceState, number> = { blocked: 0, stalled: 1, needs: 2, moving: 3, done: 4, waiting: 5 };
 
 interface ChangesProps {
+  held: boolean;
   since: ReturnType<typeof useGlanceVisit>["since"];
   names: Map<string, string>;
   arrivals: number;
@@ -42,7 +57,13 @@ interface ChangesProps {
   onHistory: () => void;
 }
 
-export function GlanceChanges({ since, names, arrivals, onArrivals, onInspect, onHistory }: ChangesProps) {
+export function GlanceChanges(props: ChangesProps) {
+  const saved = useRef<Pick<ChangesProps, "since" | "names" | "arrivals"> | null>(null);
+  const { held, onArrivals, onInspect, onHistory } = props;
+  const { since, names, arrivals } = held && saved.current ? saved.current : props;
+  useLayoutEffect(() => {
+    if (!held) saved.current = { since, names, arrivals };
+  });
   if (!since) return null;
   const changes = since.changes.filter(change => names.has(change.id))
     .sort((a, b) => priority[a.now.state] - priority[b.now.state]);
@@ -66,15 +87,17 @@ export function GlanceChanges({ since, names, arrivals, onArrivals, onInspect, o
       </summary>
       <div className="pg-then">
         <span>Compared with your last visit at {title ?? hmAt(at)} on this device</span>
-        {incoming ? <button type="button" onClick={onArrivals}>Review {incoming}<Icon name="chevron" small /></button> : null}
+        {incoming ? <button type="button" aria-disabled={held || undefined} onClick={held ? undefined : onArrivals}>Review {incoming}<Icon name="chevron" small /></button> : null}
         {changes.map(({ id, before, now }) => (
-          <button key={id} type="button" onClick={e => onInspect(id, e.currentTarget)}>
+          <button key={id} type="button" aria-disabled={held || undefined} onClick={held ? undefined : e => onInspect(id, e.currentTarget)}>
             <b>{names.get(id)}</b>
-            <span>{status(before)} → <strong data-state={now.state}>{status(now)}</strong></span>
+            {status(before) !== status(now) ? <span>{status(before)} → <strong data-state={now.state}>{status(now)}</strong></span> : null}
+            {workerCountChanged(before, now) ? <span>{count(before.workers!, "worker")} → <strong>{count(now.workers!, "worker")}</strong></span> : null}
+            {prerequisiteDelta(before, now) ? <span>{count(before.prerequisites!, "prerequisite")} → <strong>{count(now.prerequisites!, "prerequisite")}</strong></span> : null}
             <Icon name="chevron" small />
           </button>
         ))}
-        {recent ? <button type="button" onClick={onHistory}>Recorded since then · {recent}<Icon name="chevron" small /></button> : null}
+        {recent ? <button type="button" aria-disabled={held || undefined} onClick={held ? undefined : onHistory}>Recorded since then · {recent}<Icon name="chevron" small /></button> : null}
       </div>
     </details>
   );

@@ -140,7 +140,8 @@ pub fn encode(segment: &str) -> String {
 
 fn graphql_shape(mr: &Value) -> Value {
     json!({
-        "id": gid(mr), "squashOnMerge": mr["squash_on_merge"], "state": mr["state"], "draft": mr["draft"], "diffHeadSha": mr["sha"],
+        "id": gid(mr), "title": mr["title"], "squashOnMerge": mr["squash_on_merge"],
+        "state": mr["state"], "draft": mr["draft"], "diffHeadSha": mr["sha"],
         "detailedMergeStatus": mr["detailed_merge_status"], "mergedAt": mr["merged_at"],
         "mergeCommitSha": mr["merge_commit_sha"], "mergeTrainCar": null,
     })
