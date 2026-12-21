@@ -67,7 +67,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     if (revealRestored) expand(true);
   });
   const byKey = new Map(asks.map(c => [cardKey(c), c]));
-  const listChanged = lists.updates || (held && (
+  const changes = lists.updates || (held && (
     asks.length !== heldAsks.length || asks.some((c, i) => cardKey(heldAsks[i]!) !== cardKey(c))
   ));
   const keptRows = useRef(new Map<string, GlanceRow>());
@@ -96,8 +96,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, board.cards, moved.movement, compare, held);
   const hadHistory = useRef(false);
   const lostHistory = held && hadHistory.current && !since?.activity;
-  const changes = listChanged || lostHistory;
-  const holdComparison = held && (changes || (compare && !since));
+  const holdComparison = held && (changes || lostHistory || (compare && !since));
   useLayoutEffect(() => {
     if (!holdComparison) hadHistory.current = !!since?.activity;
   });
@@ -172,6 +171,12 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   ) : null;
   const snoozed = brief && !cards.length && d.attention.waits.length === 1 ? d.attention.waits[0] : null;
   const nothingDue = brief && !cards.length && !uncertain && !changes;
+  const update = changes || lostHistory ? (
+    <button type="button" className="pg-update" onClick={e => {
+      e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus({ preventScroll: true });
+      refresh();
+    }}>Show updates</button>
+  ) : null;
   const deferOther = brief && other && (!other.workers.length || named.includes(other));
   const extraWork = other ? (
     <button type="button" className="pg-elsewhere" onClick={e => onInspect(other.id, e.currentTarget)}>
@@ -227,15 +232,10 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
             <h1><span data-state={lead.tone}>{lead.focus}</span>{lead.rest}</h1>
             {!activity || retired ? <div className="pg-workers">
               <h2>{offline ? "Board offline" : down || unconfirmed ? "Worker status unconfirmed" : workers}</h2>
-              {changes ? (
-                <button type="button" className="pg-update" onClick={e => {
-                  e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus({ preventScroll: true });
-                  refresh();
-                }}>Show updates</button>
-              ) : (
+              {update ?? (
                 <span>{filter.on ? "Board-wide workers · Filtered work" : only ? `in ${workName(only)}` : (!brief || cards.length <= 2) && !active && idle ? `${idle} idle ${idle === 1 ? "ticket" : "tickets"}` : null}</span>
               )}
-            </div> : null}
+            </div> : update}
           </div>
           <GlanceChanges key={board.service?.modelsSession} held={holdComparison} since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
           <LastHour movement={moved.movement} view={view} brief={brief && !waitingOnYou} onOpen={() => onDetails("history")} />

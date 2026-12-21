@@ -2421,6 +2421,7 @@ async fn sibling_title_and_phase_references_resolve_unambiguously_and_flag_unres
     // Ambiguous and missing references raise explicit diagnostics without creating phantom #999.
     assert!(g["graph"]["nodes"].as_array().unwrap().iter().all(|n| n["id"] != "acme/widgets#999"));
     assert_eq!(node(&g, "acme/widgets#30")["warnings"][0]["kind"], "unresolved");
+    assert_eq!(node(&g, "acme/widgets#30")["warnings"][0]["role"], "blocker");
     assert!(
         node(&g, "acme/widgets#30")["warnings"][0]["message"].as_str().unwrap().contains("Ambiguous"),
         "{}",

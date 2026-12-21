@@ -394,6 +394,8 @@ pub struct NodeWarning {
     pub kind: &'static str,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
 }
 
@@ -1668,6 +1670,7 @@ impl GraphBuild {
             node_warnings.push(NodeWarning {
                 kind: WARN_BLOCKED_LABEL,
                 message: "Labelled \"blocked\" with no open blocker linked".to_string(),
+                role: None,
                 raw: None,
             });
         }
@@ -1877,7 +1880,7 @@ impl GraphBuild {
                     message.push_str(&format!(" (and {})", extra_labels.join(", ")));
                 }
                 let node_ids: Vec<String> = comp.all_nodes.iter().map(|k| id(&self.nodes, k)).collect();
-                let nw = NodeWarning { kind: WARN_CYCLE, message: message.clone(), raw: None };
+                let nw = NodeWarning { kind: WARN_CYCLE, message: message.clone(), role: None, raw: None };
                 for k in &comp.all_nodes {
                     let n = self.nodes.get_mut(k).expect("cycle node");
                     if !n.warnings.contains(&nw) {
@@ -2756,7 +2759,7 @@ fn record_unresolved_ref(
     if role == RefRole::Blocker {
         push_unresolved_blocker(unresolved_blockers, raw.clone());
     }
-    push_read_warning(warnings, NodeWarning { kind: WARN_UNRESOLVED, message, raw: Some(raw) });
+    push_read_warning(warnings, NodeWarning { kind: WARN_UNRESOLVED, message, role: Some(role_str), raw: Some(raw) });
 }
 
 fn build_candidates(

@@ -73,15 +73,24 @@ test("the focused comparison survives a live update until the operator refreshes
   await next.close();
 });
 
-test("a history gap keeps the focused comparison button until refresh", async ({ page, context }) => {
-  const before = scene();
+test("a history gap keeps the focused comparison button and the running project until refresh", async ({ page, context }) => {
+  function working(returned: boolean) {
+    const board = scene({ returned });
+    const worker = { thread: "diagram-current", status: "running", done: false, label: "Diagram tests", upAt: ago(10) };
+    board.state.tree = board.state.tree.map(t => ({ ...t, workers: [worker] }));
+    board.state.capacity.activeRunningWorkers = 1;
+    return board;
+  }
+  const before = working(false);
   await open(page, before);
   await expect.poll(() => observation(page)).not.toBeNull();
   await page.close();
   const next = await context.newPage();
-  const after = scene({ returned: true });
+  const after = working(true);
   after.state.cards = before.state.cards;
   const emit = await open(next, after);
+  const running = next.locator(".pg-running-work");
+  await expect(running).toContainText("Diagram editor");
   await next.locator(".pg-changes summary").click();
   const recorded = next.locator(".pg-then button");
   await expect(recorded).toHaveText(/Recorded since then.*1 merge/);
@@ -90,6 +99,8 @@ test("a history gap keeps the focused comparison button until refresh", async ({
   await expect(recorded).toHaveText(/History unavailable/);
   await expect(recorded).toBeFocused();
   await expect(recorded).toBeDisabled();
+  await expect(running).toBeEnabled();
+  await expect(running).toContainText("Diagram editor");
   await next.getByRole("button", { name: "Show updates", exact: true }).first().click();
   await expect(next.locator(".pg-changes")).toHaveCount(0);
   await expect(next.locator(".pg-hero")).toBeFocused();
@@ -121,26 +132,31 @@ test("a new decision can reuse a slot or precede the later history read", async 
   await next.close();
 });
 
-test("unknown dependency status does not imply a new prerequisite", async ({ page, context }) => {
-  function sample(unknown: boolean) {
-    const { state, graph } = scene();
-    const [work, first] = graph.graph.nodes;
-    const second = issue("acme/tools", 80, "Export formats", { state: unknown ? null : "closed" });
-    const nodes = [{ ...work!, blockedBy: [first!.id, second.id] }, first!, second];
-    return { state, graph: { ...graph, graph: { ...graph.graph, nodes } } };
-  }
-  await open(page, sample(false));
-  await expect.poll(() => observation(page)).not.toBeNull();
-  await page.close();
-  const next = await context.newPage();
-  const later = sample(true);
-  later.state.history.asOf = ago(0);
-  later.state.cards = scene({ returned: true }).state.cards;
-  await open(next, later);
-  await expect(next.locator(".pg-changes summary")).toContainText("1 new request");
-  await expect(next.locator(".pg-changes")).not.toContainText("more prerequisite");
-  await next.close();
-});
+for (const [reason, symbolic] of [["unknown dependency status", false], ["a previously unresolved reference", true]] as const) {
+  test(`${reason} does not imply a new prerequisite`, async ({ page, context }) => {
+    function sample(returned: boolean) {
+      const { state, graph } = scene();
+      const [work, first] = graph.graph.nodes;
+      const second = issue("acme/tools", 80, "Export formats", { state: symbolic ? "open" : returned ? null : "closed" });
+      const pending = symbolic && !returned;
+      const warnings = pending ? [{ kind: "unresolved", role: "blocker", raw: "Phase 1", message: "Ambiguous blocker reference" }] : [];
+      const blockedBy = pending ? [first!.id] : [first!.id, second.id];
+      const nodes = [{ ...work!, blockedBy, warnings }, first!, second];
+      return { state, graph: { ...graph, graph: { ...graph.graph, nodes } } };
+    }
+    await open(page, sample(false));
+    await expect.poll(() => observation(page)).not.toBeNull();
+    await page.close();
+    const next = await context.newPage();
+    const later = sample(true);
+    later.state.history.asOf = ago(0);
+    later.state.cards = scene({ returned: true }).state.cards;
+    await open(next, later);
+    await expect(next.locator(".pg-changes summary")).toContainText("1 new request");
+    await expect(next.locator(".pg-changes")).not.toContainText("more prerequisite");
+    await next.close();
+  });
+}
 
 test("partial merge history still marks arrivals without recounting the same second", async ({ page, context }) => {
   function partial(returned: boolean) {
