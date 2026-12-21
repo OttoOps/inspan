@@ -1789,19 +1789,7 @@ async fn loose_pr_action_routes_to_existing_open_ticket_without_spawning_duplica
 async fn a_loose_pr_follows_its_filing_when_it_learns_the_node_after_reporting() {
     for legacy in [false, true] {
         let h = H::new();
-        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
-        report_issue(&h, SOLO).await;
-        h.wf(SOLO, "pr", json!({"event":"opened", "repo":REPO, "pr":7, "head":HEAD})).await;
-        let mut row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
-        assert_eq!(row.issue_seq, Some(1));
-        assert!(row.issue_node.is_none());
-        if legacy {
-            row.issue_seq = None;
-            h.app.store.loose_pr_admit(&row, true, 10, 200).unwrap();
-        }
-        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
-        board_pass(&h, 1).await;
-        let card = pr_cards(&h).remove(0);
+        let card = reported_pr_with_conflict(&h, legacy).await;
 
         let mut issue = inspan::fake::github_issue(41, "Fix the grader", &[], T0);
         issue["id"] = json!("I_original");
@@ -1818,7 +1806,7 @@ async fn a_loose_pr_follows_its_filing_when_it_learns_the_node_after_reporting()
             ticket.identity.issue_node = Some(node.into());
             h.app.store.link_save(&ticket).unwrap();
         }
-        assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_seq, row.issue_seq);
+        assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_seq, (!legacy).then_some(1));
         let view = &h.app.wf.snapshot().unwrap()["loosePrs"][0];
         assert_eq!(view["issueRef"], "acme/new#72");
         assert_eq!(view["ticketThread"], TICKET);
@@ -1827,6 +1815,83 @@ async fn a_loose_pr_follows_its_filing_when_it_learns_the_node_after_reporting()
         assert_eq!(out["ticket"], TICKET, "{out}");
         assert!(!h.fake.sent().iter().any(|m| m["threadId"] == WORKER));
     }
+}
+
+async fn reported_pr_with_conflict(h: &H, legacy: bool) -> Card {
+    bind_project(h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(h, SOLO).await;
+    h.wf(SOLO, "pr", json!({"event":"opened", "repo":REPO, "pr":7, "head":HEAD})).await;
+    let mut row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!(row.issue_seq, Some(1));
+    assert!(row.issue_node.is_none());
+    if legacy {
+        row.issue_seq = None;
+        h.app.store.loose_pr_admit(&row, true, 10, 200).unwrap();
+    }
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+    board_pass(h, 1).await;
+    pr_cards(h).remove(0)
+}
+
+#[tokio::test]
+async fn a_retained_pr_follows_a_transfer_from_a_launch_without_a_filing_number() {
+    use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead};
+
+    let h = H::new();
+    let card = reported_pr_with_conflict(&h, true).await;
+    let mut report = h.app.store.new_issue_get(1).unwrap().unwrap();
+    report.github.node_id = Some("I_original".into());
+    h.app.store.new_issue_update(1, &report).unwrap();
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
+    let db = rusqlite::Connection::open(h.dir.path().join(inspan::platform::STORE_FILE)).unwrap();
+    assert_eq!(db.execute("UPDATE launched_reports SET seq = NULL", []).unwrap(), 1);
+    h.wf(SOLO, "pr", json!({"event":"updated", "repo":REPO, "pr":7, "head":HEAD})).await;
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!(row.issue_node.as_deref(), Some("I_original"));
+    assert_eq!(row.issue_seq, None);
+    let moved = ReportRead {
+        key: "node:I_original".into(),
+        asked: REPO.into(),
+        number: 41,
+        at: at(2),
+        outcome: ReadOutcome::Found(IssueFacts {
+            node_id: "I_original".into(),
+            repo_id: "R_new".into(),
+            repo: "acme/new".into(),
+            number: 72,
+            closed: false,
+            closed_at: None,
+            created_at: T0.into(),
+        }),
+    };
+    assert!(h.app.store.new_issue_apply_read(&moved).unwrap());
+    for (thread, slug) in [(WORKER, "acme/widgets#41"), (TICKET, "acme/new#72")] {
+        h.wf(thread, "join", json!({"parent":BOARD, "label":slug, "role":"ticket", "issue":slug})).await;
+        assert!(h.app.store.link_get(thread).unwrap().unwrap().identity.issue_node.is_none());
+    }
+    let view = &h.app.wf.snapshot().unwrap()["loosePrs"][0];
+    assert_eq!(view["issueRef"], "acme/new#72");
+    assert_eq!(view["ticketThread"], TICKET);
+    let out = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["ticket"], TICKET, "{out}");
+    assert!(!h.fake.sent().iter().any(|m| m["threadId"] == WORKER));
+}
+
+#[tokio::test]
+async fn ambiguous_legacy_filings_block_a_fix_instead_of_launching_another_worktree() {
+    let h = H::new();
+    let card = reported_pr_with_conflict(&h, true).await;
+    let mut other = h.app.store.new_issue_get(1).unwrap().unwrap();
+    other.github.node_id = Some("I_new".into());
+    assert_eq!(h.app.store.new_issue_add("acme/widgets#41", &other).unwrap(), Some(2));
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label":"widgets#41", "role":"ticket", "issue":ISSUE})).await;
+    let view = &h.app.wf.snapshot().unwrap()["loosePrs"][0];
+    assert!(view["issueRef"].is_null());
+    assert!(view["ticketThread"].is_null());
+    let err = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("multiple issue reports"), "{err}");
+    assert!(!h.fake.sent().iter().any(|m| m["threadId"] == TICKET));
+    assert!(h.fake.launched().is_empty());
 }
 
 #[tokio::test]
