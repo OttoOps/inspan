@@ -371,7 +371,7 @@ export function askAt(body: string): AskAt | null {
   return null;
 }
 
-const REQUEST = /^(?:please|choose|decide|confirm|approve|pick|authorize|select|(?:can|could|would|will) you|(?:I|we) need (?:you to|your))\b/i;
+const REQUEST = /^(?:please|choose|decide|confirm|approve|pick|authorize|select|do not|don['’]t|never|(?:can|could|would|will) you|(?:I|we) need (?:you to|your))\b/i;
 const REPLY = /^(?:then )?(?:reply|answer|say)(?:…|\s+(?:with\b|["“'‘`]))/i;
 const COMMAND = /^(?:review|merge|retry|rerun|deploy|publish|ship|allow|start|release|open|run|hold|accept)\s+(?:(?:the|this|it|PR|MR)\b|#\d)/i;
 const CONDITION = /^(?:do not|don['’]t|only|until|unless|if|before|after|wait|otherwise|never|but|except|provided|once)\b/i;
@@ -410,8 +410,18 @@ export function trimCutQuote(text: string): string {
   return end === text.length ? text : text.slice(0, end).trimEnd().replace(/\s+or$/i, "") + "…";
 }
 
+export function cutsMarkedAction(prefix: string, action: string): boolean {
+  const at = prefix.indexOf(MARK);
+  if (at < 0) return false;
+  const tail = prefix.slice(at + MARK.length);
+  if (tail.includes("\n") || !action.startsWith(tail.trimStart())) return false;
+  const spans = paragraphs(prefix);
+  return spans.some((p) => p.from <= at && at < p.to) && requestMask(prefix, spans).startsWith(MARK, at);
+}
+
 const followsRequest = (s: string) => CONDITION.test(s) || REPLY.test(s) || REQUEST.test(s);
 const startsRequest = (s: string) => REQUEST.test(s) || REPLY.test(s) || COMMAND.test(s) || QUESTION.test(s);
+const startsClause = (s: string) => startsRequest(s) || CONDITION.test(s);
 
 export function requestText(body: string): string | null {
   const text = body.replace(/\r\n?/g, "\n");
@@ -446,11 +456,19 @@ export function requestText(body: string): string | null {
     for (const end of [...boundaries.map((e) => e.index + 1), m.length]) {
       const tail = flat(m.slice(end));
       const lead = flat(m.slice(start, end));
-      if (end < m.length && (m[end - 1] === "\n" || m[end - 1] === '"') && (startsRequest(lead) || !startsRequest(tail))) continue;
+      if (end < m.length && (m[end - 1] === "\n" || m[end - 1] === '"')) {
+        if (CONDITION.test(lead) && startsRequest(tail)) return flat(prose.slice(start));
+        if (startsClause(lead) || !startsClause(tail)) continue;
+      }
+      const decision = m[end - 1] === "?" && /\p{L}{2}/u.test(lead);
+      const directive = decision || COMMAND.test(lead) || REQUEST.test(lead);
+      if (mark?.i === i && directive && /^\s*\n/.test(m.slice(end)) && !CONDITION.test(tail) && !REPLY.test(tail)) {
+        return flat(prose.slice(start, end));
+      }
       const instruction = flat(prose.slice(start, followsRequest(tail) ? undefined : end));
       if (REPLY.test(lead)) return flat(prose.slice(start));
-      if (REQUEST.test(lead)) return instruction;
-      if (m[end - 1] === "?" && /\p{L}{2}/u.test(lead)) {
+      if (REQUEST.test(lead) || (directive && CONDITION.test(tail))) return instruction;
+      if (decision) {
         if (!command || QUESTION.test(lead)) question = instruction;
       } else if (COMMAND.test(lead)) {
         command = instruction;
@@ -458,6 +476,7 @@ export function requestText(body: string): string | null {
       }
       start = end;
     }
+    if (mark?.i === i && (question || command)) return question ?? command;
   }
   return question ?? command ?? marked;
 }

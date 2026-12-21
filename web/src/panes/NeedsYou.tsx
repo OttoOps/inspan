@@ -584,7 +584,7 @@ function useLevelTargets(pane: { current: HTMLElement | null }) {
 function useDecision(card: PlacedCard, glance = false) {
   const preview = glance ? glanceRequest(card) : null;
   const context = preview?.context ?? card;
-  const pill = tilePr(context) ?? (preview ? tilePr({ ...card, text: preview.raw }) : null);
+  const pill = tilePr(context, preview?.raw);
   const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
   const tree = useBoard((s) => s.board?.tree);
   return { ...decisionOf(context, pill, tree ?? [], pillUrl, preview?.raw), request: preview?.text ?? null };
