@@ -1131,6 +1131,7 @@ async fn a_closing_pr_for_a_ticket_named_only_by_label_shows_under_it() {
 #[tokio::test]
 async fn a_found_pr_moves_to_the_ticket_its_issue_becomes() {
     let h = H::new();
+    h.github.set_issue(REPO, github_issue(41, "Verified", &[], T0));
     report_issue(&h, SOLO).await;
     h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
     h.github.set_closing(REPO, 41, &[(REPO, 7)]);
@@ -1143,6 +1144,7 @@ async fn a_found_pr_moves_to_the_ticket_its_issue_becomes() {
 
     let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
     assert_eq!((row.thread.as_str(), row.ended_at.as_deref()), (TICKET, None));
+    assert_eq!(loose(&h)[0]["ticketThread"], TICKET);
 }
 
 #[tokio::test]

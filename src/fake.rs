@@ -2610,6 +2610,7 @@ fn issue_node_query(st: &mut GhState, variables: &Value) -> Value {
                     "url": format!("https://github.com/{name_with_owner}/issues/{number}"),
                     "title": i["title"],
                     "state": i["state"],
+                    "createdAt": i["createdAt"],
                     "parent": parent,
                     "blockedBy": {"nodes": blockers},
                     "labels": {"nodes": labels},

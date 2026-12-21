@@ -37,6 +37,7 @@ pub const ISSUE_NODE: &str = "query IssueNode($owner: String!, $name: String!, $
       url
       title
       state
+      createdAt
       parent { id number repository { nameWithOwner } }
       blockedBy(first: 100) {
         nodes { id number repository { nameWithOwner } }
@@ -556,6 +557,14 @@ pub(crate) struct OwnerBatch {
 }
 
 impl OwnerBatch {
+    pub fn uses_app(&self) -> bool {
+        self.pin.0.get().is_some_and(Option::is_some)
+    }
+
+    pub async fn with_login<F: Future>(&self, read: F) -> F::Output {
+        self.run(PIN.scope(Arc::new(Pin(OnceCell::new_with(Some(None)))), read)).await
+    }
+
     pub fn unresolved(&self, repo: &str) -> bool {
         !self.unresolved.is_empty() && self.unresolved.contains(&repo.to_ascii_lowercase())
     }
@@ -854,6 +863,7 @@ pub struct IssueNode {
     pub url: String,
     pub title: String,
     pub closed: bool,
+    pub created_at: Option<String>,
     pub parent: Option<IssueNodeRef>,
     pub blocked_by: Vec<IssueNodeRef>,
     pub labels: Vec<LabelNode>,
@@ -980,7 +990,20 @@ pub async fn read_issue_node(
         .flatten()
         .filter_map(|l| Some(LabelNode { id: l["id"].as_str()?.to_string(), name: l["name"].as_str()?.to_string() }))
         .collect();
-    Ok(IssueNode { id, repo_id, repo: repo_name, number: num, url, title, closed, parent, blocked_by, labels })
+    let created_at = issue["createdAt"].as_str().map(String::from);
+    Ok(IssueNode {
+        id,
+        repo_id,
+        repo: repo_name,
+        number: num,
+        url,
+        title,
+        closed,
+        created_at,
+        parent,
+        blocked_by,
+        labels,
+    })
 }
 
 pub async fn find_label(

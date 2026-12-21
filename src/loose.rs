@@ -10,7 +10,7 @@ use crate::codehost::{Author, ChangeRef, ClosingPr, Named, OpenChange, OpenRead,
 use crate::issues::issue_key;
 use crate::reconcile::change_refs;
 use crate::report_state::IssueAsk;
-use crate::store::{ClosingClaim, LooseAdmit, LoosePr, LooseSource, NewIssue};
+use crate::store::{ClosingClaim, Link, LooseAdmit, LoosePr, LooseSource, NewIssue};
 use crate::wf::Wf;
 use crate::wf_pr::same_head;
 
@@ -94,7 +94,32 @@ fn issue_ref(i: &NewIssue) -> String {
     format!("{}#{}", i.repo, i.number)
 }
 
+pub(crate) fn issue_tickets<'a>(tickets: &'a [Link], slug: &str, node: Option<&str>) -> Vec<&'a Link> {
+    let mut fallback = Vec::new();
+    let mut exact = Vec::new();
+    for ticket in tickets {
+        let Some(issue) = ticket.identity.issue.as_deref().and_then(parse_github_issue_only) else { continue };
+        match ticket.identity.issue_node.as_deref().zip(node) {
+            Some((a, b)) if a == b => exact.push(ticket),
+            None if issue.slug().eq_ignore_ascii_case(slug) => fallback.push(ticket),
+            _ => {}
+        }
+    }
+    if exact.is_empty() { fallback } else { exact }
+}
+
 impl LoosePr {
+    pub(crate) fn ticket<'a>(&self, tickets: &'a [Link]) -> Option<&'a str> {
+        if self.source == LooseSource::Standalone {
+            return None;
+        }
+        issue_tickets(tickets, &self.issue_ref, self.issue_node.as_deref())
+            .into_iter()
+            .min_by_key(|t| t.child != self.thread)
+            .or_else(|| tickets.iter().find(|t| t.identity.issue.is_none() && t.child == self.thread))
+            .map(|t| t.child.as_str())
+    }
+
     pub(crate) fn matches_issue(&self, slug: &str, node: Option<&str>) -> bool {
         match self.issue_node.as_deref().zip(node) {
             Some((a, b)) => a == b,
@@ -592,6 +617,7 @@ impl Wf {
             return Ok(changed);
         }
         let known = self.known_issues()?;
+        let tickets = self.store.children(BOARD, true)?;
         for c in found {
             let (repo, number) = (c.pr.key(), c.pr.number);
             if claims.iter().any(|claim| claim.row.number == number && claim.row.repo_id.as_ref() == Some(&c.repo_id))
@@ -618,6 +644,9 @@ impl Wf {
                 row.issue = current.reference().to_owned();
                 row.issue_ref = c.target.slug;
             }
+            if let Some(ticket) = row.ticket(&tickets) {
+                row.thread = ticket.to_owned();
+            }
             let owned = |o: &LoosePr| {
                 known
                     .iter()
@@ -631,8 +660,9 @@ impl Wf {
                 o.source == LooseSource::Closes
                     && (o.repo_id.is_none()
                         || (o.issue_node.is_none() && o.issue_ref.eq_ignore_ascii_case(&issue_ref(issue)))
-                        || (o.issue_node == row.issue_node && !o.issue_ref.eq_ignore_ascii_case(&row.issue_ref))
-                        || (o.thread != *thread || o.issue_node != row.issue_node) && !owned(o))
+                        || (o.issue_node == row.issue_node
+                            && (o.thread != row.thread || !o.issue_ref.eq_ignore_ascii_case(&row.issue_ref)))
+                        || o.issue_node != row.issue_node && !owned(o))
             });
             if let Some(o) = &moved {
                 row.at = o.at.clone();
@@ -884,6 +914,7 @@ impl Wf {
         let mut issues: Vec<NewIssue> = fresh.into_iter().map(|(_, i)| i).collect();
         issues.extend(launched);
         let checking = self.checking();
+        let tickets = self.store.children(BOARD, true)?;
         let mut out = Vec::new();
         for row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {
             let Some(r) = change_refs(&row.url, &forges).into_iter().next() else { continue };
@@ -910,6 +941,7 @@ impl Wf {
                 live["title"].as_str().map(String::from).or_else(|| reported.and_then(|i| i.thread_title.clone()));
             let named = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
             v["thread"] = json!(named(&row.thread));
+            v["ticketThread"] = json!(row.ticket(&tickets));
             v["threadLink"] = json!(link);
             v["threadTitle"] = json!(title);
             v["issue"] = json!(named(&row.issue));

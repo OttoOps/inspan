@@ -663,7 +663,9 @@ records these layouts at each reference size.
   requests close those issues, and skips the pull requests an open ticket or
   its workers already show. Once the board knows an issue's GitHub node id,
   it asks by that id. A rename or transfer keeps the pull request with its
-  issue even if another issue takes the old address.
+  issue even if another issue takes the old address. The board sends the
+  matching ticket's thread in `ticketThread`, or `null` when no open ticket
+  matches. PRs in progress uses that thread to place the row.
   The row goes to the ticket, including a ticket
   joined with no `issue` whose label matches the report, or else to the
   thread that reported the issue, and counts toward that thread's 10. A
@@ -3950,8 +3952,8 @@ nothing. Neither does reporting an issue that already has a board ticket, open,
 done or still waiting to join. When both sides have a GitHub node id, the
 board matches by that id. Otherwise it uses the issue's full address or,
 for a ticket without an issue, its `repo#n` label. Labels leave out the
-owner, so the same label can match an issue in another owner's repository. If a ticket's
-launch ends before the ticket joins, dropped by hand, by `inspan doctor
+owner, so the same label can match an issue in another owner's repository.
+If a ticket's launch ends before the ticket joins, dropped by hand, by `inspan doctor
 --repair`, or because its thread was archived, deleted, settled or ended
 badly, the entry it took off the list comes back with its id, time, thread,
 dismissal and `github` record, unless another open ticket or launch names the

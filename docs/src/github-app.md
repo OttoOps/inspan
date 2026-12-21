@@ -557,7 +557,10 @@ issues, closing and standalone pull requests, and pull request readiness,
 the board splits each owner's batch by repository access. It uses the App
 token for repositories the App can reach and sends a separate query with
 your login for the rest. It does the same when it checks for renamed
-repositories.
+repositories. If the App returns no issue for a known node id, the board
+asks for that id again with your login. This lets it find a reported issue
+or its closing pull requests after a transfer outside the installation.
+The retry starts on the first page and keeps your login for every page.
 Writes that name only node IDs, such as adding a
 label, linking issues or setting an issue's status, use the repository they
 change, and both repositories when they link two issues; the installation

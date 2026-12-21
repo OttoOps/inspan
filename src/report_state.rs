@@ -288,7 +288,7 @@ fn named(report: &NewIssue, asked: &str) -> bool {
     asked.eq_ignore_ascii_case(&report.repo)
 }
 
-fn filed_just_before(created_at: &str, reported_at: &str) -> bool {
+pub(crate) fn filed_just_before(created_at: &str, reported_at: &str) -> bool {
     let (Some(created), Some(reported)) = (parse_ts(created_at), parse_ts(reported_at)) else { return false };
     match (reported.checked_sub(FILED_BEFORE), reported.checked_add(CLOCK_SKEW)) {
         (Ok(earliest), Ok(latest)) => earliest <= created && created <= latest,

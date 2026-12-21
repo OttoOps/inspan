@@ -172,6 +172,7 @@ export interface PrRow {
 }
 
 export interface LoosePr extends TreePr {
+  ticketThread?: string | null;
   thread?: string | null;
   threadLink?: string | null;
   threadTitle?: string | null;
@@ -187,8 +188,10 @@ export function loosePrs(raw: readonly JsonValue[] | undefined): LoosePr[] {
 
 function looseTicket(p: LoosePr, tickets: readonly Ticket[]): Ticket {
   const ref = p.issueRef ?? p.issue ?? null;
-  const byIssue = ref ? tickets.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)) : undefined;
-  const known = byIssue ?? (p.thread ? tickets.find((t) => !t.done && !t.issue && t.thread === p.thread) : undefined);
+  const known = p.ticketThread !== undefined
+    ? p.ticketThread && tickets.find((t) => !t.done && t.thread === p.ticketThread)
+    : (ref ? tickets.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)) : undefined)
+      ?? (p.thread ? tickets.find((t) => !t.done && !t.issue && t.thread === p.thread) : undefined);
   if (known) return known;
   const title = p.issueTitle || p.threadTitle || p.title || null;
   return { label: ref ? shortRef(ref) : `#${p.number ?? ""}`, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at ?? null, workers: [], loose: true };

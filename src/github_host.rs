@@ -511,6 +511,12 @@ fn issue_state_query(asks: &[&IssueAsk]) -> (String, Value) {
     (query, Value::Object(vars))
 }
 
+fn missing_nodes<'a>(resp: &'a Value, asks: &'a [&IssueAsk], prefix: char) -> impl Iterator<Item = usize> + 'a {
+    asks.iter().enumerate().filter_map(move |(k, ask)| {
+        (ask.node.is_some() && resp["data"].get(format!("{prefix}{k}")).is_some_and(Value::is_null)).then_some(k)
+    })
+}
+
 fn issue_facts(issue: &Value) -> Option<IssueFacts> {
     let closed = match issue["state"].as_str()? {
         "OPEN" => false,
@@ -793,7 +799,16 @@ impl CodeHost for GithubHost {
                 batches += groups.len();
                 let reads = groups.iter().map(|batch| async move {
                     let refs: Vec<_> = batch.indices.iter().map(|&i| chunk[i]).collect();
-                    batch.run(self.closing_batch(&refs, &batch.indices)).await
+                    let mut missing = Vec::new();
+                    let mut found = batch.run(self.closing_batch(&refs, &batch.indices, &mut missing)).await?;
+                    if batch.uses_app() && !missing.is_empty() {
+                        let retry: Vec<_> = missing.iter().map(|&i| chunk[i]).collect();
+                        match batch.with_login(self.closing_batch(&retry, &missing, &mut Vec::new())).await {
+                            Ok(more) => found.extend(more),
+                            Err(e) => tracing::warn!("GitHub closing pull requests retry failed: {e}"),
+                        }
+                    }
+                    Ok::<_, String>(found)
                 });
                 for read in read_groups(reads).await {
                     match read {
@@ -829,7 +844,7 @@ impl CodeHost for GithubHost {
                 batches += groups.len();
                 let reads = groups.iter().map(|batch| {
                     let asks: Vec<_> = batch.indices.iter().map(|&i| sent[i].1).collect();
-                    async move { (batch, batch.run(self.issue_batch(&asks)).await) }
+                    async move { (batch, self.issue_batch(batch, &asks).await) }
                 });
                 for (batch, result) in read_groups(reads).await {
                     match result {
@@ -890,6 +905,7 @@ impl GithubHost {
         &self,
         chunk: &[&IssueAsk],
         indices: &[usize],
+        missing: &mut Vec<usize>,
     ) -> std::result::Result<Vec<(usize, ClosingPr)>, String> {
         let mut out = Vec::new();
         let mut asks: Vec<ClosingAsk> = chunk.iter().zip(indices).map(|(r, &i)| (*r, None, i)).collect();
@@ -903,6 +919,9 @@ impl GithubHost {
                     break;
                 }
             };
+            if page == 0 {
+                missing.extend(missing_nodes(&resp, chunk, 'i').map(|k| indices[k]));
+            }
             let (found, next) = closing_found(&resp, &asks);
             out.extend(found);
             asks = next;
@@ -933,10 +952,29 @@ impl GithubHost {
         Ok(resp)
     }
 
-    async fn issue_batch(&self, asks: &[&IssueAsk]) -> std::result::Result<Vec<ReadOutcome>, String> {
+    async fn issue_batch(
+        &self,
+        batch: &crate::github::OwnerBatch,
+        asks: &[&IssueAsk],
+    ) -> std::result::Result<Vec<ReadOutcome>, String> {
         let (query, vars) = issue_state_query(asks);
-        let resp = self.read_batch(&query, vars, "reported issue").await?;
-        Ok(asks.iter().enumerate().map(|(k, a)| issue_state(&resp, k, a)).collect())
+        let resp = batch.run(self.read_batch(&query, vars, "reported issue")).await?;
+        let mut out: Vec<_> = asks.iter().enumerate().map(|(k, a)| issue_state(&resp, k, a)).collect();
+        if batch.uses_app() {
+            let missing: Vec<_> = missing_nodes(&resp, asks, 'q').collect();
+            if !missing.is_empty() {
+                let retry: Vec<_> = missing.iter().map(|&i| asks[i]).collect();
+                let (query, vars) = issue_state_query(&retry);
+                let retried = batch.with_login(self.read_batch(&query, vars, "reported issue")).await;
+                for (k, i) in missing.into_iter().enumerate() {
+                    out[i] = match &retried {
+                        Ok(resp) => issue_state(resp, k, asks[i]),
+                        Err(_) => ReadOutcome::Failed,
+                    };
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn read_open(&self, repos: &[String], names: &[String]) -> Result<OpenRead> {
@@ -1285,7 +1323,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn issue_states_read_nodes_and_slugs_in_one_query_as_the_owner() {
+    async fn issue_states_retry_only_missing_app_nodes_with_the_login() {
         let gh = Arc::new(FakeGitHub::default());
         gh.set_identities(vec![Ok(Some("app".into()))]);
         gh.set_issue("acme/widgets", crate::fake::github_issue(4, "Open", &[], "2026-11-17T11:59:00Z"));
@@ -1313,8 +1351,12 @@ mod tests {
 
         let reads = GithubHost::new(gh.clone()).issue_states(&asks).await.unwrap();
 
-        assert_eq!(gh.operations(), ["reportStates"]);
-        let call = &gh.calls()[0];
+        assert_eq!(gh.operations(), ["reportStates", "reportStates"]);
+        let calls = gh.calls();
+        assert_eq!(calls[1]["variables"], json!({"id0":"I_deleted"}));
+        assert_eq!(calls[1]["as"], "user");
+        let call = &calls[0];
+        assert_eq!(call["as"], "app");
         assert_eq!(call["scope"]["owner"], "acme");
         assert!(call["scope"]["names"].as_array().unwrap().contains(&json!("elsewhere")), "{call}");
         assert!(!call["variables"].to_string().contains("3000000000"), "{}", call["variables"]);

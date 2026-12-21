@@ -224,8 +224,11 @@ parent and a child, and the service keeps every link and message in its store.
   needs the caller's thread id but no parent link, so any thread can make it.
   The board asks GitHub for the issue's node id before it checks for an
   existing report. If the lookup fails, the board can still record the report
-  and check its identity later. Set `sync: false` to skip all GitHub calls
-  during reporting.
+  and check its identity later. The lookup waits up to five seconds and
+  reserves time to save the report before the call times out. When a retry
+  confirms the original address and [filing time](board.md#new-issues), it
+  keeps the first report's id and thread. Otherwise the new node gets its
+  own entry. Set `sync: false` to skip all GitHub calls during reporting.
   If asked to file only, stop after reporting. If asked to file and fix,
   [follow the PR you open](#confirm-the-pr-watch) even without a worker link.
   The call returns `{ added, message, issue }`. When the issue is already on the list,
@@ -1952,7 +1955,8 @@ shape [`wf.issueStatus`](#wf) returns, with `reason: "kept"` when filing left
 a further-along Status alone. A flow auto-launch whose move fails also posts a
 feed event, and a merge's move reaches the ticket as a "handled for you" line.
 A repository with no planning statuses gets no `issueStatus` field and no
-write, and `sync: false` on `wf.issue` or `wf.fileIssues` skips the move.
+write. `sync: false` on `wf.issue` or `wf.fileIssues` skips the move. So does
+a `wf.issue` lookup that fails to identify the issue.
 
 ### wf.fileIssues
 

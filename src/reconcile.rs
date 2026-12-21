@@ -2165,18 +2165,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     /// with no issue of its own whose thread the row names, as the board's PR list places it.
     fn loose_ticket(&self, row: &crate::store::LoosePr) -> Result<Option<String>> {
         let tickets = self.store.children(BOARD, true)?;
-        let by_issue = tickets
-            .iter()
-            .filter(|t| {
-                t.identity
-                    .issue
-                    .as_deref()
-                    .and_then(crate::board::parse_github_issue_only)
-                    .is_some_and(|gh| row.matches_issue(&gh.slug(), t.identity.issue_node.as_deref()))
-            })
-            .min_by_key(|t| (t.identity.issue_node != row.issue_node, t.child != row.thread));
-        let by_thread = || tickets.iter().find(|t| t.identity.issue.is_none() && t.child == row.thread);
-        Ok(by_issue.or_else(by_thread).map(|t| t.child.clone()))
+        Ok(row.ticket(&tickets).map(String::from))
     }
 
     /// The link of the thread behind a loose row: for a pull request found by its closing
