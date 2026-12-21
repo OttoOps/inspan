@@ -285,6 +285,46 @@ for (const view of ["Current work", "Blocked"]) {
   });
 }
 
+for (const focused of ["Accounts", "Delivery"]) {
+  test(`a held chart shows the remaining blocker when ${focused} has focus`, async ({ page, isMobile }) => {
+    const { flow, recovered, closed } = mixedGlance();
+    const ticket = { ...recovered.tree[4]!, thread: "th-widgets-61", issue: "acme/widgets#61", label: "widgets#61", title: "New work", workers: [] };
+    flow.initiatives.find(i => i.name === "Unstarted")!.ticketThreads = [ticket.thread];
+    const start = { ...recovered, tree: [...recovered.tree, ticket] };
+    await serveBoard(page, start, new FakeLayouts("glance"));
+    const emit = await liveStream(page, start);
+    await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+    await page.goto("./");
+    if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+    const hero = page.locator(".pg-hero");
+    const legend = hero.locator(".pg-legend");
+    await expect(hero.locator('[data-state="blocked"]')).toHaveText("2 blocked");
+    await expect(legend.locator("b")).toHaveText(["Accounts", "Billing", "Delivery"]);
+    const button = legend.locator(`button[title="${focused}"]`);
+    await button.focus();
+    const hover = !isMobile && focused === "Accounts";
+    const lastRing = hero.locator(".pg-rings g").last();
+    if (hover) {
+      const box = (await lastRing.locator("circle").first().boundingBox())!;
+      await page.mouse.move(box.x + box.width, box.y + box.height / 2);
+      await expect(lastRing.locator(".pg-ring-hit:hover title")).toHaveText("Inspect Delivery");
+    }
+    await emit({ ...closed, tree: [...closed.tree, ticket] });
+    await expect(hero.locator('[data-state="blocked"]')).toHaveText("1 blocked");
+    await expect(button).toBeFocused();
+    if (focused === "Delivery") await expect(button).toBeDisabled();
+    if (hover) await expect(lastRing.locator(".pg-ring-hit")).toHaveCount(0);
+    const remaining = legend.getByRole("button", { name: /Unstarted/ });
+    await expect(remaining).toContainText("Blocked");
+    await remaining.focus();
+    await emit({ ...start, rev: 4 });
+    await expect(hero.locator('[data-state="blocked"]')).toHaveText("2 blocked");
+    await expect(remaining).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Unstarted");
+  });
+}
+
 test("count controls retain focus when their last item leaves", async ({ page, isMobile }) => {
   const worker = { thread: "worker", label: "Checks", status: "running", done: false };
   const work = { thread: "t", label: "tools#1", repo: "acme/tools", issue: "acme/tools#1", status: "running", done: false, workers: [worker] };

@@ -57,5 +57,5 @@ export function glancePortfolio(body: Kept<GlanceRow>[], foot: Kept<GlanceRow>[]
         row.tickets.length !== x.tickets.length || row.workers.length !== x.workers.length || row.motion !== x.motion ||
         row.asks.length !== x.asks.length || row.offers.length !== x.offers.length;
     }));
-  return { scope, current, all, included, statuses, workers, tickets, updates, removed, stale: slots.some(({ x }) => x.stale) };
+  return { scope, current, all, included, statuses, workers, tickets, held: !!live, updates, removed, stale: slots.some(({ x }) => x.stale) };
 }
