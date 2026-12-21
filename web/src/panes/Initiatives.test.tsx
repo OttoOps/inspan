@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, screen, within } from "@testing-library/react";
@@ -17,8 +18,18 @@ import { FlowIndex } from "./needs";
 import { issueLayout, tixTally } from "./issues";
 import { dispatchOf, healthCtx, type LatestActivity } from "./tickets";
 import { stamp } from "../shell/time";
-import { tix } from "../test/history";
+import { history, merge, start, tix } from "../test/history";
 import { billing, exportsEpic, noProgress, opsRun, queuedFlow, rootedFlow } from "../test/queued";
+
+function TestOverview({ children }: { children: ReactNode }) {
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  return (
+    <GlanceOverviewSlot.Provider value={{ target }}>
+      <div ref={setTarget} />
+      {children}
+    </GlanceOverviewSlot.Provider>
+  );
+}
 
 function Summary() {
   const s = useInitiativesSummary();
@@ -1348,21 +1359,21 @@ describe("Initiatives with queued work and no ticket", () => {
       <FilterProvider storage={null}>
         <FilterBar includeRollups />
         <GlanceContext.Provider value={layout}>
-          <GlanceOverviewSlot.Provider value={{ target: null }}>
+          <TestOverview>
             <Summary />
             <Initiatives />
-          </GlanceOverviewSlot.Provider>
+          </TestOverview>
         </GlanceContext.Provider>
       </FilterProvider>,
       state(1, "failed"),
       { flow },
     );
     const hero = within(screen.getByRole("region", { name: "Initiative progress" }));
-    const counts = () => [...document.querySelectorAll(".pg-status [data-state=blocked], .pg-work button")].map((b) => b.textContent);
+    const counts = () => [...document.querySelectorAll(".pg-summary button[data-state=blocked] > span:last-child, .pg-activity button")].map((b) => b.textContent);
     expect(screen.getByTestId("summary")).toHaveTextContent("6 3 blocked");
     await user.click(hero.getByRole("button", { name: "All groups 6" }));
-    expect(hero.getByText("Last known")).toBeInTheDocument();
-    expect(hero.getByRole("button", { name: "View all 6 groups" })).toHaveTextContent("All 6");
+    expect(hero.getByText(/Board stale/)).toBeInTheDocument();
+    expect(hero.getByRole("button", { name: "All groups 6" })).toHaveAttribute("aria-pressed", "true");
     expect(counts()).toEqual(["3 blocked", "2 workers running", "3 open tickets"]);
     await emit(state(2, "running"));
     await user.click(hero.getByRole("button", { name: "Show updates" }));
@@ -1420,7 +1431,7 @@ describe("Initiatives with queued work and no ticket", () => {
     const pending = { status: "launching", launchId: "launch-10" };
     const { emit, user, inspected } = await mountPane(
       <GlanceContext.Provider value={true}>
-        <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
+        <TestOverview><Initiatives /></TestOverview>
       </GlanceContext.Provider>,
       boardState({ tree: [ticket(10, { ...pending, launch: "preparing", thread: null })] }),
     );
@@ -1441,17 +1452,45 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(document.querySelector(".ini-g-state")).toHaveTextContent("Launch stuck");
   });
 
+  it("names the newest visible change by PR identity or matching ticket, including a multi-ticket merge", async () => {
+    const tree = [
+      ticket(10, { title: "Deploy reports", pr: pr(55, { title: "Update report formats", url: "https://github.com/acme/reports/pull/55" }) }),
+      ticket(11, { title: "Backfill invoices", workers: [worker("w", { pr: pr(55, { title: "Round tax totals" }) })] }),
+    ];
+    const events = [merge(55, 0, [tix("th-10")]), merge(58, 2, [tix("th-10"), tix("th-11")]), start("th-10", 5)];
+    const { user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar />
+        <GlanceContext.Provider value={true}>
+          <TestOverview><Initiatives /></TestOverview>
+        </GlanceContext.Provider>
+      </FilterProvider>,
+      boardState({ tree, history: history(events) }),
+    );
+    const change = () => document.querySelector(".pg-event");
+    expect(change()).toHaveTextContent("Merged · Round tax totals");
+    expect(change()).not.toHaveTextContent("now ago");
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "invoices");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(change()).toHaveTextContent("Merged · Backfill invoices");
+    await user.clear(search);
+    await user.type(search, "start");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(change()).toHaveTextContent("Started · Deploy reports");
+  });
+
   it("keeps the due decision in the status count when a worker is also running", async () => {
     const tree = [ticket(10, { workers: [worker("w", { status: "running" })] })];
     await mountPane(
       <GlanceContext.Provider value={true}>
-        <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
+        <TestOverview><Initiatives /></TestOverview>
       </GlanceContext.Provider>,
       boardState({ tree, cards: [card({ ticket: "th-10" })] }),
     );
     expect(document.querySelector(".ini-g-health")).toHaveTextContent("Needs you");
-    expect(document.querySelector(".pg-status")).toHaveTextContent("1 needs you");
-    expect(document.querySelector(".pg-work")).toHaveTextContent("1 worker running");
+    expect(document.querySelector(".pg-summary")).toHaveTextContent("1 needs you");
+    expect(document.querySelector(".pg-activity")).toHaveTextContent("1 worker running");
   });
 
   it("uses the snoozed launch offer before a ticketless rollup's cached request", async () => {
@@ -1506,7 +1545,7 @@ describe("Initiatives with queued work and no ticket", () => {
     const parent = ticket(10, { status: "running", busySince: minsAgo(180), upAt: minsAgo(400), workers: [worker("w", { status: "failed" })] });
     const { sources } = await mountPane(
       <GlanceContext.Provider value={true}>
-        <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
+        <TestOverview><Initiatives /></TestOverview>
       </GlanceContext.Provider>,
       boardState({ tree: [parent], cards: [report] }),
     );
@@ -1515,21 +1554,22 @@ describe("Initiatives with queued work and no ticket", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await act(async () => void (await vi.advanceTimersByTimeAsync(3 * 3600_000)));
-    expect(document.querySelector(".pg-status")).toHaveTextContent(/^1 blocked$/);
+    expect(document.querySelector(".pg-summary")).toHaveTextContent(/^1 blocked$/);
     expect(document.querySelector(".ini-g-state")).toHaveTextContent(/Worker failed.*Stalled 3h/);
   });
 
   it.each([
-    { epic: false, due: false }, { epic: false, due: true },
-    { epic: true, due: false }, { epic: true, due: true },
-  ])("keeps a watcher stall beside a running sibling (epic watcher $epic, decision due $due)", async ({ epic, due }) => {
+    { epic: false, due: false, running: true }, { epic: false, due: true, running: true },
+    { epic: true, due: false, running: true }, { epic: true, due: true, running: true },
+    { epic: false, due: true, running: false },
+  ])("keeps a stall visible (epic watcher $epic, decision due $due, running sibling $running)", async ({ epic, due, running }) => {
     const report = card({ kind: "report", ticket: "th-10", watch: { cause: "busyStall", since: minsAgo(180) } });
     const stuck = ticket(10, { isEpicWatcher: epic, status: "running", busySince: minsAgo(180), upAt: minsAgo(400) });
-    const sibling = ticket(11, { parentIssue: epic ? "acme/widgets#10" : null, workers: [worker("busy", { status: "running" })] });
+    const sibling = ticket(11, { parentIssue: epic ? "acme/widgets#10" : null, status: "idle", workers: running ? [worker("busy", { status: "running" })] : [] });
     const cards = due ? [report, card({ id: "gate", ticket: "th-11" })] : [report];
     await mountPane(
       <GlanceContext.Provider value={true}>
-        <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
+        <TestOverview><Initiatives /></TestOverview>
       </GlanceContext.Provider>,
       boardState({ tree: [stuck, sibling], cards }),
     );
@@ -1538,7 +1578,11 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(document.querySelector(".ini-g-health")).toHaveTextContent(due ? "Needs you" : "Stalled");
     expect(document.querySelector(".ini-g-state")).toHaveTextContent("Stalled 3h");
     expect(hero.queryByRole("button", { name: /moving/ })).toBeNull();
-    expect(hero.getByRole("button", { name: "1 worker running" })).toBeInTheDocument();
+    expect(hero.getByRole("button", { name: running ? "1 worker running" : "0 workers running" })).toBeInTheDocument();
+    const stuckLane = hero.getByRole("heading", { name: /What’s stuck/ }).closest("section");
+    expect(stuckLane).toHaveTextContent("Stalled 3h");
+    if (running) expect(stuckLane).toHaveTextContent(/Running|1 worker/);
+    expect(document.querySelectorAll(".pg-work")).toHaveLength(1);
   });
 
   it.each([false, true])("holds a focused worker when its ticket leaves (sibling stays: %s)", async (sibling) => {
@@ -1546,9 +1590,9 @@ describe("Initiatives with queued work and no ticket", () => {
     const rest = sibling ? [ticket(92, { issue: null, repo: null })] : [];
     const { user, emit } = await mountPane(
       <GlanceContext.Provider value={true}>
-        <GlanceOverviewSlot.Provider value={{ target: null }}>
+        <TestOverview>
           <Initiatives />
-        </GlanceOverviewSlot.Provider>
+        </TestOverview>
       </GlanceContext.Provider>,
       boardState({ tree: [standalone, ...rest] }),
     );

@@ -11,6 +11,7 @@ import type { InspectTarget } from "./inspect";
 import type { Milestone, Placer } from "./movement";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
+import { wakeText } from "./snooze";
 import { issueId, WAIT_WORD } from "./queue";
 import { runHeld, startOrder } from "./queueLead";
 import {
@@ -102,19 +103,21 @@ export interface Wait {
   source: string;
 }
 
-export interface InitRow {
+interface GroupStatus {
+  mark: Mark;
+  word: string;
+  blocker?: string;
+  queuedIssue?: GraphNode;
+}
+
+export interface InitRow extends GroupStatus {
   id: string;
   name: string;
   meta: string;
   tag: string | null;
-  mark: Mark;
-  word: string;
   current: boolean;
   motion: string;
-  stall: string;
-  tickets: WorkLink[];
-  workers: WorkLink[];
-  stale: boolean;
+  delay?: string;
   progress: Progress;
   keys: string[];
   slots: number;
@@ -130,6 +133,9 @@ export interface InitRow {
   more: boolean;
   ready: number;
   readyIds: string[];
+  workers: WorkLink[];
+  tickets: WorkLink[];
+  stale: boolean;
   launching: number;
   runId: string | null;
   phases: Phase[];
@@ -287,7 +293,7 @@ function waitOf(t: Ticket): Omit<Wait, "fact"> | null {
   const nodes = [t, ...(t.workers ?? []).filter((w) => !w.done)];
   if (nodes.some((x) => x.paused === true || x.status === "paused")) return null;
   const ref = t.label;
-  if (nodes.some((x) => !!x.readyWait || ciPending(x))) return { ref, code: "ci", label: WAIT_LABELS.ci, inferred: false, source: `Wait of ${ref}, from its pull request checks` };
+  if (nodes.some(waitingOnCi)) return { ref, code: "ci", label: WAIT_LABELS.ci, inferred: false, source: `Wait of ${ref}, from its pull request checks` };
   if (nodes.some((x) => !!x.gate && protocolGate(x.gate))) return null;
   const gated = nodes.filter((x): x is TreeWorker & { gate: string } => !!x.gate);
   const codes = new Set(gated.map((x) => x.inferredWait?.reason));
@@ -422,43 +428,79 @@ function busyStall(t: Ticket, asks: readonly PlacedCard[]) {
   const busy = Date.parse(t.busySince ?? "");
   if (!busy) return;
   const spell = Math.max(busy, Date.parse(t.upAt ?? "") || 0);
-  return asks.find(c => !c.resolved && c.watch?.cause === "busyStall" && Date.parse(c.watch.since) >= spell);
+  return asks.find(c => !c.resolved && !c.escalation?.recovered && c.watch?.cause === "busyStall" && Date.parse(c.watch.since) >= spell);
 }
 
-function motionOf(g: TicketGroup, now: number) {
-  let stall = "";
-  const active: TicketRow[] = [];
-  for (const row of g.rows) {
-    const watch = busyStall(row.t, row.open)?.watch;
-    if (watch) {
-      if (!stall) stall = `${row.t.label} · Stalled ${minsText(minsSince(watch.since, now) ?? 0)}`;
-    } else if (!row.watcher && (running(row.t) || row.t.workers?.some(running))) active.push(row);
-  }
+function motionOf(g: TicketGroup): string {
+  const active = g.rows.filter(({ watcher, t, open }) => !watcher && !busyStall(t, open) && (running(t) || t.workers?.some(running)));
   const first = active[0];
-  const task = first && (titleOf(first.t) || first.n?.title || first.t.label);
-  const motion = [task, active.length > 1 && `+${active.length - 1} more`].filter(Boolean).join(" · ");
-  return { motion, stall };
+  if (!first) return "";
+  const worker = first.t.workers?.find(running);
+  const task = worker?.humanTitle || titleOf(first.t) || first.n?.title || worker?.label || first.t.label;
+  return [task, active.length > 1 && `+${active.length - 1} more`].filter(Boolean).join(" · ");
 }
 
-function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, health: Health, held: ReadonlySet<string>): [Mark, string] | null {
-  const blocked = c.blocked || c.failed || g.rows.some((r) =>
-    r.t.status === "blocked" || failureOf(r.t) || graphBlocked(r.n, fx) ||
-    r.open.some((card) => !card.resolved && !card.escalation?.recovered && FAIL_KINDS.has(card.kind)),
-  );
-  if (blocked || g.queued?.some((q) => q.phase.includes("blocked"))) return ["fail", "Blocked"];
+function knownWaits(t: Ticket): string[] {
+  return [t, ...(t.workers ?? [])].flatMap(node => {
+    if (node.done) return [];
+    const ref = node === t ? t.label : workLink(t, node).label;
+    const name = blind(node) ? ref + " · Last known" : ref;
+    if (node.paused || node.status === "paused") return [name + " · Paused"];
+    if (node.status !== "waiting" && node.status !== "idle") return [];
+    const reason = node.gate === "review" ? WAIT_LABELS.review : waitingOnCi(node) ? WAIT_LABELS.ci : null;
+    return reason ? [name + " · " + reason] : [];
+  });
+}
+
+function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode {
+  const graph = new Set<string>();
+  for (const r of g.rows) {
+    const failed = failureOf(r.t);
+    if (failed) return `${failed.reason} · ${titleOf(r.t) || r.t.label}`;
+    const ask = r.open.find((a) => !a.resolved && !a.escalation?.recovered && FAIL_KINDS.has(a.kind));
+    if (ask) return `${r.t.label} · ${ask.cause || ask.ask || "Waiting for your reply"}`;
+    if (r.n) graph.add(refKey(r.n.id));
+  }
+  const i = g.init;
+  if (i?.epicId) graph.add(refKey(i.epicId));
+  for (const id of i?.progress.graphWaiting ?? []) graph.add(refKey(id));
+  const blocked: GraphNode[] = [];
+  for (const key of graph) {
+    const n = fx.nodes.get(key);
+    if (!n || !graphBlocked(n, fx)) continue;
+    blocked.push(n);
+    const deps = (n.blockedBy ?? []).filter((id) => fx.nodes.get(refKey(id))?.state !== "closed");
+    if (deps.length) {
+      const first = deps[0]!;
+      const title = fx.nodes.get(refKey(first))?.title;
+      const others = deps.length > 1 ? ` +${deps.length - 1} more` : "";
+      return `${n.label} needs ${shortRef(first)}${others}${title ? ` · ${title}` : ""}`;
+    }
+  }
+  if (blocked.length > 1 && blocked.every(n => n.external)) return `${blocked.length} issues have external blockers`;
+  const first = blocked[0];
+  if (first) return first.external ? `${first.label} · External blocker` : first;
+  const stopped = g.rows.find(r => r.t.status === "blocked" || r.st === "blocked");
+  if (stopped) return i?.health.state === "blocked" && i.health.reason || `${stopped.t.label} blocked · ${titleOf(stopped.t) || "Cause unknown"}`;
+  return g.queued?.some((q) => q.phase.includes("blocked")) ? "Blocked in queue" : "";
+}
+
+function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, held: ReadonlySet<string>): GroupStatus | null {
+  const blocker = blockerOf(g, fx);
+  if (blocker || c.blocked || c.failed) {
+    const operator = g.rows.some(r => r.open.some(a => !a.resolved && !a.escalation?.recovered && FAIL_KINDS.has(a.kind)));
+    return { mark: "fail", word: operator ? "Blocked on you" : "Blocked", ...(typeof blocker === "string" ? { blocker } : { queuedIssue: blocker }) };
+  }
   const i = g.init;
   if (!i) return null;
-  const p = i.progress;
-  const refs = [i.epicId, ...(p.graphWaiting ?? [])];
-  if (refs.some((id) => id && graphBlocked(fx.nodes.get(refKey(id)), fx))) return ["fail", "Blocked"];
   if (g.rows.length) {
     const stalled = stalledMembers(fx, i);
-    return p.graphWaiting?.some(id => stalled.has(refKey(id)) && !held.has(refKey(id))) ? ["fail", "Blocked"] : null;
+    const id = i.progress.graphWaiting?.find(id => stalled.has(refKey(id)) && !held.has(refKey(id)));
+    return id ? { mark: "fail", word: "Blocked", blocker: shortRef(id) + " · Stalled in run" } : null;
   }
-  if (i.completed === true && c.total && c.done === c.total && !p.moreSubIssues) return ["idle", "Completed"];
-  if (health.state === "snoozed" || health.state === "needs_you") return null;
-  if (c.ready) return ["idle", "Ready"];
-  if (c.waiting) return ["idle", "Waiting"];
+  if (i.completed === true && c.total && c.done === c.total && !i.progress.moreSubIssues) return { mark: "idle", word: "Completed" };
+  if (c.ready) return { mark: "idle", word: "Ready" };
+  if (c.waiting) return { mark: "idle", word: "Waiting" };
   return null;
 }
 
@@ -477,7 +519,7 @@ function workLink(t: Ticket, w?: TreeWorker): WorkLink {
   };
 }
 
-function healthLabel(health: Health) {
+function healthLabel(health: Health): GroupStatus {
   const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
   return { mark, word: health.state === "stalled" ? `${word} ${minsText(health.mins ?? 0)}` : word };
 }
@@ -492,21 +534,33 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     const asks = asksOf(source);
     const offers = offersOf(g, ctx);
     const counts = countsOf(g, tag, d.held);
-    const status = includeRollups && health.state !== "blocked_on_operator" ? rollupStatus(g, ctx.fx, counts, health, d.held) : null;
-    const uncertain = g.rows.some(({ t }) => unread(t));
-    const { motion, stall } = motionOf(g, ctx.now);
-    let label = status ? { mark: status[0], word: status[1] } : healthLabel(health);
-    if (includeRollups && !motion && (label.mark === "pause" || label.mark === "adv") &&
-        g.rows.every(r => unread(r.t) || expectedWait(r.t) || !quietRow(r))) {
-      label = { mark: "idle", word: uncertain ? "Status unconfirmed" : "Waiting" };
-    }
-    if (includeRollups && stall && label.mark !== "fail" && !offers.length &&
-        g.rows.every(r => r.cards.every(card => card.watch?.cause === "busyStall"))) {
-      label = { mark: "pause", word: "Stalled" };
-    }
+    const status = includeRollups ? rollupStatus(g, ctx.fx, counts, d.held) : null;
+    let label = status ?? healthLabel(health);
     const progress = progressOf(g, counts, false);
     const n = g.rows.length;
     const work = g.rows.filter((r) => !r.watcher);
+    const uncertain = source.rows.find(r => unread(r.t));
+    const last = uncertain && failureOf(uncertain.t);
+    const snoozes = [...snoozedOf(g), ...offersOf(g, ctx, ctx.snoozed ?? [])];
+    const snooze = snoozes.length && d.attention.waits.find(w => snoozes.includes(w.card));
+    const delay = [
+      uncertain && [uncertain.t.label, "Status unconfirmed", last && `Last known · ${last.reason}`].filter(Boolean).join(" · "),
+      ...source.rows.flatMap(r => r.watcher ? [] : knownWaits(r.t)),
+      snooze && [snooze.target, snooze.reason, `Wakes ${wakeText(snooze.wakes, ctx.now)}`].filter(Boolean).join(" · "),
+    ].filter(Boolean).join(" · ");
+    if (includeRollups && !n && label.mark !== "fail") {
+      if (offers.length) label = { mark: "need", word: "Needs you" };
+      else if (snooze) label = { mark: "idle", word: "Snoozed" };
+    }
+    const motion = motionOf(g);
+    if (includeRollups && !motion && (label.mark === "adv" ||
+        (label.mark === "pause" && work.every(r => unread(r.t) || expectedWait(r.t) || !quietRow(r))))) {
+      label = { mark: "idle", word: uncertain ? "Status unconfirmed" : "Waiting" };
+    }
+    if (includeRollups && label.mark !== "fail" && !offers.length && g.rows.some(r => busyStall(r.t, r.open)) &&
+        g.rows.every(r => r.cards.every(card => card.watch?.cause === "busyStall"))) {
+      label = { mark: "pause", word: "Stalled" };
+    }
     return {
       id: g.id,
       name: adHoc ? "Standalone" : g.name,
@@ -515,10 +569,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       ...label,
       current: !adHoc && (n > 0 || !!source.queued),
       motion,
-      stall,
-      tickets: g.rows.map(({ t }) => workLink(t)),
-      workers: g.rows.flatMap(({ t }) => (t.workers ?? []).filter(running).map((w) => workLink(t, w))),
-      stale: uncertain,
+      delay,
       progress,
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
@@ -534,6 +585,9 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       more: counts.total !== null && g.init?.progress.moreSubIssues === true,
       ready: counts.ready,
       readyIds: counts.readyIds,
+      tickets: g.rows.map(({ t }) => workLink(t)),
+      workers: g.rows.flatMap(({ t }) => (t.workers ?? []).filter(running).map((w) => workLink(t, w))),
+      stale: !!uncertain,
       launching: work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length,
       runId: g.init?.runId ?? null,
       phases: phasesOf(g),
@@ -549,6 +603,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
 export type InvKind = "failed" | "stuck" | "gone" | "escalated" | "blocker" | "stalled" | "silent";
 
 export interface Investigation {
+  stall?: string;
   key: string;
   init: string;
   name: string;
@@ -609,14 +664,14 @@ function failureOf(t: Ticket): Failure | null {
 }
 
 const prWaits = (p: TreePr | null | undefined) => p?.state === "queued" || (p?.state === "open" && p.readiness?.checks === "pending");
-const ciPending = (x: TreeWorker) => [x.pr, ...(x.otherPrs ?? [])].some(prWaits);
+const waitingOnCi = (x: TreeWorker) => !!x.readyWait || [x.pr, ...(x.otherPrs ?? [])].some(prWaits);
 
 function expectedWait(t: Ticket): boolean {
-  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || !!x.readyWait || ciPending(x);
+  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || waitingOnCi(x);
   return parked(t) || (!!t.launch && t.launch !== "stuck") || (t.workers ?? []).some((w) => !w.done && parked(w));
 }
 
-function unread(t: Ticket): boolean {
+export function unread(t: Ticket): boolean {
   return blind(t) || (t.workers ?? []).some((w) => !w.done && blind(w));
 }
 
@@ -700,8 +755,6 @@ function signalOf(r: TicketRow, down: () => number, ctx: InvContext, open: reado
   }
   const blocker = asks.find((c) => FAIL_KINDS.has(c.kind));
   if (blocker && down() > 0) return { kind: "blocker", reason: "Blocker", mins: minsSince(blocker.at, ctx.now), ask: blocker, w: null };
-  const stall = busyStall(r.t, asks);
-  if (stall?.watch) return { kind: "stalled", reason: "Stalled", mins: minsSince(stall.watch.since, ctx.now), ask: stall, w: null };
   return null;
 }
 
@@ -714,11 +767,15 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
     for (const r of g.rows) {
       let down: ReturnType<typeof downstream> | null = null;
       const impact = () => (down ??= downstream(g, [r], ctx));
-      const sig = signalOf(r, () => impact().holds, ctx, d.attention.open);
+      const watch = busyStall(r.t, r.open);
+      const mins = minsSince(watch?.watch?.since, ctx.now);
+      const sig: Signal | null = signalOf(r, () => impact().holds, ctx, d.attention.open) ??
+        (watch ? { kind: "stalled", reason: "Stalled", mins, ask: watch, w: null } : null);
       if (!sig) continue;
       used.add(r.key);
       out.push({
         key: `${sig.kind}:${r.key}`,
+        stall: mins !== null ? `Stalled ${minsText(mins)} · ${joinRefs([refOf(r)])}` : undefined,
         init: g.id,
         name,
         kind: sig.kind,
@@ -734,7 +791,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
         trace: impact().trace,
       });
     }
-    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !node.readyWait && !ciPending(node)))) continue;
+    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !waitingOnCi(node)))) continue;
     const quiet = g.rows
       .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
       .map((r) => [r, sinceMins(r.t, ctx.now)] as const)
@@ -781,6 +838,7 @@ export function keepSlots<T>(items: readonly T[], frame: readonly string[] | nul
 }
 
 export interface GlanceRow extends InitRow {
+  stall?: string;
   sig: Investigation | null;
   sigs: number;
   launch: string;
@@ -845,7 +903,16 @@ export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation
     const sig = own[0] ?? null;
     const launch = launchOf(x, live);
     const phase = shownPhase(x, sig, launch);
-    return { ...x, sig, sigs: own.length, launch, phase, wait: shownWait(x, sig, launch, phase), mile: miles.get(x.id) ?? null };
+    const issue = x.queuedIssue;
+    let blocker = x.blocker;
+    if (issue) {
+      const w = live && [...live.blocked, ...live.queue, ...live.skipped].find(b => refKey(issueId(b)) === refKey(issue.id))?.wait;
+      const pr = w?.targets.find(t => t.kind === "pr");
+      const reason = w ? holdWord(w) + (pr ? ` ${pr.repo === issue.repo ? "" : pr.repo}#${pr.number}` : "") : "Blocked in queue";
+      blocker = `${issue.label} · ${reason}`;
+    }
+    const stall = own.find(i => i.stall)?.stall;
+    return { ...x, blocker, sig, stall, sigs: own.length, launch, phase, wait: shownWait(x, sig, launch, phase), mile: miles.get(x.id) ?? null };
   });
 }
 

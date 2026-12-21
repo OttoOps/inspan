@@ -15,7 +15,6 @@ import { focusStop } from "../layout/rowNav";
 import { measureFit } from "../layout/stackedDispatch";
 import { hm, stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
-import { isStale } from "../store/store";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { EvidenceLink, GlanceMovement, MOVE_WORD, whenTitle } from "./GlanceMovement";
 import { AGE_TICK_MS, useNow } from "./hooks";
@@ -29,10 +28,11 @@ import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useM
 import { age, FlowIndex, shortRef } from "./needs";
 import { visibleAttention } from "./attention";
 import { dispatchOf, healthCtx, minsText } from "./tickets";
-import { useDispatch } from "./useDispatch";
+import { useDispatch, type DispatchView } from "./useDispatch";
 import "./initiatives.css";
 
 interface InitView {
+  source: DispatchView;
   rows: InitRow[];
   all: InitRow[];
   inv: Investigation[];
@@ -59,7 +59,7 @@ function useInitRows(now: number, portfolio: boolean): InitView | null {
     const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
     const asOf = offline === null ? null : read;
     const place = placerOf(d, fx);
-    if (!filter.on) return { rows: all, all, inv, asOf, t3Down, filter, place };
+    if (!filter.on) return { source: view, rows: all, all, inv, asOf, t3Down, filter, place };
     const matches = matchingInitiatives(d, fx, filter, portfolio);
     if (portfolio) {
       const rows = all.filter((x) => matches.has(x.id)).map((x) => ({
@@ -67,13 +67,13 @@ function useInitRows(now: number, portfolio: boolean): InitView | null {
         asks: x.asks.filter((a) => filter.card(a.card)),
         offers: x.offers.filter((a) => filter.card(a.card)),
       }));
-      return { rows, all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
+      return { source: view, rows, all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
     }
     const seen = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: view.now, attention: visibleAttention(d.attention, filter.card) });
     const nth = new Map(all.flatMap((x) => x.asks.map((a) => [cardKey(a.card), a.nth] as const)));
     const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now))
       .map((x) => ({ ...x, asks: x.asks.map((a) => ({ ...a, nth: nth.get(cardKey(a.card)) ?? a.nth })) }));
-    return { rows: rows.filter((x) => matches.has(x.id)), all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
+    return { source: view, rows: rows.filter((x) => matches.has(x.id)), all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
   }, [view, now, offline, graph, graphStale, filter, portfolio]);
 }
 
@@ -450,7 +450,6 @@ const SCOPE_LABEL: Record<GlanceList, string> = {
 const invKey = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key);
 
 interface Frame {
-  target: HTMLDivElement | null;
   inv: string[];
   body: string[];
   foot: string[];
@@ -489,7 +488,6 @@ export function Initiatives() {
   const [pick, select] = useState<GlanceList>("all");
   const overview = useContext(GlanceOverviewSlot);
   const revealPane = useRevealPane();
-  const stale = useBoard(isStale);
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
@@ -561,8 +559,10 @@ export function Initiatives() {
   const signature = JSON.stringify([!!glance, shown.filter.sig]);
   if (sig.current !== signature) {
     sig.current = signature;
-    if (pick !== "all") select("all");
-    if (chosen) choose(null);
+    const previous = overview?.selection?.current;
+    const saved = glance && previous?.filter === shown.filter.sig ? previous : null;
+    select(saved?.status ?? saved?.scope ?? "all");
+    choose(saved?.scope ?? null);
     frame.current = null;
   }
   const { rows, inv, asOf } = shown;
@@ -591,8 +591,8 @@ export function Initiatives() {
   const [fresh, asOfText, t3Text] = was?.notes ?? [freshNow, asOfNow, t3Now];
   const placed = new Set([...invSlots, ...bodySlots, ...footSlots].map((x) => x.key));
   const arrived = [...inv.map(invKey), ...rows.map((x) => x.id)].filter((k) => !placed.has(k));
-  const target = was && glance === true && (!was.target || was.target.isConnected) ? was.target : overview?.target ?? null;
-  frame.current = { target, inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
+  const target = overview?.target;
+  frame.current = { inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
   if (!was) {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
@@ -639,8 +639,8 @@ export function Initiatives() {
   const show = (next: GlanceList, stay = false) => {
     if (next === "all" || next === "current") choose(next);
     select(next);
+    if (stay) return overview?.revealInitiatives?.();
     if (!phone) revealPane("initiatives");
-    if (stay && !phone) return;
     const origin = document.activeElement;
     requestAnimationFrame(() => {
       if (document.activeElement !== origin && document.activeElement !== document.body) return;
@@ -648,15 +648,39 @@ export function Initiatives() {
       if (el) focusStop(el);
     });
   };
-  const progress = overview ? (
+  const showDetails = (what: "initiatives" | "history" | "needs" | "details") => {
+    if (what === "details") return overview?.details?.();
+    if (!phone || what === "needs") revealPane(what === "history" ? "initiatives" : what);
+    requestAnimationFrame(() => {
+      const visible = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+        .find(el => !el.closest("[hidden], [inert]") && (el.checkVisibility?.({ visibilityProperty: true }) ?? true));
+      const node = what === "needs"
+        ? visible('[data-pane="needs"] .nc-undo:enabled') ??
+          visible('[data-pane="needs"] .nc :is(button:enabled, a[href]), [data-pane="needs"] .nc-all[aria-controls]:not([aria-disabled="true"])') ??
+          visible('[data-pane="needs"] .nc-glance-say')
+        : pane.current?.querySelector<HTMLElement>(what === "history" ? ".mv-head" : work ? ".ini-scope h2" : "tbody tr[data-init], tfoot tr[data-init], .phone-heading");
+      if (node) {
+        if (node.matches("tr") || what === "needs") focusStop(node);
+        else {
+          node.focus({ preventScroll: true });
+          node.scrollIntoView?.({ block: phone && what === "history" ? "start" : "nearest" });
+        }
+      }
+    });
+  };
+  const progress = overview && target ? (
     <GlanceOverview
-      lists={lists}
-      status={status}
+      key={shown.filter.sig}
+      view={shown.source}
+      moved={moved}
       refresh={() => { frame.current = null; bump(); }}
-      filtered={shown.filter.on}
-      uncertain={!!(stale || asOfNow || freshNow || t3Now || flow?.error || (flow && !flow.data) || arrived.length)}
       onInspect={onInspect}
+      onDetails={showDetails}
+      lists={lists}
+      chosen={chosen}
+      selected={status?.state ?? null}
       onShow={show}
+      jump={jump}
     />
   ) : null;
   return (
@@ -671,9 +695,9 @@ export function Initiatives() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {target ? createPortal(<div {...hold.also}>{progress}</div>, target) : progress}
+      {target && progress ? createPortal(<div {...hold.also}>{progress}</div>, target) : null}
       {glance ? <GlanceMovement held={hold.held} moved={moved} /> : null}
-      {phone && scope === "all" ? <h2 className="phone-heading" tabIndex={-1}>All groups</h2> : null}
+      {phone && scope === "all" ? <h2 className="phone-heading" tabIndex={-1}>All initiatives</h2> : null}
       {fresh ? (
         <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}

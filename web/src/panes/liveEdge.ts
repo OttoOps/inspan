@@ -406,6 +406,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement, S exte
     const scroll = (e: Event) => {
       const t = e.target;
       const el = node.current;
+      if (t instanceof Element && t.hasAttribute("data-navigate-scroll")) return;
       if (el && t instanceof Node && (el.contains(t) || t.contains(el))) touch();
     };
     const press = (e: Event) => {

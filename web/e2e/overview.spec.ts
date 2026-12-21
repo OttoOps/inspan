@@ -132,7 +132,7 @@ const DOCK = ["needs", "initiatives", "issues", "prs"] as const;
 test.describe("the default Overview at desktop sizes", () => {
   test.skip(({ isMobile }) => isMobile, "Glance runs at desktop width");
 
-  for (const [width, height] of DESKTOP) {
+  for (const [width, height] of [[1024, 768], [1366, 768], ...DESKTOP] as const) {
     test(`opens Glance when nothing is saved and keeps Needs you and the first initiatives in view at ${width} by ${height} for 0 and 1 asks`, async ({ page }) => {
       const layouts = new FakeLayouts(null);
       const emit = await openLive(page, width, height, board(0), layouts);

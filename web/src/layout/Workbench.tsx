@@ -328,13 +328,22 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const glanceSelected = layout.active === GLANCE_PRESET;
   const beforeGlance = layout.beforeGlance;
   const glance = glanceSelected && !needsMaximized;
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const place = useCallback((node: HTMLDivElement | null) => {
+    setTarget(node);
+    onDashboardChange?.(!!node);
+  }, [onDashboardChange]);
+  const maximized = useSyncExternalStore(controller.subscribe, () => !!controller.maximizedPane());
   const hasInitiatives = useSyncExternalStore(controller.subscribe, () => controller.isShown("initiatives"));
-  useLayoutEffect(() => {
-    onDashboardChange?.(glance && hasInitiatives);
-    return () => onDashboardChange?.(false);
-  }, [glance, hasInitiatives, onDashboardChange]);
-  const [target, place] = useState<HTMLDivElement | null>(null);
-  const overview = useMemo(() => glance ? { target, place } : null, [glance, target]);
+  const dashboard = glance && hasInitiatives && !editing && !maximized;
+  const overview = useMemo(() => dashboard ? {
+    target,
+    revealInitiatives: () => controller.reveal("initiatives"),
+    details() {
+      dock.current?.focus({ preventScroll: true });
+      dock.current?.scrollIntoView?.({ block: "start" });
+    },
+  } : null, [controller, dashboard, target]);
   const glanceButton = useRef<HTMLButtonElement>(null);
   const [retry, setRetry] = useState<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
@@ -363,6 +372,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
     (id: string) => {
       if (!controller.isShown(id) && base.some((p) => p.id === id)) controller.show(id);
       controller.reveal(id);
+      if (layoutRef.current.active === GLANCE_PRESET) dock.current?.scrollIntoView?.({ block: "start" });
       reveal.current = { id, until: performance.now() + REVEAL_MS };
       requestCheck.current();
     },
@@ -550,7 +560,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
               type="button"
               className="glance-toggle"
               aria-pressed={glanceSelected}
-              title={glanceSelected ? `Return to ${beforeGlance.name}` : "Show decisions and initiative progress together"}
+              title={glanceSelected ? `Return to ${beforeGlance.name}` : "See what’s moving, what’s stuck and why"}
               disabled={!api || !layout.resettable}
               onClick={layout.toggleGlance}
             >
@@ -560,7 +570,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
           ) : null}
           <div className="bench" ref={bench} data-preset={layout.active} data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
             {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
-            <div className="bench-main">
+            <div className="bench-main" data-navigate-scroll={dashboard ? "" : undefined}>
               {editing ? <EditBar panes={base} dock={extra} layout={layout} onDone={() => onEditingChange(false)} /> : null}
               {!editing && glanceSlot && (layout.loadError || retry) ? (
                 <div className="layout-problem" role="alert">
@@ -584,7 +594,8 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
                   {layout.error}
                 </p>
               ) : null}
-              <div className="bench-dock" ref={dock}>
+              {dashboard ? <div className="glance-home" tabIndex={-1} ref={place} /> : null}
+              <div className="bench-dock" ref={dock} tabIndex={dashboard ? -1 : undefined}>
                 <GlanceOverviewSlot.Provider value={overview}>
                   <DockviewReact
                     className="workbench"

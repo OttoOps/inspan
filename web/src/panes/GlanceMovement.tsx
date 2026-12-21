@@ -8,6 +8,9 @@ import { useBoardFilter } from "../filter/FilterProvider";
 import { GlanceContext } from "../layout/context";
 import { Icon } from "../layout/icons";
 import { age } from "./needs";
+import { loosePrs, prIdentity } from "./prs";
+import { ticketsOf, titleOf } from "./tickets";
+import type { DispatchView } from "./useDispatch";
 import { periodsOf, GlanceTimeline } from "./GlanceTimeline";
 import { hm, hmAt, stamp } from "../shell/time";
 import { useBoardStore } from "../store/react";
@@ -67,6 +70,46 @@ export function whenTitle(e: HistoryEvent): string {
   if (e.kind === "start") return `Started ${seen}`;
   const merged = e.mergedAt && e.mergedAt !== e.observedAt ? stamp(e.mergedAt) : null;
   return merged ? `Inspan saw it merged ${seen}; merged ${merged} ${onForge(e.pr?.url)}` : `Inspan saw it merged ${seen}`;
+}
+
+function changeName(e: HistoryEvent, { board, d }: DispatchView, match: (e: HistoryEvent, i: number) => boolean) {
+  const tickets = [...d.tickets, ...ticketsOf(board.settled.tickets)];
+  if (e.pr) {
+    const id = prIdentity(e.pr.url);
+    const prs = tickets.flatMap(t => [t, ...t.workers ?? []].flatMap(w => [w.pr, ...w.otherPrs ?? []]));
+    const known = [...prs, ...loosePrs(board.loosePrs)].find(p => p?.title && p.url && prIdentity(p.url) === id);
+    if (known?.title) return known.title;
+  }
+  const ref = e.tickets.find((t, i) => !t.missing && match(e, i));
+  const ticket = ref && tickets.find(t => t.thread === ref.thread);
+  return (ticket && titleOf(ticket)) || ticketName(ref) || e.pr?.reference || ticketName(leadTicket(e));
+}
+
+export function LastHour({ movement: m, view, onOpen }: { movement: Movement | null; view: DispatchView; onOpen: () => void }) {
+  const { historyTicket } = useBoardFilter();
+  const last = m?.events[0];
+  const elapsed = last && age(last.observedAt, view.now);
+  const partial = m && m.state !== "unknown" && (m.gaps.length > 0 || m.offline !== null || !checked(m));
+  const counts = m?.state === "moved" && !partial
+    ? [m.merges.count ? null : "0 PRs merged", moveSay(m), m.starts.count ? null : "0 tickets started"].filter(Boolean).join(" · ")
+    : m ? moveSay(m) : "Loading";
+  return (
+    <button type="button" className="pg-hour" onClick={onOpen}>
+      <span className="pg-counts">
+        <strong>Last hour</strong>
+        <span>{counts}</span>
+        {partial ? <span>Partial</span> : null}
+      </span>
+      {last ? (
+        <span className="pg-event" title={whenTitle(last)}>
+          <Icon name={last.kind === "merge" ? "prs" : "resume"} />
+          <b>{MOVE_WORD[last.kind]} · {changeName(last, view, historyTicket)}</b>
+          <time dateTime={last.observedAt}>{elapsed && elapsed !== "now" ? `${elapsed} ago` : elapsed}</time>
+        </span>
+      ) : null}
+      <Icon name="chevron" small />
+    </button>
+  );
 }
 
 function linkLabel(e: HistoryEvent, text: string, thread: boolean): string {

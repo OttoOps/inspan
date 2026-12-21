@@ -17,7 +17,7 @@ const scenes: Scene[] = JSON.parse(json);
 const sizes = [[320, 568], [390, 844], [430, 932]] as const;
 const running = (s: Scene) => s.projects.reduce((n, p) => n + p.running, 0);
 
-async function openBoard(page: Page, s: Scene, incomplete = false) {
+function snapshot(s: Scene, incomplete = false) {
   const ago = (mins: number) => new Date(Date.now() - mins * 60000).toISOString();
   const thread = (i: number) => "th-" + (10 + i);
   const cards = gateCards(s.asks.length).map((c, i) => {
@@ -65,12 +65,22 @@ async function openBoard(page: Page, s: Scene, incomplete = false) {
     enabled: true, launch: "auto", maxTickets: 12, maxTicketsTotal: 30, active: n, free: 12 - n, running: [], queue: [], blocked: [], skipped: [], runs: [],
     graph: { nodes: [], edges: [], warnings: [] }, initiatives, syncedAt: ago(1), stale: false,
   };
+  return { state, flow };
+}
+
+async function show(page: Page, state: object, flow: object) {
   const emit = await liveStream(page, state);
-  await serveBoard(page, state);
+  await serveBoard(page, state, new FakeLayouts(null));
   await page.route(/\/api\/flow$/, r => r.fulfill({ json: flow }));
   await page.goto("./");
-  await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  if (page.viewportSize()!.width <= 720) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   await expect(page.locator(".mv-head")).toBeVisible();
+  return emit;
+}
+
+async function openBoard(page: Page, s: Scene, incomplete = false) {
+  const { state, flow } = snapshot(s, incomplete);
+  const emit = await show(page, state, flow);
   return { state, emit };
 }
 
@@ -127,15 +137,14 @@ test("Glance leads with the whole request and target before a long ticket title 
     return route.fulfill({ json: { ok: true } });
   });
   await page.goto("./");
-  const jump = page.locator('[data-jump-card="c0"]');
+  const jump = page.locator('.pg-question[data-ask="c0"]');
   const tile = page.locator('article[data-card="c0"]');
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   await expect(page.locator(".nc-glance")).toContainText("1 due");
-  const preview = isMobile ? jump : tile;
-  await expect(preview).toBeVisible();
+  await expect(jump).toBeVisible();
   await expect.poll(() => firstScreen(page)).toContain(request.toLowerCase());
   expect(await firstScreen(page)).toContain("pr acme/widgets#81");
-  await expect(preview).not.toContainText(status);
+  await expect(jump).not.toContainText(status);
   if (isMobile) {
     await jump.tap();
     await expect(page.getByRole("tab", { name: "Needs you" })).toHaveAttribute("aria-selected", "true");
@@ -169,7 +178,7 @@ function answers(s: Scene, text: string) {
   const count = (n: number, noun: string) => new RegExp("\\b" + n + " (?:" + noun + ")\\b").test(text);
   const changes = (kind: string) => s.events?.filter(e => e[1] === kind).length ?? 0;
   return {
-    running: count(running(s), "(?:workers? )?running"),
+    running: count(running(s), "(?:workers? )?running") || (running(s) === 0 && text.includes("no workers running")),
     progress: text.includes(p.name.toLowerCase()) && text.includes(p.done + "/" + p.total),
     blocks: blocks.length ? blocks.every(b => text.includes(b.name.toLowerCase())) && /\bblocked\b/.test(text) : /\b(no|0) (blocks?|blockers?|blocked)\b/.test(text),
     decisions: q ? count(s.asks.length, "due|decisions?|need[s]? you") && text.includes(q.text.toLowerCase()) : /nothing (needs you|due)|no decisions|0 (due|decisions)/.test(text),
@@ -216,6 +225,78 @@ test("five visible answers in Glance", async ({ page, isMobile }, info) => {
   expect(misses).toBe(0);
 });
 
+test.describe("the same dashboard on both layouts", () => {
+  test.beforeEach(async ({ page, isMobile }) => {
+    await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1366, height: 768 });
+    await pinFonts(page);
+  });
+
+  test("keeps the latest named change, active work and the reason for the wait in view", async ({ page }, info) => {
+    await openBoard(page, scenes[0]!);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator("h2")).toHaveText("3 workers running");
+    await expect(hero.locator(".pg-event")).toContainText("Restore sign-in after onboarding");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Mobile launch" })).toContainText("Testing the new onboarding flow");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Search" })).toContainText("Test index is at capacity");
+    await expect(hero.locator(".pg-question").filter({ hasText: "Double the test index" })).toContainText("Search");
+    await expect(hero.locator(".pg-question").filter({ hasText: "Ship the new onboarding" })).toContainText("Mobile launch");
+    await expect(hero.locator(".pg-work .pg-why").last()).toBeInViewport({ ratio: 1 });
+    await expect(hero.locator(".pg-question").first()).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath("moving.png"), scale: "css" });
+    await hero.locator(".pg-hour").click();
+    await expect(page.locator(".mv-head")).toBeFocused();
+    await expect(page.locator(".pg-timeline")).toBeInViewport({ ratio: 1 });
+  });
+
+  test("occupied slots keep their named waits without implying work is running", async ({ page }) => {
+    const { state, flow } = snapshot({ ...scenes[1]!, asks: [scenes[1]!.asks[0]!] });
+    const since = new Date(Date.now() - 8 * 3600_000).toISOString();
+    const tree = state.tree.map((ticket, i) => ({
+      ...ticket, activeSlots: 1, upAt: since, lastProgressAt: since,
+      readyWait: i === 0 ? { pr: "#81", head: "a", since } : null,
+    }));
+    const capacity = { ...state.capacity, slotsUsed: 3, slotsFree: 9, activeWorkUsed: 3, activeWorkFree: 9 };
+    await show(page, { ...state, capacity, tree }, flow);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator("h2")).toHaveText("No workers running");
+    await expect(hero.getByRole("heading", { name: "What’s moving" })).toHaveCount(0);
+    await expect(hero.locator(".pg-summary button")).toHaveText(["1 stalled", "1 needs you", "1 waiting"]);
+    await expect(hero.locator(".pg-work").filter({ hasText: "Dispatch" })).toContainText("Waiting for CI");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Type safety" })).toContainText("No progress in 8h. Cause unknown.");
+    await expect(hero.locator(".pg-question")).toContainText("Publish the signed builds?");
+    await expect(hero.locator(".pg-event")).toContainText("Started · Review dashboard tests");
+    await page.context().setOffline(true);
+    await expect(hero.locator("h2")).toHaveText("Board offline");
+    await expect(hero.locator(".pg-note")).toContainText("Last known work · No workers running");
+    await expect(hero.locator(".pg-hour")).toContainText("Partial");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Dispatch" })).toContainText("Waiting for CI");
+  });
+
+  test("Back returns to a request beyond the first three in the chosen scope", async ({ page }) => {
+    await openBoard(page, scenes[1]!);
+    const hero = page.locator(".pg-hero");
+    const all = hero.getByRole("button", { name: /All groups/ });
+    await all.click();
+    await hero.getByRole("button", { name: "See all 4 requests" }).click();
+    const fourth = hero.locator(".pg-question").nth(3);
+    const id = await fourth.getAttribute("data-ask");
+    await fourth.click();
+    await expect(page.locator(`article[data-card="${id}"]`)).toBeFocused();
+    await page.goBack();
+    await expect(all).toHaveAttribute("aria-pressed", "true");
+    await expect(fourth).toBeFocused();
+    await expect(fourth).toBeInViewport();
+    const needs = hero.getByRole("button", { name: "3 need you" });
+    await needs.click();
+    await fourth.click();
+    await expect(page.locator(`article[data-card="${id}"]`)).toBeFocused();
+    await page.goBack();
+    await expect(all).toHaveAttribute("aria-pressed", "true");
+    await expect(needs).toHaveAttribute("aria-pressed", "true");
+    await expect(fourth).toBeFocused();
+  });
+});
+
 test("the same mixed portfolio follows live worker recovery, closure and search at both widths", async ({ page, isMobile }) => {
   const { board, flow, recovered, closed } = mixedGlance();
   await page.clock.install();
@@ -226,13 +307,14 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   const hero = page.getByRole("region", { name: "Initiative progress" });
   const check = async (current: number, blocked: number, workers: number, tickets: number) => {
-    await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work " + current, "All groups 8"]);
-    await expect(hero.locator(".pg-work button")).toHaveText([workers + " workers running", tickets + " open tickets"]);
-    await expect(hero.locator(".pg-status")).toContainText(blocked ? blocked + " blocked" : "Unconfirmed");
+    await expect(hero.locator(".pg-scopes [role=\"group\"] button")).toHaveText(["Current work " + current, "All groups 8"]);
+    await expect(hero.locator(".pg-activity button")).toHaveText([workers + " workers running", tickets + " open tickets"]);
+    if (blocked) await expect(hero.locator(".pg-summary")).toContainText(blocked + " blocked");
+    else await expect(hero).not.toContainText("No blocks");
     const included = await hero.locator(".pg-scopes [aria-pressed=true]").textContent();
-    const counts = await hero.locator(".pg-status button").allTextContents();
+    const counts = await hero.locator(".pg-summary button").allTextContents();
     expect(counts.reduce((n, text) => n + parseInt(text), 0)).toBe(included?.startsWith("Current") ? current : 8);
-    await expect(hero).toContainText("Last known");
+    await expect(hero).toContainText("Board stale");
     await expect(page.locator(isMobile ? "#phone-tab-initiatives .side-count" : '[data-pane="initiatives"] .pane-count')).toHaveText("8");
   };
   await check(5, 2, 5, 6);
@@ -241,7 +323,7 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
   await emit(recovered);
   await page.clock.fastForward(7000);
   await check(5, 1, 6, 6);
-  await expect(hero.getByRole("button", { name: /Delivery/ })).toContainText("Blocked · 1 running");
+  await expect(hero.getByRole("button", { name: /Delivery/ })).toContainText(/Running · /);
   await expect(page.locator("tbody tr[data-init]").nth(3)).toContainText("Delivery");
   await emit(closed);
   await page.clock.fastForward(7000);
@@ -263,19 +345,20 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
   if (isMobile) await page.getByRole("button", { name: /Glance, board views/ }).tap();
   const box = await searchBox(page);
   await box.fill("Balances");
-  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 1", "All groups 1"]);
-  await expect(hero.locator(".pg-status button")).toHaveText(["1 moving"]);
-  await expect(hero.locator(".pg-work button")).toHaveText(["3 workers running", "2 open tickets"]);
+  await expect(hero.locator(".pg-heading")).toContainText("Board-wide workers · Filtered work");
+  await expect(hero.locator(".pg-scopes [role=\"group\"] button")).toHaveText(["Current work 1", "All groups 1"]);
+  await expect(hero.locator(".pg-summary button")).toHaveText(["1 moving"]);
+  await expect(hero.locator(".pg-activity button")).toHaveText(["3 workers running", "2 open tickets"]);
   await expect(page.locator("tbody tr[data-init] .ini-name")).toHaveText(["Accounts"]);
   await box.fill("Unstarted dependency");
-  await expect(hero.locator(".pg-dial button")).toHaveText("All 1");
-  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 0", "All groups 1"]);
-  await expect(hero.locator(".pg-status button")).toHaveText(["1 blocked"]);
-  await expect(hero.locator(".pg-work button")).toHaveText(["0 workers running", "0 open tickets"]);
+  await expect(hero.getByRole("button", { name: "All groups 1" })).toHaveAttribute("aria-pressed", "true");
+  await expect(hero.locator(".pg-scopes [role=\"group\"] button")).toHaveText(["Current work 0", "All groups 1"]);
+  await expect(hero.locator(".pg-summary button")).toHaveText(["1 blocked"]);
+  await expect(hero.locator(".pg-activity button")).toHaveText(["0 workers running", "0 open tickets"]);
   await expect(page.getByText(/Nothing on the board matches/)).toHaveCount(0);
   await box.fill("Released");
-  await expect(hero.locator(".pg-legend button")).toContainText("Completed");
-  await expect(hero.locator(".pg-summary")).toContainText("Unconfirmed");
+  await expect(hero.locator(".pg-work")).toContainText("Completed");
+  await expect(hero).toContainText("Board stale");
   if (!isMobile) {
     await fromMenu(page, "Edit layout");
     await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Initiatives" }).click();
@@ -293,14 +376,15 @@ test("a held group leaves Current work but stays in All groups when its last tic
   await page.goto("./");
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   const hero = page.locator(".pg-hero");
-  const blocked = hero.locator('[data-state="blocked"]');
+  const blocked = hero.locator('.pg-summary button[data-state="blocked"]');
   await expect(blocked).toHaveText("1 blocked");
-  await blocked.click();
+  if (isMobile) await blocked.press("Enter");
+  else await blocked.click();
   const heading = page.locator(".ini-scope h2");
   await expect(heading).toBeFocused();
   await expect(page.locator('tr[data-init="run-Delivery"]')).toBeVisible();
   await emit(closed);
-  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 4", "All groups 8"]);
+  await expect(hero.locator('.pg-scopes [role="group"] button')).toHaveText(["Current work 4", "All groups 8"]);
   await expect(blocked).toHaveText("0 blocked");
   await expect(heading).toHaveText("Blocked groups · 0");
   await expect(heading).toBeFocused();
@@ -311,7 +395,7 @@ test("a held group leaves Current work but stays in All groups when its last tic
 });
 
 for (const view of ["Current work", "Blocked"]) {
-  test(`a held legend entry in ${view} keeps focus across ticket closure and reopening`, async ({ page, isMobile }) => {
+  test(`a held work row in ${view} keeps focus across ticket closure and reopening`, async ({ page, isMobile }) => {
     const { flow, recovered, closed } = mixedGlance();
     await serveBoard(page, recovered, new FakeLayouts("glance"));
     const emit = await liveStream(page, recovered);
@@ -320,13 +404,13 @@ for (const view of ["Current work", "Blocked"]) {
     if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
     const hero = page.locator(".pg-hero");
     if (view === "Blocked") {
-      await hero.getByRole("button", { name: "1 blocked" }).click();
-      await expect(page.locator(".ini-scope h2")).toBeFocused();
+      await hero.getByRole("button", { name: "1 blocked" }).press("Enter");
+      if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
     }
     const delivery = hero.getByRole("button", { name: /Delivery/ });
     await delivery.focus();
     await emit(closed);
-    await expect(hero.locator(".pg-legend")).toContainText("No longer listed");
+    await expect(hero.locator(".pg-groups")).toContainText("No longer listed");
     await expect(delivery).toBeFocused();
     await expect(delivery).toBeDisabled();
     await page.keyboard.press("Enter");
@@ -340,7 +424,7 @@ for (const view of ["Current work", "Blocked"]) {
 }
 
 for (const focused of ["Accounts", "Delivery"]) {
-  test(`a held chart shows the remaining blocker when ${focused} has focus`, async ({ page, isMobile }) => {
+  test(`the overview shows the remaining blocker when ${focused} has focus`, async ({ page, isMobile }) => {
     const { flow, recovered, closed } = mixedGlance();
     const ticket = { ...recovered.tree[4]!, thread: "th-widgets-61", issue: "acme/widgets#61", label: "widgets#61", title: "New work", workers: [] };
     flow.initiatives.find(i => i.name === "Unstarted")!.ticketThreads = [ticket.thread];
@@ -351,28 +435,19 @@ for (const focused of ["Accounts", "Delivery"]) {
     await page.goto("./");
     if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
     const hero = page.locator(".pg-hero");
-    const legend = hero.locator(".pg-legend");
-    await expect(hero.locator('[data-state="blocked"]')).toHaveText("2 blocked");
-    await expect(legend.locator("b")).toHaveText(["Accounts", "Billing", "Delivery"]);
-    const button = legend.locator(`button[title="${focused}"]`);
+    const groups = hero.locator(".pg-groups");
+    await expect(hero.locator('.pg-summary button[data-state="blocked"]')).toHaveText("2 blocked");
+    const button = groups.locator(".pg-work").filter({ hasText: focused });
     await button.focus();
-    const hover = !isMobile && focused === "Accounts";
-    const lastRing = hero.locator(".pg-rings g").last();
-    if (hover) {
-      const box = (await lastRing.locator("circle").first().boundingBox())!;
-      await page.mouse.move(box.x + box.width, box.y + box.height / 2);
-      await expect(lastRing.locator(".pg-ring-hit:hover title")).toHaveText("Inspect Delivery");
-    }
     await emit({ ...closed, tree: [...closed.tree, ticket] });
-    await expect(hero.locator('[data-state="blocked"]')).toHaveText("1 blocked");
+    await expect(hero.locator('.pg-summary button[data-state="blocked"]')).toHaveText("1 blocked");
     await expect(button).toBeFocused();
     if (focused === "Delivery") await expect(button).toBeDisabled();
-    if (hover) await expect(lastRing.locator(".pg-ring-hit")).toHaveCount(0);
-    const remaining = legend.getByRole("button", { name: /Unstarted/ });
+    const remaining = groups.getByRole("button", { name: /Unstarted/ });
     await expect(remaining).toContainText("Blocked");
     await remaining.focus();
     await emit({ ...start, rev: 4 });
-    await expect(hero.locator('[data-state="blocked"]')).toHaveText("2 blocked");
+    await expect(hero.locator('.pg-summary button[data-state="blocked"]')).toHaveText("2 blocked");
     await expect(remaining).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Unstarted");
@@ -391,19 +466,19 @@ test("two successive closures cannot put another initiative under a stationary p
   await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
   await page.goto("./");
   const hero = page.locator(".pg-hero");
-  const names = hero.locator(".pg-legend b");
-  await expect(names).toHaveText(["widgets#1", "widgets#2", "widgets#3"]);
-  const first = hero.locator(".pg-legend button").first();
+  const first = hero.locator(".pg-work").first();
   await first.focus();
-  const ring = hero.locator(".pg-rings g").last();
-  const box = (await ring.locator("circle").first().boundingBox())!;
-  const x = box.x + box.width, y = box.y + box.height / 2;
+  const third = hero.locator(".pg-work").filter({ hasText: "widgets#3" });
+  const box = (await third.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
-  await expect(ring.locator(".pg-ring-hit:hover title")).toHaveText("Inspect widgets#3");
+  expect(await third.evaluate(el => el.matches(":hover"))).toBe(true);
   for (const n of [3, 4]) {
     await emit({ ...board, rev: n, tree: tree.filter((_, i) => i < 2 || i >= n) });
-    await expect(hero.locator('[data-state="blocked"]')).toHaveText(`${5 - n} blocked`);
-    await expect(names).toHaveText(["widgets#1", `widgets#${n + 1}`, "widgets#3"]);
+    await expect(hero.locator('.pg-summary button[data-state="blocked"]')).toHaveText(`${5 - n} blocked`);
+    await expect(third).toBeDisabled();
+    expect(await third.evaluate(el => el.matches(":hover"))).toBe(true);
+    await expect(hero.locator(".pg-work").filter({ hasText: `widgets#${n + 1}` })).toBeEnabled();
     await expect(first).toBeFocused();
   }
   await page.mouse.click(x, y);
@@ -420,7 +495,7 @@ test("count controls retain focus when their last item leaves", async ({ page, i
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   const hero = page.locator(".pg-hero");
   let rev = 1;
-  for (const name of [/Current work/, /workers? running/, /open tickets?/]) {
+  for (const name of [/Current work/, /All groups/, /workers? running/, /open tickets?/]) {
     const control = hero.getByRole("button", { name });
     await expect(control).toContainText("1");
     await control.focus();
@@ -463,12 +538,15 @@ test("an arriving request on a held blocked group is available through Show upda
   if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("./");
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
-  const blocked = page.locator('.pg-status [data-state="blocked"]');
+  const blocked = page.locator('.pg-summary button[data-state="blocked"]');
   await blocked.press("Enter");
   const heading = page.getByRole("heading", { name: "Blocked groups · 2" });
   if (isMobile) {
     await expect(heading).toBeFocused();
     await expect(heading).toBeInViewport();
+  } else {
+    await expect(blocked).toBeFocused();
+    await expect(blocked).toBeInViewport({ ratio: 1 });
   }
   await heading.focus();
   const request = { ...gateCards(1)[0]!, ticket: "th-widgets-5", label: "widgets#5" };
@@ -489,7 +567,7 @@ test("a held Blocked request keeps focus if another client resolves it", async (
   await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
   await page.goto("./");
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
-  const blocked = page.locator('.pg-status [data-state="blocked"]');
+  const blocked = page.locator('.pg-summary button[data-state="blocked"]');
   await blocked.press("Enter");
   if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
   const ask = page.locator('tr[data-init="run-Delivery"] .ini-ask');
@@ -516,7 +594,7 @@ test("closing the last ticket keeps its focused request until refresh and drops 
   const emit = await liveStream(page, state);
   await page.goto("./");
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
-  const blocked = page.locator('.pg-status [data-state="blocked"]');
+  const blocked = page.locator('.pg-summary button[data-state="blocked"]');
   await blocked.press("Enter");
   if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
   const ask = page.locator('.ini-glance .ini-ask');
@@ -527,7 +605,8 @@ test("closing the last ticket keeps its focused request until refresh and drops 
   await expect(ask).toHaveAttribute("aria-disabled", "true");
   await expect(ask).toBeFocused();
   await expect(blocked).toHaveText("0 blocked");
-  await expect(page.locator(".pg-scopes button")).toHaveText(["Current work 1", "All groups 1"]);
+  await expect(page.locator(".pg-requests h3")).toContainText("0 due");
+  await expect(page.locator(".pg-scopes [role=\"group\"] button")).toHaveText(["Current work 1", "All groups 1"]);
   await page.getByRole("button", { name: "Show updates", exact: true }).click();
   await expect(ask).toHaveCount(0);
   await expect(blocked).toHaveCount(0);
@@ -544,14 +623,14 @@ test("individual stale reads recover, then closing the last moving group preserv
   await page.goto("./");
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   const hero = page.locator(".pg-hero");
-  await expect(hero).toContainText("Status unconfirmed");
-  await expect(hero.locator(".pg-status button")).toHaveText(["2 waiting"]);
-  await expect(hero.locator(".pg-work")).toContainText("0 workers running");
+  await expect(hero).toContainText(/Status unconfirmed/i);
+  await expect(hero.locator(".pg-summary button")).toHaveText(["2 waiting"]);
+  await expect(hero.locator(".pg-activity")).toContainText("0 workers running");
   await emit({ ...state, tree: [{ ...running, workers: [worker] }, idle], rev: 2 });
-  const moving = hero.locator('.pg-status [data-state="moving"]');
+  const moving = hero.locator('.pg-summary button[data-state="moving"]');
   await expect(moving).toHaveText("1 moving");
-  await expect(hero).not.toContainText("Status unconfirmed");
-  await expect(hero.locator(".pg-work")).toContainText("1 worker running");
+  await expect(hero).not.toContainText(/Status unconfirmed/i);
+  await expect(hero.locator(".pg-activity")).toContainText("1 worker running");
   await moving.press("Enter");
   await expect(moving).toHaveAttribute("aria-pressed", "true");
   if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
@@ -561,13 +640,13 @@ test("individual stale reads recover, then closing the last moving group preserv
   await expect(refresh).toBeVisible();
   await expect(moving).toHaveText("0 moving");
   await expect(moving).toHaveAttribute("aria-disabled", "true");
-  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 1", "All groups 1"]);
+  await expect(hero.locator(".pg-scopes [role=\"group\"] button")).toHaveText(["Current work 1", "All groups 1"]);
   await expect(moving).toBeFocused();
   await expect(moving).toHaveAttribute("aria-pressed", "true");
   await expect(hero).toContainText("No longer listed");
   await refresh.click();
   await expect(moving).toHaveCount(0);
-  await expect(hero.locator(".pg-status button")).toHaveText(["1 waiting"]);
+  await expect(hero.locator(".pg-summary button")).toHaveText(["1 waiting"]);
   await expect(hero).toBeFocused();
 });
 
@@ -606,7 +685,7 @@ test.describe("phone dashboard", () => {
     await page.goto("./");
     await page.getByRole("tab", { name: "Glance", exact: true }).tap();
     await expect(page.locator(".pg-summary")).toContainText("1 blocked");
-    const hero = page.locator(".pg-legend");
+    const hero = page.locator(".pg-hero");
     const mobile = hero.getByRole("button", { name: /Mobile launch/ });
     const startSibling = async () => {
       await emit({ ...board, rev: 2, tree: [{ thread: "active", label: "widgets#8", issue: "acme/widgets#8", repo: waiting.repo, status: "running", done: false }] });
@@ -631,15 +710,15 @@ test.describe("phone dashboard", () => {
     });
   }
 
-  test("a track without tickets counts open issues in the legend and the list", async ({ page }) => {
+  test("a track without tickets counts open issues in the overview and the list", async ({ page }) => {
     const { mobile } = await openBlockedInitiative(page, "track");
     const label = "1 issue open with no ticket yet, done and total unknown";
-    await expect(mobile.locator("strong")).toHaveAttribute("aria-label", label);
+    await expect(mobile.locator(".pg-progress")).toHaveAttribute("title", label);
     const progress = page.locator("tr[data-init]").filter({ hasText: "Mobile launch" }).locator(".ini-g-done");
     await expect(progress).toHaveAttribute("title", label);
     await expect(progress.locator(".sr")).toHaveText(label);
     await expect(page.locator("tr[data-init]").filter({ hasText: "Mobile launch" })).toHaveCount(1);
-    await expect(page.getByRole("button", { name: "View all 6 groups" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /All groups 6/ })).toBeVisible();
   });
 
   const repo = "acme/widgets";
@@ -666,14 +745,14 @@ test.describe("phone dashboard", () => {
     await page.route(/\/api\/flow$/, route => route.fulfill({ json: { ...flow, queue: [], initiatives: [initiative] } }));
     await page.goto("./");
     await page.getByRole("tab", { name: "Glance", exact: true }).tap();
-    const mobile = page.locator(".pg-legend").getByRole("button", { name: /Mobile launch/ });
+    const mobile = page.locator(".pg-work").filter({ hasText: "Mobile launch" });
     const update = async (next: Partial<typeof board>) => {
       await emit({ ...board, rev: 2, ...next });
       await page.clock.fastForward(7000);
     };
     const checkStatus = async (status: string) => {
       await expect(mobile).toContainText(status);
-      await expect(page.locator(".pg-summary")).toContainText(status === "Blocked" ? "1 blocked" : "No blocks");
+      await expect(page.locator(".pg-hero")).toContainText(status === "Blocked" ? "1 blocked" : "No blocks");
       await expect(page.locator(".ini-g-health")).toContainText(status);
       await mobile.tap();
       await expect(page.getByRole("dialog").locator(".insp-zhead")).toContainText(status);
@@ -744,7 +823,7 @@ test.describe("phone dashboard", () => {
     await expect(page.getByRole("dialog")).toContainText("Waiting on dependencies");
     await page.goBack();
     await expect(mobile).toBeFocused();
-    await page.getByRole("button", { name: "View all 6 groups" }).tap();
+    await page.getByRole("button", { name: "Initiative details" }).tap();
     await expect(page.locator("tr[data-init]")).toHaveCount(6);
     await expect(page.locator("tr[data-init]").filter({ hasText: "Release 4" })).toContainText("Completed");
     await page.getByRole("button", { name: /Glance, board views/ }).tap();
@@ -753,7 +832,7 @@ test.describe("phone dashboard", () => {
     await expect(hero).toContainText("Release 4");
     await expect(page.getByText(/Nothing on the board matches/)).toHaveCount(0);
     await expect(page.locator("tr[data-init]")).toHaveCount(1);
-    await expect(page.locator(".pg-summary")).toContainText("No blocks");
+    await expect(page.locator(".pg-hero")).toContainText("No blocks");
     await search.fill("Ship mobile");
     await expect(mobile).toBeVisible();
     await startSibling();
@@ -773,10 +852,9 @@ test.describe("phone dashboard", () => {
     await liveStream(page, board);
     await page.goto("./");
     await page.getByRole("tab", { name: "Glance", exact: true }).tap();
-    await expect(page.locator("[data-jump-card] strong")).toHaveText(/Reply "merge" to merge PR #8[12] at d4db97c\./);
-    await expect(page.locator(".pg-target")).toContainText(/PR acme\/widgets#8[12]/);
-    await expect(page.locator(".pg-next")).toHaveText(/Next · Reply "merge" to merge PR #8[12] at d4db97c\./);
-    await expect(page.locator(".pg-next")).toContainText(/PR acme\/widgets#8[12]/);
+    await expect(page.locator(".pg-question strong")).toHaveText(cards.map(card => card.text));
+    await expect(page.locator(".pg-question .pg-meta b")).toHaveText([/acme\/widgets#81/, /acme\/widgets#82/]);
+    await expect(page.locator(".nc-hold")).not.toContainText("Merge PR");
   });
 
   test("holds new interval evidence and keeps focus on an expired link", async ({ page }) => {
@@ -920,14 +998,36 @@ test.describe("phone dashboard", () => {
     expect(await violations()).toEqual([]);
   });
 
-  test("tapping a dotted ring opens the same initiative as its name", async ({ page }) => {
-    await openBoard(page, scenes[0]!, true);
-    const label = page.locator(".pg-legend button").first();
+  test("keeps the active task beside its decision and counts that initiative once", async ({ page }) => {
+    await openBoard(page, scenes[0]!);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator(".pg-summary button")).toHaveText(["1 moving", "1 blocked", "1 needs you"]);
+    await expect(hero.locator(".pg-work").filter({ hasText: "Mobile launch" })).toContainText("Testing the new onboarding flow");
+    await expect(hero.locator(".pg-question").filter({ hasText: "Mobile launch" })).toContainText("Ship the new onboarding flow?");
+    await hero.getByRole("button", { name: "1 needs you" }).tap();
+    await expect(hero.locator(".pg-work")).toHaveCount(1);
+    await expect(hero.locator(".pg-work")).toContainText("Mobile launch");
+    await expect(hero.locator(".pg-question")).toHaveCount(1);
+    await hero.getByRole("button", { name: "1 moving" }).tap();
+    await expect(hero.locator(".pg-work")).toHaveCount(1);
+    await expect(hero.locator(".pg-work")).toContainText("Cloud sync");
+    await expect(hero.locator(".pg-question")).toHaveCount(0);
+    await expect(hero.locator(".pg-heading")).toBeInViewport();
+    await expect(hero.locator(".pg-work")).toBeInViewport();
+  });
+
+  test("the moving filter keeps incomplete progress and opens the named initiative", async ({ page }) => {
+    await openBoard(page, { ...scenes[0]!, asks: [] }, true);
+    const moving = page.getByRole("button", { name: "2 moving" });
+    await moving.tap();
+    await expect(moving).toHaveAttribute("aria-pressed", "true");
+    const rows = page.locator(".pg-work");
+    await expect(rows).toHaveCount(2);
+    const label = rows.first();
     await expect(label).toContainText("Mobile launch");
-    await expect(label).toContainText("1 open · ?");
-    const track = page.locator(".pg-rings g").first().locator("circle").first();
-    const box = (await track.boundingBox())!;
-    await page.touchscreen.tap(box.x + box.width, box.y + box.height / 2);
+    await expect(label.locator(".pg-progress")).toContainText("1 open");
+    await expect(label.locator("progress")).toHaveCount(0);
+    await label.tap();
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Mobile launch");
     await page.goBack();
     await expect(label).toBeFocused();
@@ -940,8 +1040,8 @@ test.describe("phone dashboard", () => {
     await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Mobile launch");
     await page.goBack();
     await expect(mobile).toBeFocused();
-    await page.getByRole("button", { name: /View all 3 groups/ }).tap();
-    await expect(page.getByRole("heading", { name: "All groups" })).toBeInViewport();
+    await page.getByRole("button", { name: "Initiative details" }).tap();
+    await expect(page.getByRole("heading", { name: "All initiatives" })).toBeInViewport();
     const menu = page.getByRole("button", { name: /Glance, board views/ });
     await menu.tap();
     await expect(page.getByRole("tablist", { name: "Board views" })).toBeVisible();
@@ -961,14 +1061,14 @@ test.describe("phone dashboard", () => {
     await page.route(/\/api\/flow$/, (route) => route.fulfill({ json: loadFlow() }));
     await page.goto("./");
     await page.getByRole("tab", { name: "Glance", exact: true }).tap();
-    await expect(page.locator(".pg-legend button")).toHaveCount(3);
-    await expect(page.locator(".pg-dial")).toContainText("All");
+    await expect(page.locator(".pg-request")).toHaveCount(3);
+    await expect(page.locator(".pg-hour")).toContainText("Partial");
     await expect(page.locator(".mv-head")).toContainText("partial");
     await expect(page.locator(".mv")).toContainText("Merges have not been fully checked yet");
-    await expect(page.locator("[data-jump-card]")).toHaveCount(1);
+    await expect(page.locator("[data-jump-card]")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("loaded.png"), scale: "css" });
-    await page.locator(".pg-dial").tap();
-    await expect(page.getByRole("heading", { name: "All groups" })).toBeFocused();
+    await page.getByRole("button", { name: "Initiative details" }).tap();
+    await expect(page.getByRole("heading", { name: "All initiatives" })).toBeFocused();
     expect(await page.locator("tr[data-init]").count()).toBeGreaterThan(3);
     await page.keyboard.press("/");
     await expect(page.getByRole("searchbox", { name: "Search the board" })).toBeFocused();
@@ -977,9 +1077,9 @@ test.describe("phone dashboard", () => {
   test("keeps incomplete totals honest, preserves held evidence and marks stale status", async ({ page }, info) => {
     await page.setViewportSize({ width: 320, height: 640 });
     const { state, emit } = await openBoard(page, scenes[0]!, true);
-    await expect(page.locator(".pg-legend")).toContainText("1 open · ?");
-    await expect(page.locator(".pg-legend")).toContainText("6/10+");
-    await expect(page.locator(".pg-dial button")).toHaveText("All 3");
+    await expect(page.locator(".pg-work").first().locator(".pg-progress")).toHaveAttribute("title", /1 ticket open, done and total unknown/);
+    await expect(page.locator(".pg-hero")).toContainText("6/10+");
+    await expect(page.locator(".pg-work progress")).toHaveCount(1);
     const item = page.locator(".pg-recent a").first();
     await item.focus();
     const h = state.history;
