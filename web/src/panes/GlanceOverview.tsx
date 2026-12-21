@@ -9,7 +9,7 @@ import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
 import { activityLabel, glanceState, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
 import { GlanceChanges } from "./GlanceChanges";
-import { arrivedSince, useGlanceVisit } from "./glanceVisit";
+import { useGlanceVisit } from "./glanceVisit";
 import { GlanceProjects, Progress } from "./GlanceProjects";
 import { downstream, headline, projectNames, taskTitle } from "./glanceBrief";
 import { LastHour } from "./GlanceMovement";
@@ -67,7 +67,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     if (revealRestored) expand(true);
   });
   const byKey = new Map(asks.map(c => [cardKey(c), c]));
-  const changes = lists.updates || (held && (
+  const listChanged = lists.updates || (held && (
     asks.length !== heldAsks.length || asks.some((c, i) => cardKey(heldAsks[i]!) !== cardKey(c))
   ));
   const keptRows = useRef(new Map<string, GlanceRow>());
@@ -92,6 +92,15 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const workers = active == null ? "Worker count unknown" : active === 0 ? "No workers running" : `${active} ${active === 1 ? "worker" : "workers"} running`;
   const idle = d.every.filter(t => !t.isEpicWatcher && !unread(t) && t.status === "idle" && !t.workers?.some(w => !w.done && w.status === "running")).length;
   const uncertain = offline || stale || syncing || down || unconfirmed;
+  const compare = !uncertain && !filter.on && !selected;
+  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, board.cards, moved.movement, compare, held);
+  const hadHistory = useRef(false);
+  const lostHistory = held && hadHistory.current && !since?.activity;
+  const changes = listChanged || lostHistory;
+  const holdComparison = held && (changes || (compare && !since));
+  useLayoutEffect(() => {
+    if (!holdComparison) hadHistory.current = !!since?.activity;
+  });
   const hidden = d.attention.due.length - asks.length;
   const names = projectNames(lists.all.items);
   const last = moved.movement?.events[0];
@@ -110,11 +119,8 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     (active === 0 || counts.some(b => b.state === "moving"));
   const quiet = calm && active === 0 && counts.every(b => b.state === "done");
   const workName = (row: GlanceRow) => names.get(row.id) ?? row.name;
-  const compare = !uncertain && !filter.on && !selected;
-  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, board.cards, moved.movement, compare && !changes, held);
-  const holdComparison = held && (changes || (compare && !since));
   const requestsList = useRef<HTMLElement>(null);
-  const isNew = (c: PlacedCard) => arrivedSince(c.at, since, "card:" + c.id);
+  const isNew = (c: PlacedCard) => since?.isNew(c) ?? false;
   const arrivals = since ? cards.filter(isNew).length : 0;
   const showArrivals = () => {
     expand(true);
