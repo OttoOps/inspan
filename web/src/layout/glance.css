@@ -530,7 +530,7 @@
   & .pg-question > .ico { grid-row: 1; }
   & .pg-columns { margin-block: auto; align-items: center; padding-block: 28px; }
   & .pg-summary button { font-size: 22px; min-height: 48px; }
-  & .pg-map { --stream: clamp(100px, 32%, 255px); }
+  & .pg-map { --stream: clamp(100px, 16cqw, 255px); }
   & .pg-name { font-size: 19px; }
   & .pg-why { font-size: 17px; }
   & .pg-lane { padding-bottom: 14px; }
@@ -591,6 +591,7 @@
     & .pg-request-heading { min-height: 40px; align-items: center; }
     & .pg-request-heading h3 { padding: 0; min-height: 0; }
   }
+  .glance-home .pg-front[data-brief] { min-height: auto; padding-top: 8px; }
 }
 .glance-home .pg-hero .pg-front:is([data-brief], [data-overview]) {
   justify-content: flex-start;
