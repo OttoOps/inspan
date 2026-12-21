@@ -1079,9 +1079,13 @@ impl Wf {
     }
 
     async fn thread_meta(&self, thread: &str) -> (Option<String>, Option<String>) {
-        match self.harness().read_thread(&ReadThread::latest(thread)).await {
-            Ok(r) => (r.thread.link, r.thread.title),
-            Err(_) => (None, None),
+        let budget = crate::wf::issue_verify_budget();
+        if budget.is_zero() {
+            return (None, None);
+        }
+        match tokio::time::timeout(budget, self.harness().read_thread(&ReadThread::latest(thread))).await {
+            Ok(Ok(r)) => (r.thread.link, r.thread.title),
+            _ => (None, None),
         }
     }
 
@@ -3180,11 +3184,6 @@ impl Wf {
         let reports = self.store.reports_with_seq()?;
         let reported_link =
             |thread: &str| reports.iter().find(|(_, i)| i.thread == thread).and_then(|(_, i)| i.thread_link.clone());
-        let reported_node = |row: &LoosePr| {
-            row.issue_node
-                .clone()
-                .or_else(|| row.report(&reports).ok().flatten().and_then(|i| i.github.node_id.clone()))
-        };
         let loose_link = |row: &LoosePr| {
             self.live_of(&row.thread)
                 .and_then(|l| l["link"].as_str().map(String::from))
@@ -3200,9 +3199,14 @@ impl Wf {
             status: None,
             pr: json!({"number": row.number, "url": row.url, "state": pr_state, "repository": row.repo}),
         };
-        for (row, state) in self.loose_issue_prs()? {
+        for (mut row, state) in self.loose_issue_prs()? {
+            if (row.issue_seq.is_some() || row.issue_node.is_none())
+                && let Ok(Some(report)) = row.report(&reports)
+            {
+                row.follow_report(report);
+            }
             let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
-            let key = At::new(key, reported_node(&row));
+            let key = At::new(key, row.issue_node.clone());
             match state {
                 None => {
                     work.covers.push((key.clone(), 4, loose_cover(&row, CoverKind::Pr, "ended")));

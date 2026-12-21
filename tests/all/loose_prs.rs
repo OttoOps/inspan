@@ -287,6 +287,7 @@ async fn a_loose_update_checks_dismissal_on_the_node_its_thread_reported() {
     h.reopen();
     let update = json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED});
     assert_eq!(h.wf(SOLO, "pr", update.clone()).await["issue"], ISSUE);
+    assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_node.as_deref(), Some("I_first"));
     h.app.wf.dismiss_new_issue("n1").await.unwrap();
     assert_eq!(h.wf(SOLO, "pr", update).await["issue"], "https://github.com/Acme/widgets/issues/43");
 }

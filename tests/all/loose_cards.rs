@@ -1786,6 +1786,43 @@ async fn loose_pr_action_routes_to_existing_open_ticket_without_spawning_duplica
 }
 
 #[tokio::test]
+async fn a_loose_pr_follows_its_filing_when_it_learns_the_node_after_reporting() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(&h, SOLO).await;
+    h.wf(SOLO, "pr", json!({"event":"opened", "repo":REPO, "pr":7, "head":HEAD})).await;
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!(row.issue_seq, Some(1));
+    assert!(row.issue_node.is_none());
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+    board_pass(&h, 1).await;
+    let card = pr_cards(&h).remove(0);
+
+    let mut issue = inspan::fake::github_issue(41, "Fix the grader", &[], T0);
+    issue["id"] = json!("I_original");
+    h.github.set_issue(REPO, issue);
+    let retry = h.wf(SOLO, "issue", json!({"url":ISSUE})).await;
+    assert_eq!(retry["issue"]["id"], "n1");
+    let mut report = h.app.store.new_issue_get(1).unwrap().unwrap();
+    report.github.repo = Some("acme/new".into());
+    report.github.number = Some(72);
+    h.app.store.new_issue_update(1, &report).unwrap();
+    for (thread, slug, node) in [(WORKER, "acme/widgets#41", "I_other"), (TICKET, "acme/new#72", "I_original")] {
+        h.wf(thread, "join", json!({"parent": BOARD, "label": slug, "role":"ticket", "issue":slug})).await;
+        let mut ticket = h.app.store.link_get(thread).unwrap().unwrap();
+        ticket.identity.issue_node = Some(node.into());
+        h.app.store.link_save(&ticket).unwrap();
+    }
+    let view = &h.app.wf.snapshot().unwrap()["loosePrs"][0];
+    assert_eq!(view["issueRef"], "acme/new#72");
+    assert_eq!(view["ticketThread"], TICKET);
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
+    let out = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["ticket"], TICKET, "{out}");
+    assert!(!h.fake.sent().iter().any(|m| m["threadId"] == WORKER));
+}
+
+#[tokio::test]
 async fn loose_pr_action_follows_a_closing_node_past_a_ticket_with_the_same_slug() {
     let h = H::new();
     bind_project(&h, "proj-widgets", "/repos/widgets", REPO);

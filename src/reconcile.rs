@@ -1882,7 +1882,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         if !t.loose_only() || o.state != State::Open || !crate::loose_action::has_loose_cause(o) {
             return Ok(false);
         }
-        let Some(row) = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.ended_at.is_none()) else {
+        let Some(row) = self.loose_pr_for_routing(&t.repo, t.number)? else {
             return Ok(false);
         };
         if t.owned || self.claimed_this_pass(t, pass)? {
@@ -1926,7 +1926,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         loose_elig: Option<&crate::loose_action::LooseEligibility>,
         pass: &mut Pass,
     ) -> Result<()> {
-        let row = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.ended_at.is_none());
+        let row = self.loose_pr_for_routing(&t.repo, t.number)?;
         let owned = t.owned || (row.is_some() && self.claimed_this_pass(t, pass)?);
         let live = row.as_ref().filter(|_| o.state == State::Open && !owned);
         let Some(row) = live else {

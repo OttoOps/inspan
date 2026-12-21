@@ -225,10 +225,12 @@ parent and a child, and the service keeps every link and message in its store.
   The board asks GitHub for the issue's node id before it checks for an
   existing report. If the lookup fails, the board can still record the report
   and check its identity later. The lookup waits up to five seconds and
-  reserves time to save the report before the call times out. When a retry
-  confirms the original address and [filing time](board.md#new-issues), it
-  keeps the first report's id and thread. Otherwise the new node gets its
-  own entry. Set `sync: false` to skip all GitHub calls during reporting.
+  reserves time to save the report before the call times out. The board
+  can fill in a missing thread link and title on a later call. A retry keeps
+  the first report's id and thread if GitHub confirms the original address
+  and says it created the issue in the hour up to and including the report.
+  Otherwise the new node gets its own entry. Set `sync: false` to skip all
+  GitHub calls during reporting.
   If asked to file only, stop after reporting. If asked to file and fix,
   [follow the PR you open](#confirm-the-pr-watch) even without a worker link.
   The call returns `{ added, message, issue }`. When the issue is already on the list,

@@ -665,7 +665,9 @@ records these layouts at each reference size.
   it asks by that id. A rename or transfer keeps the pull request with its
   issue even if another issue takes the old address. The board sends the
   matching ticket's thread in `ticketThread`, or `null` when no open ticket
-  matches. PRs in progress uses that thread to place the row.
+  matches. PRs in progress uses that thread to place the row. If the board
+  learns the issue's node id after the thread reports the PR, both the row
+  and its actions follow the original report to its current address.
   The row goes to the ticket, including a ticket
   joined with no `issue` whose label matches the report, or else to the
   thread that reported the issue, and counts toward that thread's 10. A
@@ -4015,10 +4017,12 @@ answer about this issue marks an entry closed. Once inspan has the issue's node
 id, a read checks the issue only when it returns that id. Before then, the read
 has to name the entry's own `repo` and number and describe an issue GitHub
 created in the hour before the report, with a minute's allowance for a clock
-behind GitHub's. That lets inspan follow a rename through GitHub's redirect,
-while an issue in another owner's repo of the same name, in a repo renamed into
-the name, or filed under a name reused later stays a different issue. An issue
-reported more than an hour after it was filed can't be checked this way, so its
+behind GitHub's. The allowance applies only to background checks when no
+separate report already identifies that node. A verified retry for an issue
+created after the report gets its own entry. The board can follow a rename
+through GitHub's redirect. Another owner's repo of the same name or a repo
+that takes over the old name can hold a different issue at that number.
+An issue reported more than an hour after filing can't be checked this way, so its
 entry stays `unknown`. A read that fails, can't find the issue, or answers
 about another issue keeps the last known state and sets `stale`, and a checked
 read clears `stale` only when no failed read was sent after it. A read sent no

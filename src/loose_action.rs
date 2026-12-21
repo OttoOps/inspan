@@ -1065,7 +1065,7 @@ impl Wf {
         }
 
         // 4. Fall back to the loose row only for non-Closes sources (never trust a stale Closes row).
-        if let Some(row) = self.store.loose_pr_get(repo, number)?.filter(|l| l.ended_at.is_none())
+        if let Some(row) = self.loose_pr_for_routing(repo, number)?
             && row.source != LooseSource::Closes
         {
             if !row.issue_ref.is_empty() && closing_issues.is_empty() {
