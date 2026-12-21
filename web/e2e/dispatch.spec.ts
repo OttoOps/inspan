@@ -620,7 +620,11 @@ test.describe("phone", () => {
       await expect(panel.locator(".nc-glance")).toContainText("2 due");
       const lead = panel.locator("[data-jump-card]");
       await expect(lead).toHaveAttribute("data-jump-card", "c2");
-      await expect(panel.locator(".mv-head")).toBeInViewport();
+      const request = lead.locator("strong");
+      await expect(request).toHaveText(`Reply "approve" or "${longReply}".`);
+      await expect(request).toBeInViewport({ ratio: 1 });
+      expect(await request.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+      await expect(panel.locator(".mv-head").getByText("Last hour", { exact: true })).toBeInViewport({ ratio: 1 });
       const decision = await panel.locator(".nc-hold").boundingBox();
       const hour = await panel.locator(".mv-head").boundingBox();
       expect(hour!.y).toBeGreaterThanOrEqual(decision!.y + decision!.height);
