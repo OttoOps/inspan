@@ -134,9 +134,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       else onShow(list);
     },
   });
-  const busy = cards.length > 2 || (!cards.length && all.filter(s => glanceState(s.x) !== "done").length > 3);
-  const brief = busy && !selected && !filter.on && !more && !revealRestored && !d.attention.pending.length && !calm &&
-    counts.some(b => b.state === "moving" || b.state === "blocked" || b.state === "stalled");
+  const overview = !selected && !filter.on && !more && !revealRestored && !d.attention.pending.length;
+  const manyProjects = all.filter(s => glanceState(s.x) !== "done").length > 3;
+  const brief = overview && !calm && (cards.length > 2 || manyProjects);
+  const primaryOnly = brief && (phone || cards.length !== 2);
+  const waitingOnYou = counts.length === 1 && counts[0]!.state === "needs";
   const confirmed = !changes && !uncertain && !filter.on && active && running.reduce((n, row) => n + row.workers.length, 0) === active;
   const only = confirmed && running.length === 1 && running[0]!.current && workName(running[0]!).length < 24 ? running[0] : undefined;
   const named = brief && confirmed && running.length <= 2 && running.map(workName).join(" and ").length < 32 ? running : [];
@@ -160,8 +162,8 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     const fresh = byKey.get(key);
     const row = cardRows.get(key);
     const linkParent = row && ((glanceState(row) === "needs" && !row.motion && !row.stall) || !visibleIds.has(row.id));
-    const parent = row && linkParent ? context(row, !!fresh) : null;
-    const below = brief && i === 0 && row && visibleIds.has(row.id);
+    const parent = row && linkParent && !(brief && waitingOnYou && visibleIds.has(row.id)) ? context(row, !!fresh) : null;
+    const below = primaryOnly && i === 0 && row && visibleIds.has(row.id);
     return { parent: below ? parent : null, item: (
       <div className="pg-request" key={key} data-blocker={isFail(c) ? "" : undefined}>
         <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} data-new={fresh && arrivedSince(fresh.at, since) ? "" : undefined} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
@@ -174,23 +176,24 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       </div>
     ) };
   });
-  const showCount = brief && cards.length > 3;
+  const due = cards.filter(c => byKey.has(cardKey(c))).length;
+  const where = selected ? " in selection" : filter.on ? " in view" : due > 2 || changes ? " board-wide" : "";
   const requests = cards.length ? (
     <section className="pg-requests" ref={requestsList}>
       <header className="pg-request-heading">
-        <h3>{showCount ? "For you" : <>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></>}</h3>
+        <h3>For you <span>{due} due{where}</span></h3>
         {!selected && cards.length > 3 ? (
           <button type="button" className="pg-link" aria-expanded={more} aria-label={more ? "Show fewer requests" : `See all ${cards.length} requests`} onClick={() => expand(!more)}>
-            {more ? "Show fewer" : showCount ? <>All {cards.length} requests <Icon name="chevron" small /></> : "See all"}
+            {more ? "Show fewer" : <>See all <Icon name="chevron" small /></>}
           </button>
         ) : null}
       </header>
-      {brief ? preview[0]?.item : preview.map(p => p.item)}
+      {primaryOnly ? preview[0]?.item : preview.map(p => p.item)}
     </section>
   ) : null;
   return (
     <section className="pg-hero" data-calm={calm ? "" : undefined} data-quiet={quiet ? "" : undefined} data-uncertain={uncertain ? "" : undefined} tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
-      <div className="pg-front" data-brief={brief ? "" : undefined}>
+      <div className="pg-front" data-brief={brief ? "" : undefined} data-overview={overview && !brief ? "" : undefined}>
         <div className="pg-intro">
           <div className="pg-heading" ref={heading}>
             <h1><span data-state={lead.tone}>{lead.focus}</span>{lead.rest}</h1>
@@ -206,12 +209,12 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
               ) : named.length ? (
                 <button type="button" className="pg-focus" onClick={() => onShow("workers")}>in {named.map(workName).join(" and ")} <Icon name="chevron" small /></button>
               ) : (
-                <span>{filter.on ? "Board-wide workers · Filtered work" : only ? `in ${workName(only)}` : !brief && !active && idle ? `${idle} idle ${idle === 1 ? "ticket" : "tickets"}` : null}</span>
+                <span>{filter.on ? "Board-wide workers · Filtered work" : only ? `in ${workName(only)}` : (!brief || cards.length <= 2) && !active && idle ? `${idle} idle ${idle === 1 ? "ticket" : "tickets"}` : null}</span>
               )}
             </div>
           </div>
           <GlanceChanges since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
-          <LastHour movement={moved.movement} view={view} brief={brief} onOpen={() => onDetails("history")} />
+          <LastHour movement={moved.movement} view={view} brief={brief && !waitingOnYou} onOpen={() => onDetails("history")} />
         </div>
         {uncertain || hidden || d.attention.pending.length ? (
           <div className="pg-note" role="status">
@@ -258,10 +261,10 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
         ) : null}
       </div>
       {deferOther ? extraWork : null}
-      {brief && preview.length > 1 ? (
+      {primaryOnly && (preview.length > 1 || preview[0]?.parent) ? (
         <section className="pg-follow">
           {preview[0]?.parent}
-          <h3>Also waiting for you</h3>
+          {preview.length > 1 ? <h3>Also waiting for you</h3> : null}
           {preview.slice(1).map(p => p.item)}
         </section>
       ) : null}
