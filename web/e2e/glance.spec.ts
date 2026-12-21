@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { boardState, contrast, FakeLayouts, fits, fromMenu, pane, pinFonts, searchBox, serveBoard, serveLayouts, shown, slot, watchCsp } from "./board";
-import { mixedGlance } from "./load";
+import { mixedGlance, pilotDecision } from "./load";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -1840,6 +1840,24 @@ test("a milestone follows the filter and leaves its row on time with no new push
   await expect(mile(page, "run-1")).toHaveText("");
   await expect(effort(page, "run-1").locator(".ini-g-done")).toContainText("3/8 done");
 });
+
+for (const [width, height] of [[1024, 768], [1280, 800]] as const) {
+  test(`Glance shows the full arriving request and target above Board details at ${width} by ${height}`, async ({ page }) => {
+    const { state, request, card } = pilotDecision();
+    const { emit } = await open(page, [], { overview: true, width, height, state: { ...state, cards: [], counts: { ...state.counts, cards: 0 } } });
+    await expect(line(page)).toContainText("Nothing needs you now");
+    await emit(state);
+    const preview = dashboard(page).locator(".pg-question");
+    await expect(preview.locator("strong")).toHaveText(request);
+    await expect(preview.locator(".pg-meta b")).toHaveText("PR acme/widgets#81");
+    await expect(preview).toBeInViewport({ ratio: 1 });
+    const target = tiles(page).locator(".nc-target");
+    if (width === 1024) await boardDetails(page);
+    await expect(target.locator(".nc-request")).toHaveText(request);
+    await expect(target.getByRole("link")).toHaveAttribute("href", card.prUrl);
+    await expect(target).toBeInViewport({ ratio: 1 });
+  });
+}
 
 test("turning on desktop Glance keeps both decisions reachable during a quiet hour", async ({ page }, info) => {
   const cards = [ask(0, { options: [], text: "Which release should we publish?" }), ask(1, { options: [], text: "Which build should we submit for review?" })];
