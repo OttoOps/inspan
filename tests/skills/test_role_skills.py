@@ -963,6 +963,11 @@ class WorkProfileTests(unittest.TestCase):
         self.assertIn("on every retry, call `await wf.flow.preview({ epic })`", offer)
         self.assertNotIn("wf.flow.start(", offer)
         self.assertIn("Ask for fresh approval on success", answer)
+        retry = answer.partition("Otherwise clear")[0]
+        self.assertIn('On a `"retry"` reply', retry)
+        self.assertIn("wf.flow.runs()", retry)
+        self.assertIn("wf.cards()", retry)
+        self.assertIn("keep its gate open", retry)
         self.assertIn("explicit approval call `await wf.flow.start({ epic, membership })`", answer)
         self.assertNotIn('epic: "<key or browse URL>"', maps)
 
@@ -970,6 +975,10 @@ class WorkProfileTests(unittest.TestCase):
         offer = self.flat(self.ticket, "### Jira map runs").split("2. **The answer.**")[0]
         self.assertRegex(offer, r"`card: null`.*?wf\.flow\.runs\(\).*?wf\.cards\(\).*?before waiting")
         self.assertIn("no `card` field means no offer will follow", offer)
+        self.assertIn("**Retry** for a failed preview or partial read", offer)
+        self.assertIn("complete read, reopen **Preview run…**", offer)
+        self.assertIn("cannot change the card's project", offer)
+        self.assertIn("Never bypass the card with a direct start", offer)
         self.assertIn("Close empty offer", offer)
         self.assertIn("every `unrouted` child", offer)
         self.assertIn("`skipped`", offer)
