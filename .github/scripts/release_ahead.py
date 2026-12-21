@@ -29,7 +29,8 @@ POLL_SECONDS = 15
 API_TRIES = 5
 API_SECONDS = 60
 SHELF_LIFE = timedelta(hours=1)
-LOST = {"action_required", "cancelled", "failure", "startup_failure", "timed_out"}
+UNRELATED_JOB = "release"
+LOST = {"action_required", "cancelled", "failure", "skipped", "startup_failure", "timed_out"}
 
 
 def say(line: str) -> None:
@@ -62,7 +63,11 @@ def plan() -> dict[str, str]:
     push = git("rev-parse", "HEAD")
     for line in git("ls-remote", "origin", "refs/heads/release-plz-*").splitlines():
         commit, ref = line.split()
-        git("fetch", "--quiet", "--no-tags", "--depth=2", "origin", commit)
+        try:
+            git("fetch", "--quiet", "--no-tags", "--depth=2", "origin", commit)
+        except subprocess.CalledProcessError:
+            say(f"{ref} moved off {commit}")
+            continue
         if git("show", "-s", "--format=%P", commit) != push:
             say(f"{ref} is not one commit on top of {push}")
             continue
@@ -102,7 +107,7 @@ def find() -> dict[str, str]:
             say(f"{run['html_url']} built this tree")
             return {"run": str(run["id"])}
         jobs = api(f"{repo}/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        lost = [job["name"] for job in jobs if job["conclusion"] in LOST]
+        lost = [job["name"] for job in jobs if job["name"] != UNRELATED_JOB and job["conclusion"] in LOST]
         if run["status"] == "completed" or lost:
             say(f"{run['html_url']} did not build this tree {lost or ''}".rstrip())
             return {}
