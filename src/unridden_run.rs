@@ -862,15 +862,19 @@ impl Manager {
                 "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
             );
         }
-        if let Some(why) = self.platform_refusal(&spec).await {
-            return Spawned::Refused(why);
-        }
+        let probe = match self.launch_probe(&spec).await {
+            Ok(probe) => probe,
+            Err(why) => return Spawned::Refused(why),
+        };
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
         let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
         let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
             Ok(d) => d,
             Err(why) => return Spawned::Refused(why),
         };
+        if let Err(why) = Self::check_worker_driver(device.capabilities(), Some(spec.installed.flavor), probe.driver) {
+            return Spawned::Refused(why);
+        }
         if let Some(why) = hardware_refusal(&spec, &device) {
             return Spawned::Refused(why);
         }

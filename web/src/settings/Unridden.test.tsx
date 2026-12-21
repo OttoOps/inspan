@@ -742,10 +742,21 @@ describe("Unridden settings", () => {
     const status = { ...installed("e4b"), flavor: "cuda13" as const, buildsRuntime: true, models: [model("e4b", { installed: true, active: true, downloads: [] }), stale] };
     setup(status, wk("installed", { model: "e4b" }), { installUnridden });
     const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
     expect(c.getByText("The installed worker can't run Muse Glimmer 1.5 30B NVFP4. Repair runtime rebuilds it for this machine.")).toBeVisible();
     expect(c.getByRole("button", { name: "Make Muse Glimmer 1.5 30B active" })).toBeDisabled();
     await user.click(c.getByRole("button", { name: "Repair the runtime for Muse Glimmer 1.5 30B" }));
     expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "nvfp4");
+  });
+
+  it("offers repair instead of Start when a driver downgrade blocks the active worker", async () => {
+    const status = installed();
+    const models = status.models.map((m) => m.active ? { ...m, quants: [quantOf(m, { runs: false })] } : m);
+    setup({ ...status, runtime: { version: status.version, flavor: "cuda13" }, flavor: "cuda12", buildsRuntime: true, models }, wk("installed"));
+    expect(await screen.findByRole("button", { name: "Start" })).toBeDisabled();
+    expect(screen.queryByText(/Start the worker and wait/)).toBeNull();
+    expect(screen.getByText(/Repair runtime rebuilds it for this machine/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Repair the runtime for Gemma 4 E4B" })).toBeEnabled();
   });
 
   it("turns off a runtime repair the install would refuse and says why", async () => {

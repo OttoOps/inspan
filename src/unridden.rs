@@ -860,7 +860,7 @@ impl Manager {
         pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs).map(|d| d.capabilities())
     }
 
-    fn check_worker_driver(
+    pub(crate) fn check_worker_driver(
         caps: HardwareCapabilities,
         installed: Option<Flavor>,
         driver: Option<Version>,
@@ -998,31 +998,30 @@ impl Manager {
         })
     }
 
-    /// Why the runtime `spec` launches can't start on this machine: inspan refuses the platform, Unridden publishes
-    /// nothing for it, or the runtime's `uv` and worker are not the ones pinned for it, as when a state folder moves
-    /// between machines.
-    pub(crate) async fn platform_refusal(&self, spec: &LaunchSpec) -> Option<String> {
-        let platform = self.host.probe(&self.root).await.platform;
+    pub(crate) async fn launch_probe(&self, spec: &LaunchSpec) -> Result<Probe, String> {
+        let probe = self.host.probe(&self.root).await;
+        let platform = probe.platform.as_str();
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == platform) {
-            return Some(why.clone());
+            return Err(why.clone());
         }
         let pins = &self.manifest.runtime;
-        if !pins.publishes(&platform) {
-            return Some(format!(
+        if !pins.publishes(platform) {
+            return Err(format!(
                 "Unridden {} publishes no worker bundle for {platform}, so the installed runtime can't run on this \
                  machine, and no hosted model is used in its place",
                 pins.version
             ));
         }
         let flavors = [Flavor::Cpu, Flavor::Cuda12, Flavor::Cuda13, Flavor::Metal];
-        let built_here = pins.uv(&platform).is_some_and(|uv| uv.sha256 == spec.uv)
-            && flavors.iter().any(|f| pins.worker(&platform, *f).is_some_and(|w| w.sha256 == spec.worker));
-        (!built_here).then(|| {
-            format!(
+        let built_here = pins.uv(platform).is_some_and(|uv| uv.sha256 == spec.uv)
+            && flavors.iter().any(|f| pins.worker(platform, *f).is_some_and(|w| w.sha256 == spec.worker));
+        if !built_here {
+            return Err(format!(
                 "the installed Unridden runtime was not built for {platform}; use Repair runtime in Settings to \
                  rebuild it for this machine"
-            )
-        })
+            ));
+        }
+        Ok(probe)
     }
 
     fn refusal(&self, probe: &Probe) -> Option<String> {
