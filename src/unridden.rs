@@ -860,15 +860,37 @@ impl Manager {
         pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs).map(|d| d.capabilities())
     }
 
+    fn check_worker_driver(
+        caps: HardwareCapabilities,
+        installed: Option<Flavor>,
+        driver: Option<Version>,
+    ) -> Result<HardwareCapabilities, String> {
+        match (caps.cuda_compute, installed, Flavor::for_driver(driver)) {
+            (Some(_), Some(Flavor::Cuda13), Flavor::Cuda12) => Err(
+                "The installed CUDA 13 worker needs a newer NVIDIA driver. Use Repair runtime in Settings to install \
+                 the CUDA 12 worker."
+                    .into(),
+            ),
+            (Some(_), Some(Flavor::Cuda12 | Flavor::Cuda13), Flavor::Cpu) => {
+                Err("Inspan could not confirm a compatible NVIDIA driver for the installed CUDA worker.".into())
+            }
+            _ => Ok(caps),
+        }
+    }
+
     async fn live_capabilities(&self, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
         let installed = self.runtime_ready(rec).map(|rt| rt.flavor);
         if let Some(flavor) = installed
-            && (matches!(device, "auto" | "cpu") || !matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13))
+            && (device == "cpu" || !matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13))
         {
             return self.capabilities(flavor, device).await;
         }
         let mut probe = self.host.probe(&self.root).await;
-        self.install_capabilities(&mut probe, device, installed).await
+        let caps = match installed {
+            Some(flavor) if device == "auto" => self.capabilities(flavor, device).await?,
+            _ => self.install_capabilities(&mut probe, device, installed).await?,
+        };
+        Self::check_worker_driver(caps, installed, probe.driver)
     }
 
     fn write_record(&self, rec: &Record) -> Result<()> {
@@ -1215,7 +1237,8 @@ impl Manager {
             (Some(c), Some(Flavor::Cuda12 | Flavor::Cuda13)) if c.cuda_compute.is_some() => Some(c),
             (Some(_), Some(installed)) if installed != flavor => self.capabilities(installed, &device).await.ok(),
             _ => caps,
-        };
+        }
+        .and_then(|c| Self::check_worker_driver(c, installed, probe.driver).ok());
         let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
             let installed = ready.is_some_and(|r| r.id == q.id);
             let runs = if installed { live } else { caps }.is_some_and(|c| c.meets(q.requires));

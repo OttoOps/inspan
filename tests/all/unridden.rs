@@ -2007,6 +2007,35 @@ async fn a_named_gpu_needs_a_compatible_driver_on_linux_and_is_refused_on_a_mac(
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_driver_downgrade_requires_repair_before_activating_an_installed_cuda13_model() {
+    let mut f = mixed_gpus("GPU-1").await;
+    let runtime = &mut f.manifest.runtime;
+    let working = runtime.worker(LINUX_X64, Flavor::Cuda12).unwrap().clone();
+    runtime.workers.iter_mut().find(|w| w.flavor == Flavor::Cuda13).unwrap().artifact = working;
+    f.h.app.wf.set_unridden(Manager::with(f.root(), f.manifest.clone(), f.host.clone()));
+    f.manager = f.h.app.wf.unridden().unwrap();
+    f.host.set(|p| p.driver = Some((590, 1)));
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda13);
+    let before = f.record();
+    f.host.set(|p| p.driver = Some((570, 1)));
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(1, (12, 0))]);
+    for device in ["auto", "GPU-1"] {
+        set_device(&f, device).await;
+        let status = f.manager.status().await;
+        assert!(status.supported && status.builds_runtime && status.flavor == Some(Flavor::Cuda12));
+        let small = status.models.iter().find(|m| m.id == "small").unwrap();
+        assert!(small.installed && !small.quants[0].runs && small.refused.is_none());
+        assert!(matches!(f.manager.activate("small").await, Err(Refused::Unsupported(why)) if why.contains("CUDA 13")));
+        assert_eq!(f.record(), before);
+    }
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.manager.activate("small").await.unwrap().runtime.unwrap().flavor, Flavor::Cuda12);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn repair_preserves_cuda_when_a_named_gpu_cannot_be_resolved() {
     let f = Fixture::quanted(on_device("GPU-0")).await;
     on_blackwell(&f);
