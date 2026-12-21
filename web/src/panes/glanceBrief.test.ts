@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { flowWith, node, NOW, rollup, ticket, worker } from "../test/tickets";
 import { glancePortfolio, glanceState } from "./glance";
-import { headline, projectNames, taskTitle, workBrief, workEvidence } from "./glanceBrief";
+import { downstream, headline, projectNames, taskTitle, workBrief, workEvidence } from "./glanceBrief";
 import { glanceRows, initRows, type GlanceRow } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { dispatchOf, healthCtx } from "./tickets";
@@ -41,6 +41,20 @@ describe("project summaries", () => {
     expect(workBrief(more)).toBe("Waiting on Key rotation and Runner approval +1 more");
     expect(workEvidence(more)).toContain("Test data");
     expect(workBrief(group(["Test bank unavailable"]))).toBe("Test bank unavailable");
+  });
+
+  it("follows the merged issue to a dependent group, never a similar title or an unrelated project", () => {
+    const blocked = group(["Upload support"]);
+    const dep = node(80, null, { state: "closed" });
+    const issue = node(12, blocked.id, { blockedBy: [dep.id] });
+    const fx = new FlowIndex(flowWith([], [dep, issue]));
+    const merged = new Set([dep.id]);
+    expect([...downstream([kept(blocked)], fx, merged)]).toEqual([blocked.id]);
+    expect(downstream([kept(blocked)], fx, new Set(["other/widgets#80"])).size).toBe(0);
+    expect(downstream([{ ...kept(blocked), gone: true }], fx, merged).size).toBe(0);
+    const ready = { ...group(), motion: "", launching: 0, mark: "idle" as const, ready: 1, readyIds: [issue.id], launch: "1 ready" };
+    expect([...downstream([kept(ready)], fx, merged)]).toEqual([ready.id]);
+    expect(workBrief(ready)).toBe("1 ready · not running");
   });
 
   it("keeps reversals, breaking changes and secondary stalls visible", () => {

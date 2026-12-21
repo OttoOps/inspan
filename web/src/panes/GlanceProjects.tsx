@@ -10,6 +10,7 @@ type Band = ReturnType<typeof glancePortfolio>["statuses"][number];
 interface ProjectsProps {
   bands: Band[];
   names: Map<string, string>;
+  affected: ReadonlySet<string>;
   phone: boolean;
   hasRequests: boolean;
   selected: GlanceState | null;
@@ -56,18 +57,14 @@ function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "n
   );
 }
 
-function priority({ x }: Kept<GlanceRow>) {
-  if (x.stall) return 0;
-  if (x.motion) return 1;
-  return 2;
-}
-
 export function GlanceProjects(props: ProjectsProps) {
-  const { bands, phone, names, onSelect, onInspect, selected, hasRequests } = props;
+  const { bands, phone, names, affected, onSelect, onInspect, selected, hasRequests } = props;
+  const priority = ({ x }: Kept<GlanceRow>) => x.stall ? 0 : x.motion ? 1 : affected.has(x.id) ? 2 : 3;
   const [expanded, expand] = useState<GlanceState | null>(null);
   const count = (state: GlanceState) => bands.find(b => b.state === state)?.items.length ?? 0;
   const stuck = count("blocked") + count("stalled");
-  const stuckLimit = phone && hasRequests ? (count("stalled") ? 2 : 1) : 4;
+  const changedBlock = bands.some(b => b.state === "blocked" && b.items.some(s => affected.has(s.x.id)));
+  const stuckLimit = phone && hasRequests ? (count("stalled") || changedBlock ? 2 : 1) : 4;
   const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
   const dense = bands.reduce((sum, b) => sum + b.count, 0) > 16;
   const waits: Kept<GlanceRow>[] = [];
@@ -77,7 +74,8 @@ export function GlanceProjects(props: ProjectsProps) {
     const key: GlanceState = issue ? "blocked" : state;
     const candidates = items.filter(s => {
       if (s === parallel) return false;
-      if (!hasRequests || s.x.motion || s.x.stall) return true;
+      if (!hasRequests || s.x.motion || s.x.stall || affected.has(s.x.id)) return true;
+      if (state === "waiting" && bands.length === 1) return true;
       if ((state === "needs" || state === "waiting") && s.x.delay) {
         waits.push(s);
         return false;
