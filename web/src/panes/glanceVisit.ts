@@ -10,7 +10,7 @@ const MAX_GROUPS = 256;
 
 interface Observation {
   state: GlanceState;
-  running: boolean;
+  activity: GlanceRow["motionSource"];
 }
 
 export interface Visit {
@@ -37,7 +37,7 @@ export function readVisit(store: PrefStorage | null, now: number): Visit | null 
     if (!time(v.at) || v.at > now || now - v.at > WEEK || !code(v.session) || (v.through !== null && !time(v.through))) return null;
     if (!v.groups || typeof v.groups !== "object") return null;
     const groups = Object.entries(v.groups);
-    if (Array.isArray(v.groups) || groups.length > MAX_GROUPS || groups.some(([key, o]) => !code(key) || !STATES.includes(o.state) || typeof o.running !== "boolean")) return null;
+    if (Array.isArray(v.groups) || groups.length > MAX_GROUPS || groups.some(([key, o]) => !code(key) || !STATES.includes(o.state) || !(o.activity === null || o.activity === "worker" || o.activity === "ticket"))) return null;
     return v;
   } catch {
     return null;
@@ -75,7 +75,7 @@ export function changedGroups(previous: Visit, current: Visit, ids: string[], ke
     const key = keys[i]!;
     const before = previous.groups[key];
     const now = current.groups[key];
-    if (!before || !now || (before.state === now.state && before.running === now.running)) continue;
+    if (!before || !now || (before.state === now.state && before.activity === now.activity)) continue;
     changes.push({ id, before, now });
   }
   return changes;
@@ -140,7 +140,7 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], moveme
     at: Date.now(),
     through: movement && movement.state !== "unknown" && listsAll(movement) ? movement.asOf : null,
     session: keys.board,
-    groups: Object.fromEntries(groups.map(({ x }, i) => [keys.groups[i]!, { state: glanceState(x), running: !!x.motion }])),
+    groups: Object.fromEntries(groups.map(({ x }, i) => [keys.groups[i]!, { state: glanceState(x), activity: x.motionSource }])),
   } : null;
   const frame = current && visible && !held ? JSON.stringify([current.session, current.groups, movement?.events[0]?.id]) : null;
   const sample = useRef<Visit | null>(null);

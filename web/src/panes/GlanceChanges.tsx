@@ -7,16 +7,22 @@ const label: Record<GlanceState, string> = {
   moving: "moving", blocked: "blocked", stalled: "stalled", needs: "needs you", waiting: "waiting", done: "complete",
 };
 
-function status({ state, running }: Transition["now"]) {
-  if (state === "moving") return running ? "running" : "starting";
-  return running ? `${label[state]}, also running` : label[state];
+function status({ state, activity }: Transition["now"]) {
+  const work = activity === "worker" ? "worker running" : activity === "ticket" ? "ticket active" : "";
+  if (state === "moving") return work || "starting";
+  return work ? `${label[state]}, ${work}` : label[state];
 }
 
 export function transitionText({ before, now }: Transition) {
-  if (before.state === now.state) return now.running ? "now running" : "no longer running";
+  if (before.state === now.state) {
+    if (now.activity === "worker") return now.state === "blocked" ? "worker running, still blocked" : "worker now running";
+    if (before.activity === "worker") return now.activity === "ticket" ? "worker stopped, ticket active" : "no worker running";
+    return now.activity === "ticket" ? "ticket now active" : "ticket no longer active";
+  }
   if (before.state === "blocked") {
-    if (now.state === "moving" && now.running) return "unblocked and running";
-    if (now.state === "waiting" && !now.running) return "unblocked, still waiting";
+    if (now.state === "moving" && now.activity === "worker") return "unblocked and running";
+    if (now.state === "moving" && now.activity === "ticket") return "unblocked, ticket active";
+    if (now.state === "waiting" && !now.activity) return "unblocked, still waiting";
   }
   if (now.state === "done") return "completed";
   if (now.state === "needs") return "now needs you";
@@ -52,7 +58,7 @@ export function GlanceChanges({ since, names, arrivals, onArrivals, onInspect, o
     <details className="pg-changes">
       <summary>
         <span>{sameDay ? `Since ${hmAt(at)}` : "Since your last visit"}</span>
-        {lead ? <b data-state={lead.now.running && !lead.before.running ? "moving" : lead.now.state}>{names.get(lead.id)} · {transitionText(lead)}{changes.length > 1 ? ` +${changes.length - 1}` : ""}</b> : null}
+        {lead ? <b data-state={lead.now.state}>{names.get(lead.id)} · {transitionText(lead)}{changes.length > 1 ? ` +${changes.length - 1}` : ""}</b> : null}
         {incoming ? <b data-state="needs">{incoming}</b> : !lead ? <b>{recent}</b> : null}
         <Icon name="chevron" small />
       </summary>
