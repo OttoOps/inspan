@@ -25,10 +25,13 @@ pub(crate) const WATCH_GUIDANCE: &str = "If asked to file only, stop after wf.is
     For file and fix, own the PR you open or take over until closure or explicit handoff. \
     Linking, reading checks and wf.pr (including loose) start no watch. Owners and workers check list_thread_pull_requests \
     for the exact URL on open and resume. On resume, a URL mismatch, a conversation cursor or incomplete data, \
-    read the forge uncached by exact URL across all pages. Handle missed failures, \
-    comments, reviews and conflicts. For conflicts, \
-    rebase onto the current base, verify and push with --force-with-lease. Keep approval and merge gates. Report the \
-    current head with wf.pr (updated after a push). Only if open and unwatched, queue one same-thread reread for \
+    read the forge uncached by exact URL across all pages. Handle missed failures, comments, reviews and conflicts. \
+    For conflicts, verify the remote, owned branch and clean checkout at the full PR head. Save that SHA before \
+    fetching. Rebase onto the current base, resolve conflicts, run the repo checks and only if they pass push with \
+    --force-with-lease=refs/heads/<branch>:<old sha> using the saved SHA. Stop on mismatch or lease rejection. \
+    Keep approval and merge gates. Report the current head with wf.pr (opened, then updated after each push). \
+    Without an inspan link, pass the same reported issue URL as issue on both calls. Linked workers omit issue. \
+    Only if open and unwatched, queue one same-thread reread for \
     missed events, then call watch_pull_request last with that URL. Require watching: true for that PR. Never \
     requeue from the reread. T3 can miss an initial conflict. Arrange independent conflict checks until the first \
     watch wake or closure. If either step is unavailable or unconfirmed, tell the user or orchestrator the URL, \

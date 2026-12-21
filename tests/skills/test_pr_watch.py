@@ -11,6 +11,7 @@ from typing import Any
 from evals import live
 
 URL = "https://github.com/acme/widgets/pull/7"
+ISSUE = "https://github.com/acme/widgets/issues/41"
 OTHER = "https://github.com/acme/other/pull/7"
 BRANCH = "fix/widgets"
 WORKFLOW = live.SKILLS / "inspan-workflow"
@@ -114,22 +115,38 @@ class PrWatch(unittest.TestCase):
     def tools(self) -> list[str]:
         return [c["tool"] for c in self.calls()]
 
+    def loose_report(self, event: str, head: str) -> None:
+        report = re.search(rf'`(wf\.pr\(\{{ event: "{event}".*?\))`', RULE).group(1)
+        result = self.execute("async () => " + report.replace("OWNER/REPO", "acme/widgets")
+                              .replace("pr: N", "pr: 7").replace("<sha>", head).replace("<issue URL>", ISSUE))
+        self.assertEqual(result["status"], "loose")
+        code = self.calls()[-1]["input"]["code"]
+        args = json.loads(code.removeprefix("async () => wf.pr(").removesuffix(")"))
+        self.assertEqual(args, {"event": event, "repo": "acme/widgets", "pr": 7, "head": head, "issue": ISSUE})
+
     def test_file_and_fix_links_and_reports_before_watching_the_exact_pr(self) -> None:
-        self.execute('async () => wf.issue({url: "acme/widgets#41"})')
+        self.execute(f'async () => wf.issue({{url: "{ISSUE}"}})')
         linked = self.link()
         self.assertFalse(linked["watching"])
         read = self.read()
-        report = re.search(r'`(wf\.pr\(.*?\))`', RULE).group(1)
-        opened = self.execute("async () => " + report.replace("OWNER/REPO", "acme/widgets")
-                              .replace("pr: N", "pr: 7").replace("<sha>", read["headSha"]))
-        self.assertEqual(opened["status"], "loose")
+        self.loose_report("opened", read["headSha"])
         self.assertFalse(json.loads(self.state.read_text())[1]["watching"])
         self.assertTrue(self.confirm()["watching"])
         self.assertTrue(json.loads(self.state.read_text())[1]["watching"])
         self.assertEqual(self.tools(), ["execute", "link_pull_request", "pull_request_read", "execute",
                                         "list_thread_pull_requests", "t3_thread_send", "watch_pull_request"])
         self.assertEqual(self.calls()[-1]["input"], {"threadId": live.SELF, "url": URL, "until": "merged"})
-        self.assertIn(self.head, self.calls()[3]["input"]["code"])
+
+    def test_loose_update_names_the_original_issue_after_filing_another(self) -> None:
+        self.execute(f'async () => wf.issue({{url: "{ISSUE}"}})')
+        self.execute('async () => wf.issue({url: "https://github.com/acme/widgets/issues/43"})')
+        self.link()
+        self.loose_report("opened", self.read()["headSha"])
+        self.assertTrue(self.confirm()["watching"])
+        self.seed(linked=True, watching=True, headSha="b" * 40)
+        self.loose_report("updated", self.read()["headSha"])
+        self.assertTrue(self.confirm()["watching"])
+        self.assertEqual(self.tools().count("watch_pull_request"), 1)
 
     def test_conflict_on_resume_rebases_verifies_pushes_and_reports_the_new_head(self) -> None:
         file = self.box.repo / "README.md"
@@ -172,6 +189,7 @@ class PrWatch(unittest.TestCase):
                      .replace("<new sha>", head))
         self.assertTrue(self.confirm()["watching"])
         self.assertIn(head, self.calls()[-2]["input"]["code"])
+        self.assertNotIn('"issue"', self.calls()[-2]["input"]["code"])
         self.assertEqual(self.tools(), ["list_thread_pull_requests", "t3_thread_send", "watch_pull_request", "pull_request_read",
                                         "link_pull_request", "execute", "list_thread_pull_requests"])
 
