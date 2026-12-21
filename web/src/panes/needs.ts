@@ -722,6 +722,35 @@ function changesIn(card: CardChanges, whole: (u: string) => string | null): Chan
   return found;
 }
 
+export function mergeRowTarget(card: CardChanges): Change | null {
+  if (!isMergeGate(card)) return null;
+  if (card.prUrl) return urlChange(card.prUrl);
+  if (clippedPreview(card.text) && /\d\.\.\.$/.test(card.text)) return null;
+
+  const here = urlChange(hereUrl(card.text) ?? "");
+  if (here) return here;
+
+  const action = actionOf(card.text).links[0] ?? card.text;
+  const text = unquoted(action).replace(REF_TOK, (_, kind: string, id: string) => {
+    const m = kind === "pr" ? PR_TOK.exec(id.trim()) : null;
+    return m ? `PR ${m[1] ?? ""}#${m[2]}` : " ";
+  });
+  const named = /\bmerge\s+(?:(PR|MR|pull request|merge request)\s+)?([\w.-]+(?:\/[\w.-]+)*)?([#!])(\d+)\b/i.exec(text);
+  if (named) {
+    const [, type, path, sigil, digits] = named;
+    const n = Number(digits);
+    const mr = sigil === "!";
+    if (!path) return type || mr ? { n, mr } : { n };
+    return { ...namedChange(path, n, mr), short: !path.includes("/") };
+  }
+
+  const direct = /\bmerge\s+(?:PR |MR )?(https?:\/\/\S+)/i.exec(text);
+  if (direct) return urlChange(CHANGE_URL.exec(direct[1]!)?.[0] ?? "");
+  const refs = changesIn({ ...card, text: action }, wholeUrl(card));
+  const one = refs.find((r) => r.url) ?? refs.find((r) => r.repo) ?? refs[0];
+  return one && refs.every((r) => exact(r, one)) ? one : null;
+}
+
 export function tilePr(card: CardChanges, request?: string): TilePr | null {
   const known = safeUrl(card.prUrl);
   const own = known ? urlChange(known) : null;
