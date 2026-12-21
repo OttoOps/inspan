@@ -4531,6 +4531,12 @@ When Jira only answers in part, the preview explains what is missing and
 offers **Retry**, keeping **Start run** off until the map's membership is read
 in full. **Start run** passes that preview's `membership` fingerprint.
 
+The run card names the destination for children on the same site with the
+map's key prefix. Approve only if they all belong in that project. If Launch
+finds unrouted children on a complete map and nothing can start or wait,
+it lists those children in the brief and returns the full list in
+`epicRun.preview.skipped` without offering a run card.
+
 A standalone Jira ticket keeps its usual brief. If Launch cannot read the
 ticket, it still opens the ticket thread and puts the reason in both the
 brief and `epicRun.unread`. Launch cannot tell whether the ticket has
@@ -4664,7 +4670,8 @@ Without that mapping, use the browse URL. Choosing a T3 project supplies
 neither the missing site nor permission to read it.
 
 When preview lists children as `unrouted`, check the destination of each
-child in `skipped`. Passing `project` to preview and approved start routes
+child in `skipped` against `trackers.jira` and `trackers.hosts`.
+Passing `project` to preview and approved start routes
 every child on the map's site with the map's key prefix to that T3 project.
 Use it only when those children belong in one repository. If they span
 repositories, leave them on hold until you confirm their destinations.
