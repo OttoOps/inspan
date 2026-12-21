@@ -15,7 +15,7 @@ const UV_RELEASE: &str = "https://github.com/astral-sh/uv/releases/download/0.13
 const WORKER_LICENSE: &str = "Apache-2.0 (Unridden), with llama.cpp (MIT)";
 const CUDA_WORKER_LICENSE: &str =
     "Apache-2.0 (Unridden), with llama.cpp (MIT) and NVIDIA CUDA runtime libraries (NVIDIA CUDA EULA)";
-const INTEL_MAC_REFUSED: &str = "Unridden publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan \
+const INTEL_MAC_REFUSED: &str = "Sidepull publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan \
                                  cannot install local board decisions on an Intel Mac. On an Apple Silicon Mac this \
                                  means inspan itself runs under Rosetta: install the aarch64-apple-darwin build of \
                                  inspan, then reopen Settings. Nothing was downloaded, and no hosted model is used in \
@@ -381,7 +381,7 @@ impl Manifest {
                     id: "e4b".into(),
                     name: "Gemma 4 E4B".into(),
                     api_model: GEMMA_API_MODEL.into(),
-                    hardware: "The smaller, faster option. Runs on an NVIDIA GPU or, slowly, on the CPU; Unridden has \
+                    hardware: "The smaller, faster option. Runs on an NVIDIA GPU or, slowly, on the CPU; Sidepull has \
                                not qualified a minimum GPU memory size."
                         .into(),
                     metal_hardware: "The smaller, faster option. Runs on the Apple GPU through Metal.".into(),
@@ -482,7 +482,7 @@ mod tests {
             for q in &model.quants {
                 let names: std::collections::BTreeSet<&str> = q.files().map(|(f, _)| f).collect();
                 assert_eq!(names.len(), q.shards.len() + 1, "{} {}: every file has its own name", model.id, q.id);
-                assert!(q.shards.len() <= 1, "{} {}: Unridden's serve takes one --shard", model.id, q.id);
+                assert!(q.shards.len() <= 1, "{} {}: Sidepull's serve takes one --shard", model.id, q.id);
             }
         }
     }

@@ -998,7 +998,7 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
   const job = { id: "j1", model: "e4b", quant: "ud-q4-k-xl", stage: "downloading", artifact: "model-e4b", done: 2_565_000_000, total: 5_130_000_000, error: null, note: null };
   let polls = -1;
   let starts = -1;
-  const worker = (state: string) => ({ state, reason: state === "unavailable" ? "Unridden is not installed" : null, model: "e4b", weights: "a".repeat(64), device: state === "ready" ? "cpu" : null, pid: state === "ready" ? 4242 : null, limits: null });
+  const worker = (state: string) => ({ state, reason: state === "unavailable" ? "Sidepull is not installed" : null, model: "e4b", weights: "a".repeat(64), device: state === "ready" ? "cpu" : null, pid: state === "ready" ? 4242 : null, limits: null });
   await page.route(/\/api\/settings\/unridden(\/.*)?$/, (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -1033,7 +1033,7 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await section(page, isMobile, "Decisions & provider", "decisions");
   await dlg.getByRole("combobox", { name: "Provider" }).selectOption("unridden");
-  const local = dlg.getByRole("region", { name: "Local model (Unridden)" });
+  const local = dlg.getByRole("region", { name: "Local model (Sidepull)" });
   await expect(local.getByRole("status")).toHaveText("No model installed.");
   await expect(local.getByText(/acme-desktop \(linux-x64\)/)).toBeVisible();
   await local.getByRole("button", { name: "Download and install Gemma 4 E4B" }).click();

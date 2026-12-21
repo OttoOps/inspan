@@ -66,7 +66,7 @@ const ALIASES: Record<string, string> = {
   "maxTicketsTotal": "concurrent tickets capacity limit",
   "flow.maxTickets": "max open tickets queue concurrency automatic launches",
   "flow.serializeFileConflicts": "overlapping files",
-  "decisions.provider": "AI local model install download Unridden hosted TypeSafe Jev",
+  "decisions.provider": "AI local model install download Sidepull Unridden hosted TypeSafe Jev",
   "upstreams": "MCP servers tools integrations",
   "deny": "MCP block tools permissions deny list",
   "": "config.json raw configuration file harness",

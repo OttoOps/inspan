@@ -83,7 +83,7 @@ export function failureHint(error: string | null): string {
   if (/sha256/.test(e)) return "The file didn't match its pinned checksum and was deleted. Retry downloads it again; if it fails again, tell the inspan maintainers the pin may be out of date.";
   if (/could not download|downloading .* failed|stopped at|ended at|wrong offset/.test(e)) return "Check this machine's network connection, then Retry. A retry resumes the download where it stopped.";
   if (/disk|space/i.test(e)) return "Free up disk space in the install folder, then Retry.";
-  return "Retry the install, or remove Unridden and install again.";
+  return "Retry the install, or remove Sidepull and install again.";
 }
 
 export function isDeviceRefusal(refused: string | null): boolean {

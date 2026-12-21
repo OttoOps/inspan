@@ -212,14 +212,14 @@ describe("SettingsDialog Decisions section", () => {
       removable: false,
       buildsRuntime: true,
     }));
-    const unriddenWorker = vi.fn(async () => ({ state: "unavailable" as const, reason: "Unridden is not installed", model: null, weights: null, device: null, pid: null, limits: null }));
+    const unriddenWorker = vi.fn(async () => ({ state: "unavailable" as const, reason: "Sidepull is not installed", model: null, weights: null, device: null, pid: null, limits: null }));
     renderDialog({ settings: vi.fn(async () => view({}, { defaults: DEC_DEFAULTS })), typesafeKey, putTypesafeKey, clearTypesafeKey, testTypesafeKey, unridden, unriddenWorker });
     await openDialog(user);
     await loaded();
     await user.click(screen.getByRole("tab", { name: /^Decisions/ }));
-    expect(screen.queryByRole("heading", { name: "Local model (Unridden)" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Local model (Sidepull)" })).toBeNull();
     await user.selectOptions(screen.getByLabelText("Provider"), "unridden");
-    expect(await screen.findByRole("heading", { name: "Local model (Unridden)" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Local model (Sidepull)" })).toBeVisible();
     await waitFor(() => expect(document.getElementById("unridden-state")?.textContent).toBe("No model installed."));
     expect(document.getElementById("unridden-machine")?.textContent).toMatch(/acme-desktop/);
     for (const hosted of [typesafeKey, putTypesafeKey, clearTypesafeKey, testTypesafeKey]) expect(hosted).not.toHaveBeenCalled();

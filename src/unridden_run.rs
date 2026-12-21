@@ -307,7 +307,7 @@ pub(crate) fn pick_device(
             Ok(Device::Cpu)
         } else {
             Err(format!(
-                "decisions.unridden.device is {setting:?}, but the installed Unridden worker is the CPU build, which \
+                "decisions.unridden.device is {setting:?}, but the installed Sidepull worker is the CPU build, which \
                  can't use a GPU; set it to \"auto\" or \"cpu\""
             ))
         };
@@ -315,7 +315,7 @@ pub(crate) fn pick_device(
     let gpus = gpus.unwrap_or_default();
     let gpu = if setting == "auto" {
         gpus.first().ok_or_else(|| {
-            "the installed Unridden worker is a CUDA build, and nvidia-smi listed no GPU; set \
+            "the installed Sidepull worker is a CUDA build, and nvidia-smi listed no GPU; set \
              decisions.unridden.device to \"cpu\" to run it on the CPU"
                 .to_string()
         })?
@@ -335,7 +335,7 @@ pub(crate) fn pick_device(
             compute: cc,
         }),
         _ => Err(format!(
-            "GPU {} ({}) has compute capability {}, which the installed Unridden worker was not built for; pick \
+            "GPU {} ({}) has compute capability {}, which the installed Sidepull worker was not built for; pick \
              another GPU or \"cpu\" in decisions.unridden.device",
             gpu.index,
             gpu.name,
@@ -859,7 +859,7 @@ impl Manager {
             Spawned::Missing | Spawned::Changed => self.runtime().set(|s| s.phase = Phase::Idle),
             Spawned::Contended => self.runtime().set(|s| s.phase = Phase::Contended),
             Spawned::Refused(why) => {
-                tracing::warn!("the Unridden worker did not start: {why}");
+                tracing::warn!("the Sidepull worker did not start: {why}");
                 self.runtime().set(|s| s.phase = Phase::Failed(why));
             }
         }
@@ -868,7 +868,7 @@ impl Manager {
     async fn spawn_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig, spec: &LaunchSpec) -> Spawned {
         if !spec.python().is_file() {
             return Spawned::Refused(
-                "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
+                "the Sidepull runtime has no Python environment; reinstall Sidepull from Settings".into(),
             );
         }
         let probe = match self.launch_probe(spec).await {
@@ -900,7 +900,7 @@ impl Manager {
         let lease = match self.take_worker_lease().await {
             Ok(Some(lease)) => lease,
             Ok(None) => return Spawned::Contended,
-            Err(e) => return Spawned::Refused(format!("could not lock the Unridden worker: {e:#}")),
+            Err(e) => return Spawned::Refused(format!("could not lock the Sidepull worker: {e:#}")),
         };
         if self.launch_spec().as_ref() != Some(spec) {
             return Spawned::Changed;
@@ -979,7 +979,7 @@ impl Manager {
                 });
             }
             Err(why) => {
-                tracing::warn!("the Unridden worker failed its startup checks: {why}");
+                tracing::warn!("the Sidepull worker failed its startup checks: {why}");
                 self.runtime().stop_current(Phase::Failed(why)).await;
             }
         }
@@ -1180,7 +1180,7 @@ impl Manager {
     }
 }
 
-const LEASE_BUSY: &str = "the Unridden worker lock was busy at startup: another inspan service may be using the \
+const LEASE_BUSY: &str = "the Sidepull worker lock was busy at startup: another inspan service may be using the \
                           folder, files may be changing, or a process from the last worker may still be running";
 const WRONG_WEIGHTS: &str = "the worker answered with weights other than the pinned digest, so inspan stopped it";
 const BACKEND_DOWN: &str =
@@ -1247,7 +1247,7 @@ impl Asked {
 }
 
 fn not_installed() -> String {
-    "Unridden is not installed".into()
+    "Sidepull is not installed".into()
 }
 
 fn synthetic() -> (Value, BTreeMap<String, Query>) {
@@ -1947,14 +1947,14 @@ fn launch_dir_in(root: &Path, launch_id: u64, far: &[PathBuf]) -> std::io::Resul
         far.iter().filter(|p| p.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH).collect();
     if short.is_empty() {
         return Err(std::io::Error::other(format!(
-            "the Unridden folder can't hold the worker's socket, because its path is too long or an ACL there grants \
+            "the Sidepull folder can't hold the worker's socket, because its path is too long or an ACL there grants \
              other users access, and the temporary folders {shown} are too long for one; set TMPDIR to a shorter \
              private folder"
         )));
     }
     let Some(parent) = short.into_iter().find(|p| safe_parent(p)) else {
         return Err(std::io::Error::other(format!(
-            "the Unridden folder can't hold the worker's socket, because its path is too long or an ACL there grants \
+            "the Sidepull folder can't hold the worker's socket, because its path is too long or an ACL there grants \
              other users access, and another user can rename entries in the temporary folders {shown} or a folder \
              above them, or an ACL may let them; set TMPDIR to a private folder"
         )));
@@ -2146,7 +2146,7 @@ impl Leader {
             unsafe { tokio::io::unix::AsyncFd::register_with_interest(owned, tokio::io::Interest::READABLE) }.ok()
         });
         if fd.is_none() {
-            tracing::warn!("inspan can't be told when the Unridden worker exits, so it polls the worker's state");
+            tracing::warn!("inspan can't be told when the Sidepull worker exits, so it polls the worker's state");
         }
         Leader { fd }
     }
@@ -2193,7 +2193,7 @@ impl Leader {
             let mut killed = false;
             while group_has_others(group) {
                 if began.elapsed() >= STOP_GRACE * 2 {
-                    tracing::warn!("a process in the Unridden worker's group {group} did not exit after SIGKILL");
+                    tracing::warn!("a process in the Sidepull worker's group {group} did not exit after SIGKILL");
                     return false;
                 }
                 if !killed && began.elapsed() >= STOP_GRACE {
@@ -2374,7 +2374,7 @@ async fn http(socket: &Path, method: &str, path: &str, body: Option<&[u8]>) -> s
 
 #[cfg(not(unix))]
 async fn http(_: &Path, _: &str, _: &str, _: Option<&[u8]>) -> std::io::Result<(u16, Vec<u8>)> {
-    Err(std::io::Error::other("the Unridden worker needs a Unix socket"))
+    Err(std::io::Error::other("the Sidepull worker needs a Unix socket"))
 }
 
 fn bad(what: &str) -> std::io::Error {
@@ -2685,7 +2685,7 @@ mod tests {
             let at = |flag: &str| argv.iter().position(|a| a == flag);
             assert!(at("--model-path") < at("--shard") && at("--model-sha256") < at("--shard"));
             assert_eq!(argv.windows(2).find(|w| w[0] == "--model-path").unwrap()[1], "/srv/u/models/ab-pair.gguf");
-            assert!(!argv.iter().any(|a| a.contains("batched")), "Unridden refuses --batched for sharded models");
+            assert!(!argv.iter().any(|a| a.contains("batched")), "Sidepull refuses --batched for sharded models");
         }
     }
 
@@ -3004,11 +3004,11 @@ mod tests {
             let other = private();
             let far = other.path().canonicalize().unwrap();
             let moved = launch_dir_in(&root, 1, std::slice::from_ref(&far)).unwrap();
-            assert!(moved.path.starts_with(&far), "an ACL on the Unridden folder moves the socket to a private one");
+            assert!(moved.path.starts_with(&far), "an ACL on the Sidepull folder moves the socket to a private one");
             let link = far.join("state");
             std::os::unix::fs::symlink(&root, &link).unwrap();
             let moved = launch_dir_in(&link, 2, std::slice::from_ref(&far)).unwrap();
-            assert!(!moved.path.starts_with(&link), "an ACL behind a link to the Unridden folder counts too");
+            assert!(!moved.path.starts_with(&link), "an ACL behind a link to the Sidepull folder counts too");
         }
     }
 

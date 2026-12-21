@@ -494,9 +494,9 @@ board asks no model.
   redaction would change any of those strings. Its cache keys hold digests, never the text, and its log
   lines and usage records hold no finding text.
 
-## Unridden install
+## Sidepull install
 
-[Installing Unridden](config.md#installing-unridden) downloads code and
+[Installing Sidepull](config.md#installing-sidepull) downloads code and
 weights that inspan later runs on this machine, so every download is pinned.
 
 - **Pinned digests.** Each file inspan fetches has a URL, size and sha256
@@ -505,7 +505,7 @@ weights that inspan later runs on this machine, so every download is pinned.
   is unpacked or recorded until every file the install needs has passed. A
   redirect from `https` to `http` is refused.
 - **Dependencies by hash.** Python and the API's packages are installed by the
-  pinned `uv` from the hashes in Unridden's `uv.lock` and `uv`'s own Python
+  pinned `uv` from the hashes in Sidepull's `uv.lock` and `uv`'s own Python
   pins, with `--frozen` and `--no-build`, so nothing unpinned is installed or
   compiled. `uv` runs with a cleared environment that keeps only `PATH`,
   the temporary folder and the proxy and certificate variables, a `HOME` of
@@ -525,7 +525,7 @@ weights that inspan later runs on this machine, so every download is pinned.
 - **Settings checks.** The routes under `/api/settings/unridden` have the
   CSRF, origin and owner checks of every [settings route](#board-settings).
   A remote change is logged with the Tailscale login.
-  [Settings](board.md#local-model-unridden) uses only these routes for the
+  [Settings](board.md#local-model-sidepull) uses only these routes for the
   local model: picking Local, installing, testing or removing it never calls
   the TypeSafe key routes or sends a hosted request. It shows each download's
   URL as text, not a link, and asks before it switches or removes a model.
@@ -550,12 +550,12 @@ weights that inspan later runs on this machine, so every download is pinned.
   finishes the job. An `install.json` that is damaged, lacks a field, repeats
   a field or a model, or names a runtime folder inspan didn't name stops
   installs, switching and removing a model with an error in place of being
-  read as empty. Removing Unridden still works, and deletes only the files
+  read as empty. Removing Sidepull still works, and deletes only the files
   above.
 
-## Unridden worker
+## Sidepull worker
 
-[Running Unridden](config.md#running-unridden) starts a local process that
+[Running Sidepull](config.md#running-sidepull) starts a local process that
 reads board questions, so inspan limits who can reach it and what it can see.
 
 - **Private transport.** The worker listens on a Unix socket in a new folder
@@ -568,7 +568,7 @@ reads board questions, so inspan limits who can reach it and what it can see.
   drops any ACL it inherited. `/tmp` is the sticky
   `/private/tmp`. It opens no port. The socket goes when the
   worker stops; the folder and its `worker.log` stay until the next start or
-  until Unridden is removed.
+  until Sidepull is removed.
 - **Only its own process.** Inspan starts the worker in a process group of
   its own and stops only that group, and only while the process it started
   has not been reaped, so the group can't be anyone else's. It learns the
@@ -583,13 +583,13 @@ reads board questions, so inspan limits who can reach it and what it can see.
   inspan that started it dies. On Linux the worker is also sent SIGTERM when
   inspan dies. macOS has no such signal, so there a worker outlives an
   inspan that was killed, still holding the lock, until you stop it as
-  [Running Unridden](config.md#running-unridden) says.
+  [Running Sidepull](config.md#running-sidepull) says.
 - **No key, no fallback.** The worker gets a cleared environment with no
   inspan or TypeSafe variable, and the local provider holds no TypeSafe
   config. A question the worker can't answer, or answers late, fails back to
   the board feature and is never sent to TypeSafe.
 - **Pinned weights.** The worker starts with the installed model's pinned
-  sha256, which Unridden checks before it loads the file, and inspan checks
+  sha256, which Sidepull checks before it loads the file, and inspan checks
   the digest the worker reports on its first answer and on every answer after
   it. A mismatch stops the worker.
 - **No content in diagnostics.** The worker's state, inspan's logs, the

@@ -12,7 +12,7 @@ import { renderWithStore } from "../shell/harness";
 import { Unridden } from "./Unridden";
 import { failureHint, size } from "./unridden";
 
-const INTEL_MAC = "Unridden publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan cannot install local board decisions on an Intel Mac. On an Apple Silicon Mac this means inspan itself runs under Rosetta: install the aarch64-apple-darwin build of inspan, then reopen Settings. Nothing was downloaded, and no hosted model is used in its place.";
+const INTEL_MAC = "Sidepull publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan cannot install local board decisions on an Intel Mac. On an Apple Silicon Mac this means inspan itself runs under Rosetta: install the aarch64-apple-darwin build of inspan, then reopen Settings. Nothing was downloaded, and no hosted model is used in its place.";
 const GIB = 2 ** 30;
 
 function quantOf(m: UnriddenModel, over: Partial<UnriddenQuant> = {}): UnriddenQuant {
@@ -91,7 +91,7 @@ function wk(state: UnriddenWorker["state"], over: Partial<UnriddenWorker> = {}):
   return { state, reason: null, model: "e4b", weights: "a".repeat(64), device: null, pid: null, limits: null, ...over };
 }
 
-const NOT_INSTALLED = wk("unavailable", { reason: "Unridden is not installed", model: null, weights: null });
+const NOT_INSTALLED = wk("unavailable", { reason: "Sidepull is not installed", model: null, weights: null });
 
 function setup(first: UnriddenStatus, worker: UnriddenWorker = NOT_INSTALLED, api: Record<string, unknown> = {}, local = true) {
   const unridden = vi.fn(async () => first);
@@ -108,12 +108,12 @@ const state = () => document.getElementById("unridden-state")?.textContent ?? ""
 const workerState = () => document.getElementById("unridden-worker-state")?.textContent ?? "";
 const card = (name: string) => screen.getByRole("listitem", { name });
 
-describe("Unridden settings", () => {
+describe("Sidepull settings", () => {
   it("names the machine and shows each model card from the server's manifest, with nothing installed", async () => {
     const api = setup(st());
     await waitFor(() => expect(state()).toBe("No model installed."));
     expect(document.getElementById("unridden-machine")?.textContent).toMatch(/acme-desktop \(linux-x64\).*\/srv\/inspan\/unridden, which has 100 GB free.*never falls back to Hosted/);
-    expect(document.getElementById("unridden-runtime")?.textContent).toMatch(/first install also fetches Unridden 0\.4\.0 with its CPU worker/);
+    expect(document.getElementById("unridden-runtime")?.textContent).toMatch(/first install also fetches Sidepull 0\.4\.0 with its CPU worker/);
     const small = within(card("Gemma 4 E4B"));
     expect(small.getByText("about 5.13 GB")).toBeVisible();
     expect(small.getByText("6.00 GB")).toBeVisible();
@@ -122,7 +122,7 @@ describe("Unridden settings", () => {
     expect(small.getByText(/Pinned files to download \(2\)/)).toBeInTheDocument();
     expect(small.getByText(/worker-cpu, 5 MB, Apache-2.0 \(Unridden\), with llama\.cpp \(MIT\)/)).toBeInTheDocument();
     expect(within(card("Gemma 4 26B-A4B")).getByText("about 17.0 GB")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Remove Unridden" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Sidepull" })).toBeNull();
     expect(document.getElementById("unridden-worker")).toBeNull();
     expect(api.typesafeKey).not.toHaveBeenCalled();
   });
@@ -163,7 +163,7 @@ describe("Unridden settings", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(within(card("Gemma 4 E4B")).getByText("Active")).toBeVisible();
     await waitFor(() => expect(workerState()).toMatch(/^Installed, not running\. Start loads Gemma 4 E4B/));
-    expect(document.getElementById("unridden-runtime")?.textContent).toBe("Runtime: Unridden 0.4.0, CPU worker, is installed.");
+    expect(document.getElementById("unridden-runtime")?.textContent).toBe("Runtime: Sidepull 0.4.0, CPU worker, is installed.");
   });
 
   it("keeps polling an install through a failed read, and refreshes the worker once it is done", async () => {
@@ -212,14 +212,14 @@ describe("Unridden settings", () => {
 
   it("offers to clean up what a failed first install left", async () => {
     setup(st({ removable: true, job: null }), NOT_INSTALLED, {}, false);
-    expect(await screen.findByRole("button", { name: "Remove Unridden" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Remove Sidepull" })).toBeEnabled();
   });
 
   it("repairs a missing runtime while the weights stay installed", async () => {
     const user = userEvent.setup();
     const broken = { ...installed(), runtime: null, buildsRuntime: true, models: installed().models.map((m) => (m.installed ? { ...m, required: 900_000_000, downloads: model("e4b").downloads.slice(0, 1) } : m)) };
     const installUnridden = vi.fn(async () => st({ job: job() }));
-    setup(broken, wk("unavailable", { reason: "Unridden is not installed" }), { installUnridden });
+    setup(broken, wk("unavailable", { reason: "Sidepull is not installed" }), { installUnridden });
     const small = within(await screen.findByRole("listitem", { name: "Gemma 4 E4B" }));
     expect(small.getByText("900 MB")).toBeVisible();
     await user.click(small.getByRole("button", { name: "Repair the runtime for Gemma 4 E4B" }));
@@ -262,7 +262,7 @@ describe("Unridden settings", () => {
     const removeUnridden = vi.fn(async () => st({ job: job({ stage: "done", artifact: null }) }));
     setup({ ...installed(), job: job({ stage: "done", artifact: null }) }, wk("installed"), { removeUnridden });
     await waitFor(() => expect(document.getElementById("unridden-job")?.textContent).toMatch(/is installed/));
-    await user.click(screen.getByRole("button", { name: "Remove Unridden" }));
+    await user.click(screen.getByRole("button", { name: "Remove Sidepull" }));
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(state()).toBe("No model installed."));
     expect(document.getElementById("unridden-job")).toBeNull();
@@ -305,7 +305,7 @@ describe("Unridden settings", () => {
     const models = status.models.map((m) => ({ ...m, recommended: null, required: 0, quants: [quantOf(m, { runs: false })] }));
     setup({ ...status, runtime: { version: status.version, flavor: "cuda12" }, models, supported: false, refused }, wk("installed"));
     expect(await screen.findByText(refused)).toBeVisible();
-    expect(state()).toBe("Check the Unridden device setting.");
+    expect(state()).toBe("Check the Sidepull device setting.");
     expect(screen.getByText(/Set decisions\.unridden\.device to .*auto.*cpu/)).toBeVisible();
     expect(screen.queryByText(/Repair runtime|Pick Hosted or Off/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Make Gemma 4 26B-A4B active" })).toBeDisabled();
@@ -345,7 +345,7 @@ describe("Unridden settings", () => {
       NOT_INSTALLED,
       { installUnridden },
     );
-    await waitFor(() => expect(document.getElementById("unridden-runtime")?.textContent).toContain("Unridden 0.5.0 with its Metal (Apple GPU) worker"));
+    await waitFor(() => expect(document.getElementById("unridden-runtime")?.textContent).toContain("Sidepull 0.5.0 with its Metal (Apple GPU) worker"));
     expect(document.getElementById("unridden-refused")).toBeNull();
     const small = within(card("Gemma 4 E4B"));
     const large = within(card("Gemma 4 26B-A4B"));
@@ -360,14 +360,14 @@ describe("Unridden settings", () => {
     expect(installUnridden).toHaveBeenCalledWith("e4b", "ud-q4-k-xl");
   });
 
-  it("leaves the memory line off where Unridden has not measured it", async () => {
+  it("leaves the memory line off where Sidepull has not measured it", async () => {
     setup(st());
     await waitFor(() => expect(document.getElementById("unridden-runtime")?.textContent).toContain("CPU worker"));
     expect(screen.queryByText(/GiB free while it runs/)).toBeNull();
   });
 
   it("says how to fix missing OpenMP", async () => {
-    setup(st({ supported: false, refused: "the Unridden worker needs OpenMP's libgomp.so.1 (the libgomp1 package on Debian and Ubuntu, libgomp on Fedora), which this machine does not have. Nothing was downloaded." }));
+    setup(st({ supported: false, refused: "the Sidepull worker needs OpenMP's libgomp.so.1 (the libgomp1 package on Debian and Ubuntu, libgomp on Fedora), which this machine does not have. Nothing was downloaded." }));
     await waitFor(() => expect(document.getElementById("unridden-refused")?.textContent).toMatch(/libgomp1 package/));
     expect(screen.getByText("Install OpenMP with the system's package manager, then reopen Settings.")).toBeVisible();
   });
@@ -586,7 +586,7 @@ describe("Unridden settings", () => {
     expect(document.getElementById("unridden-msg")?.textContent).toBe("Gemma 4 26B-A4B is the active model.");
   });
 
-  it("removes a model, then all of Unridden, only after confirmation and only inspan's files", async () => {
+  it("removes a model, then all of Sidepull, only after confirmation and only inspan's files", async () => {
     const user = userEvent.setup();
     const removeUnriddenModel = vi.fn(async () => installed("e4b", false));
     const removeUnridden = vi.fn(async () => st());
@@ -599,12 +599,12 @@ describe("Unridden settings", () => {
     await user.click(screen.getByRole("button", { name: "Remove" }));
     expect(removeUnriddenModel).toHaveBeenCalledWith("26b-a4b");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Remove Gemma 4 26B-A4B" })).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Remove Unridden" }));
+    await user.click(screen.getByRole("button", { name: "Remove Sidepull" }));
     expect(screen.getByText(/deletes what it manages in \/srv\/inspan\/unridden: the runtime folders and everything in them, downloads finished or not, staging folders, its record, and each model file that is unchanged since inspan wrote it or matches its pinned sha256\. In each run folder it made for the worker, there or in the system's temporary folder, it deletes the socket and the log, then the folder once empty\. Other files stay\./)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Remove" }));
     expect(removeUnridden).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(state()).toBe("No model installed."));
-    expect(document.getElementById("unridden-msg")?.textContent).toBe("Unridden was removed. Other files in its folder were left alone.");
+    expect(document.getElementById("unridden-msg")?.textContent).toBe("Sidepull was removed. Other files in its folder were left alone.");
   });
 
   it("counts every file of a sharded model in its card and its removal", async () => {
@@ -789,8 +789,8 @@ describe("Unridden settings", () => {
   });
 
   it("shows a load failure", async () => {
-    setup(st(), NOT_INSTALLED, { unridden: vi.fn(async () => { throw new ApiError("http", "this inspan keeps no state directory, so it cannot install Unridden", 503, null); }) });
-    await waitFor(() => expect(state()).toBe("Could not read the Unridden install: this inspan keeps no state directory, so it cannot install Unridden"));
+    setup(st(), NOT_INSTALLED, { unridden: vi.fn(async () => { throw new ApiError("http", "this inspan keeps no state directory, so it cannot install Sidepull", 503, null); }) });
+    await waitFor(() => expect(state()).toBe("Could not read the Sidepull install: this inspan keeps no state directory, so it cannot install Sidepull"));
   });
 });
 
@@ -807,7 +807,7 @@ describe("unridden helpers", () => {
   });
 
   it("gives a generic next step for an unknown failure", () => {
-    expect(failureHint("uv sync exited with 1")).toBe("Retry the install, or remove Unridden and install again.");
-    expect(failureHint(null)).toBe("Retry the install, or remove Unridden and install again.");
+    expect(failureHint("uv sync exited with 1")).toBe("Retry the install, or remove Sidepull and install again.");
+    expect(failureHint(null)).toBe("Retry the install, or remove Sidepull and install again.");
   });
 });

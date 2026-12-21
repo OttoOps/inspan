@@ -344,7 +344,7 @@ impl Fixture {
                     quants: vec![ud("large.gguf", 18 * GIB, art("model-large", "/large.gguf", &large), Vec::new())],
                 },
             ],
-            refused: vec![(MACOS_X64.into(), format!("Unridden publishes its macOS worker for {INTEL_MAC}; Rosetta"))],
+            refused: vec![(MACOS_X64.into(), format!("Sidepull publishes its macOS worker for {INTEL_MAC}; Rosetta"))],
         };
         let mut manifest = manifest;
         if sharded {
