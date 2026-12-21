@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.130.1](https://github.com/OttoOps/inspan/compare/v0.130.0...v0.130.1) - 2026-12-21
+
+### Fixed
+
+- *(pools)* fork a move from the stopped run
+
+### Other
+
+- wait for the refused worker to exit
+- build releases on main before their tag
+
 ## [0.130.0](https://github.com/OttoOps/inspan/compare/v0.129.1...v0.130.0) - 2026-12-21
 
 ### Added
