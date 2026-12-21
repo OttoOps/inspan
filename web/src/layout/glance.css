@@ -138,7 +138,7 @@
     width: fit-content; align-items: center; gap: 6px; color: var(--tone);
     font: 670 19px/1.22 var(--sans); letter-spacing: -.025em;
   }
-  & button > .ico:last-child { color: currentColor; }
+  & button > .ico { color: currentColor; order: 1; transform: rotate(-90deg); }
   & [aria-pressed="true"] { text-decoration: underline; text-underline-offset: 5px; }
 }
 .pg-hit { position: absolute; right: 100%; top: 0; }
@@ -147,6 +147,8 @@
   fill: none; pointer-events: none; stroke-width: 3.6px; stroke-linecap: round; stroke-linejoin: round;
   & g { stroke: var(--tone); }
   & .pg-pulse { display: none; }
+  & .pg-current { stroke: var(--pg-active); stroke-dasharray: 20 100; }
+  [data-uncertain] & .pg-current { display: none; }
   & [data-dim] { opacity: .38; }
 }
 .pg-distribution {
@@ -185,7 +187,7 @@
 }
 .pg-requests {
   --ask-color: var(--need);
-  &[data-blocker] { --ask-color: var(--pg-blocked); }
+  & .pg-request[data-blocker] { --ask-color: var(--pg-blocked); }
   & h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-height: 36px; padding-top: 5px; }
   & h3 > span { color: var(--ask-color); font-size: 14px; font-weight: 600; letter-spacing: 0; }
 }
@@ -230,6 +232,12 @@
 .pg-links {
   gap: 4px 24px; padding-block: 3px;
   & .pg-activity { display: flex; gap: inherit; flex-wrap: wrap; margin-right: auto; }
+}
+.phone-overview .pg-hero:not(:has(.pg-requests)):not([data-calm]) {
+  display: flex; flex-direction: column;
+  min-height: calc(100svh - 118px);
+  & .pg-columns { padding-block: 12px 20px; }
+  & .pg-scopes { margin-top: auto; }
 }
 .pg-hero[data-calm] {
   display: flex; flex-direction: column;
@@ -344,12 +352,12 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .pg-hero:not([data-uncertain]) .pg-flow {
-    & .pg-route, & .pg-pulse { transition: d .55s cubic-bezier(.2,.7,.18,1); }
+    & .pg-route, & .pg-pulse, & .pg-current { transition: d .55s cubic-bezier(.2,.7,.18,1); }
     & .pg-pulse {
-      display: block; stroke: var(--pg-active); stroke-width: 4px; stroke-dasharray: 13 100;
+      display: block; stroke-width: 4px; stroke-dasharray: 13 100;
       animation: pg-travel 2.3s ease-in-out 2 both;
     }
-    & [data-state="moving"] .pg-pulse { stroke: color-mix(in srgb, var(--pg-active) 32%, var(--fg)); }
+    & [data-state] .pg-pulse { stroke: color-mix(in srgb, var(--pg-active) 32%, var(--fg)); }
   }
 }
 @keyframes pg-travel {

@@ -1,6 +1,7 @@
 import { glanceState, workReason, type GlanceState } from "./glance";
 import type { DependencyBlock, GlanceRow, Kept } from "./initiatives";
 import { plain, refKey, shortRef, type FlowIndex } from "./needs";
+import { minsText } from "./tickets";
 
 const compact = (text: string) => plain(text).replace(/\s+/g, " ").trim();
 
@@ -78,6 +79,11 @@ export function workBrief(row: GlanceRow, name?: string) {
   }
   if (state === "waiting" && row.ready > 0 && !row.delay && !row.sig) {
     return row.launch && row.launch !== `${row.ready} ready` ? row.launch : `${row.ready} ready · not running`;
+  }
+  if (state === "waiting" && row.idleTask && !row.sig && !row.wait && !row.launch) {
+    const task = taskTitle(row.idleTask.title);
+    const elapsed = row.idleTask.minutes;
+    if (task && task !== name) return `${task} · idle${elapsed !== null ? " " + minsText(elapsed) : ""}`;
   }
   return workReason(row);
 }

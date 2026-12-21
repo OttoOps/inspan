@@ -7,6 +7,11 @@ import { doneOf, type GlanceRow, type Kept } from "./initiatives";
 
 type Band = ReturnType<typeof glancePortfolio>["statuses"][number];
 
+const heading: Record<GlanceState, string> = {
+  moving: "What’s moving", blocked: "What’s blocked", stalled: "What’s stuck",
+  needs: "Work awaiting your input", waiting: "What’s waiting", done: "Completed work",
+};
+
 interface ProjectsProps {
   bands: Band[];
   names: Map<string, string>;
@@ -113,9 +118,14 @@ export function GlanceProjects(props: ProjectsProps) {
             </button>
           ) : null)}
           {rows.map(({ state, index, shown }) => (
-            <div className="pg-lane" key={state} data-state={state} style={{ gridRow: index * 2 + 2 }}>
-              {!selected ? shown.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />) : null}
-            </div>
+            <section className="pg-lane" key={state} data-state={state} style={{ gridRow: index * 2 + 2 }}>
+              {!selected && shown.length ? (
+                <>
+                  <h3 className="sr">{state === "needs" && shown.some(s => s.x.stall) ? "What’s stuck and needs you" : heading[state]}</h3>
+                  {shown.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />)}
+                </>
+              ) : null}
+            </section>
           ))}
         </div>
         {selected ? (

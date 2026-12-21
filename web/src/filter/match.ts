@@ -222,7 +222,7 @@ export function feedDesc(f: FeedEntry, ctx: FilterCtx): Desc {
 }
 
 export function historyDescs(e: HistoryEvent, ctx: FilterCtx): Desc[] {
-  const base = [e.kind, e.pr?.reference, e.pr ? `#${e.pr.number}` : null, e.repo];
+  const base = [e.kind, e.pr?.reference, e.pr?.title, e.pr ? `#${e.pr.number}` : null, e.repo];
   const project = record(e.project)?.title;
   if (!e.tickets.length) return [{ place: placeOf(e), phase: null, text: [...base, project] }];
   const lead = e.tickets.find((r) => !r.missing);
