@@ -78,7 +78,7 @@ export const DONE_NOTICE_MS = 5000;
 export const DONE_NOTICES_SHOWN = 3;
 export const LAYOUTS_RETRIES = 4;
 export const FLOW_POLL_MS = 60000;
-export const FLOW_TIMEOUT_MS = 30_000;
+export const FLOW_TIMEOUT_MS = 45_000;
 export const MODELS_RETRY_MS = 30000;
 const T3_THREAD = /^https:\/\/app\.t3\.codes\/threads\/[A-Za-z0-9._~%-]+\/[A-Za-z0-9._~%-]+$/;
 

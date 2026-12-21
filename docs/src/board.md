@@ -877,7 +877,7 @@ under the graph and waits for a second press. A graph selection survives a
 refresh, and a stale or failed read never drops issues from it. Refresh and
 Retry cancel any pending flow read and start a new one. If the board is
 saving a flow change, it starts the read after the save finishes. The board
-treats a read that takes longer than 30 seconds as a failed read.
+treats a read that takes longer than 45 seconds as a failed read.
 
 Switching to Queue & Graph with `3`, `g` then `q`, or the telemetry line's
 Queue link puts focus on the summary at the top of the page; its tab keeps
