@@ -58,7 +58,9 @@ export function glancePortfolio(body: Kept<GlanceRow>[], foot: Kept<GlanceRow>[]
       return !row || row.current !== x.current || row.stale !== x.stale || glanceState(row) !== glanceState(x) ||
         row.tickets.length !== x.tickets.length || row.workers.length !== x.workers.length ||
         row.name !== x.name || row.done !== x.done || row.total !== x.total || row.more !== x.more || row.open !== x.open ||
-        workReason(row) !== workReason(x) ||
+        workReason(row) !== workReason(x) || row.ready !== x.ready ||
+        JSON.stringify(row.dependency?.requirements) !== JSON.stringify(x.dependency?.requirements) ||
+        row.dependency?.issue.moreBlockers !== x.dependency?.issue.moreBlockers ||
         row.asks.length !== x.asks.length || row.offers.length !== x.offers.length;
     }));
   return { scope, current, all, included, statuses, workers, tickets, held: !!live, latest: changed, updates, removed };

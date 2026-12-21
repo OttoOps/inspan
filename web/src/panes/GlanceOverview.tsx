@@ -6,7 +6,8 @@ import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
-import { glanceState, STATUS_LABEL, workReason, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
+import { glanceState, STATUS_LABEL, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
+import { workBrief, workEvidence, taskTitle } from "./glanceBrief";
 import { LastHour } from "./GlanceMovement";
 import { doneOf, type GlanceRow, type Kept, unread } from "./initiatives";
 import type { Moved } from "./movement";
@@ -49,7 +50,8 @@ function workName(row: GlanceRow) {
 function WorkRow({ slot: { x, gone }, onInspect }: { slot: Kept<GlanceRow>; onInspect: OverviewProps["onInspect"] }) {
   const state = glanceState(x);
   const name = workName(x);
-  const why = workReason(x);
+  const why = workBrief(x);
+  const evidence = workEvidence(x);
   return (
     <button
       type="button"
@@ -57,7 +59,7 @@ function WorkRow({ slot: { x, gone }, onInspect }: { slot: Kept<GlanceRow>; onIn
       data-state={state}
       data-work={x.id}
       aria-disabled={gone || undefined}
-      title={gone ? undefined : `${x.name} · ${why}`}
+      title={gone ? undefined : `${x.name} · ${evidence}`}
       onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
     >
       <Icon name={icons[state]} />
@@ -66,6 +68,7 @@ function WorkRow({ slot: { x, gone }, onInspect }: { slot: Kept<GlanceRow>; onIn
       <span className="pg-why">
         <span className="sr">{x.word} · </span>
         {gone ? "No longer listed" : why}
+        {!gone && state === "blocked" && x.dependency && x.motion ? <span className="pg-running"> Running · {taskTitle(x.motion)}</span> : null}
       </span>
       <Icon name="chevron" small />
     </button>

@@ -1122,6 +1122,23 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
         <Mark state={x.mark} word={x.word} />
         <span className="num">{slotsText(x)}</span>
       </p>
+      {x.dependency ? (
+        <Sec uid={env.uid} name="zdeps" title={graphStale ? "Last known dependencies" : "What’s blocking this"}>
+          <p className="insp-meta">{x.dependency.issue.id} · {x.dependency.issue.title || x.name}</p>
+          <ul className="insp-list">
+            {x.dependency.requirements.map(({ id, title }) => {
+              const node = graphNode(ctx, id);
+              const label = [id, title].filter(Boolean).join(" · ");
+              return (
+                <li key={id}>
+                  {node ? <Btn className="insp-link" label={`Inspect dependency ${label}`} onClick={() => env.go(graphTarget(node, ctx))}>{label}</Btn> : label}
+                </li>
+              );
+            })}
+          </ul>
+          {x.dependency.issue.moreBlockers ? <p className="insp-meta">More dependencies are not listed.</p> : null}
+        </Sec>
+      ) : null}
       <Sec uid={env.uid} name="zprog" title={g.init?.runId ? "Run progress" : "Progress"}>
         <div className="insp-zprog">
           {p.sum && p.segs.length ? (
