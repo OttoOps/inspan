@@ -630,8 +630,8 @@ function PhoneQuestion({ card, now }: { card: PlacedCard; now: number }) {
       <span className="pg-target" data-long={target.length + elapsed.length > 20 ? "" : undefined}>
         <span>{target}</span> · {elapsed}
       </span>
-      <strong>{phoneQuestion(card, decision)}</strong>
       <span className="pg-arrow" aria-hidden="true">→</span>
+      <strong>{phoneQuestion(card, decision)}</strong>
     </>
   );
 }
