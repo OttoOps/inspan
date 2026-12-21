@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.125.0](https://github.com/OttoOps/inspan/compare/v0.124.0...v0.125.0) - 2026-12-21
+
+### Added
+
+- list ticketless initiatives with queued work
+
+### Fixed
+
+- share live initiative status across Glance
+- share the phone dashboard with desktop Glance
+- keep phone Glance status and events in sync
+
 ## [0.124.0](https://github.com/OttoOps/inspan/compare/v0.123.0...v0.124.0) - 2026-12-20
 
 ### Added
