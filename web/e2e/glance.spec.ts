@@ -797,14 +797,19 @@ test("a burst of asks leaves Initiatives in reach, and the keyboard walks its ro
   const facts = page.getByRole("region", { name: name + " details" });
   await expect(facts).toBeVisible();
   await expect(first.locator(".ini-summary")).toBeFocused();
-  await facts.getByRole("button", { name: "Open full inspector" }).click();
+  const inspect = facts.getByRole("button", { name: "Open full inspector" });
+  await inspect.click();
   const drawer = page.getByRole("dialog");
   await expect(drawer.getByRole("heading", { level: 2 })).toContainText(name);
   await expect(first).toHaveAttribute("data-inspected", "true");
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
-  await expect(facts.getByRole("button", { name: "Open full inspector" })).toBeFocused();
-  await page.keyboard.press("Escape");
+  await expect(inspect).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(second).toBeFocused();
+  await facts.getByRole("button", { name: "Collapse", exact: true }).press("k");
+  await expect(inv.nth(1)).toBeFocused();
+  await inspect.press("Escape");
   await expect(first.locator(".ini-summary")).toBeFocused();
 });
 

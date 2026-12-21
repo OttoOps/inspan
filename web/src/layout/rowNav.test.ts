@@ -107,6 +107,21 @@ describe("row navigation", () => {
     expect(moveRow(root, document.activeElement, 1)?.dataset.key).toBe("t3");
   });
 
+  it("moves from project details relative to the owner without adding another stop", () => {
+    const root = mount(`
+      <section data-pane="initiatives"><div class="pane-body"><table><tbody>
+        <tr data-init="first"><td>First</td></tr>
+        <tr data-init="a"><td>A</td></tr>
+        <tr data-init="b"><td>B</td></tr>
+        <tr class="ini-details" data-key="b"><td><button>Collapse</button></td></tr>
+        <tr data-init="c"><td>C</td></tr>
+      </tbody></table></div></section>`);
+    const button = root.querySelector("button")!;
+    expect(stopsIn(root).map(el => el.dataset.init)).toEqual(["first", "a", "b", "c"]);
+    expect(moveRow(root, button, 1)?.dataset.init).toBe("c");
+    expect(moveRow(root, button, -1)?.dataset.init).toBe("a");
+  });
+
   it("makes a row focusable and finds its opener", () => {
     const root = mount(BOARD);
     root.querySelector<HTMLElement>(".pr-hd")?.focus();
