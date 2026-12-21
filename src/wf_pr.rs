@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::board::{
     BOARD, Card, NewCard, Tracker, checked_options, gh_name, parse_github_issue_only, parse_issue_only,
 };
+use crate::catalog::WATCH_GUIDANCE;
 use crate::codehost::{Author, ChangeRef, CodeHost, Detail, Forge, RequestedChange, State, Viewed};
 use crate::config::{Forges, GithubAppConfig, gitlab_cli};
 use crate::flow_git::parse_part;
@@ -19,23 +20,6 @@ use crate::slots::{Caps, glob_matches};
 use crate::store::{Link, LinkPr, LooseSource, PrBrief};
 use crate::wf::{ExpectedBinding, HANDLED, NO_CALLER, RememberOpened, SendArgs, WATCHER, Wf, header};
 use crate::wf_slots::Reported;
-
-pub(crate) const WATCH_GUIDANCE: &str = "If asked to file only, stop after wf.issue. If reporting only, tell the user \
-    the PR URL directly. Do not link it, watch it or call wf.pr, which reserves the board entry for your thread. \
-    For file and fix, own the PR you open or take over until closure or explicit handoff. \
-    Linking, reading checks and wf.pr (including loose) start no watch. Owners and workers check list_thread_pull_requests \
-    for the exact URL on open and resume. On resume, a URL mismatch, a conversation cursor or incomplete data, \
-    read the forge uncached by exact URL across all pages. Handle missed failures, comments, reviews and conflicts. \
-    For conflicts, verify the remote, owned branch and clean checkout at the full PR head. Save that SHA before \
-    fetching. Rebase onto the current base, resolve conflicts, run the repo checks and only if they pass push with \
-    --force-with-lease=refs/heads/<branch>:<old sha> using the saved SHA. Stop on mismatch or lease rejection. \
-    Keep approval and merge gates. Report the current head with wf.pr (opened, then updated after each push). \
-    Without an inspan link, pass the same reported issue URL as issue on both calls. Linked workers omit issue. \
-    Only if open and unwatched, queue one same-thread reread for \
-    missed events, then call watch_pull_request last with that URL. Require watching: true for that PR. Never \
-    requeue from the reread. T3 can miss an initial conflict. Arrange independent conflict checks until the first \
-    watch wake or closure. If either step is unavailable or unconfirmed, tell the user or orchestrator the URL, \
-    head and reason now. Arrange manual checks until restored.";
 
 const PR_FORMAT: &[(&str, &[&str])] =
     &[("Summary", &["```"]), ("Evidence", &["Before:", "After:"]), ("Merge Danger", &["Door:", "Blast Radius:"])];

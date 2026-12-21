@@ -3,9 +3,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::app::{App, ExecuteRequest, ToolOutput};
+use crate::upstream::SUPPORTED_VERSIONS;
 use crate::wf_slots::Reported;
-
-pub const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 pub const SEARCH_DESCRIPTION: &str = r#"Search the API before you call `execute`: T3 Code tools (threads, projects, launch, send, PRs, issues, schedules), the tools of any configured MCP servers, and the built-ins. Write a JavaScript async arrow function; it runs in a sandbox whose only globals are `catalog` and `console`, and its return value comes back as JSON.
 

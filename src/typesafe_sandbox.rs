@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::typesafe::{Ask, Asset, SystemOneResponse, TypesafeError};
 use crate::wf::Wf;
 
-pub const NAMESPACE: &str = "typesafe";
+pub use crate::typesafe::NAMESPACE;
 pub const ASK_OP: &str = "typesafe.ask";
 pub const RUN_MARGIN: Duration = Duration::from_millis(250);
 pub const IN_FLIGHT: usize = 8;

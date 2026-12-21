@@ -129,10 +129,5 @@ fn web(manifest: &Path) {
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
-    let root = manifest.join("skills");
-    println!("cargo:rerun-if-changed=skills");
-    let mut files = Vec::new();
-    collect(&root, &root, &mut files);
-    write_out("skills.rs", files_table(&files));
     web(&manifest);
 }

@@ -24,10 +24,14 @@ path = "tests/support/fake_unridden.rs"
 test = false
 doc = false
 
+[workspace]
+members = ["crates/inspan-core"]
+default-members = [".", "crates/inspan-core"]
+
 [features]
 default = ["unridden"]
-test-sentinels = []
-test-faults = ["rusqlite/hooks"]
+test-sentinels = ["inspan-core/test-sentinels"]
+test-faults = ["inspan-core/test-faults", "rusqlite/hooks"]
 unridden = ["dep:unridden"]
 
 [dependencies]
@@ -40,6 +44,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4"
 http-body = "1"
+inspan-core = { path = "crates/inspan-core" }
 jiff = "1.1"
 libm = "0.2"
 oxc_allocator = "=0.146.0"
@@ -83,6 +88,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 inspan = { path = ".", default-features = false, features = ["test-faults"] }
+inspan-core = { path = "crates/inspan-core", features = ["ts"] }
 arbitrary = "1"
 arbtest = "0.3"
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio", "ws"] }

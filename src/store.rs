@@ -10,8 +10,12 @@ use sha2::{Digest, Sha256};
 
 use crate::codehost::RequestedChanges;
 use crate::config::LinkParams;
+pub use crate::jira::JiraKind;
+use crate::jira::jira_request_seq;
 use crate::merge_answer::Answered;
-use crate::report_state::{ReportGithub, ReportRead, ReportState};
+pub use crate::pools::{Limit, LimitStop, PickHold, PickRecord};
+pub use crate::report_state::NewIssue;
+use crate::report_state::{ReportRead, ReportState};
 use crate::tokens::RunTokens;
 use crate::usage::ApiCall;
 
@@ -891,53 +895,6 @@ impl AfterLaunch {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JiraKind {
-    Read,
-    Search,
-}
-
-impl JiraKind {
-    pub fn prefix(self) -> &'static str {
-        match self {
-            JiraKind::Read => "jr-",
-            JiraKind::Search => "js-",
-        }
-    }
-
-    pub fn noun(self) -> &'static str {
-        match self {
-            JiraKind::Read => "read",
-            JiraKind::Search => "search",
-        }
-    }
-
-    fn requests(self) -> &'static str {
-        match self {
-            JiraKind::Read => "jira_requests",
-            JiraKind::Search => "jira_searches",
-        }
-    }
-
-    fn answers(self) -> &'static str {
-        match self {
-            JiraKind::Read => "jira_answers",
-            JiraKind::Search => "jira_search_answers",
-        }
-    }
-
-    pub fn of(id: &str) -> Option<JiraKind> {
-        jira_request_seq(id).map(|(kind, _)| kind)
-    }
-}
-
-fn jira_request_seq(id: &str) -> Option<(JiraKind, i64)> {
-    [JiraKind::Read, JiraKind::Search].into_iter().find_map(|kind| {
-        let seq: i64 = id.strip_prefix(kind.prefix())?.parse().ok()?;
-        (seq > 0 && id == format!("{}{seq}", kind.prefix())).then_some((kind, seq))
-    })
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct JiraRequest {
@@ -1015,15 +972,6 @@ pub enum LaunchStage {
     Preparing,
     Dispatching,
     AwaitingJoin,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PickHold {
-    pub seq: i64,
-    pub pool: String,
-    pub instance_id: String,
-    pub debit: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -1238,28 +1186,6 @@ pub struct Wake<'a> {
     pub at: &'a str,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Limit {
-    pub until: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    pub at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LimitStop {
-    pub limit: bool,
-    pub seen_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub how: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnboundPick {
     pub seq: i64,
@@ -1418,54 +1344,6 @@ pub struct DroppedLaunch {
     pub pending: Pending,
     pub picks: Vec<i64>,
     pub cards: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PickRecord {
-    pub pool: String,
-    pub instance_id: String,
-    pub model: String,
-    pub strategy: String,
-    pub reason: String,
-    pub skipped: Value,
-    pub at: String,
-    #[serde(default)]
-    pub handle: Option<String>,
-    #[serde(default)]
-    pub thread: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub moved_from: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "recorded")]
-    pub effort: Option<Option<String>>,
-}
-
-fn recorded<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(d).map(Some)
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct NewIssue {
-    pub url: String,
-    pub repo: String,
-    pub number: u64,
-    pub label: String,
-    pub title: Option<String>,
-    pub note: Option<String>,
-    pub thread: String,
-    pub thread_link: Option<String>,
-    pub thread_title: Option<String>,
-    pub at: String,
-    #[serde(default)]
-    pub dismissed_at: Option<String>,
-    #[serde(default)]
-    pub restored_at: Option<String>,
-    #[serde(default)]
-    pub github: ReportGithub,
 }
 
 /// The reports on the new issues, by id, and the launched ones.
