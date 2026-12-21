@@ -16,7 +16,7 @@ import { WorkbenchController, type FoldState } from "./controller";
 import { dockSpan } from "./dock";
 import { EditBar } from "./EditBar";
 import { PaneNavContext, useRegisterReveal } from "./nav";
-import { PaneFrame } from "./PaneFrame";
+import { BackToOverview, PaneFrame } from "./PaneFrame";
 import { PhoneTabs } from "./PhoneTabs";
 import type { BuiltinPreset } from "./presets";
 import type { PaneSpec } from "./registry";
@@ -335,10 +335,12 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   }, [onDashboardChange]);
   const maximized = useSyncExternalStore(controller.subscribe, () => !!controller.maximizedPane());
   const hasInitiatives = useSyncExternalStore(controller.subscribe, () => controller.isShown("initiatives"));
+  const resetOverview = useRef<(() => void) | null>(null);
   const needsVisible = useSyncExternalStore(controller.subscribe, () => controller.frontOf("needs") === "needs" && !controller.foldedAxis("needs"));
   const dashboard = glance && hasInitiatives && !editing && !maximized;
   const overview = useMemo(() => dashboard ? {
     target,
+    reset: resetOverview,
     revealInitiatives: () => controller.reveal("initiatives"),
     details() {
       dock.current?.focus({ preventScroll: true });
@@ -597,13 +599,8 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
               ) : null}
               {dashboard ? <div className="glance-home" tabIndex={-1} ref={place} /> : null}
               <div className="bench-dock" ref={dock} tabIndex={dashboard ? -1 : undefined}>
-                {dashboard && target && !needsVisible ? (
-                  <button type="button" className="glance-return" onClick={() => {
-                    target.focus({ preventScroll: true });
-                    target.scrollIntoView({ block: "start" });
-                  }}>Overview</button>
-                ) : null}
                 <GlanceOverviewSlot.Provider value={overview}>
+                  {dashboard && !needsVisible ? <BackToOverview /> : null}
                   <DockviewReact
                     className="workbench"
                     theme={THEME}

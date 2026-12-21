@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cardKey } from "../api/board";
 import { wakeTime } from "./snooze";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -40,7 +40,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const stale = useBoard(isStale);
   const syncing = useBoard(s => s.board?.flow && !s.flow.data && !s.flow.error);
   const down = board.service?.t3?.connected === false;
-  const { selection, onPreview } = useContext(GlanceOverviewSlot) ?? {};
+  const { selection, onPreview, reset: resetOverview } = useContext(GlanceOverviewSlot) ?? {};
   const saved = selection?.current?.filter === filter.sig ? selection.current : null;
   const [more, expand] = useState(saved?.more ?? false);
   useLayoutEffect(() => {
@@ -134,6 +134,12 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     onShow(next, true);
     expand(false);
   };
+  useImperativeHandle(resetOverview, () => () => reset(scope));
+  const hero = useRef<HTMLElement>(null);
+  const clearStatus = () => {
+    hero.current?.querySelector<HTMLButtonElement>('.pg-summary [aria-pressed="true"]')?.focus({ preventScroll: true });
+    reset(scope);
+  };
   const control = (list: GlanceScope | "tickets" | "workers") => ({
     disabled: !lists[list].items.length,
     "aria-disabled": !lists[list].count || undefined,
@@ -143,10 +149,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       else onShow(list);
     },
   });
-  const overview = !selected && !filter.on && !more && !revealRestored && !d.attention.pending.length;
+  const overview = !filter.on && !more && !revealRestored && !d.attention.pending.length;
   const manyProjects = all.filter(s => glanceState(s.x) !== "done").length > 3;
-  const brief = overview && !calm && (cards.length > 2 || manyProjects);
-  const spacious = overview && !brief && (phone || board.flow || !cards.length);
+  const briefLayout = overview && !calm && (heldAsks.length > 2 || manyProjects);
+  const brief = briefLayout && !selected;
+  const spacious = overview && !briefLayout && (phone || board.flow || !heldAsks.length);
   const primaryOnly = brief && (phone || cards.length !== 2);
   const waitingOnYou = counts.length === 1 && counts[0]!.state === "needs";
   const confirmed = !changes && !uncertain && !filter.on && active && running.reduce((n, row) => n + row.workers.length, 0) === active;
@@ -173,8 +180,8 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       <Icon name="chevron" small />
     </button>
   ) : null;
-  const snoozed = brief && !cards.length && d.attention.waits.length === 1 ? d.attention.waits[0] : null;
-  const nothingDue = brief && !cards.length && !uncertain && !changes;
+  const nothingDue = briefLayout && !heldAsks.length && !uncertain && !changes;
+  const snoozed = nothingDue && d.attention.waits.length === 1 ? d.attention.waits[0] : null;
   const update = changes || lostHistory || retired ? (
     <button type="button" className="pg-update" onClick={e => {
       e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus({ preventScroll: true });
@@ -229,8 +236,15 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     </section>
   ) : null;
   return (
-    <section className="pg-hero" data-calm={calm ? "" : undefined} data-quiet={quiet ? "" : undefined} data-uncertain={uncertain ? "" : undefined} tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
-      <div className="pg-front" data-brief={brief ? "" : undefined} data-overview={spacious ? "" : undefined}>
+    <section ref={hero} className="pg-hero" data-calm={calm ? "" : undefined} data-quiet={quiet ? "" : undefined} data-uncertain={uncertain ? "" : undefined} tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}
+      onKeyDown={e => {
+        if (selected && e.key === "Escape" && !e.defaultPrevented) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearStatus();
+        }
+      }}>
+      <div className="pg-front" data-brief={briefLayout ? "" : undefined} data-overview={spacious ? "" : undefined}>
         <div className="pg-intro">
           <div className="pg-heading" ref={heading}>
             <h1><span data-state={lead.tone}>{lead.focus}</span>{lead.rest}</h1>
@@ -242,7 +256,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
             </div> : update}
           </div>
           <GlanceChanges key={board.service?.modelsSession} held={holdComparison} since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
-          <LastHour movement={moved.movement} view={view} brief={brief && !waitingOnYou} onOpen={() => onDetails("history")} />
+          <LastHour movement={moved.movement} view={view} brief={briefLayout && !waitingOnYou} onOpen={() => onDetails("history")} />
         </div>
         {uncertain || hidden || d.attention.pending.length ? (
           <div className="pg-note" role="status">
@@ -270,10 +284,9 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
               held={held}
               hasRequests={!!cards.length}
               onInspect={onInspect}
-              onSelect={(state, event) => {
-                const keyboard = event.detail === 0;
-                const stayInOverview = phone ? !keyboard : keyboard;
-                onShow(state === selected ? scope : state, stayInOverview || state === selected);
+              onClear={clearStatus}
+              onSelect={state => {
+                onShow(state === selected ? scope : state, true);
                 expand(false);
               }}
             />
@@ -297,7 +310,6 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
           {preview.slice(1).map(p => p.item)}
         </section>
       ) : null}
-      {selected ? <button type="button" className="pg-link" onClick={() => reset(scope)}>Clear status filter</button> : null}
       {outside && !uncertain && !changes && !selected ? (
         <button type="button" className="pg-link" onClick={() => reset("all")}>
           {outside} blocked outside Current work · Show all <Icon name="chevron" small />

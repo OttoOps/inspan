@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { STATUS_LABEL, type glancePortfolio, type GlanceState } from "./glance";
 import { Icon } from "../layout/icons";
 
@@ -12,7 +12,7 @@ interface Layout {
 interface StreamProps {
   bands: Bands;
   selected: GlanceState | null;
-  onSelect: (state: GlanceState, event: MouseEvent) => void;
+  onSelect: (state: GlanceState) => void;
 }
 
 function endpoint(state: GlanceState, x: number, y: number, r: number) {
@@ -72,10 +72,10 @@ function Drawing({ bands, selected, onSelect, layout, prefix }: StreamProps & { 
         ))}
       </defs>
       {routes.map(({ state, key, d }) => (
-        <path key={key} className="pg-zone" d={d} data-state={state} stroke="transparent" strokeOpacity="0" strokeWidth="18" onClick={e => onSelect(state, e)} />
+        <path key={key} className="pg-zone" d={d} data-state={state} stroke="transparent" strokeOpacity="0" strokeWidth="18" onClick={() => onSelect(state)} />
       ))}
       {routes.map(({ state, key, d, center, radius, marker, weight, active }) => (
-        <g key={key} data-state={state} data-dim={selected && selected !== state ? "" : undefined} onClick={e => onSelect(state, e)}>
+        <g key={key} data-state={state} data-dim={selected && selected !== state ? "" : undefined} onClick={() => onSelect(state)}>
           <path className="pg-route" d={d} strokeWidth={weight} stroke={`url(#${prefix}-${state})`} />
           {active && state !== "moving" ? <path d={d} pathLength="100" className="pg-current" /> : null}
           {active ? <path d={d} pathLength="100" className="pg-pulse" /> : null}
@@ -126,10 +126,13 @@ export function GlanceStream(props: StreamProps) {
   }, [states, selected]);
   return (
     <div className="pg-summary" ref={root} role="group" aria-label="Filter by initiative status">
-      {layout && bands.length ? <Drawing {...props} layout={layout} prefix={prefix} /> : null}
+      {layout && bands.length ? <Drawing {...props} layout={layout} prefix={prefix} onSelect={state => {
+        root.current?.querySelector<HTMLButtonElement>(`button[data-state="${state}"]`)?.focus({ preventScroll: true });
+        onSelect(state);
+      }} /> : null}
       {bands.map(({ state, count }, i) => (
         <button key={state} type="button" data-state={state} aria-pressed={state === selected} aria-disabled={!count || undefined}
-          style={{ gridRow: i * 2 + 1 }} onClick={e => { if (count) onSelect(state, e); }}>
+          style={{ gridRow: i * 2 + 1 }} onClick={() => { if (count) onSelect(state); }}>
           <Icon name="chevron" small />
           <span>{count} {state === "needs" && count === 1 ? "needs you" : STATUS_LABEL[state]}</span>
         </button>

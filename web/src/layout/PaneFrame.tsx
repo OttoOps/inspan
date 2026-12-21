@@ -1,8 +1,8 @@
 import type { DockviewPanelApi } from "dockview-react";
-import { useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
 import { Icon, type IconName } from "./icons";
 import { countUrgency, type PaneSpec, type PaneSummary, type Urgency } from "./registry";
-import { useWorkbench, useWorkbenchValue } from "./context";
+import { GlanceOverviewSlot, useWorkbench, useWorkbenchValue } from "./context";
 import { FOCUS_PANE, useTriageFocus } from "./triageFocus";
 import "dockview-react/dist/styles/dockview.css";
 import "./workbench.css";
@@ -36,6 +36,21 @@ export function SummaryView({ summary: given, folded = false, quietCount = false
         </span>
       ) : null}
     </p>
+  );
+}
+
+export function BackToOverview() {
+  const overview = useContext(GlanceOverviewSlot);
+  const home = overview?.target;
+  if (!home) return null;
+  return (
+    <button type="button" className="glance-return" aria-label="Back to overview" title="Back to overview" onClick={() => {
+      overview.reset?.current?.();
+      home.focus({ preventScroll: true });
+      home.scrollIntoView({ block: "start" });
+    }}>
+      <Icon name="collapse" small /><span>Back to overview</span>
+    </button>
   );
 }
 
@@ -132,6 +147,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
       aria-labelledby={headingId}
     >
       <header className="pane-bar">
+        {spec.id === FOCUS_PANE && !folded ? <BackToOverview /> : null}
         <h2 className="pane-title" id={headingId}>
           <Icon name={spec.icon} />
           <span className="pane-title-text">{spec.title}</span>

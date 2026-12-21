@@ -1832,7 +1832,6 @@ export function glanceSay(t: Tally | null, o: { offline: boolean; stale: boolean
 
 function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed, lead, fold }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode; lead: ReactNode; fold: ReactNode }) {
   const say = glanceSay(tally, { offline, stale, shown, hiddenAll, refused });
-  const home = useContext(GlanceOverviewSlot)?.target;
   const phone = useContext(GlanceContext) === "phone";
   return (
     <div className="nc-glance" data-simple={say.icon === "gate" && !tally?.pending ? "" : undefined} data-clear={say.clear ? "" : undefined}>
@@ -1841,12 +1840,6 @@ function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, sn
         <span className="all-clear-text">{phone && shown ? "All requests · " : ""}{say.text}</span>
       </p>
       {fold}
-      {!phone && home ? (
-        <button type="button" className="nc-btn nc-all" onClick={() => {
-          home.focus({ preventScroll: true });
-          home.scrollIntoView?.({ block: "start" });
-        }}><Icon name="collapse" small /> Overview</button>
-      ) : null}
       {lead}
       {snoozed}
     </div>

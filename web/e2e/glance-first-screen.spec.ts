@@ -712,13 +712,14 @@ test("a held group leaves Current work but stays in All groups when its last tic
   if (isMobile) await blocked.press("Enter");
   else await blocked.click();
   const heading = page.locator(".ini-scope h2");
-  await expect(heading).toBeFocused();
+  await expect(blocked).toBeFocused();
+  await expect(heading).toHaveText("Blocked groups · 1");
   await expect(page.locator('tr[data-init="run-Delivery"]')).toBeVisible();
   await emit(closed);
   await expect(hero.locator('.pg-scopes [role="group"] button')).toHaveText(["Current work 4", "All groups 8"]);
   await expect(blocked).toHaveText("0 blocked");
   await expect(heading).toHaveText("Blocked groups · 0");
-  await expect(heading).toBeFocused();
+  await expect(blocked).toBeFocused();
   await expect(page.locator(".ini-glance .ini-gone")).toContainText("Delivery");
   await hero.getByRole("button", { name: "All groups 8" }).click();
   await expect(page.locator('tr[data-init="run-Delivery"]')).toBeVisible();
@@ -736,7 +737,7 @@ for (const view of ["Current work", "Blocked"]) {
     const hero = page.locator(".pg-hero");
     if (view === "Blocked") {
       await hero.getByRole("button", { name: "1 blocked" }).press("Enter");
-      if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
+      await expect(hero.getByRole("button", { name: "1 blocked" })).toBeFocused();
     }
     const delivery = hero.getByRole("button", { name: /Delivery/ });
     await delivery.focus();
@@ -872,13 +873,8 @@ test("an arriving request on a held blocked group is available through Show upda
   const blocked = page.locator('.pg-summary button[data-state="blocked"]');
   await blocked.press("Enter");
   const heading = page.getByRole("heading", { name: "Blocked groups · 2" });
-  if (isMobile) {
-    await expect(heading).toBeFocused();
-    await expect(heading).toBeInViewport();
-  } else {
-    await expect(blocked).toBeFocused();
-    await expect(blocked).toBeInViewport({ ratio: 1 });
-  }
+  await expect(blocked).toBeFocused();
+  await expect(blocked).toBeInViewport({ ratio: 1 });
   await heading.focus();
   const request = { ...gateCards(1)[0]!, ticket: "th-widgets-5", label: "widgets#5" };
   await emit({ ...board, rev: 2, cards: [request] });
@@ -900,7 +896,7 @@ test("a held Blocked request keeps focus if another client resolves it", async (
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   const blocked = page.locator('.pg-summary button[data-state="blocked"]');
   await blocked.press("Enter");
-  if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
+  await expect(blocked).toBeFocused();
   const ask = page.locator('tr[data-init="run-Delivery"] .ini-ask');
   await ask.focus();
   await expect(ask).toBeFocused();
@@ -927,7 +923,7 @@ test("closing the last ticket keeps its focused request until refresh and drops 
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   const blocked = page.locator('.pg-summary button[data-state="blocked"]');
   await blocked.press("Enter");
-  if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
+  await expect(blocked).toBeFocused();
   const ask = page.locator('.ini-glance .ini-ask');
   await ask.focus();
   await expect(ask).toBeFocused();
@@ -964,8 +960,7 @@ test("individual stale reads recover, then closing the last moving group preserv
   await expect(hero.locator(".pg-activity")).toContainText("1 worker running");
   await moving.press("Enter");
   await expect(moving).toHaveAttribute("aria-pressed", "true");
-  if (isMobile) await expect(page.locator(".ini-scope h2")).toBeFocused();
-  await moving.focus();
+  await expect(moving).toBeFocused();
   await emit({ ...state, tree: [idle], rev: 3 });
   const refresh = hero.getByRole("button", { name: "Show updates" });
   await expect(refresh).toBeVisible();
@@ -1419,3 +1414,60 @@ test.describe("phone dashboard", () => {
     expect(await page.locator(".phone-page").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   });
 });
+
+async function openBlockedBoard(page: Page) {
+  await page.setViewportSize({ width: 1660, height: 1220 });
+  const scene = scenes.find(s => s.name === "Blocked")!;
+  const first = scene.projects[0]!;
+  await openBoard(page, { ...scene, projects: [
+    ...scene.projects, { ...first, name: "Refunds", blocked: "Tax approval" },
+    { ...first, name: "History", blocked: "Payout service" },
+  ] });
+  return page.getByRole("region", { name: "Initiative progress" });
+}
+
+test("Glance keeps its headline and status buttons in sight and restores the overview", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const hero = await openBlockedBoard(page);
+  const blocked = hero.getByRole("button", { name: "3 blocked" });
+  const waiting = hero.getByRole("button", { name: "2 waiting" });
+  const names = hero.locator(".pg-work .pg-name");
+  await expect(names).toHaveCount(3);
+  const original = await names.allTextContents();
+  const start = (await hero.locator("h1").boundingBox())!.y;
+  await blocked.click();
+  await expect(blocked).toHaveAttribute("aria-pressed", "true");
+  await expect(hero.locator("h1")).toBeInViewport({ ratio: 1 });
+  await expect(blocked).toBeFocused();
+  await waiting.click();
+  await expect(waiting).toBeFocused();
+  await expect(names).toHaveText(["Account sync", "Receipts"]);
+  await expect(hero.getByRole("button", { name: "Clear status filter" })).toBeInViewport();
+  expect((await hero.locator("h1").boundingBox())!.y).toBe(start);
+  await page.keyboard.press("Escape");
+  await expect(waiting).toBeFocused();
+  await expect(names).toHaveText(original);
+  await blocked.press("Enter");
+  await expect(blocked).toBeFocused();
+  await hero.getByRole("button", { name: "Board details" }).click();
+  const back = page.getByRole("button", { name: "Back to overview" });
+  await expect(back).toBeInViewport({ ratio: 1 });
+  await back.click();
+  await expect(blocked).toHaveAttribute("aria-pressed", "false");
+  await expect(hero.locator("h1")).toBeInViewport({ ratio: 1 });
+  await expect(names).toHaveText(original);
+});
+
+for (const id of ["initiatives", "needs"]) {
+  test(`Glance lets the wheel return to the overview over ${id}`, async ({ page, isMobile }) => {
+    test.skip(isMobile);
+    const hero = await openBlockedBoard(page);
+    await hero.getByRole("button", { name: /Board details/ }).click();
+    const body = page.locator(`[data-pane="${id}"] .pane-body`);
+    await expect(body).toBeInViewport();
+    await expect(hero.locator("h1")).not.toBeInViewport();
+    await body.hover();
+    await page.mouse.wheel(0, -1500);
+    await expect(hero.locator("h1")).toBeInViewport({ ratio: 1 });
+  });
+}
