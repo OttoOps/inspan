@@ -221,8 +221,10 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.issue({ url, title?, note?, blockedBy?, parent?, track?, priority?, sync? })`
   reports a GitHub issue the calling thread just filed. The board lists it under
   [new issues](board.md#new-issues) with the filing thread and the time. The call
-  needs the caller's thread id but no parent link, so any thread can make it. It
-  returns `{ added, message, issue }`. When the issue is already on the list,
+  needs the caller's thread id but no parent link, so any thread can make it.
+  If asked to file only, stop after reporting. If asked to file and fix,
+  [follow the PR you open](#confirm-the-pr-watch) even without a worker link.
+  The call returns `{ added, message, issue }`. When the issue is already on the list,
   dismissed or not, or already has a board ticket, the call adds nothing. Its
   result then has `added: false`, a `reason` of `reported` or `ticket`, the
   existing `issue` or `ticket`, and a `message` that says which. When a
@@ -951,7 +953,8 @@ open report in the pull request's repository, else its newest open report.
 Once the board's next reconcile reads it open, the board shows it in PRs in
 progress with its readiness, or at once and with no readiness when
 `reconcileIdleMinutes` is `0`. The call returns `status: "loose"` with the
-`pr` URL and the `issue`. A new head hides the old head's readiness until a
+`pr` URL, the `issue` and [`watchGuidance`](#confirm-the-pr-watch).
+A new head hides the old head's readiness until a
 reconcile reads that head on the forge, or 30 minutes after the report, when
 the forge's head wins. A pull request another thread's report or T3 link put
 on the board is refused until it merges or closes; one the board found from
@@ -961,6 +964,38 @@ An issue you launched as a ticket still counts as reported. A new pull
 request past 10 on the board for that thread, or 200 in all, is refused.
 A thread with no link and no reported issue gets an error telling it to tell
 the user about the pull request directly.
+
+#### Confirm the PR watch
+
+`wf.pr` returns instructions in `watchGuidance` unless it refuses the
+report or a newer report or assignment supersedes it. Reporting alone
+never transfers ownership. Leave someone else's PR and watch alone.
+If you open a PR to fix an issue or take it over, you own it until it
+merges, closes or you explicitly hand it off. This applies to workers and
+to threads reporting a loose PR.
+
+T3 can link a PR with `watching: false`. Reading its checks or reporting
+the head to Inspan won't start a watch. The board can show a conflict
+without waking the thread that needs to fix it.
+
+1. On open and resume, check this thread's `list_thread_pull_requests` for
+   the exact URL, following `nextCursor`. Even with a live watch, read the
+   current PR and handle failed checks, comments, reviews and conflicts
+   you missed. T3 wakes you only for new comments.
+2. For a conflict, verify the remote, branch and clean worktree at the
+   full PR head. Save that SHA, fetch and rebase onto the current base,
+   resolve conflicts and rerun the repo's checks. Once they pass, push
+   with `--force-with-lease=refs/heads/<branch>:<old sha>`. Stop on a
+   mismatch or rejected lease and reconcile the other changes.
+3. Report the current forge head with `wf.pr` using `opened` for the first
+   report and `updated` after each subsequent push. Keep all review and
+   merge gates. Approval for an earlier head doesn't cover the new one.
+4. A live watch persists across pushes. If the PR is open and unwatched,
+   call `watch_pull_request` last with its URL and `until: "merged"`.
+   Confirm `watching: true` for that PR before saying you're monitoring
+   it, then end the turn. If the tool is unavailable, refuses or fails to
+   confirm, report the URL, head and reason to the user or orchestrator.
+   Arrange a manual check and resume at step 1 to restore the watch.
 
 ### wf.reviewDuplicates
 

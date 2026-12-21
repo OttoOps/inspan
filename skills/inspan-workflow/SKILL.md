@@ -16,6 +16,7 @@ description: The T3 workflow for T3 Code, including one-time owner approvals whe
 | a review of a change by an independent reviewer model, in a loop | the `review-loop` skill |
 | inspan, or installing it | [codemode.md, Installing inspan](codemode.md#installing-inspan) |
 | a thread filed a GitHub issue | [Filed issues](#filed-issues) |
+| a thread owns an open PR, with or without a link | [Confirm the PR watch](#confirm-the-pr-watch) |
 | a one-off process decision or a push the App cannot make | [One-time exceptions](#one-time-exceptions) |
 | how links, messages and gates work | the rest of this file |
 
@@ -258,6 +259,77 @@ part of this one, so the rule cannot live here alone. `inspan skills install`,
 `inspan skills update` and `inspan-setup` install it where each agent
 loads instructions in every session: Claude Code's user rules folder, and a
 marked block in Codex's global `AGENTS.md`.
+
+## Confirm the PR watch
+
+A request to file only ends with the issue report. Reporting someone else's
+PR gives you no ownership. Leave its branch and watch alone. For file and
+fix, or as a worker, you own the PR you open or take over until it closes,
+merges or you explicitly hand it off. A link, a check read and a `wf.pr`
+report, including `status: "loose"`, can all succeed with `watching: false`.
+
+On open and resume, find the exact PR URL in this thread's
+`list_thread_pull_requests`, following `nextCursor`. Check the forge even
+when the watch is live. On GitHub, substitute the PR's repository and
+number in this read and follow any conversation cursors. Handle missed
+failures, comments, reviews and conflicts before waiting. A new watch only
+wakes you for new comments.
+
+```js
+async () => t3.pull_request_read({
+  repository: "acme/widgets", number: 7, include: ["checks", "comments", "threads"]
+})
+```
+
+For a conflict, check that the worktree is clean, the remote and branch are
+yours and local HEAD matches the full PR head. Save that SHA, fetch the
+current base, rebase onto it, resolve the conflicts and run the repo's
+checks. Push only after they pass, using
+`git push --force-with-lease=refs/heads/<branch>:<old sha> origin HEAD:refs/heads/<branch>`
+for a branch on origin. Stop and reconcile any mismatch or rejected lease.
+Link the PR after pushing, verify the forge head and report it with `wf.pr`
+updated if you already reported the old head.
+An old approval never covers a new head. Keep every review and merge gate.
+
+Report the current head with `wf.pr` opened on the first report, including
+when you have no link and filed the issue with `wf.issue`. Finish any
+gate or blocker before you wait.
+Keep a live watch across wakes and pushes. Only for an unwatched open PR,
+call `watch_pull_request` last. Check for `watching: true` on that exact
+PR and end the turn. Use the direct tools or this final `execute` call
+with T3's canonical URL and this thread's `T3CODE_THREAD_ID`. Set the
+assignment from the request, never from the board or the PR link.
+
+```js
+async () => {
+  const assignment = "<assignment>";
+  if (["file only", "reporting only"].includes(assignment)) return { owner: false };
+  if (!["file and fix", "worker", "owner"].includes(assignment)) throw Error("Check PR ownership");
+  const threadId = "<thread id>", url = "<PR URL>";
+  const recovery = "Check manually and resume to restore the watch.";
+  try {
+    let cursor;
+    do {
+      const page = await t3.list_thread_pull_requests({ threadId, cursor });
+      const pr = page.pullRequests.find(p => p.url === url);
+      if (pr?.state === "merged" || pr?.state === "closed") return { url, state: pr.state };
+      if (pr?.watching === true) return { url, watching: true };
+      if (pr) break;
+      cursor = page.nextCursor;
+    } while (cursor);
+    const result = await t3.watch_pull_request({ threadId, url, until: "merged" });
+    if (result.url === url && result.watching === true) return result;
+    return { url, error: "Watch unconfirmed", recovery };
+  } catch (e) {
+    return { url, error: String(e), recovery };
+  }
+}
+```
+
+If T3 is unavailable, refuses or fails to confirm, say that monitoring is
+unconfirmed in the turn's final reply. Give the PR URL, current head and
+reason. Arrange a manual check with the user or orchestrator and resume
+here once T3 can watch again. A board reconcile won't wake the author.
 
 ## What each role supplies
 

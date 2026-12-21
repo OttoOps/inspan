@@ -32,6 +32,67 @@ async fn board_pass(h: &H, minutes: i64) {
     h.app.wf.reconcile().await.unwrap();
 }
 
+fn assert_watch_guidance(text: &Value) {
+    let guidance = text.as_str().expect("PR watch instructions");
+    for part in [
+        "file only",
+        "file and fix",
+        "reporting only",
+        "list_thread_pull_requests",
+        "watch_pull_request",
+        "watching: true",
+    ] {
+        assert!(guidance.contains(part), "missing {part} in {guidance}");
+    }
+}
+
+#[tokio::test]
+async fn watch_guidance_reaches_signature_only_callers() {
+    let h = H::new();
+    let entries =
+        result(&h.app.search(r#"async () => catalog.filter(t => ["wf.issue", "wf.pr"].includes(t.name))"#).await);
+    assert_eq!(entries.as_array().unwrap().len(), 2);
+    for entry in entries.as_array().unwrap() {
+        assert_watch_guidance(&entry["signature"]);
+        assert_watch_guidance(&entry["description"]);
+        if entry["name"] == "wf.pr" {
+            assert!(entry["signature"].as_str().unwrap().contains("watchGuidance"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn watch_guidance_on_loose_reports_never_registers_a_watch_or_claims_confirmation() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    for (event, head) in [("opened", HEAD), ("updated", MERGED)] {
+        let r = h.wf(SOLO, "pr", json!({"event": event, "repo": REPO, "pr": 7, "head": head})).await;
+        assert_eq!(r["status"], "loose");
+        assert_eq!(r["pr"], URL);
+        assert_watch_guidance(&r["watchGuidance"]);
+        assert!(r.get("watching").is_none());
+        assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().head.as_deref(), Some(head));
+    }
+    assert!(h.app.store.link_get(SOLO).unwrap().is_none());
+    assert!(!h.fake.calls().iter().any(|call| call == "watch_pull_request" || call == "link_pull_request"));
+}
+
+#[tokio::test]
+async fn watch_guidance_follows_a_worker_head_without_creating_a_loose_pr() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    let opened = json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD, "publishing": "Publishing: template"});
+    let r = h.wf(WORKER, "pr", opened).await;
+    assert_eq!(r["status"], "ticket");
+    assert_watch_guidance(&r["watchGuidance"]);
+    let next = h.wf(WORKER, "pr", json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED})).await;
+    assert_eq!(next["status"], "recorded");
+    assert_watch_guidance(&next["watchGuidance"]);
+    assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().head, MERGED);
+    assert!(loose(&h).is_empty());
+}
+
 #[tokio::test]
 async fn a_pr_t3_links_to_an_issue_reporting_thread_shows_with_its_conflict() {
     let h = H::new();

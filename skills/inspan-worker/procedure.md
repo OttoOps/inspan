@@ -44,10 +44,12 @@ and `handoff` (step 6).
 
 - **Resume step:** re-read the step you were on. Once the PR is open on
   GitHub or a tracked GitLab host (step 3 item 2), run
-  `list_thread_pull_requests`: when this PR (or a follow-up PR) is no longer
-  watched, call `watch_pull_request` on it again. Then check the PR's state
-  and act on any wake you missed (step 4): `gh pr view <number> --json
-  state,headRefOid,statusCheckRollup` on GitHub, or on GitLab
+  `list_thread_pull_requests` for this thread. Match this PR or follow-up
+  by its full URL across pages. Save its `watching` value for step 3 item 6.
+  Even with a live watch, read the current head, state, checks, conflicts,
+  comments and review threads and handle missed events under step 4.
+  On GitHub use `pull_request_read` with checks, comments and threads,
+  following the cursors, or the equivalent forge reads. On GitLab use
   `glab mr view <iid> --output json`: its `state`, `sha`,
   `detailed_merge_status` (`conflict` is a conflict) and the MR's pipeline,
   which is its `head_pipeline` unless that pipeline's `ref` is a merge
@@ -284,14 +286,14 @@ the App's PR authorship and review requirements in place.
    - **GitHub** (github.com): `repo` below is `<owner>/<name>`.
    - **Tracked GitLab:** a host that `inspan config get forges` lists with
      `kind: "gitlab"`. `wf.pr` and inspan's reconcile cover its merge
-     requests (MRs) as they cover GitHub PRs, so items 3 to 5 and step 4
+     requests (MRs) as they cover GitHub PRs, so items 3 to 6 and step 4
      apply, with `repo` as `<host>/<full path>` (such as
      `gitlab.acme.example/group/sub/widgets`), or the MR URL with `pr` left
      out, and `pr` as the MR's `iid`. Use the `glab` command each step
      gives for GitLab in place of its `gh` command.
    - **Untracked forge:** any other host, GitLab hosts `forges` does not
      list included. Follow the repo's documented MR/PR, check, and review
-     workflow in place of items 3 to 5 and the `gh` / `glab` / `wf.pr` /
+     workflow in place of items 3 to 6 and the `gh` / `glab` / `wf.pr` /
      `watch_pull_request` steps in step 4. Report the MR's opening, each new
      head, and readiness to the orchestrator with
      `wf.send({ kind: "event", body })` (a `note` never wakes it; the body
@@ -340,7 +342,7 @@ the App's PR authorship and review requirements in place.
    prevents App-routed `gh pr create` on a routed repository, stop before
    creating the PR and send a `blocker` to the orchestrator rather than
    falling back to `pull_request_create` or a personal login. After
-   `gh pr create`, confirm the forge recorded the configured App bot as the
+   `gh pr create` and the link in item 3, confirm the forge recorded the configured App bot as the
    PR's author (`gh pr view <number> --json author`); if it did not, do not
    continue toward merge - stop and report the mismatch as a `blocker`
    below. On non-routed GitHub repositories (no `githubApp` configured or
@@ -348,10 +350,13 @@ the App's PR authorship and review requirements in place.
    instead of falling back to your personal login) and on other forges, keep
    the existing PR-creation path (T3's PR tool when listed, or the unshimmed
    CLI / documented repo workflow).
-3. `link_pull_request` with the PR or MR URL.
-4. `watch_pull_request` on it. When T3 refuses the watch for a GitLab MR,
-   carry on: the link watcher's nudge runs your resume step, which reads
-   the pipeline, conflicts and new comments.
+3. Call `link_pull_request` with the PR or MR URL immediately after creation.
+   A link and a board report can both succeed with `watching: false`.
+4. Run the resume reads above and handle existing failures, comments,
+   reviews and conflicts under step 4. Use the current forge head for the
+   first report. If a step 4 gate requires a wait, finish items 5 and 6
+   before ending the turn. Send `ready` only after `opened` succeeds and
+   the checks and review gates in step 4 allow it.
 5. Report it:
    `await wf.pr({ event: "opened", repo: "<repo>", pr: <number>, head: "<sha>", publishing: "<Publishing line>", checks: "pending" })`,
    with the `Publishing:` line from Publishing, step 3, and
@@ -388,11 +393,22 @@ the App's PR authorship and review requirements in place.
    `reason: "failed"` or `"unknownStatus"`, name it in a `note` and carry
    on; it never blocks
    the PR.
-6. End the turn.
+6. Before waiting on this open PR, follow
+   [Confirm the PR watch](../inspan-workflow/SKILL.md#confirm-the-pr-watch)
+   as the worker. Finish all reports, including any `updated`, `ready` or
+   gate, first. Keep a live watch. If missing, call `watch_pull_request`
+   last with the exact URL and `until: "merged"`. Require `watching: true`
+   for that PR and end the turn.
+   If unavailable, refused or unconfirmed, state the URL, head, failure and
+   need for manual checks until you can resume and restore the watch.
+   Tell the orchestrator before yielding if the tool is missing. If the
+   last call fails, put that warning in the final reply and relay it on
+   the next wake. When T3 refuses the watch for a GitLab MR, keep checking
+   the pipeline, conflicts and new comments on each link nudge.
 
-The watcher wakes you on failed checks, passed checks, comments, reviews,
-and conflicts. It never wakes you on a merge or a deploy: inspan or the
-orchestrator does those and messages you. Never merge the PR yourself,
+The watcher wakes you on failed checks, passed checks, comments, reviews
+and conflicts. A merge wake does not authorize handoff. Wait for inspan
+or the orchestrator to confirm delivery. Never merge the PR yourself,
 through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
 
 ## 4. On a wake
@@ -486,9 +502,13 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
     On GitLab, resolve the MR discussion:
     `glab api --hostname <host> --method PUT
     "projects/<enc path>/merge_requests/<iid>/discussions/<discussion id>?resolved=true"`.
-- **A conflict:** `git fetch origin`, rebase on `origin/main`, re-run the
-  done-checks, push with `--force-with-lease=<branch>:<old head sha>`. The
-  PR targets `main`; it is never stacked on another PR.
+- **A conflict:** verify the clean worktree, origin, PR branch and target
+  `main`. Save the full forge head and confirm it matches local HEAD.
+  Run `git fetch origin`, then `git rebase origin/main`, resolve the
+  conflicts and rerun the done-checks. Only after they pass, run
+  `git push --force-with-lease=refs/heads/<branch>:<old sha> origin HEAD:refs/heads/<branch>`.
+  Stop on a mismatch or rejected lease and reconcile the other changes
+  before retrying. Never force past them. Follow **After any push** below.
 - **The required checks passed:** call ready only once every check the
   base branch requires has passed on the head, CodeRabbit's check and any
   other bot reviewer's has finished, and you have read any review a bot
@@ -560,8 +580,8 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   - `superseded`: the worker or ticket link binding changed (or a newer
     head was recorded) while the call was in flight. Stop acting on the old
     report and follow the current link assignment.
-- **After any push:** when you already called `wf.pr` opened or ready for
-  an older head, call
+- **After any push:** link the exact URL immediately and verify the new
+  forge head. When you already reported an older head, call
   `await wf.pr({ event: "updated", repo: "<repo>", pr: <number>, head: "<new sha>", body: "<what changed>" })`.
   It records the head and drops any merge card for the old one, because the
   orchestrator merges only at the head you named. Then call ready again
@@ -579,10 +599,9 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   above. It sends you through your resume step, then a note, a gate, or the
   handoff.
 
-The watch stays on after each wake, so do not call `watch_pull_request`
-again on a wake or after a push. Call it again only when
-`list_thread_pull_requests` shows this PR is no longer watched. Then end
-the turn.
+On every wake, including after a push, finish with step 3 item 6 for an
+open PR you still own. A live watch persists. Restore it only when
+`list_thread_pull_requests` shows it missing.
 
 ### Messages from the orchestrator
 
