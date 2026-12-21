@@ -498,7 +498,7 @@ test("a bend in the chart opens the status of the line it belongs to", async ({ 
 test("a silent stall and the active worker stay in view among multiple blockers", async ({ page, isMobile }) => {
   if (!isMobile) await page.setViewportSize({ width: 1024, height: 768 });
   const { state, graph } = scene();
-  const labels = ["Diagram editor", "Mobile clients", "Search index", "Document sharing", "Accessibility review"];
+  const labels = ["Diagram editor", "Mobile clients", "Search index", "Document sharing", "Accessibility review for offline mode"];
   const groups = labels.map((name, i) => ({ ...subject, id: "run-" + i, threads: ["project-" + i], name }));
   const tree = groups.map((g, i) => ({
     ...state.tree[0]!, thread: g.threads[0]!, issue: "acme/atlas#" + (600 + i), label: "atlas#" + (600 + i),
@@ -512,8 +512,10 @@ test("a silent stall and the active worker stay in view among multiple blockers"
   const initiatives = loadFlow(groups).initiatives.map((g, i) => ({
     ...g, progress: { ...g.progress, running: Number(!i), waiting: Number(i < 4), graphWaiting: i < 4 ? [nodes[2 * i]!.id] : [] },
   }));
+  const cards = gateCards(3);
+  cards[0]!.text = "Paste the current submission status and the store link";
   await open(page, {
-    state: { ...loadBoard(gateCards(3), tree, state.history), service: state.service, history: state.history },
+    state: { ...loadBoard(cards, tree, state.history), service: state.service, history: state.history },
     graph: { ...graph, initiatives, graph: { ...graph.graph, nodes } },
   });
   const front = page.locator(".pg-front");
@@ -522,7 +524,12 @@ test("a silent stall and the active worker stay in view among multiple blockers"
   await expect(stall).toContainText("Cause unknown");
   await expect(stall).toBeInViewport({ ratio: 1 });
   await expect(front.getByRole("button", { name: /Running.*Diagram editor/ })).toBeInViewport({ ratio: 1 });
+  await expect(front.locator(".pg-question")).toContainText(cards[0]!.text);
   await expect(front.locator(".pg-question")).toBeInViewport({ ratio: 1 });
+  if (isMobile) {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(front.locator(".pg-question")).toBeInViewport({ ratio: 1 });
+  }
   await front.getByRole("button", { name: "See all 5", exact: true }).click();
   await expect(front.locator('.pg-work[data-state="blocked"]')).toHaveCount(4);
 });
