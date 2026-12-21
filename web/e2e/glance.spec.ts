@@ -1854,7 +1854,9 @@ for (const [width, height] of [[1024, 768], [1280, 800]] as const) {
     const target = tiles(page).locator(".nc-target");
     if (width === 1024) await boardDetails(page);
     await expect.poll(() => visibleWords(target.locator(".nc-request"))).toBe(request.toLowerCase());
-    await expect(target.getByRole("link")).toHaveAttribute("href", card.prUrl);
+    const link = target.getByRole("link");
+    await expect(link).toHaveAttribute("href", card.prUrl);
+    expect(await visibleWords(link)).toBe("pr acme/widgets#81");
     await expect(target).toBeInViewport({ ratio: 1 });
   });
 }
