@@ -1482,6 +1482,46 @@ test.describe("answers that overflow the row", () => {
     await expect(chip(page)).toBeFocused();
   });
 
+  test("a narrow Jira card shows the full project in preview before starting", async ({ page }) => {
+    await pinFonts(page);
+    const site = "jira.acme.example/teams/checkout";
+    const project = "p-widgets-b";
+    const url = `https://${site}/browse/PROJ-1`;
+    const gate = {
+      ...gateCards(1)[0]!,
+      label: "PROJ-1",
+      options: ["start run", "split serially"],
+      text: `Start a flow run over the children of PROJ-1 (approve only if all PROJ children on ${site} belong in T3 project ${project})`,
+      run: { epic: url, site, key: "PROJ-1", project, membership: "sha256:original" },
+    };
+    const state = { ...boardState([gate]), flow: true };
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    await page.route(/\/api\/flow$/, (route) => route.fulfill({ json: { ...flowOf([]), launch: "ask" } }));
+    const writes: string[] = [];
+    await page.route(/\/api\/(cards\/c0\/answer|flow\/runs)$/, (route) => {
+      writes.push(route.request().url());
+      return route.fulfill({ json: {} });
+    });
+    await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ json: {
+      target: { kind: "jiraMap", site, key: "PROJ-1", url },
+      children: 1, membership: "sha256:fresh", membershipConfirmed: true, verdict: "complete",
+      read: { verdict: "complete" }, slots: 2, free: 2,
+      start: [{ site, key: "PROJ-2", url: `https://${site}/browse/PROJ-2`, status: "start", why: "Ready" }],
+      wait: [], skipped: [], problems: [],
+    } }));
+    await page.goto("./");
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    await slot(page, 300);
+    await answer(page, 1).click();
+    const dialog = page.getByRole("dialog", { name: "Launch Jira map PROJ-1" });
+    const scope = `Start only if every PROJ child on ${site} belongs in T3 project ${project}.`;
+    await expect(dialog.getByText(scope, { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "Start run" })).toHaveAccessibleDescription(scope);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    expect(writes).toEqual([]);
+  });
+
   test("moves Preview run into More when the labelled row has no room for it", async ({ page }) => {
     await labeledRun(page, ["start run", "split serially"]);
     await slot(page, 240);
