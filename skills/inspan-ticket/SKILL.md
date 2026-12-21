@@ -665,15 +665,16 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    have started while the ticket joined. A preview with no `card` field
    means no offer will follow.
 
-   **Existing card.** Keep the board's `epic_run` gate. Check the destination
-   in **Preview run…** as described below. For a problem, explain the
-   recovery choices below alongside the card. Use its **Retry** after
-   correction and **split serially** to decline the run. The user can also
-   tell you to stop. Never replace the card or bypass it with a direct
-   start. If every child has finished or is already covered, **Close empty
-   offer** rechecks membership and coverage and notifies the watcher
-   without starting a run.
-   Preview alone leaves the card open. Wait for the answer (item 2).
+   **Existing card.** Keep the board's `epic_run` gate. Never bypass the
+   card with a direct start. Check the destination in **Preview run…**.
+   Explain any problem and the recovery choices below alongside the card.
+   After correction use **Retry** for a failed preview or partial read.
+   For routing or other holds on a complete read, reopen **Preview run…**.
+   Both refresh the preview without answering the card or waking the
+   ticket. The user can choose **split serially** or tell you to stop.
+   If every child has finished or is already covered, **Close empty offer**
+   rechecks membership and coverage and notifies the watcher without
+   starting a run. Wait for the answer (item 2).
 
    **Without a card or run**, check `await wf.flow()`. If flow is disabled or
    `launch` is `off`, write the usual split. Otherwise use the map's trusted
@@ -711,10 +712,14 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    **Check every project pin**, including on a board offer. A single
    `project` routes every child sharing the map's site and key prefix.
    Show the destination and confirm they all belong in that project.
-   Only then pass the same `project` for preview and approved start.
-   Otherwise omit it. Never infer a blanket route from the current checkout.
-   If matching children span repositories, hold unresolved work for an
-   explicit routing decision. Never approve a conflicting pin.
+   Never infer a blanket route from the current checkout. If matching
+   children span repositories, hold unresolved work for an explicit
+   routing decision.
+   - On a board offer, retry cannot change the card's project. If it
+     conflicts, do not start. Ask the user to decline with **split
+     serially** or stop. Confirm routing before any work proceeds.
+   - Without a card, pass the same `project` for preview and approved start
+     only when confirmed. Otherwise omit it.
 
    **Recovery.** For any of these problems or another preview failure, show
    the reason and the correction. Without an existing card send the
@@ -733,12 +738,17 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    <label> as a flow run (<a> start now, <b> wait, <c> skipped), or "split
    serially", here: <browse URL>`, with `options: ["start run", "split serially"]`.
    Keep the preview's `membership` and end the turn.
-2. **The answer.** For a board retry keep the card open. Otherwise clear
-   the gate (`await wf.gate({ clear: true })`) and act on the answer:
+2. **The answer.** On a `"retry"` reply (typed or selected), recheck
+   `await wf.flow.runs()` and `await wf.cards()` first. Watch an active or
+   paused run (item 3). If the board's run offer is still open, keep its
+   gate open and use
+   **Preview run…** for retry and approval. Otherwise clear the answered
+   gate (`await wf.gate({ clear: true })`) and repeat item 1 after correction.
+   Ask for fresh approval on success.
+
+   For other answers clear the gate (`await wf.gate({ clear: true })`):
    - `Flow run <id> started for Jira map ...`, inspan's own message: go to
      item 3.
-   - `"retry"` on this thread's gate: repeat item 1 after correction.
-     Ask for fresh approval on success.
    - `"stop"`: finish with step 5 items 6 and 7 without changing Jira.
    - `"start run"` on this thread's own successful preview gate: only after
      explicit approval call `await wf.flow.start({ epic, membership })`,
