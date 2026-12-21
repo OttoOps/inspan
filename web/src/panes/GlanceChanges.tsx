@@ -52,7 +52,7 @@ export function GlanceChanges({ since, names, arrivals, onArrivals, onInspect, o
     <details className="pg-changes">
       <summary>
         <span>{sameDay ? `Since ${hmAt(at)}` : "Since your last visit"}</span>
-        {lead ? <b data-state={lead.now.state}>{names.get(lead.id)} · {transitionText(lead)}{changes.length > 1 ? ` +${changes.length - 1}` : ""}</b> : null}
+        {lead ? <b data-state={lead.now.running && !lead.before.running ? "moving" : lead.now.state}>{names.get(lead.id)} · {transitionText(lead)}{changes.length > 1 ? ` +${changes.length - 1}` : ""}</b> : null}
         {incoming ? <b data-state="needs">{incoming}</b> : !lead ? <b>{recent}</b> : null}
         <Icon name="chevron" small />
       </summary>

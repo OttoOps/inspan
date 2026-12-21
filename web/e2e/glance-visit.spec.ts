@@ -129,3 +129,38 @@ test("a stale view never becomes a visit and a new service starts fresh", async 
   await expect(other.locator(".pg-changes")).toHaveCount(0);
   await other.close();
 });
+
+test("a snooze leaves nothing due while work outside the current projects stays visible", async ({ page }) => {
+  const { state, graph } = scene({ blocked: false });
+  const ticket = state.tree[0]!;
+  const standalone = { ...loadTree().find(t => t.thread === "th-ledger-102")!, repo: "", issue: "", pr: null };
+  const snoozed = {
+    ...gateCards(1)[0]!, ticket: ticket.thread, label: ticket.label,
+    snoozedUntil: ago(-45), readyWhen: "Review after lunch",
+  };
+  const board = loadBoard([snoozed], [ticket, standalone], state.history);
+  await open(page, { graph, state: { ...board, service: state.service, history: state.history } });
+  const overview = page.locator(".pg-hero");
+  await expect(overview.locator(".pg-clear")).toContainText("Nothing due · 1 snoozed");
+  await expect(overview.locator(".pg-work")).toContainText(/Review after lunch · Wakes/);
+  await expect(overview.locator(".pg-question")).toHaveCount(0);
+  const outside = overview.getByRole("button", { name: /Standalone · Running · Batch conflict resolution/ });
+  await expect(outside).toBeInViewport({ ratio: 1 });
+  await outside.click();
+  await expect(page.getByRole("dialog")).toContainText("ledger#102");
+});
+
+test("the request count expands to the remaining decisions without losing focus", async ({ page }) => {
+  await open(page, scene({ returned: true }));
+  const requests = page.locator(".pg-requests");
+  const more = requests.getByRole("button", { name: "See all 4 requests" });
+  await expect(requests.locator(".pg-request")).toHaveCount(3);
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const less = requests.getByRole("button", { name: "Show fewer requests" });
+  await expect(less).toBeFocused();
+  await expect(requests.locator(".pg-request")).toHaveCount(4);
+  await page.keyboard.press("Enter");
+  await expect(more).toBeFocused();
+  await expect(requests.locator(".pg-request")).toHaveCount(3);
+});
