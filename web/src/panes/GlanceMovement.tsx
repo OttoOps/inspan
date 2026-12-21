@@ -82,7 +82,8 @@ function changeName(e: HistoryEvent, { board, d }: DispatchView, match: (e: Hist
   }
   const ref = e.tickets.find((t, i) => !t.missing && match(e, i));
   const ticket = ref && tickets.find(t => t.thread === ref.thread);
-  return (ticket && titleOf(ticket)) || ticketName(ref) || e.pr?.reference || ticketName(leadTicket(e));
+  const name = (ticket && titleOf(ticket)) || ticketName(ref);
+  return e.pr ? [e.pr.reference, name].filter(Boolean).join(" · ") : name || ticketName(leadTicket(e));
 }
 
 export function LastHour({ movement: m, view, onOpen }: { movement: Movement | null; view: DispatchView; onOpen: () => void }) {

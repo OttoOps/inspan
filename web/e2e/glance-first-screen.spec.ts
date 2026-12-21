@@ -159,6 +159,7 @@ test("Glance leads with the whole request and target before a long ticket title 
     await page.keyboard.press("Escape");
     await expect(page.locator(".insp")).toBeHidden();
   }
+  await expect(tile.locator(".nc-request")).toHaveText(request);
   await expect(tile.getByRole("link", { name: "Open PR acme/widgets#81" })).toHaveAttribute("href", card.prUrl);
   await tile.getByRole("button", { name: "Open full message" }).press("Enter");
   const dialog = page.locator("dialog.nc-dlg");
@@ -235,6 +236,7 @@ test.describe("the same dashboard on both layouts", () => {
     await openBoard(page, scenes[0]!);
     const hero = page.locator(".pg-hero");
     await expect(hero.locator("h2")).toHaveText("3 workers running");
+    await expect(hero.locator(".pg-event")).toContainText("acme/widgets#50");
     await expect(hero.locator(".pg-event")).toContainText("Restore sign-in after onboarding");
     await expect(hero.locator(".pg-work").filter({ hasText: "Mobile launch" })).toContainText("Testing the new onboarding flow");
     await expect(hero.locator(".pg-work").filter({ hasText: "Search" })).toContainText("Test index is at capacity");
@@ -253,7 +255,7 @@ test.describe("the same dashboard on both layouts", () => {
     const since = new Date(Date.now() - 8 * 3600_000).toISOString();
     const tree = state.tree.map((ticket, i) => ({
       ...ticket, activeSlots: 1, upAt: since, lastProgressAt: since,
-      readyWait: i === 0 ? { pr: "#81", head: "a", since } : null,
+      pr: i === 0 ? { state: "open", number: 81, readiness: { checks: "pending" } } : null,
     }));
     const capacity = { ...state.capacity, slotsUsed: 3, slotsFree: 9, activeWorkUsed: 3, activeWorkFree: 9 };
     await show(page, { ...state, capacity, tree }, flow);
@@ -270,6 +272,29 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(hero.locator(".pg-note")).toContainText("Last known work · No workers running");
     await expect(hero.locator(".pg-hour")).toContainText("Partial");
     await expect(hero.locator(".pg-work").filter({ hasText: "Dispatch" })).toContainText("Waiting for CI");
+  });
+
+  test("flags a failed standalone ticket outside Current work", async ({ page }) => {
+    const { state, flow } = snapshot({ ...scenes[1]!, asks: [] });
+    const failed = { thread: "standalone", label: "Import", title: "Restore orders", status: "failed", done: false };
+    await show(page, { ...state, tree: [...state.tree, failed] }, flow);
+    const hero = page.locator(".pg-hero");
+    await expect(hero).not.toContainText("No blocks");
+    await expect(hero).toContainText("1 blocked outside Current work");
+    await hero.getByRole("button", { name: /All groups/ }).click();
+    await expect(hero.locator(".pg-work").filter({ hasText: "Standalone" })).toContainText("Restore orders");
+  });
+
+  test("keeps a sibling wait visible beside a decision without counting the initiative twice", async ({ page }) => {
+    const { state, flow } = snapshot({ ...scenes[1]!, asks: [scenes[1]!.asks[0]!] });
+    const ticket = { ...state.tree[1]!, thread: "checks", issue: "acme/widgets#14", label: "widgets#14",
+      pr: { state: "open", number: 14, readiness: { checks: "pending" } } };
+    flow.initiatives[1]!.ticketThreads.push(ticket.thread);
+    await show(page, { ...state, tree: [...state.tree, ticket] }, flow);
+    const hero = page.locator(".pg-hero");
+    await expect(hero.locator(".pg-summary button")).toHaveText(["1 needs you", "2 waiting"]);
+    await expect(hero.locator(".pg-question")).toContainText("Publish the signed builds?");
+    await expect(hero.locator(".pg-work").filter({ hasText: "Signed builds" })).toContainText("widgets#14 · Waiting for CI");
   });
 
   test("Back returns to a request beyond the first three in the chosen scope", async ({ page }) => {

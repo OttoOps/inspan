@@ -34,7 +34,6 @@ import {
   type Ticket,
   type TicketGroup,
   type TicketRow,
-  type TreePr,
   type TreeWorker,
 } from "./tickets";
 
@@ -94,10 +93,23 @@ export const WAIT_LABELS: Readonly<Record<WaitCode, string>> = {
 
 const PROVIDER_WORD: Readonly<Record<string, string>> = { typesafe: "TypeSafe Jev", unridden: "the local model" };
 
+const PR_WAITS = {
+  ci: { chip: WAIT_LABELS.ci, label: WAIT_LABELS.ci, source: "pull request checks" },
+  queue: { chip: "Merge queue", label: "In the merge queue", source: "merge queue status" },
+  readiness: { chip: "PR readiness", label: "Waiting for PR readiness", source: "pull request readiness" },
+};
+
+function prWait(node: TreeWorker): keyof typeof PR_WAITS | null {
+  const prs = [node.pr, ...node.otherPrs ?? []];
+  if (prs.some(p => p?.state === "queued")) return "queue";
+  if (prs.some(p => p?.state === "open" && p.readiness?.checks === "pending")) return "ci";
+  return node.readyWait ? "readiness" : null;
+}
+
 export interface Wait {
   fact: string;
   ref: string;
-  code: WaitCode;
+  code: WaitCode | keyof typeof PR_WAITS;
   label: string;
   inferred: boolean;
   source: string;
@@ -293,7 +305,10 @@ function waitOf(t: Ticket): Omit<Wait, "fact"> | null {
   const nodes = [t, ...(t.workers ?? []).filter((w) => !w.done)];
   if (nodes.some((x) => x.paused === true || x.status === "paused")) return null;
   const ref = t.label;
-  if (nodes.some(waitingOnCi)) return { ref, code: "ci", label: WAIT_LABELS.ci, inferred: false, source: `Wait of ${ref}, from its pull request checks` };
+  for (const node of nodes) {
+    const code = prWait(node);
+    if (code) return { ref, code, label: PR_WAITS[code].chip, inferred: false, source: `Wait of ${ref}, from its ${PR_WAITS[code].source}` };
+  }
   if (nodes.some((x) => !!x.gate && protocolGate(x.gate))) return null;
   const gated = nodes.filter((x): x is TreeWorker & { gate: string } => !!x.gate);
   const codes = new Set(gated.map((x) => x.inferredWait?.reason));
@@ -432,11 +447,12 @@ function busyStall(t: Ticket, asks: readonly PlacedCard[]) {
 }
 
 function motionOf(g: TicketGroup): string {
-  const active = g.rows.filter(({ watcher, t, open }) => !watcher && !busyStall(t, open) && (running(t) || t.workers?.some(running)));
+  const active = g.rows.filter(({ watcher, t, open }) => !watcher && (t.workers?.some(running) || (running(t) && !busyStall(t, open))));
   const first = active[0];
   if (!first) return "";
   const worker = first.t.workers?.find(running);
-  const task = worker?.humanTitle || titleOf(first.t) || first.n?.title || worker?.label || first.t.label;
+  const parent = busyStall(first.t, first.open) ? null : titleOf(first.t) || first.n?.title;
+  const task = worker?.humanTitle || worker?.title || parent || worker?.label || first.t.label;
   return [task, active.length > 1 && `+${active.length - 1} more`].filter(Boolean).join(" · ");
 }
 
@@ -447,7 +463,8 @@ function knownWaits(t: Ticket): string[] {
     const name = blind(node) ? ref + " · Last known" : ref;
     if (node.paused || node.status === "paused") return [name + " · Paused"];
     if (node.status !== "waiting" && node.status !== "idle") return [];
-    const reason = node.gate === "review" ? WAIT_LABELS.review : waitingOnCi(node) ? WAIT_LABELS.ci : null;
+    const wait = prWait(node);
+    const reason = node.gate === "review" ? WAIT_LABELS.review : wait && PR_WAITS[wait].label;
     return reason ? [name + " · " + reason] : [];
   });
 }
@@ -457,8 +474,9 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode {
   for (const r of g.rows) {
     const failed = failureOf(r.t);
     if (failed) return `${failed.reason} · ${titleOf(r.t) || r.t.label}`;
-    const ask = r.open.find((a) => !a.resolved && !a.escalation?.recovered && FAIL_KINDS.has(a.kind));
+    const ask = r.cards.find(a => FAIL_KINDS.has(a.kind));
     if (ask) return `${r.t.label} · ${ask.cause || ask.ask || "Waiting for your reply"}`;
+    if (r.pending.some(a => FAIL_KINDS.has(a.kind))) return `${r.t.label} · Reply pending`;
     if (r.n) graph.add(refKey(r.n.id));
   }
   const i = g.init;
@@ -481,6 +499,7 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode {
   const first = blocked[0];
   if (first) return first.external ? `${first.label} · External blocker` : first;
   const stopped = g.rows.find(r => r.t.status === "blocked" || r.st === "blocked");
+  if (stopped?.snoozed.some(a => FAIL_KINDS.has(a.kind))) return "Blocker snoozed";
   if (stopped) return i?.health.state === "blocked" && i.health.reason || `${stopped.t.label} blocked · ${titleOf(stopped.t) || "Cause unknown"}`;
   return g.queued?.some((q) => q.phase.includes("blocked")) ? "Blocked in queue" : "";
 }
@@ -488,7 +507,7 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode {
 function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, held: ReadonlySet<string>): GroupStatus | null {
   const blocker = blockerOf(g, fx);
   if (blocker || c.blocked || c.failed) {
-    const operator = g.rows.some(r => r.open.some(a => !a.resolved && !a.escalation?.recovered && FAIL_KINDS.has(a.kind)));
+    const operator = g.rows.some(r => r.cards.some(a => FAIL_KINDS.has(a.kind)));
     return { mark: "fail", word: operator ? "Blocked on you" : "Blocked", ...(typeof blocker === "string" ? { blocker } : { queuedIssue: blocker }) };
   }
   const i = g.init;
@@ -663,11 +682,8 @@ function failureOf(t: Ticket): Failure | null {
   return { kind: w.status === "stuck" ? "stuck" : "failed", reason: w.status === "stuck" ? "Worker stuck" : "Worker failed", w };
 }
 
-const prWaits = (p: TreePr | null | undefined) => p?.state === "queued" || (p?.state === "open" && p.readiness?.checks === "pending");
-const waitingOnCi = (x: TreeWorker) => !!x.readyWait || [x.pr, ...(x.otherPrs ?? [])].some(prWaits);
-
 function expectedWait(t: Ticket): boolean {
-  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || waitingOnCi(x);
+  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || !!prWait(x);
   return parked(t) || (!!t.launch && t.launch !== "stuck") || (t.workers ?? []).some((w) => !w.done && parked(w));
 }
 
@@ -791,7 +807,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
         trace: impact().trace,
       });
     }
-    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !waitingOnCi(node)))) continue;
+    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !prWait(node)))) continue;
     const quiet = g.rows
       .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
       .map((r) => [r, sinceMins(r.t, ctx.now)] as const)

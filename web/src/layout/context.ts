@@ -34,6 +34,8 @@ interface OverviewSlot {
   details?: () => void;
   revealInitiatives?: () => void;
   selection?: RefObject<GlanceSelection | null>;
+  previewKey?: string;
+  onPreview?: (key: string) => void;
 }
 
 export const GlanceOverviewSlot = createContext<OverviewSlot | null>(null);

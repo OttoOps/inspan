@@ -118,7 +118,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const stale = useBoard(isStale);
   const syncing = useBoard(s => s.board?.flow && !s.flow.data && !s.flow.error);
   const down = board.service?.t3?.connected === false;
-  const selection = useContext(GlanceOverviewSlot)?.selection;
+  const { selection, onPreview } = useContext(GlanceOverviewSlot) ?? {};
   const saved = selection?.current?.filter === filter.sig ? selection.current : null;
   const [more, expand] = useState(saved?.more ?? false);
   useLayoutEffect(() => {
@@ -126,6 +126,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   }, [selection, filter.sig, chosen, selected, more]);
   const { scope, statuses: counts, included, held } = lists;
   const all = included.items;
+  const outside = scope === "current" ? lists.all.items.filter(({ x, gone }) => !gone && !x.current && glanceState(x) === "blocked").length : 0;
+  const clearance = [
+    outside ? `${outside} blocked outside Current work · See All groups` : !counts.some(c => c.state === "blocked") && (filter.on ? "No blocks in filtered work" : "No blocks"),
+    !d.attention.due.length && !d.attention.pending.length && "Nothing due",
+  ].filter(Boolean).join(" · ");
   const legend = counts.length > 3 || counts.some(c => c.count * 6 < all.length);
   const rows = counts.find(c => c.state === selected)?.items ?? all;
   const asks = useMemo(() => keepCausesTogether(sortCards(d.attention.due, fx, board.tree), board.causes).filter(filter.card), [d, fx, board, filter]);
@@ -193,7 +198,10 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
         const linkParent = row && ((glanceState(row) === "needs" && !row.motion && !row.stall) || !visibleIds.has(row.id));
         return (
           <div className="pg-request" key={key}>
-            <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} aria-disabled={!fresh || undefined} onClick={fresh ? e => jump(fresh, e.currentTarget) : undefined}>
+            <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
+              onPreview?.(key);
+              jump(fresh, e.currentTarget);
+            } : undefined}>
               {fresh ? <RequestPreview card={fresh} now={now} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
             </button>
             {row && linkParent ? (
@@ -211,8 +219,8 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const needs = matching("needs");
   const moving = lane("What’s moving", rows.filter(({ x }) => glanceState(x) === "moving" || (glanceState(x) === "needs" && x.motion && !x.stall)), 2, true);
   const stuck = lane("What’s stuck", [...matching("blocked"), ...matching("stalled"), ...needs.filter(({ x }) => x.stall)], phone && cards.length ? 2 : 4);
-  const remaining = lane("Needs attention", needs.filter(({ x }) => !x.motion && !x.stall && !cards.some(c => cardRows.get(cardKey(c)) === x)));
-  const waiting = lane("Waiting", matching("waiting"));
+  const remaining = lane("Needs attention", needs.filter(({ x }) => !x.motion && !x.stall && !x.delay && !cards.some(c => cardRows.get(cardKey(c)) === x)));
+  const waiting = lane("Waiting", [...matching("waiting"), ...needs.filter(({ x }) => !x.motion && !x.stall && x.delay)]);
   const done = lane("Completed", matching("done"));
   return (
     <section className="pg-hero" tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
@@ -270,9 +278,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
         ))}
       </div>
       {selected ? <button type="button" className="pg-link" onClick={() => reset(scope)}>Clear status filter</button> : null}
-      {!uncertain && !changes && !selected && (!counts.some(c => c.state === "blocked") || !d.attention.due.length) ? (
-        <p className="pg-clear">{[!counts.some(c => c.state === "blocked") && "No blocks", !d.attention.due.length && !d.attention.pending.length && "Nothing due"].filter(Boolean).join(" · ")}</p>
-      ) : null}
+      {!uncertain && !changes && !selected && clearance ? <p className="pg-clear">{clearance}</p> : null}
       {!all.length ? <p className="pg-clear">{filter.on ? "No matching initiatives" : uncertain ? "Progress unconfirmed" : "No current initiatives"}</p> : null}
       <div className="pg-columns">
         {moving || stuck || remaining || waiting || done ? (

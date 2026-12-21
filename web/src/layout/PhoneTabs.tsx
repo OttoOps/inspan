@@ -81,10 +81,14 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
   const [active, setActive] = useState(() => readChoice(storage, "phone") === GLANCE.id ? GLANCE.id : panes[0]?.id);
   const bar = useRef<HTMLDivElement>(null);
   const selection = useRef<GlanceSelection | null>(null);
+  const [previewKey, setPreviewKey] = useState<string>();
   const [overview, setOverview] = useState<HTMLDivElement | null>(null);
   const glance = active === GLANCE.id;
+  const slot = glance ? { target: overview, selection, onPreview: setPreviewKey }
+    : active === "needs" && previewKey ? { target: null, previewKey } : null;
   const visible = (id: string) => glance ? id === "needs" || id === "initiatives" : id === active;
   const select = (id: string) => {
+    setPreviewKey(undefined);
     setActive(id);
     writeChoice(storage, "phone", id);
   };
@@ -132,7 +136,7 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
         <GlanceContext.Provider value={glance ? "phone" : false}>
           <div className="phone-page" role={glance ? "tabpanel" : undefined} id="phone-panel-glance" aria-labelledby={glance ? "phone-tab-glance" : undefined}>
             {glance ? <div className="phone-overview" ref={setOverview} /> : null}
-            <GlanceOverviewSlot.Provider value={glance ? { target: overview, selection } : null}>
+            <GlanceOverviewSlot.Provider value={slot}>
               {mounted.map((spec) => (
                 <section
                   key={spec.id}

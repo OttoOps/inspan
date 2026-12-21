@@ -335,6 +335,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   }, [onDashboardChange]);
   const maximized = useSyncExternalStore(controller.subscribe, () => !!controller.maximizedPane());
   const hasInitiatives = useSyncExternalStore(controller.subscribe, () => controller.isShown("initiatives"));
+  const needsVisible = useSyncExternalStore(controller.subscribe, () => controller.frontOf("needs") === "needs" && !controller.foldedAxis("needs"));
   const dashboard = glance && hasInitiatives && !editing && !maximized;
   const overview = useMemo(() => dashboard ? {
     target,
@@ -596,6 +597,12 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
               ) : null}
               {dashboard ? <div className="glance-home" tabIndex={-1} ref={place} /> : null}
               <div className="bench-dock" ref={dock} tabIndex={dashboard ? -1 : undefined}>
+                {dashboard && target && !needsVisible ? (
+                  <button type="button" className="glance-return" onClick={() => {
+                    target.focus({ preventScroll: true });
+                    target.scrollIntoView({ block: "start" });
+                  }}>Overview</button>
+                ) : null}
                 <GlanceOverviewSlot.Provider value={overview}>
                   <DockviewReact
                     className="workbench"

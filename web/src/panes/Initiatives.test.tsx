@@ -1058,7 +1058,7 @@ describe("Initiatives in Glance", () => {
 
   it("explains a quiet ticket's wait from its pull request checks first, and marks an inferred wait with its source", async () => {
     const tree = [
-      ticket(12, { readyWait: { pr: "acme/widgets#81", head: "abc1234", since: minsAgo(5) }, gate: "waiting_for_legal", ...inferred("external_approval") }),
+      ticket(12, { pr: pr(81, { readiness: { checks: "pending" } }), gate: "waiting_for_legal", ...inferred("external_approval") }),
       ticket(20, { ...repoAt("ledger", 20), gate: "waiting_for_the_legal_team_to_approve", ...inferred("external_approval") }),
       ticket(30, { ...repoAt("gizmo", 30), workers: [worker("w-30", { gate: "need_the_staging_password", ...inferred("missing_input", "unridden") })] }),
       ticket(40, { ...repoAt("tools", 40), gate: "merge", workers: [worker("w-40", { pr: pr(82, { readiness: { checks: "pending" } }) })] }),
@@ -1473,7 +1473,7 @@ describe("Initiatives with queued work and no ticket", () => {
     const search = screen.getByRole("searchbox");
     await user.type(search, "invoices");
     await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
-    expect(change()).toHaveTextContent("Merged · Backfill invoices");
+    expect(change()).toHaveTextContent("Merged · acme/widgets#58 · Backfill invoices");
     await user.clear(search);
     await user.type(search, "start");
     await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
@@ -1506,7 +1506,7 @@ describe("Initiatives with queued work and no ticket", () => {
   });
 
   it("keeps both CI waits when the age of two tickets passes the stall threshold", () => {
-    const tree = [10, 11].map(n => ticket(n, { lastProgressAt: minsAgo(600), readyWait: { pr: "#" + n, head: "abc", since: minsAgo(500) } }));
+    const tree = [10, 11].map(n => ticket(n, { lastProgressAt: minsAgo(600), pr: pr(n, { readiness: { checks: "pending" } }) }));
     const fx = new FlowIndex(null);
     const d = dispatchOf(tree, [], fx, { now: NOW, stallThresholdMins: 120 });
     const [row] = glanceRows(initRows(d, healthCtx(d, fx, 120, NOW), true), [], null);
@@ -1516,7 +1516,7 @@ describe("Initiatives with queued work and no ticket", () => {
 
   it.each(["idle", "waiting"])("retains eight hours of silence when a %s sibling entered a CI wait five minutes ago", (status) => {
     const tree = [
-      ticket(10, { status, lastProgressAt: minsAgo(5), readyWait: { pr: "#55", head: "abc", since: minsAgo(5) } }),
+      ticket(10, { status, lastProgressAt: minsAgo(5), pr: pr(55, { readiness: { checks: "pending" } }) }),
       ticket(11, { lastProgressAt: minsAgo(480) }),
     ];
     const fx = new FlowIndex(flowWith([rollup("project", { ticketThreads: ["th-10", "th-11"] })], [node(10, "project"), node(11, "project")]));
@@ -1531,7 +1531,7 @@ describe("Initiatives with queued work and no ticket", () => {
 
   it.each(["running", "launching"])("keeps a %s worker live beside a ticket waiting on CI", (status) => {
     const tree = [
-      ticket(10, { status: "waiting", readyWait: { pr: "#55", head: "abc", since: minsAgo(5) }, workers: [worker("active", { status })] }),
+      ticket(10, { status: "waiting", pr: pr(55, { readiness: { checks: "pending" } }), workers: [worker("active", { status })] }),
       ticket(11, { lastProgressAt: minsAgo(480) }),
     ];
     const fx = new FlowIndex(null);
