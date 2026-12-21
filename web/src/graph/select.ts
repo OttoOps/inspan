@@ -34,11 +34,13 @@ export const selectable = (n: GNode | undefined): n is GNode => !!n && !!refOf(n
 
 export const launchable = (n: GNode) => !n.ticket && n.state !== "closed";
 
+export function livePick({ id, node }: GraphPick, nodes: Nodes): boolean {
+  const current = nodes.get(id);
+  return selectable(current) && (current.node ?? null) === (node ?? null);
+}
+
 export function liveSel(sel: readonly GraphPick[], nodes: Nodes): GraphPick[] {
-  return sel.filter(({ id, node }) => {
-    const current = nodes.get(id);
-    return selectable(current) && (current.node ?? null) === (node ?? null);
-  });
+  return sel.filter((pick) => livePick(pick, nodes));
 }
 
 export function addSel(sel: readonly string[], ids: readonly string[]): string[] {
