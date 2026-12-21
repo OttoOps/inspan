@@ -1758,14 +1758,17 @@ pick and a launch card take the same path, because both launch through
 - When Launch offers a run, the result carries
   `epicRun: { card, preview }`, where `preview` is what
   `wf.flow.preview({ epic })` returns. The brief tells the ticket that the
-  epic or map runs as a flow run in place of a serial split. Once the ticket
-  joins, the board holds a gate card for it, with `run: { epic }` (plus
-  `site`, `key`, `project` and, for a complete read, `membership` on a Jira
-  map) and the answers "start run" and "split serially" (only "split serially"
-  when a Jira map's read was partial), and the ticket's link holds the
-  `epic_run` gate. `card` is the card's id, or `null` while the ticket has
-  not joined yet. If a Jira map run starts before the watcher joins, joining
-  delivers the start notice instead of raising a card.
+  epic or map runs as a flow run in place of a serial split. When the
+  ticket joins with an outstanding offer, the board raises a gate card
+  with `run: { epic }` and the ticket's link holds the `epic_run` gate.
+  A Jira map adds `site`, `key` and `project`. Cards that offer "start run"
+  for a map also carry `membership`. A partial read or a destination too
+  long for the card leaves only "split serially" and **Preview run…**.
+- A string in `card` gives the card ID. A `null` value means Launch
+  returned no card ID. The ticket may still be joining, or a Jira map
+  run may have started while Launch was registering the offer. In that
+  case the ticket gets a start notice. Check `wf.flow.runs()` for the map
+  and `wf.cards()` for an offer before waiting.
 - "start run" starts the run as `wf.flow.start({ epic, membership?, project? })`
   does, with the default slots. The card's **Preview run…** button opens the
   board's preview instead, passing the card identity so a start cannot proceed
@@ -1775,8 +1778,7 @@ pick and a launch card take the same path, because both launch through
 - When a complete Jira map has unrouted children and none can start or
   wait, Launch returns `epicRun: { preview }`. The missing `card` field
   means no card will follow. Check `preview.skipped` for the children and
-  their routing problems. A `card` value of `null` means the ticket has
-  yet to join and the offer is pending.
+  their routing problems.
 - If Launch cannot read Jira, the ticket brief and `epicRun.unread`
   explain why. A standalone Jira ticket keeps its usual brief and has no
   `epicRun`.
