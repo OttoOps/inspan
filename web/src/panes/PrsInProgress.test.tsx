@@ -188,6 +188,50 @@ describe("PRs in progress pane", () => {
     expect(within(document.querySelector<HTMLElement>(`[data-key="${url(82)}"]`)!).queryByRole("button", { name: /View the decision/ })).toBeNull();
   });
 
+  it.each([
+    ["Merge #81?", []],
+    ["Merge #81 after https://github.com/acme/gizmo/pull/81 lands.", []],
+    ["Merge [[pr:gizmo#81]]?", ["PR acme/gizmo#81"]],
+    ["Merge github.com/acme/widgets#81?", ["PR #81"]],
+    ["Merge PR Acme/Gizmo#81?", ["PR acme/gizmo#81"]],
+    ["Merge [[pr:acme/widgets#81]]?", ["PR #81"]],
+    ["Merge acme/ledger#81?", []],
+    ["PR acme/ledger#81 is ready to merge.", []],
+    ["Merge PR forge.example/acme/widgets#81?", []],
+  ] as const)("matches only the repository targeted by %s", async (text, targets) => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const t = ticket(12, { workers: [worker("w", { pr: pr(81), otherPrs: [other] })] });
+    await mount({ tree: [t], cards: [card({ ticket: "th-12", text })] });
+    const buttons = screen.queryAllByRole("button", { name: /^View the decision/ });
+    expect(buttons).toHaveLength(targets.length);
+    targets.forEach((target, i) => expect(buttons[i]).toHaveAccessibleName(`View the decision for ${target} in Needs you`));
+    expect(screen.getByTestId("summary")).toHaveTextContent(targets.length ? /^2 1 merge gate gate$/ : /^2$/);
+  });
+
+  it("rejects a different repository even when the ticket shows only one PR", async () => {
+    await mount({ tree: [ticket(12, { pr: pr(81) })], cards: [card({ ticket: "th-12", text: "Merge acme/gizmo#81?" })] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
+  });
+
+  it("counts a repeated PR once and scopes a bare number to the card's ticket", async () => {
+    const t = ticket(12, { pr: pr(81), workers: [worker("w", { pr: pr(81) })] });
+    const other = ticket(13, { pr: pr(81, { url: "https://github.com/acme/gizmo/pull/81" }) });
+    await mount({ tree: [t, other], cards: [card({ ticket: "th-12", text: "Merge #81?" })] });
+    expect(screen.getByRole("button", { name: /^View the decision/ })).toHaveAccessibleName("View the decision for PR #81 in Needs you");
+  });
+
+  it("leaves a ticketless gate unresolved when the same repository and number appear on two hosts", async () => {
+    const mirror = pr(81, { url: "https://forge.example/acme/widgets/pull/81" });
+    const tree = [ticket(12, { pr: pr(81) }), ticket(13, { pr: mirror })];
+    const gate = (text: string) => card({ ticket: null, text });
+    const { emit } = await mount({ tree, cards: [gate("Merge #81?")] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
+    await emit(boardState({ rev: 2, tree, cards: [gate("Merge acme/widgets#81?")] }));
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
+    await emit(boardState({ rev: 3, tree, cards: [gate("Merge forge.example/acme/widgets#81?")] }));
+    expect(screen.getByRole("button", { name: /^View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${mirror.url}`);
+  });
+
   it("names the pick and keeps the gate in the summary while another filter is picked", async () => {
     const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
     const { user } = await mount({ tree: tree(), cards: [gate] });
@@ -510,6 +554,18 @@ describe("PRs in progress pane", () => {
         at: minsAgo(3),
         ...overrides,
       }) as unknown as JsonValue;
+
+    it("keeps a ticketless number-only gate off a standalone PR", async () => {
+      await mount({ tree: [], loosePrs: [loose(605)], cards: [card({ ticket: null, text: "Merge #605?" })] });
+      expect(screen.queryByRole("button", { name: /^View the decision/ })).toBeNull();
+      expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
+    });
+
+    it("counts a loose PR joined to the ticket when checking a bare number", async () => {
+      const t = ticket(604, { pr: pr(605, { url: "https://github.com/acme/gizmo/pull/605" }) });
+      await mount({ tree: [t], loosePrs: [loose(605)], cards: [card({ ticket: "th-604", text: "Merge #605?" })] });
+      expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
+    });
 
     it("shows one under Standalone with its conflict and no inspector", async () => {
       await mount({ tree: [], loosePrs: [loose(605)] });

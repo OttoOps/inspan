@@ -2,7 +2,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { MarkState } from "./Mark";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeNum, forgeLabel } from "../forge";
-import { isMergeGate, mergeTarget, refKey, safeUrl, shortRef } from "./needs";
+import { isMergeGate, mergeTarget, plain, refKey, safeUrl, shortRef } from "./needs";
 import { AD_HOC, ownState, tixKey, titleOf, workerState, type Dispatch, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
 type PrMark = MarkState;
@@ -91,27 +91,38 @@ export function prRefIn(pr: TreePr & { number: number | string }, t: Ticket | nu
   return `${forgeLabel(pr.url).change} ${prNumIn(pr, t)}`;
 }
 
-function hostRefs(text: string): [string, string, number][] {
-  return [...text.matchAll(/https?:\/\/([^\s/]+)\/([^\s]+?)\/(?:-\/)?(?:pull|merge_requests)\/(\d+)/g)].map((m) => [
-    (m[1] ?? "").toLowerCase().replace(/^www\.github\.com$/, "github.com"),
-    (m[2] ?? "").toLowerCase(),
-    Number(m[3]),
-  ]);
+function changeAt(url: string) {
+  const m = /^https?:\/\/([^\s/]+)\/([^\s?#]+?)\/(?:-\/)?(pull|merge_requests)\/(\d+)(?:[/?#]|$)/.exec(url.trim().toLowerCase());
+  if (!m) return null;
+  const host = m[1]!.replace(/^www\.github\.com$/, "github.com");
+  return { host, repo: m[2]!, kind: m[3], number: Number(m[4]) };
 }
 
-export function gateFor(pr: LivePr, t: Ticket | null, cards: readonly PlacedCard[]): PlacedCard | null {
-  const re = new RegExp(`#${pr.number}\\b`);
-  const repo = prRepo(pr);
-  const host = hostRefs(pr.url)[0]?.[0] ?? "";
-  const mine = (c: PlacedCard) => {
-    const at = mergeTarget(c);
-    const named = /\bmerge (?:PR |MR )?[#!](\d+)\b/i.exec(c.text);
-    const num = named ? Number(named[1]) : at?.number;
-    const aim = c.prUrl ?? (at?.url && hostRefs(at.url)[0]?.[2] === num ? at.url : null);
-    const refs = hostRefs(aim ?? "");
-    return refs.length ? refs.some(([h, r, n]) => n === pr.number && (!repo || r === repo) && (!host || h === host)) : num !== undefined ? num === pr.number : re.test(c.text);
-  };
-  return cards.find((c) => isMergeGate(c) && (!t || !c.ticket || c.ticket === t.thread) && mine(c)) ?? null;
+function rowForGate(card: PlacedCard, rows: readonly PrRow[]): PrRow | null {
+  const at = mergeTarget(card);
+  if (!at) return null;
+  const text = plain(card.text);
+  const named = /\bmerge\s+(?:(?:PR|MR|pull request|merge request)\s+)?([\w.-]+(?:\/[\w.-]+)*)?[#!](\d+)\b/i.exec(text);
+  const url = card.prUrl ?? (!named || /\bhere:/i.test(text) ? at.url : null);
+  const inScope = (r: PrRow) => !card.ticket || card.ticket === r.t.thread;
+  if (url) {
+    const id = prIdentity(url);
+    return rows.find((r) => r.pr && inScope(r) && prIdentity(r.pr.url) === id) ?? null;
+  }
+
+  const ref = named ?? /([\w.-]+(?:\/[\w.-]+)+)[#!](\d+)\b/.exec(text);
+  const path = ref?.[1]?.toLowerCase().replace(/^www\.github\.com\//, "github.com/");
+  const number = ref ? Number(ref[2]) : at.number;
+  const matches = rows.filter((r) => {
+    if (!r.pr || r.pr.number !== number || !inScope(r)) return false;
+    if (!path) return true;
+    const row = changeAt(r.pr.url);
+    if (!row) return false;
+    return path === row.repo || path === `${row.host}/${row.repo}` || path === row.repo.split("/").at(-1);
+  });
+  const [row] = matches;
+  if (matches.length !== 1 || !row) return null;
+  return row.t.thread || path?.includes("/") ? row : null;
 }
 
 export interface Station {
@@ -125,8 +136,7 @@ function stationOf(w: TreeWorker | null, pr: LivePr | null, t: Ticket, cards: re
   if (pr) {
     const v = prVerdict(pr);
     const [kind, mark, word] = PR_KIND[v] ?? PR_KIND.open ?? ["review", "pr-review", "open"];
-    const gate = v !== "merged" && v !== "closed" ? gateFor(pr, t, cards) : null;
-    return gate ? { kind: "gate", mark, word, card: gate } : { kind, mark, word, card: null };
+    return { kind, mark, word, card: null };
   }
   if (!w || w.done) return { kind: "done", mark: "done", word: "done", card: null };
   const st = workerState(w, cards);
@@ -194,8 +204,8 @@ function looseTicket(p: LoosePr, tickets: readonly Ticket[]): Ticket {
 const RANK: Record<StationKind, number> = { gate: 0, blocked: 1, ready: 2, review: 3, running: 4, paused: 5, remaining: 6, merged: 7, done: 8 };
 
 export function prIdentity(url: string): string {
-  const m = /^https?:\/\/(?:www\.)?([^\s/]+)\/([^\s?#]+?)\/(?:-\/)?(pull|merge_requests)\/(\d+)(?:[/?#]|$)/i.exec(url.trim());
-  return (m ? `pr:${m[1]}/${m[2]}/${m[3]}/${m[4]}` : `pr:${url}`).toLowerCase();
+  const pr = changeAt(url);
+  return pr ? `pr:${pr.host}/${pr.repo}/${pr.kind}/${pr.number}` : `pr:${url.toLowerCase()}`;
 }
 
 export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[], loose: readonly LoosePr[] = []): PrRow[] {
@@ -238,6 +248,10 @@ export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[],
     const t = looseTicket(p, tickets);
     const verdict = prVerdict(pr);
     rows.push({ key, t, w: null, pr, s: stationOf(null, pr, t, cards), of: 0, merged: verdict === "merged", closed: verdict === "closed", at: Date.parse(p.at ?? "") || 0 });
+  }
+  for (const card of cards) {
+    const row = rowForGate(card, rows);
+    if (row && !row.merged && !row.closed && !row.s.card) row.s = { ...row.s, kind: "gate", card };
   }
   return rows.sort((a, b) => RANK[a.s.kind] - RANK[b.s.kind] || b.at - a.at);
 }
