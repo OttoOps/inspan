@@ -668,10 +668,12 @@ records these layouts at each reference size.
   matches. PRs in progress uses that thread to place the row. If the board
   learns the issue's node id after the thread reports the PR, both the row
   and its actions follow the original report to its current address.
-  For older PR rows without a filing number or node id, the board checks
-  the reporting thread and original issue address. When several reports
-  match, it leaves the issue link blank until the thread names the issue
-  in `wf.pr`.
+  For PR rows without a filing number, the board checks the reporting
+  thread and issue node id. If it lacks the node id too, it checks the
+  original issue address. When several reports match, the board leaves
+  the issue link blank. If no ticket already owns the PR or matches a live
+  closing reference, the board also refuses to launch a fix. The reporting
+  thread can name the issue in `wf.pr` to resolve the ambiguity.
   The row goes to the ticket, including a ticket
   joined with no `issue` whose label matches the report, or else to the
   thread that reported the issue, and counts toward that thread's 10. A

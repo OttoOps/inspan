@@ -140,6 +140,7 @@ enum TargetTicket {
     None,
     One(Box<Link>),
     Ambiguous,
+    AmbiguousFiling,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1065,9 +1066,13 @@ impl Wf {
         }
 
         // 4. Fall back to the loose row only for non-Closes sources (never trust a stale Closes row).
-        if let Some(row) = self.loose_pr_for_routing(repo, number)?
-            && row.source != LooseSource::Closes
+        if let Some(route) = self.loose_pr_for_routing(repo, number)?
+            && route.row.source != LooseSource::Closes
         {
+            if route.ambiguous_filing {
+                return Ok(TargetTicket::AmbiguousFiling);
+            }
+            let row = route.row;
             if !row.issue_ref.is_empty() && closing_issues.is_empty() {
                 let by_issue = crate::loose::issue_tickets(&tickets, &row.issue_ref, row.issue_node.as_deref());
                 if by_issue.len() > 1 {
@@ -1222,6 +1227,11 @@ impl Wf {
             Ok(TargetTicket::Ambiguous) => {
                 return LooseEligibility::Ineligible(format!(
                     "Multiple open tickets match this {noun}; act on {forge} or dismiss."
+                ));
+            }
+            Ok(TargetTicket::AmbiguousFiling) => {
+                return LooseEligibility::Ineligible(format!(
+                    "Multiple issue reports match this {noun}. Name the issue in wf.pr or act on {forge}."
                 ));
             }
             Ok(TargetTicket::None) | Err(_) => {}
@@ -2093,6 +2103,13 @@ impl Wf {
                 live.closing_issues_truncated,
             )? {
                 TargetTicket::One(ln) => Some(*ln),
+                TargetTicket::AmbiguousFiling => {
+                    bail!(
+                        "multiple issue reports match {}#{}. Name the issue in wf.pr before retrying",
+                        loose.repo,
+                        loose.number
+                    );
+                }
                 TargetTicket::Ambiguous => {
                     bail!(
                         "multiple open tickets match {}#{}; act on {} or dismiss",
@@ -2537,6 +2554,13 @@ impl Wf {
                                 bail!(
                                     "an open ticket ({}) now covers {}#{}; retry to route to it",
                                     ln.label,
+                                    loose.repo,
+                                    loose.number
+                                );
+                            }
+                            TargetTicket::AmbiguousFiling => {
+                                bail!(
+                                    "multiple issue reports match {}#{}. Name the issue in wf.pr before retrying",
                                     loose.repo,
                                     loose.number
                                 );

@@ -108,6 +108,11 @@ pub(crate) fn issue_tickets<'a>(tickets: &'a [Link], slug: &str, node: Option<&s
     if exact.is_empty() { fallback } else { exact }
 }
 
+pub(crate) struct LooseRoute {
+    pub row: LoosePr,
+    pub ambiguous_filing: bool,
+}
+
 impl LoosePr {
     fn follow_report(&mut self, report: &NewIssue) {
         let Some(node) = &report.github.node_id else { return };
@@ -162,32 +167,30 @@ impl LoosePr {
         Ok(Some(report))
     }
 
-    fn needs_filing(&self) -> bool {
-        self.issue_seq.is_some() || (!self.source.yields() && self.issue_node.is_none())
-    }
-
-    pub(crate) fn refresh_routing(&mut self, reports: &[(Option<i64>, NewIssue)]) {
-        if self.needs_filing() && self.follow_filing(reports).is_err() {
+    pub(crate) fn route(mut self, reports: &[(Option<i64>, NewIssue)]) -> LooseRoute {
+        let ambiguous_filing = !self.source.yields() && self.follow_filing(reports).is_err();
+        if ambiguous_filing {
             self.issue_ref.clear();
             self.issue.clear();
             self.issue_title = None;
         }
+        LooseRoute { row: self, ambiguous_filing }
     }
 }
 
 impl Wf {
-    pub(crate) fn loose_pr_for_routing(&self, repo: &str, number: u64) -> Result<Option<LoosePr>> {
-        let mut row = self.store.loose_pr_get(repo, number)?.filter(|r| r.ended_at.is_none());
-        if let Some(row) = &mut row {
-            if let Some(seq) = row.issue_seq {
-                if let Some(report) = self.store.report_by_seq(seq)? {
-                    row.follow_report(&report);
-                }
-            } else if row.needs_filing() {
-                row.refresh_routing(&self.store.reports_with_seq()?);
+    pub(crate) fn loose_pr_for_routing(&self, repo: &str, number: u64) -> Result<Option<LooseRoute>> {
+        let Some(mut row) = self.store.loose_pr_get(repo, number)?.filter(|r| r.ended_at.is_none()) else {
+            return Ok(None);
+        };
+        if let Some(seq) = row.issue_seq {
+            if let Some(report) = self.store.report_by_seq(seq)? {
+                row.follow_report(&report);
             }
+        } else if !row.source.yields() {
+            return Ok(Some(row.route(&self.store.reports_with_seq()?)));
         }
-        Ok(row)
+        Ok(Some(LooseRoute { row, ambiguous_filing: false }))
     }
 
     fn open_reports(&self) -> Result<Vec<(Option<i64>, NewIssue)>> {
@@ -959,8 +962,8 @@ impl Wf {
         let checking = self.checking();
         let tickets = self.store.children(BOARD, true)?;
         let mut out = Vec::new();
-        for mut row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {
-            row.refresh_routing(&reports);
+        for row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {
+            let row = row.route(&reports).row;
             let Some(r) = change_refs(&row.url, &forges).into_iter().next() else { continue };
             let seen = match checking.then(|| self.store.pr_seen_get(&row.repo, row.number)).transpose()?.flatten() {
                 Some(s) if s.state == "OPEN" => Some(s),
