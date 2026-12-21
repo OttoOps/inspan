@@ -275,6 +275,19 @@ pub trait Harness: Send + Sync {
 
     fn send<'a>(&'a self, send: &'a Message) -> BoxFut<'a, Result<()>>;
 
+    fn send_checked<'a>(
+        &'a self,
+        send: &'a Message,
+        before: &'a mut crate::t3::BeforePost<'_>,
+    ) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move {
+            if !before(self.launch_namespace(), None) {
+                return Err(HarnessError::Unavailable("request reservation changed".into()));
+            }
+            self.send(send).await
+        })
+    }
+
     fn organize<'a>(&'a self, thread_id: &'a str, action: Organize) -> BoxFut<'a, Result<()>>;
 
     fn archive_checked<'a>(
