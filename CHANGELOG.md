@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.130.0](https://github.com/OttoOps/inspan/compare/v0.129.1...v0.130.0) - 2026-12-21
+
+### Added
+
+- [**breaking**] stop publishing Intel Mac builds
+- *(board)* shorten the update confirmation
+
+### Fixed
+
+- *(ci)* recognize Copilot failure notices
+
+### Other
+
+- split browser tests over six shards
+- lint and test in parallel jobs
+- build one release target on most PRs
+
 ## [0.129.1](https://github.com/OttoOps/inspan/compare/v0.129.0...v0.129.1) - 2026-12-21
 
 ### Fixed
