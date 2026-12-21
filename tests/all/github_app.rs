@@ -2496,6 +2496,29 @@ esac
     let partial = host.open_changes(&repos, &repos).await.unwrap();
     assert_eq!(partial.changes, open.changes[1..]);
     assert!(!partial.names.contains_key("acme/b"));
+    std::fs::remove_file("b.fail").unwrap();
+    let moved = json!({"id":"a","number":7,"repository":{"nameWithOwner":"acme/b","id":"R_b"},
+        "state":"OPEN","createdAt":NOW,"closedAt":null,
+        "closedByPullRequestsReferences":{"nodes":[{"state":"OPEN","number":8,
+            "url":"https://github.com/acme/b/pull/8","repository":{"id":"R_b","nameWithOwner":"acme/b"}}]}});
+    for (op, alias) in [("issue", "q0"), ("closing", "i0")] {
+        std::fs::write(
+            format!("a.{op}"),
+            json!({"data":{alias:null},"errors":[{"type":"NOT_FOUND","path":[alias]}]}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(format!("b.{op}"), json!({"data":{alias:moved}}).to_string()).unwrap();
+    }
+    let reads = host.issue_states(&asks[1..2]).await.unwrap();
+    assert!(
+        matches!(&reads[..], [ReadOutcome::Found(f)] if f.node_id == "a" && f.repo == "acme/b" && f.number == 7),
+        "{reads:?}"
+    );
+    let found = host.closing_prs(&asks[1..2]).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].target.slug, "acme/b#7");
+    assert_eq!(found[0].pr.number, 8);
+    std::fs::write("b.fail", "").unwrap();
     std::fs::write("a.fail", "").unwrap();
     assert!(host.open_changes(&repos, &repos).await.is_err());
 }

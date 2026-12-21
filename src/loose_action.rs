@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::board::{
     BOARD, Card, CardRef, Issue, Launching, Origin, Own, ProjectMatch, PushOrigins, Tracker, bind_card_token,
-    parse_github_issue_only, parse_remote, random_id, same_card, web_port,
+    parse_remote, random_id, same_card, web_port,
 };
 use crate::codehost::{Change, ChangeRef, ClosingIssue, Forge, State, Viewed};
 use crate::github_app::{Level, Need, Route, route_needing};
@@ -1051,14 +1051,8 @@ impl Wf {
         // 3. Match ALL live closing issue references against open board tickets.
         let mut matched: Vec<Link> = Vec::new();
         for issue in closing_issues {
-            for t in &tickets {
-                let hit = t.identity.issue.as_deref().and_then(parse_github_issue_only).is_some_and(|gh| {
-                    match t.identity.issue_node.as_ref().zip(issue.node.as_ref()) {
-                        Some((a, b)) => a == b,
-                        None => gh.slug().eq_ignore_ascii_case(&issue.slug),
-                    }
-                });
-                if hit && !matched.iter().any(|m| m.child == t.child) {
+            for t in crate::loose::issue_tickets(&tickets, &issue.slug, issue.node.as_deref()) {
+                if !matched.iter().any(|m| m.child == t.child) {
                     matched.push(t.clone());
                 }
             }
@@ -1075,22 +1069,12 @@ impl Wf {
             && row.source != LooseSource::Closes
         {
             if !row.issue_ref.is_empty() && closing_issues.is_empty() {
-                let by_issue: Vec<Link> = tickets
-                    .iter()
-                    .filter(|t| {
-                        t.identity
-                            .issue
-                            .as_deref()
-                            .and_then(parse_github_issue_only)
-                            .is_some_and(|gh| row.matches_issue(&gh.slug(), t.identity.issue_node.as_deref()))
-                    })
-                    .cloned()
-                    .collect();
+                let by_issue = crate::loose::issue_tickets(&tickets, &row.issue_ref, row.issue_node.as_deref());
                 if by_issue.len() > 1 {
                     return Ok(TargetTicket::Ambiguous);
                 }
                 if let Some(hit) = by_issue.into_iter().next() {
-                    return Ok(TargetTicket::One(Box::new(hit)));
+                    return Ok(TargetTicket::One(Box::new(hit.clone())));
                 }
             }
             if !row.thread.is_empty()

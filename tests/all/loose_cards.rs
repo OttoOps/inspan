@@ -1802,6 +1802,8 @@ async fn loose_pr_action_follows_a_closing_node_past_a_ticket_with_the_same_slug
         ticket.identity.issue_node = Some(node.into());
         h.app.store.link_save(&ticket).unwrap();
     }
+    h.wf("mcp:unknown", "join", json!({"parent":BOARD, "label":"manual", "role":"ticket", "issue":"acme/widgets#41"}))
+        .await;
     let out = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
     assert_eq!(out["ticket"], TICKET, "{out}");
     assert!(h.fake.sent().iter().any(|m| m["threadId"] == TICKET));

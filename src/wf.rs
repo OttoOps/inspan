@@ -1046,7 +1046,7 @@ impl Wf {
                 && let Some(wf) = self.me.upgrade()
             {
                 let budget =
-                    deadline.saturating_duration_since(std::time::Instant::now()).saturating_sub(CLOSE_PERSIST_RESERVE);
+                    deadline.saturating_duration_since(std::time::Instant::now()).saturating_sub(PERSIST_RESERVE);
                 let mut handle = tokio::spawn(async move {
                     wf.flow_if_due().await;
                 });
@@ -1257,7 +1257,7 @@ impl Wf {
                     {
                         let budget = deadline
                             .saturating_duration_since(std::time::Instant::now())
-                            .saturating_sub(CLOSE_PERSIST_RESERVE);
+                            .saturating_sub(PERSIST_RESERVE);
                         let mut handle = tokio::spawn(async move {
                             let s = wf.settle_ticket_status(close).await;
                             wf.changed();
@@ -2194,7 +2194,7 @@ impl Wf {
                     WorkerIssue::None => {
                         let Some((short, number)) = crate::flow::short_label_issue(&ln.label) else { return Ok(out) };
                         let Some(pid) = evidence.project.as_deref() else { return Ok(out) };
-                        let budget = close_verify_budget();
+                        let budget = issue_verify_budget();
                         if budget.is_zero() {
                             return Ok(out);
                         }
@@ -2220,7 +2220,7 @@ impl Wf {
             candidate
         };
         let Some((owner, name)) = repo.split_once('/') else { return Ok(out) };
-        let budget = close_verify_budget();
+        let budget = issue_verify_budget();
         if budget.is_zero() {
             return Ok(out);
         }
@@ -3747,16 +3747,16 @@ pub(crate) struct ClosedIdentity {
     worker_issue: Option<String>,
 }
 
-const CLOSE_VERIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-const CLOSE_PERSIST_RESERVE: std::time::Duration = std::time::Duration::from_millis(250);
+const ISSUE_VERIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const PERSIST_RESERVE: std::time::Duration = std::time::Duration::from_millis(250);
 
-fn close_verify_budget() -> std::time::Duration {
+pub(crate) fn issue_verify_budget() -> std::time::Duration {
     match crate::sandbox::call_deadline() {
         Some(deadline) => {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            remaining.saturating_sub(CLOSE_PERSIST_RESERVE).min(CLOSE_VERIFY_TIMEOUT)
+            remaining.saturating_sub(PERSIST_RESERVE).min(ISSUE_VERIFY_TIMEOUT)
         }
-        None => CLOSE_VERIFY_TIMEOUT,
+        None => ISSUE_VERIFY_TIMEOUT,
     }
 }
 

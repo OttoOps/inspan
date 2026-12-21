@@ -279,6 +279,43 @@ async fn wf_issue_resolves_each_filing_before_a_slug_can_be_reused() {
 }
 
 #[tokio::test]
+async fn a_retry_verifies_an_offline_filing_without_replacing_its_reporter() {
+    let h = H::new();
+    on_github(&h, "Acme/widgets", 41);
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("offline")));
+    assert_eq!(result(&h.exec_as(WORKER, REPORT).await)["added"], true);
+    let retry = result(&h.exec_as(TICKET, REPORT).await);
+    assert_eq!(retry["added"], false, "{retry}");
+    assert_eq!(retry["issue"]["id"], "n1");
+    assert_eq!(retry["issue"]["thread"], WORKER);
+    assert!(retry["issue"]["github"]["nodeId"].is_string());
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n1")]);
+}
+
+#[tokio::test]
+async fn an_unverified_filing_cannot_absorb_a_later_issue_at_the_same_address() {
+    let h = H::new();
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.clock.advance_minutes(10);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Replacement", &[], &at(10)));
+    let retry = result(&h.exec_as(TICKET, REPORT).await);
+    assert_eq!(retry["issue"]["id"], "n2", "{retry}");
+    assert!(h.app.store.new_issue_get(1).unwrap().unwrap().github.node_id.is_none());
+}
+
+#[tokio::test]
+async fn a_stalled_node_lookup_leaves_time_to_record_the_issue() {
+    let h = H::new();
+    h.github.fault(Rule::on("issueNode").gate(&Gate::new()));
+    let r = result(&h.run(Some(WORKER), REPORT, Some(1000)).await);
+    assert_eq!(r["added"], true, "{r}");
+    assert!(r["issue"]["github"]["nodeId"].is_null());
+    assert_eq!(h.github.operations(), ["issueNode"]);
+}
+
+#[tokio::test]
 async fn wf_issue_keeps_an_unknown_filing_on_read_failure_and_reconcile_can_verify_it() {
     let h = H::new();
     on_github(&h, "Acme/widgets", 41);

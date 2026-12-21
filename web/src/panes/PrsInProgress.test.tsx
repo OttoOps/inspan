@@ -682,6 +682,15 @@ describe("PRs in progress pane", () => {
       expect(row.closest("[data-group]")).toHaveAttribute("data-group", "ad_hoc");
     });
 
+    it("uses the board's ticket after a rename even when another ticket has the new address", async () => {
+      await mount({
+        tree: [ticket(604), ticket(610, { issue: "acme/old#1" })],
+        loosePrs: [loose(605, { ticketThread: "th-610" }), loose(606, { ticketThread: null })],
+      });
+      expect(document.querySelector(`[data-key="${url(605)}"]`)).toHaveAttribute("data-thread", "th-610");
+      expect(document.querySelector(`[data-key="${url(606)}"]`)).not.toHaveAttribute("data-thread");
+    });
+
     it("joins the ticket that works the same issue", async () => {
       await mount({ tree: [ticket(604)], loosePrs: [loose(605, { verdict: "checksFailing" })] });
       const row = document.querySelector<HTMLElement>(`[data-key="${url(605)}"]`)!;
