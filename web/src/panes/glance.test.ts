@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { cardKey } from "../api/board";
 import { at, blocked, wait } from "../test/flow";
 import { card } from "../test/fixtures";
-import { flowWith, minsAgo, node, NOW, rollup, ticket, worker } from "../test/tickets";
+import { flowWith, minsAgo, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { glanceState, workReason } from "./glance";
 import { glanceRows, initRows, investigations } from "./initiatives";
 import { FlowIndex } from "./needs";
@@ -17,9 +18,9 @@ function withDependency() {
   ]);
 }
 
-function snapshot(tree = [ticket(10)], flow = flowWith([base], [node(10, base.id)]), cards = [] as ReturnType<typeof card>[], read = NOW) {
+function snapshot(tree = [ticket(10)], flow = flowWith([base], [node(10, base.id)]), cards = [] as ReturnType<typeof card>[], read = NOW, held?: Set<string>) {
   const fx = new FlowIndex(flow);
-  const d = dispatchOf(tree, cards, fx, { now: NOW, stallThresholdMins: 120 });
+  const d = dispatchOf(tree, cards, fx, { now: NOW, stallThresholdMins: 120, held });
   const ctx = healthCtx(d, fx, 120, NOW);
   const inv = investigations(d, { ...ctx, now: read, graph: fx, graphGroups: true, graphStale: false, t3Down: false });
   return glanceRows(initRows(d, ctx, true), inv, flow);
@@ -59,7 +60,30 @@ describe("Glance work summaries", () => {
     expect(workReason(quiet!)).toMatch(/80h.*unknown/i);
     const [checking] = snapshot([ticket(10, { readyWait: { pr: "#55", head: "a", since: null } })]);
     expect(glanceState(checking!)).toBe("waiting");
-    expect(workReason(checking!)).toContain("CI");
+    expect(workReason(checking!)).toContain("Waiting for PR readiness");
+    expect(workReason(checking!)).not.toContain("CI");
+  });
+
+  it("keeps the merge queue distinct from pending checks", () => {
+    const [row] = snapshot([ticket(10, { pr: pr(55, { state: "queued", readiness: { checks: "passed" } }), lastProgressAt: minsAgo(600) })]);
+    expect(glanceState(row!)).toBe("waiting");
+    expect(workReason(row!)).toContain("In the merge queue");
+    expect(workReason(row!)).not.toContain("CI");
+    expect(row!.waits[0]?.label).toBe("Merge queue");
+  });
+
+  it("keeps a snoozed blocker and its wake condition out of the reply queue", () => {
+    const deferred = card({ kind: "blocker", ticket: "th-10", readyWhen: "Staging is back", snoozedUntil: minsAgo(-60) });
+    const [row] = snapshot([ticket(10)], undefined, [deferred]);
+    expect(row!.word).not.toBe("Blocked on you");
+    expect(workReason(row!)).not.toContain("Waiting for your reply");
+    expect(workReason(row!)).toMatch(/Staging is back.*Wakes/);
+    const awake = { ...deferred, snoozedUntil: null };
+    const [due] = snapshot([ticket(10)], undefined, [awake]);
+    expect(due!.word).toBe("Blocked on you");
+    const [pending] = snapshot([ticket(10)], undefined, [awake], NOW, new Set([cardKey(awake)]));
+    expect(pending!.word).not.toBe("Blocked on you");
+    expect(workReason(pending!)).toContain("Reply pending");
   });
 
   it("uses the live ticket after a failure or recovery even while the cached graph lags", () => {
@@ -78,7 +102,7 @@ describe("Glance work summaries", () => {
   });
 
   it.each(["idle", "waiting"])("explains checks even after a long %s wait", status => {
-    const [row] = snapshot([ticket(10, { status, readyWait: { pr: "#55", head: "a", since: minsAgo(350) }, lastProgressAt: minsAgo(600) })]);
+    const [row] = snapshot([ticket(10, { status, pr: pr(55, { readiness: { checks: "pending" } }), lastProgressAt: minsAgo(600) })]);
     expect(glanceState(row!)).toBe("waiting");
     expect(workReason(row!)).toMatch(/widgets#10.*Waiting for CI/);
   });
@@ -92,7 +116,7 @@ describe("Glance work summaries", () => {
   });
 
   it("marks the last known CI wait on a stale worker", () => {
-    const checks = worker("build", { status: "waiting", statusStale: { since: minsAgo(10), error: "read failed" }, readyWait: { pr: "#55", head: "a", since: null } });
+    const checks = worker("build", { status: "waiting", statusStale: { since: minsAgo(10), error: "read failed" }, pr: pr(55, { readiness: { checks: "pending" } }) });
     const [row] = snapshot([ticket(10, { workers: [checks] })]);
     expect(glanceState(row!)).toBe("waiting");
     expect(workReason(row!)).toMatch(/Status unconfirmed.*build label.*Last known.*Waiting for CI/);
@@ -140,7 +164,7 @@ describe("Glance work summaries", () => {
 
   it.each(["ci", "review", "running", "done"])("checks the actual waiting worker alongside CI (%s)", other => {
     const flow = flowWith([{ ...base, progress, ticketThreads: ["th-10", "th-11"] }], [node(10, base.id), node(11, base.id)]);
-    const ci = { status: "waiting", readyWait: { pr: "#55", head: "a", since: minsAgo(5) } };
+    const ci = { status: "waiting", pr: pr(55, { readiness: { checks: "pending" } }) };
     const state = other === "review" ? { status: "waiting", gate: "review" } : { status: other, done: other === "done" };
     const sibling = worker("other", other === "ci" ? ci : state);
     const first = ticket(10, { workers: [worker("checks", ci), sibling], lastProgressAt: minsAgo(5) });
@@ -157,7 +181,7 @@ describe("Glance work summaries", () => {
 
   it("retains CI evidence for multiple old waits", () => {
     const flow = flowWith([{ ...base, progress, ticketThreads: ["th-10", "th-11"] }], [node(10, base.id), node(11, base.id)]);
-    const checks = { readyWait: { pr: "#55", head: "a", since: minsAgo(350) }, lastProgressAt: minsAgo(600) };
+    const checks = { pr: pr(55, { readiness: { checks: "pending" } }), lastProgressAt: minsAgo(600) };
     const [row] = snapshot([ticket(10, checks), ticket(11, checks)], flow);
     expect(glanceState(row!)).toBe("waiting");
     expect(workReason(row!)).toMatch(/widgets#10.*Waiting for CI.*widgets#11.*Waiting for CI/);
@@ -165,7 +189,7 @@ describe("Glance work summaries", () => {
 
   it.each([["idle", 5, false], ["waiting", 5, false], ["idle", 600, false], ["waiting", 600, true]] as const)("names the silent ticket beside its %s sibling in CI for %im (snoozed %s)", (status, age, snoozed) => {
     const flow = flowWith([{ ...base, progress, ticketThreads: ["th-10", "th-11"] }], [node(10, base.id), node(11, base.id)]);
-    const waiting = ticket(10, { status, readyWait: { pr: "#55", head: "a", since: minsAgo(age) }, lastProgressAt: minsAgo(age) });
+    const waiting = ticket(10, { status, pr: pr(55, { readiness: { checks: "pending" } }), lastProgressAt: minsAgo(age) });
     const cards = snoozed ? [card({ kind: "report", ticket: "th-10", snoozedUntil: minsAgo(-60) })] : [];
     const [mixed] = snapshot([waiting, ticket(11, { lastProgressAt: minsAgo(480) })], flow, cards);
     expect(glanceState(mixed!)).toBe("stalled");
@@ -174,12 +198,13 @@ describe("Glance work summaries", () => {
 
   it.each(["failed", "running"])("keeps a watched parent's stall when its child is %s", status => {
     const stall = card({ kind: "report", ticket: "th-10", watch: { cause: "busyStall", since: minsAgo(180) } });
-    const t = ticket(10, { status: "running", title: "Backup", busySince: minsAgo(180), upAt: minsAgo(400), workers: [worker("w", { status })] });
+    const t = ticket(10, { status: "running", title: "Backup", busySince: minsAgo(180), upAt: minsAgo(400), workers: [worker("w", { status, humanTitle: "Validate backups" })] });
     const [row] = snapshot([t], undefined, [stall]);
     expect(glanceState(row!)).toBe(status === "failed" ? "blocked" : "stalled");
     expect(workReason(row!)).toContain("Stalled 3h");
     expect(workReason(row!)).not.toContain("Running · Backup");
     if (status === "failed") expect(workReason(row!)).toContain("Worker failed");
+    else expect(workReason(row!)).toContain("Running · Validate backups");
   });
 
   it.each([false, true])("holds stall time at the last offline snapshot with a failed child of %s", failed => {

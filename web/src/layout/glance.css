@@ -43,6 +43,11 @@
   overflow-y: auto; overscroll-behavior-y: contain;
   & > .bench-dock { flex: none; height: 100%; }
 }
+.bench-dock:has(> .glance-return) { padding-top: 40px; }
+.glance-return {
+  position: absolute; top: 4px; left: 12px; min-height: 30px; padding-inline: 12px;
+  color: var(--accent); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+}
 .glance-home:not(:empty) {
   flex: none; padding: 22px clamp(20px, 4%, 56px) 8px;
   height: calc-size(auto, round(up, size, 1px)); overflow-anchor: none;
@@ -235,12 +240,12 @@
   .pg-hero {
     & .pg-hour { padding-block: 4px; gap: 2px 6px; }
     & .pg-event { min-height: 19px; gap: 5px; }
-    & .pg-event b { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-    & .pg-scopes { margin-block: 5px 0; }
+    & .pg-event b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    & .pg-scopes { margin-block: 2px 0; }
     & .pg-summary button { min-height: 38px; gap: 5px; }
-    & .pg-columns { margin-top: 2px; row-gap: 7px; }
+    & .pg-columns { margin-top: 2px; row-gap: 4px; }
     & h3 { font-size: 15px; }
-    & .pg-work { padding-block: 6px; gap: 1px 5px; }
+    & .pg-work { padding-block: 3px; gap: 1px 5px; min-height: 44px; }
     & .pg-columns:has(.pg-requests) .pg-lane:has(.pg-rest[data-small]) h3 span,
     & .pg-columns:has(.pg-requests) .pg-lane[data-compact] .pg-work + .pg-work { display: none; }
     & .pg-columns:has(.pg-requests) .pg-lane {

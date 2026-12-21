@@ -79,7 +79,7 @@ export function workReason(row: GlanceRow): string {
     return [state === "needs" && "Needs you", stall, activity, row.motion || row.launch, row.delay].filter(Boolean).join(" · ");
   }
   if (state === "done") return "Completed";
-  if (state === "needs") return ["Needs you", stall, !row.asks.length && !row.offers.length && "No matching request shown"].filter(Boolean).join(" · ");
+  if (state === "needs") return ["Needs you", stall, row.delay, !row.asks.length && !row.offers.length && "No matching request shown"].filter(Boolean).join(" · ");
   if (state === "stalled") {
     const silent = row.sig?.kind === "silent" ? row.sig : null;
     const elapsed = silent?.mins != null ? minsText(silent.mins) : word.replace(/^Stalled /, "");

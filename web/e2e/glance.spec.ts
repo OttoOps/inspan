@@ -927,7 +927,7 @@ for (const theme of ["dark", "light"] as const) {
 for (const theme of ["dark", "light"] as const) {
   test(`an inferred wait sits beside its idle fact, marked as inferred, whole or gone in ${theme}`, async ({ page }) => {
     const legal = work(80, { gate: "waiting_for_the_legal_team_to_approve_the_license", gateSince: ago(20), inferredWait: { reason: "external_approval", provider: "typesafe" }, lastProgressAt: ago(20), upAt: ago(20) });
-    const checks = work(81, { readyWait: { pr: "acme/widgets#81", head: "abc1234", since: ago(5) }, lastProgressAt: ago(15), upAt: ago(15) });
+    const checks = work(81, { pr: { number: 81, state: "open", readiness: { checks: "pending" } }, lastProgressAt: ago(15), upAt: ago(15) });
     const tree = [...efforts().tree, legal, checks];
     const rollups = [
       ...efforts().rollups,
@@ -2099,6 +2099,19 @@ test("desktop Glance opens completed progress when there are no active initiativ
   await expect(complete).toBeFocused();
   await progress.getByRole("button", { name: "Initiative details" }).click();
   await expect(ini(page).locator("tr[data-init]")).toBeFocused();
+});
+
+test("Board details keeps an Overview return when Needs you is hidden", async ({ page }) => {
+  await open(page, [], { overview: true });
+  await fromMenu(page, "Edit layout");
+  await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Needs you" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(pane(page, "needs")).toHaveCount(0);
+  await dashboard(page).getByRole("button", { name: /Board details/ }).click();
+  const back = page.getByRole("button", { name: "Overview", exact: true });
+  await expect(back).toBeInViewport();
+  await back.press("Enter");
+  await expect(dashboard(page).locator("h2")).toBeInViewport();
 });
 
 test("keyboard status selection reveals Initiatives behind the Issues tab", async ({ page }) => {

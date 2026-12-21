@@ -817,7 +817,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const showDismiss = !!card.loosePr && dismissable(card);
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
-  const decision = useDecision(card, useGlance());
+  const previewKey = useContext(GlanceOverviewSlot)?.previewKey;
+  const decision = useDecision(card, useGlance() || key === previewKey);
   const { request } = decision;
   const { heading, lead, rest } = tileText(card, ask, title);
   const evidence = request ? evidenceRefs(card, request) : rest;
