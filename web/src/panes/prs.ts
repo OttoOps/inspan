@@ -2,7 +2,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { MarkState } from "./Mark";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeNum, forgeLabel } from "../forge";
-import { isMergeGate, mergeRowTarget, refKey, safeUrl, shortRef } from "./needs";
+import { mergeRowTarget, refKey, safeUrl, shortRef } from "./needs";
 import { AD_HOC, ownState, tixKey, titleOf, workerState, type Dispatch, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
 type PrMark = MarkState;
@@ -109,6 +109,7 @@ function rowForGate(card: PlacedCard, rows: readonly PrRow[], tickets: ReadonlyM
     if (id) return key === id;
     const row = changeAt(pr.url);
     if (!row || (target.mr !== undefined && target.mr !== (row.kind === "merge_requests"))) return false;
+    if (target.mr && target.host && row.repo === `${target.host}/${target.repo}`) return true;
     if (target.host && target.host.replace(/^www\.github\.com$/, "github.com") !== row.host) return false;
     return !target.repo || target.repo === (target.short ? row.repo.split("/").at(-1) : row.repo);
   });
@@ -360,6 +361,6 @@ export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter
     groups: prGroups(shown, d, opts.order),
     counts: { active: active.length, merged: merged.length, all: all.length },
     total: pick(every, mode).length,
-    gates: active.filter((r) => r.pr && r.s.card && isMergeGate(r.s.card)).length,
+    gates: active.filter((r) => r.pr && r.s.kind === "gate").length,
   };
 }
