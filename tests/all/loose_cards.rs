@@ -1835,8 +1835,6 @@ async fn reported_pr_with_conflict(h: &H, legacy: bool) -> Card {
 
 #[tokio::test]
 async fn a_retained_pr_follows_a_transfer_from_a_launch_without_a_filing_number() {
-    use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead};
-
     let h = H::new();
     let card = reported_pr_with_conflict(&h, true).await;
     let mut report = h.app.store.new_issue_get(1).unwrap().unwrap();
@@ -1849,32 +1847,56 @@ async fn a_retained_pr_follows_a_transfer_from_a_launch_without_a_filing_number(
     let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
     assert_eq!(row.issue_node.as_deref(), Some("I_original"));
     assert_eq!(row.issue_seq, None);
-    let moved = ReportRead {
-        key: "node:I_original".into(),
-        asked: REPO.into(),
-        number: 41,
-        at: at(2),
-        outcome: ReadOutcome::Found(IssueFacts {
-            node_id: "I_original".into(),
-            repo_id: "R_new".into(),
-            repo: "acme/new".into(),
-            number: 72,
-            closed: false,
-            closed_at: None,
-            created_at: T0.into(),
-        }),
-    };
-    assert!(h.app.store.new_issue_apply_read(&moved).unwrap());
+    let mut moved = inspan::fake::github_issue(72, "Moved", &[], T0);
+    moved["id"] = json!("I_original");
+    h.github.set_issue("acme/new", moved);
+    h.github.set_issue(REPO, inspan::fake::github_issue(41, "Replacement", &[], &at(1)));
     for (thread, slug) in [(WORKER, "acme/widgets#41"), (TICKET, "acme/new#72")] {
         h.wf(thread, "join", json!({"parent":BOARD, "label":slug, "role":"ticket", "issue":slug})).await;
         assert!(h.app.store.link_get(thread).unwrap().unwrap().identity.issue_node.is_none());
     }
+    h.github.fault(Rule::on("reportStates").call(1).fail(Failure::down("offline")));
+    let err = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("GitHub"), "{err}");
+    assert!(!h.fake.sent().iter().any(|m| m["threadId"] == WORKER));
+    assert!(h.fake.launched().is_empty());
+    let out = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["ticket"], TICKET, "{out}");
+    assert!(!h.fake.sent().iter().any(|m| m["threadId"] == WORKER));
+    h.clock.set(&at(370));
+    h.app.wf.reconcile().await.unwrap();
+    let view = &h.app.wf.snapshot().unwrap()["loosePrs"][0];
+    assert_eq!(view["issueRef"], "acme/new#72");
+    assert_eq!(view["ticketThread"], TICKET);
+}
+
+#[tokio::test]
+async fn a_legacy_pr_can_route_through_two_filings_of_the_same_node() {
+    let h = H::new();
+    let card = reported_pr_with_conflict(&h, true).await;
+    let mut row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    row.issue_node = Some("I_original".into());
+    h.app.store.loose_pr_admit(&row, true, 10, 200).unwrap();
+    let mut report = h.app.store.new_issue_get(1).unwrap().unwrap();
+    report.github.node_id = row.issue_node.clone();
+    report.github.repo = Some("acme/new".into());
+    report.github.number = Some(72);
+    h.app.store.new_issue_update(1, &report).unwrap();
+    report.repo = "acme/alias".into();
+    report.url = "https://github.com/acme/alias/issues/41".into();
+    report.github.node_id = None;
+    assert_eq!(h.app.store.new_issue_add("acme/alias#41", &report).unwrap(), Some(2));
+    report.github.node_id = row.issue_node.clone();
+    h.app.store.new_issue_update(2, &report).unwrap();
+    h.wf(TICKET, "join", json!({"parent":BOARD,"label":"new#72","role":"ticket","issue":"acme/new#72"})).await;
+    let mut ticket = h.app.store.link_get(TICKET).unwrap().unwrap();
+    ticket.identity.issue_node = row.issue_node.clone();
+    h.app.store.link_save(&ticket).unwrap();
     let view = &h.app.wf.snapshot().unwrap()["loosePrs"][0];
     assert_eq!(view["issueRef"], "acme/new#72");
     assert_eq!(view["ticketThread"], TICKET);
     let out = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
     assert_eq!(out["ticket"], TICKET, "{out}");
-    assert!(!h.fake.sent().iter().any(|m| m["threadId"] == WORKER));
 }
 
 #[tokio::test]

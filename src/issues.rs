@@ -17,7 +17,7 @@ use crate::github::{
 use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
 use crate::report_state::{self, ReportGithub, ReportRead, ReportState};
-use crate::store::{Identity, LinkPr, LoosePr, NewIssue};
+use crate::store::{Identity, LinkPr, LoosePr, NewIssue, ReportTargets};
 use crate::triage::{self, Disposition, Ended, Evidence, Lead, RouteKind, Triage, TriageReason, TriageRoute};
 use crate::wf::{NO_CALLER, WATCHER, Wf};
 
@@ -3515,13 +3515,13 @@ impl Wf {
         &self,
         reads: &[ReportRead],
         returning: &HashSet<String>,
-        active: Option<&HashSet<i64>>,
+        targets: Option<&ReportTargets>,
     ) -> Result<usize> {
         let _g = self.lock.lock().await;
         let mut changed = 0;
         let mut failed = None;
         for read in reads {
-            match self.store.apply_report_read(read, returning, active) {
+            match self.store.apply_report_read(read, returning, targets) {
                 Ok((c, back)) => {
                     changed += usize::from(c);
                     if let Some(seq) = back {
@@ -3556,19 +3556,38 @@ impl Wf {
         let tickets = self.ticket_marks()?;
         let now = self.clock.now();
         let mut reports = Vec::new();
-        let mut active = HashSet::new();
+        let mut targets = ReportTargets::default();
+        let mut loose_nodes = HashSet::new();
+        if tickets.iter().any(|t| t.node.is_none()) {
+            let filings = self.store.reports_with_seq()?;
+            for row in self.store.loose_prs()?.into_iter().filter(|r| !r.source.yields() && r.ended_at.is_none()) {
+                if let Some(node) = row.route(&filings).row.issue_node
+                    && !tickets.iter().any(|t| t.node.as_ref() == Some(&node))
+                {
+                    loose_nodes.insert(node);
+                }
+            }
+        }
+        let needs_address = |i: &NewIssue| i.github.node_id.as_ref().is_some_and(|id| loose_nodes.contains(id));
         for (seq, key, i) in self.store.active_report_reads()? {
-            if i.dismissed_at.is_none() && !self.ticketed(&tickets, &i) && i.github.due(now) {
-                active.insert(seq);
+            if i.dismissed_at.is_none() && i.github.due(now) && (!self.ticketed(&tickets, &i) || needs_address(&i)) {
+                targets.active.insert(seq);
                 reports.push((key, i));
             }
         }
         let mut returning = HashSet::new();
         for (key, stored, i) in self.store.launched_reports_by_key()? {
-            if i.dismissed_at.is_some() || self.ticketed(&tickets, &i) || !i.github.launched_due(now) {
+            if i.dismissed_at.is_some() || !i.github.launched_due(now) {
                 continue;
             }
-            returning.insert(stored);
+            if self.ticketed(&tickets, &i) {
+                if !needs_address(&i) {
+                    continue;
+                }
+                targets.covered.insert(stored);
+            } else {
+                returning.insert(stored);
+            }
             if !reports.iter().any(|(k, _)| *k == key) {
                 reports.push((key, i));
             }
@@ -3588,7 +3607,7 @@ impl Wf {
             }
             Err(e) => (Vec::new(), Some(e)),
         };
-        let changed = self.apply_reads(&plan.reads(&outcomes, &at), &returning, Some(&active)).await?;
+        let changed = self.apply_reads(&plan.reads(&outcomes, &at), &returning, Some(&targets)).await?;
         failed.map_or(Ok(changed), Err)
     }
 
