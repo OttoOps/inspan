@@ -110,9 +110,12 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     (active === 0 || counts.some(b => b.state === "moving"));
   const quiet = calm && active === 0 && counts.every(b => b.state === "done");
   const workName = (row: GlanceRow) => names.get(row.id) ?? row.name;
-  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, moved.movement, !uncertain && !filter.on && !changes && !selected, held);
+  const compare = !uncertain && !filter.on && !selected;
+  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, board.cards, moved.movement, compare && !changes, held);
+  const holdComparison = held && (changes || (compare && !since));
   const requestsList = useRef<HTMLElement>(null);
-  const arrivals = since ? cards.filter(c => arrivedSince(c.at, since)).length : 0;
+  const isNew = (c: PlacedCard) => arrivedSince(c.at, since, "card:" + c.id);
+  const arrivals = since ? cards.filter(isNew).length : 0;
   const showArrivals = () => {
     expand(true);
     requestAnimationFrame(() => {
@@ -185,11 +188,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     const below = primaryOnly && i === 0 && row && visibleIds.has(row.id);
     return { parent: below ? parent : null, item: (
       <div className="pg-request" key={key} data-blocker={isFail(c) ? "" : undefined}>
-        <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} data-new={fresh && arrivedSince(fresh.at, since) ? "" : undefined} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
+        <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} data-new={fresh && isNew(fresh) ? "" : undefined} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
           onPreview?.(key);
           jump(fresh, e.currentTarget);
         } : undefined}>
-          {fresh ? <RequestPreview card={fresh} now={now} brief={brief && i === 0} arrived={arrivedSince(fresh.at, since)} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
+          {fresh ? <RequestPreview card={fresh} now={now} brief={brief && i === 0} arrived={isNew(fresh)} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
         </button>
         {below ? null : parent}
       </div>
@@ -228,7 +231,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
               )}
             </div> : null}
           </div>
-          <GlanceChanges since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
+          <GlanceChanges key={board.service?.modelsSession} held={holdComparison} since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
           <LastHour movement={moved.movement} view={view} brief={brief && !waitingOnYou} onOpen={() => onDetails("history")} />
         </div>
         {uncertain || hidden || d.attention.pending.length ? (

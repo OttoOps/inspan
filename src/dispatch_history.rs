@@ -128,7 +128,9 @@ impl DispatchHistory {
                 text(&mut pr.repo);
                 text(&mut pr.reference);
                 text(&mut pr.url);
-                opt(&mut pr.title);
+                if let Some(title) = &mut pr.title {
+                    *title = crate::activity::redact_inline_secrets(&redact(std::mem::take(title)));
+                }
             }
             for t in &mut e.tickets {
                 text(&mut t.thread);
@@ -269,7 +271,8 @@ impl Wf {
         let title = title
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| crate::review_text::clip(&self.redact(s.to_string()), 240));
+            .map(|s| crate::activity::redact_inline_secrets(&self.redact(s.to_string())))
+            .map(|s| crate::review_text::clip(&s, 240));
         match self.store.merge_seen_with_title(repo, pr, &now, merged_at, tickets, title.as_deref()) {
             Ok(true) => {
                 self.changed();

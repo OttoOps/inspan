@@ -1678,14 +1678,20 @@ see the overview.
   is due, snoozed requests stay separate.
 - **Since your last visit** or **Since** followed by a time highlights
   changes to projects the browser saw on both visits. Expand it to see
-  the previous and current states. Select a change to inspect the project.
+  the previous and current states, including changes in worker count.
+  A project can have fewer prerequisites and still be blocked. Glance
+  compares those counts when both visits show the full list for the
+  same issue. Select a change to inspect the project.
   **Review** jumps to requests created since the last observation that
-  are still due. Counts for starts and merges require a complete history
-  for that interval. Visits can miss intermediate changes.
+  are still due, even if merge history has gaps. Counts for starts and
+  merges require a complete history for that interval. Visits can miss
+  intermediate changes.
 - Glance remembers a visit after the heading stays in view for 1.5 seconds
   on a live, unfiltered board with no updates on hold. This browser keeps
-  one local record of times, hashed identifiers and states for up to 256
-  initiatives. It stores no request text or project names in that record.
+  one local record of times, hashed identifiers, counts and states for
+  up to 256 initiatives. It also remembers up to 256 hashed identifiers
+  to distinguish requests and events recorded in the same second.
+  It stores no request text or project names in that record.
   A different browser, a restart of the board service, a record older
   than seven days, blocked storage or unavailable browser digest support
   gives you a fresh view.

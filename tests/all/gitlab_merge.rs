@@ -71,6 +71,7 @@ async fn ticket_and_worker(h: &H) {
 async fn a_mergeable_merge_request_merges_directly_and_drops_its_branch() {
     let h = setup();
     open_mr(&h, "mergeable", "success");
+    h.gitlab.update_mr(HOST, PATH, 7, json!({"title": "Restore export links"}));
 
     let r = h.wf(TICKET, "merge", merge(KEY)).await;
 
@@ -87,6 +88,7 @@ async fn a_mergeable_merge_request_merges_directly_and_drops_its_branch() {
         json!({"sha": HEAD, "squash": false, "auto_merge": true, "should_remove_source_branch": true})
     );
     assert_eq!(h.gitlab.mr(HOST, PATH, 7)["state"], "merged");
+    assert_eq!(h.app.wf.snapshot().unwrap()["history"]["events"][0]["pr"]["title"], "Restore export links");
     assert!(h.app.store.merge_wait_get(KEY, 7).unwrap().is_none());
 }
 
