@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { flowWith, node, NOW, rollup, ticket, worker } from "../test/tickets";
+import { glancePortfolio, glanceState } from "./glance";
+import { headline, projectNames, taskTitle, workBrief, workEvidence } from "./glanceBrief";
+import { glanceRows, initRows, type GlanceRow } from "./initiatives";
+import { FlowIndex } from "./needs";
+import { dispatchOf, healthCtx } from "./tickets";
+
+function group(titles: (string | null)[] = [], moreBlockers = false) {
+  const base = rollup("dispatch", { ticketThreads: ["th-10"] });
+  const deps = titles.map((title, i) => node(80 + i, null, { title }));
+  const work = node(12, base.id, { title: "Validate releases", ticket: null, blockedBy: ["acme/widgets#79", ...deps.map(dep => dep.id)], moreBlockers });
+  const flow = flowWith([{ ...base, progress: { ...base.progress, graphWaiting: [work.id] } }], [
+    node(10, base.id), work, node(79, null, { state: "closed", title: "Retired dependency" }), ...deps,
+  ]);
+  const fx = new FlowIndex(flow);
+  const d = dispatchOf([ticket(10, { workers: [worker("w", { status: "running", title: "fix(docs): update release notes" })] })], [], fx, { now: NOW, stallThresholdMins: 120 });
+  return glanceRows(initRows(d, healthCtx(d, fx, 120, NOW), true), [], flow)[0]!;
+}
+
+const kept = (x: GlanceRow) => ({ key: x.id, x, gone: false });
+
+describe("project summaries", () => {
+  it("uses the actual open requirements and retains exact drill-down evidence", () => {
+    const row = group(["feat(release): build the installer packages for Linux", "Create a signing key on the staging host"]);
+    expect(glanceState(row)).toBe("blocked");
+    expect(workBrief(row)).toBe("Waiting on installer packages for Linux and signing key");
+    expect(workEvidence(row)).toContain("acme/widgets#12 needs acme/widgets#80 · feat(release): build the installer packages for Linux");
+    expect(workEvidence(row)).toContain("acme/widgets#81 · Create a signing key on the staging host");
+    expect(workEvidence(row)).not.toContain("Retired");
+    expect(taskTitle(row.motion)).toBe("update release notes");
+    expect(workEvidence(row)).toContain("Running · fix(docs): update release notes");
+  });
+
+  it("preserves unknowns, conditions, negative statements and incomplete counts", () => {
+    const reason = "Enable receipt signing only after rollback tests";
+    expect(workBrief(group([reason, null], true))).toBe("Waiting on " + reason + " and widgets#81 + more");
+    const negative = "Do not enable signing on public runners";
+    expect(workBrief(group([negative]))).toContain(negative);
+    const more = group(["Key rotation", "Runner approval", "Test data"]);
+    expect(workBrief(more)).toBe("Waiting on Key rotation and Runner approval +1 more");
+    expect(workEvidence(more)).toContain("Test data");
+    expect(workBrief(group(["Test bank unavailable"]))).toBe("Test bank unavailable");
+  });
+
+  it("shows updates when the second dependency changes under a hold", () => {
+    const row = group(["first", "second"]);
+    const later = group(["first", "changed"]);
+    expect(glancePortfolio([kept(row)], [], [later], "current").updates).toBe(true);
+  });
+
+  it("abbreviates unambiguous topic names and falls back on collisions", () => {
+    const row = group();
+    const a = kept({ ...row, id: "a", name: "Epic: Storefront: close out the launch tasks" });
+    const b = kept({ ...row, id: "b", name: "Storefront: measure conversion" });
+    const c = kept({ ...row, id: "c", name: "Make Search a home for saved results" });
+    expect([...projectNames([a, c]).values()]).toEqual(["Storefront", "Search"]);
+    expect([...projectNames([a, b]).values()]).toEqual(["Storefront: close out the launch tasks", b.x.name]);
+  });
+
+  it("counts a blocked project with live work once and never leads with clearance on stale data", () => {
+    const row = group(["Deployment key"]);
+    const items = [kept(row), kept({ ...group(), id: "other" }), { ...kept(row), gone: true }];
+    expect(headline(items, true, false, 4)).toMatchObject({ focus: "1 of 2", tone: "blocked" });
+    expect(headline(items, false, true, 0)).toEqual({ focus: "Last known work", rest: "" });
+  });
+});

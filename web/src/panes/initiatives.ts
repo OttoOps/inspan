@@ -132,7 +132,13 @@ export interface Wait {
   source: string;
 }
 
+export interface DependencyBlock {
+  issue: GraphNode;
+  requirements: { id: string; title: string | null }[];
+}
+
 interface GroupStatus {
+  dependency?: DependencyBlock;
   mark: Mark;
   word: string;
   blocker?: string;
@@ -489,7 +495,7 @@ function knownWaits(t: Ticket): string[] {
   });
 }
 
-function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode {
+function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode | DependencyBlock {
   const graph = new Set<string>();
   for (const r of g.rows) {
     const failed = failureOf(r.t);
@@ -508,12 +514,7 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode {
     if (!n || !graphBlocked(n, fx)) continue;
     blocked.push(n);
     const deps = (n.blockedBy ?? []).filter((id) => fx.nodes.get(refKey(id))?.state !== "closed");
-    if (deps.length) {
-      const first = deps[0]!;
-      const title = fx.nodes.get(refKey(first))?.title;
-      const others = deps.length > 1 ? ` +${deps.length - 1} more` : "";
-      return `${n.label} needs ${shortRef(first)}${others}${title ? ` · ${title}` : ""}`;
-    }
+    if (deps.length) return { issue: n, requirements: deps.map(id => ({ id, title: fx.nodes.get(refKey(id))?.title ?? null })) };
   }
   if (blocked.length > 1 && blocked.every(n => n.external)) return `${blocked.length} issues have external blockers`;
   const first = blocked[0];
@@ -528,7 +529,14 @@ function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, held: ReadonlySe
   const blocker = blockerOf(g, fx);
   if (blocker || c.blocked || c.failed) {
     const operator = g.rows.some(r => r.cards.some(a => FAIL_KINDS.has(a.kind)));
-    return { mark: "fail", word: operator ? "Blocked on you" : "Blocked", ...(typeof blocker === "string" ? { blocker } : { queuedIssue: blocker }) };
+    const status = { mark: "fail", word: operator ? "Blocked on you" : "Blocked" } as const;
+    if (typeof blocker === "string") return { ...status, blocker };
+    if (!("requirements" in blocker)) return { ...status, queuedIssue: blocker };
+    const { issue, requirements } = blocker;
+    const first = requirements[0]!;
+    const others = requirements.length > 1 ? ` +${requirements.length - 1} more` : "";
+    const description = `${issue.label} needs ${shortRef(first.id)}${others}${first.title ? ` · ${first.title}` : ""}`;
+    return { ...status, dependency: blocker, blocker: description };
   }
   const i = g.init;
   if (!i) return null;

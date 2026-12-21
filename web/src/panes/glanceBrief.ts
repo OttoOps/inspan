@@ -1,0 +1,106 @@
+import { glanceState, workReason, type GlanceState } from "./glance";
+import type { DependencyBlock, GlanceRow, Kept } from "./initiatives";
+import { plain, shortRef } from "./needs";
+
+const compact = (text: string) => plain(text).replace(/\s+/g, " ").trim();
+
+export function taskTitle(text: string): string {
+  const title = compact(text);
+  return title.replace(/^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()\n]+\))?!?:\s+/i, "") || title;
+}
+
+function projectTopic(name: string): string {
+  const title = compact(name).replace(/^Epic:\s+/i, "");
+  const topic = /^([^:]{3,32}):\s+\S/.exec(title)?.[1];
+  const subject = /^Make ([A-Z][\w-]*(?: [A-Z][\w-]*){0,2}) (?:a|an|the) /.exec(title)?.[1];
+  return topic || subject || title || name;
+}
+
+export function projectNames(items: readonly Kept<GlanceRow>[]): Map<string, string> {
+  const choices = items.map(({ x }) => ({ id: x.id, topic: projectTopic(x.name), full: x.name.replace(/^Epic:\s+/i, "") }));
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { topic } of choices) {
+    const word = topic.toLowerCase();
+    if (seen.has(word)) shared.add(word);
+    seen.add(word);
+  }
+  return new Map(choices.map(({ id, topic, full }) => [id, shared.has(topic.toLowerCase()) ? full : topic]));
+}
+
+function dependencyTopic(label: string) {
+  const text = taskTitle(label);
+  if (/\b(?:not|no|never|without|except|unless|only|before|after|if|until|instead)\b|[?!]/i.test(text)) return text;
+  const object = /^(?:[\w.-]+:\s+)?(?:build|define|open|carry|schedule|implement|add|create|enable|restore|update|finish|complete|fix)\s+(?:the |an? )?(.+)$/i.exec(text)?.[1];
+  if (!object) return text;
+  const topic = object.split(/\s+(?:from|on|into|and|while|with|when)\s+/i)[0]!;
+  return topic.split(" ").length >= 2 && topic.length <= 52 ? topic : text;
+}
+
+function dependencyReason({ issue, requirements }: DependencyBlock) {
+  const labels = requirements.slice(0, 2).map(({ id, title }) => title ? dependencyTopic(title) : shortRef(id));
+  const extra = requirements.length - labels.length;
+  const suffix = extra ? ` +${extra} more` : issue.moreBlockers ? " + more" : "";
+  const first = labels[0]!;
+  if (labels.length === 1 && !suffix && first === requirements[0]!.title && /\b(?:needs?|unavailable|is|are|has|have|failed|blocked|waiting)\b/i.test(first)) return first;
+  return `Waiting on ${labels.join(" and ")}${suffix}`;
+}
+
+export function workBrief(row: GlanceRow) {
+  const state = glanceState(row);
+  const motion = taskTitle(row.motion);
+  if (state === "blocked" && row.dependency) return dependencyReason(row.dependency);
+  if (state === "blocked" && row.blocker && !row.stall && !row.delay) {
+    const ask = row.asks.find(a => a.card.cause && row.blocker === `${a.card.label} · ${a.card.cause}`);
+    if (ask?.card.cause) return compact(ask.card.cause);
+  }
+  if (state === "moving" || (state === "needs" && motion && !row.stall)) {
+    return [row.phase?.label, motion || row.launch, row.delay].filter(Boolean).join(" · ");
+  }
+  if (state === "done") return "";
+  if (state === "stalled" && !row.stall && row.sig?.kind === "silent" && row.sig.mins !== null) {
+    return workReason(row).replace(`${row.sig.work} · `, "");
+  }
+  if (state === "waiting" && row.ready > 0 && !row.delay && !row.sig && !row.launch) return "Ready to start";
+  return workReason(row);
+}
+
+export function workEvidence(row: GlanceRow) {
+  const dependency = row.dependency;
+  if (!dependency) return workReason(row);
+  const requirements = dependency.requirements.map(({ id, title }) => [id, title].filter(Boolean).join(" · "));
+  return [
+    `${dependency.issue.id} needs ${requirements.join(", ")}${dependency.issue.moreBlockers ? " and more" : ""}`,
+    row.stall,
+    row.motion && `Running · ${row.motion}`,
+    row.delay,
+  ].filter(Boolean).join(" · ");
+}
+
+export interface Headline {
+  focus: string;
+  rest: string;
+  tone?: GlanceState;
+}
+
+export function headline(items: readonly Kept<GlanceRow>[], current: boolean, uncertain: boolean, due: number): Headline {
+  const live = items.filter(s => !s.gone);
+  const total = live.length;
+  const count = (state: GlanceState) => live.filter(s => glanceState(s.x) === state).length;
+  const noun = current ? "project" : "group";
+  if (uncertain) return { focus: "Last known work", rest: "" };
+  if (!total) return due ? { focus: String(due), rest: due === 1 ? " request needs you" : " requests need you", tone: "needs" } : { focus: "No active projects", rest: "" };
+  const blocked = count("blocked");
+  const stalled = count("stalled");
+  const moving = count("moving");
+  const needs = count("needs");
+  const done = count("done");
+  const part = (n: number) => total === 1 || total === n ? String(n) : `${n} of ${total}`;
+  const subjects = (n: number) => ` ${noun}${total === 1 ? "" : "s"} ${n === 1 ? "is" : "are"}`;
+  if (blocked) return { focus: part(blocked), rest: ` ${noun}${total === 1 ? "" : "s"} ${blocked === 1 ? "has" : "have"} blockers`, tone: "blocked" };
+  if (stalled) return { focus: part(stalled), rest: `${subjects(stalled)} stalled`, tone: "stalled" };
+  if (needs || due) return { focus: String(due || needs), rest: due ? due === 1 ? " request needs you" : " requests need you" : ` ${noun}${needs === 1 ? " needs" : "s need"} you`, tone: "needs" };
+  if (done === total) return { focus: total === 1 ? `1 ${noun}` : `All ${total} ${noun}s`, rest: total === 1 ? " is complete" : " are complete", tone: "done" };
+  if (moving) return { focus: part(moving), rest: `${subjects(moving)} moving`, tone: "moving" };
+  return { focus: String(total - done), rest: ` ${noun}${total - done === 1 ? " is" : "s are"} waiting`, tone: "waiting" };
+}
