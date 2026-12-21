@@ -1495,6 +1495,22 @@ test.describe("Glance on a touch desktop", () => {
   });
 });
 
+test("an idle project's details add the ticket without repeating the visible title and task", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const scene = scenes.find(s => s.name === "Blocked")!;
+  const idle = { ...scene.projects[1]!, name: "Epic: Reconciliation", work: "Recheck the bank feed" };
+  await openBoard(page, { ...scene, projects: [scene.projects[0]!, idle, scene.projects[2]!] });
+  const hero = page.locator(".pg-hero");
+  await hero.getByRole("button", { name: "2 waiting" }).click();
+  const project = hero.locator(".pg-work").filter({ hasText: "Reconciliation" });
+  await expect(project).toContainText("Recheck the bank feed");
+  await project.click();
+  const details = hero.locator(".pg-facts");
+  await expect(details).toContainText("widgets#11");
+  await expect(details).not.toContainText("Recheck the bank feed");
+  await expect(details).not.toContainText("Reconciliation");
+});
+
 test("an open project cannot inspect work that left the current list", async ({ page, isMobile }) => {
   test.skip(isMobile);
   const { flow, recovered, closed } = mixedGlance();

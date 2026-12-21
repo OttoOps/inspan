@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { activityLabel, glanceState, workReason } from "./glance";
-import { doneOf, requirementLabel, type GlanceRow } from "./initiatives";
+import { taskTitle } from "./glanceBrief";
+import { doneOf, type GlanceRow } from "./initiatives";
 
 type Inspect = (id: string, from: HTMLElement) => void;
 
@@ -9,20 +10,33 @@ export const ProjectDisclosure = createContext<{
   select: (key: string | null) => void;
 } | null>(null);
 
-function ProjectFacts({ row, label }: { row: GlanceRow; label?: string }) {
+interface Summary {
+  label?: string;
+  reason?: string;
+  gone?: boolean;
+}
+
+function ProjectFacts({ row, summary }: { row: GlanceRow; summary: Summary }) {
   const dep = row.dependency;
-  const work = row.idleTask?.title;
+  const name = row.name.replace(/^Epic:\s+/i, "") || row.name;
+  const work = row.idleTask && taskTitle(row.idleTask.title);
   const reason = workReason(row);
+  const tickets = row.tickets.map(t => t.label).filter(t => !reason.includes(t));
   return (
     <>
-      {row.name !== label ? <p className="pg-full-name">{row.name}</p> : null}
+      {name !== summary.label ? <p className="pg-full-name">{name}</p> : null}
       {row.stale ? <strong>Last known progress</strong> : null}
       {dep ? (
         <>
           <p>{dep.issue.title} <span className="pg-ref">{dep.issue.id}</span></p>
           <strong>Blocked by</strong>
           <ul>
-            {dep.requirements.slice(0, 3).map(r => <li key={r.id}>{requirementLabel(r)}</li>)}
+            {dep.requirements.slice(0, 3).map(r => (
+              <li key={r.id}>
+                {r.title ? <>{r.title} <span className="pg-ref">{r.id}</span></> : r.id}
+                {r.basePr ? ` · Stacked on PR #${r.basePr}` : null}
+              </li>
+            ))}
           </ul>
           {dep.requirements.length > 3 ? <p>{dep.requirements.length - 3} more in the full inspector</p> : null}
           {dep.unlisted ? <p>Some dependencies are not listed.</p> : null}
@@ -30,8 +44,9 @@ function ProjectFacts({ row, label }: { row: GlanceRow; label?: string }) {
         </>
       ) : (
         <>
-          {work && !reason.includes(work) ? <p>{work}</p> : null}
-          <p>{reason}</p>
+          {work && work !== summary.label && !summary.reason?.includes(work) && !reason.includes(work) ? <p>{work}</p> : null}
+          {reason && reason !== summary.reason ? <p>{reason}</p> : null}
+          {tickets.length ? <p className="pg-ref">{tickets.slice(0, 3).join(" · ")}{tickets.length > 3 ? ` +${tickets.length - 3} more` : null}</p> : null}
         </>
       )}
       <p className="pg-facts-progress">{doneOf(row).label}</p>
@@ -39,7 +54,8 @@ function ProjectFacts({ row, label }: { row: GlanceRow; label?: string }) {
   );
 }
 
-export function useProjectDetails(row: GlanceRow, inspect: Inspect, gone = false, label?: string) {
+export function useProjectDetails(row: GlanceRow, inspect: Inspect, summary: Summary = {}) {
+  const { gone } = summary;
   const disclosure = useContext(ProjectDisclosure);
   const id = useId();
   const key = JSON.stringify([id, row.id]);
@@ -84,7 +100,7 @@ export function useProjectDetails(row: GlanceRow, inspect: Inspect, gone = false
     panel: expanded ? (
       <section id={id} ref={details} className="pg-facts" aria-label={`${row.name} details`} data-state={glanceState(row)} onKeyDown={escape}>
         {gone ? <p role="status">Project changed. Previous details shown.</p> : null}
-        <ProjectFacts row={row} label={label} />
+        <ProjectFacts row={row} summary={summary} />
         <div className="pg-facts-actions">
           <button type="button" aria-disabled={gone || undefined} onClick={gone ? undefined : e => inspect(row.id, e.currentTarget)} aria-haspopup="dialog">Open full inspector</button>
           <button type="button" onClick={close}>Collapse</button>
@@ -105,7 +121,7 @@ interface ProjectButtonProps {
 }
 
 export function ProjectButton({ row, label, gone, className, title, onInspect, children }: ProjectButtonProps) {
-  const details = useProjectDetails(row, onInspect, gone, label);
+  const details = useProjectDetails(row, onInspect, { gone, label });
   return (
     <>
       <button type="button" className={className} title={title} aria-disabled={gone || undefined} {...details.trigger}>

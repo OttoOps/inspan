@@ -66,7 +66,7 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<P
   const ref = compact && name.length > 32 && /^epic:([^/\s]+\/[^#\s]+#\d+)$/.exec(x.id)?.[1];
   const label = ref && ref.length < name.length ? ref : name;
   const { join, detail } = reason(x, name, state);
-  const details = useProjectDetails(x, onInspect, gone, label);
+  const details = useProjectDetails(x, onInspect, { gone, label, reason: typeof detail === "string" ? detail : undefined });
   const concurrent = state === "blocked" && x.motion && !named?.includes(x);
   const button = (
     <button
