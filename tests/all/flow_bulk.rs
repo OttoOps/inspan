@@ -95,6 +95,44 @@ async fn bulk_writes_refuse_a_reused_reference_and_continue_with_the_matching_no
 }
 
 #[tokio::test]
+async fn bulk_launch_rejects_a_replaced_issue_before_project_routing() {
+    let h = capped(8, 4, "ask");
+    issue(&h, "acme/tools", 1, &[], 1);
+    let s = crate::board::start(h).await;
+    let body = json!({"action": "launch", "issues": [{"issue": "acme/tools#1", "node": "I_original"}]});
+    let (st, res) = bulk(&s, body).await;
+    assert_eq!(st, 200, "{res}");
+    assert_eq!(res["results"][0]["ok"], false);
+    assert!(res["results"][0]["error"].as_str().unwrap().contains("another issue"), "{res}");
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
+    assert!(s.h.fake.launched().is_empty());
+}
+
+#[tokio::test]
+async fn bulk_launch_rechecks_the_node_after_project_routing() {
+    let h = capped(8, 4, "ask");
+    issue(&h, REPO, 1, &[], 1);
+    let mut replacement = h.github.issue(REPO, 1).unwrap();
+    let body = json!({"action": "launch", "issues": [{"issue": "acme/widgets#1", "node": replacement["id"]}]});
+    replacement["id"] = json!("I_replacement");
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").target("acme/widgets#1").call(1).gate_after_effect(&gate));
+    let s = crate::board::start(h).await;
+    let ((st, res), ()) = within("the gated bulk launch", async {
+        tokio::join!(bulk(&s, body), async {
+            gate.arrived().await;
+            s.h.github.set_issue(REPO, replacement);
+            gate.release();
+        })
+    })
+    .await;
+    assert_eq!(st, 200, "{res}");
+    assert_eq!(res["results"][0]["ok"], false);
+    assert!(res["results"][0]["error"].as_str().unwrap().contains("another issue"), "{res}");
+    assert!(s.h.fake.launched().is_empty());
+}
+
+#[tokio::test]
 async fn a_bulk_add_to_flow_of_ten_applies_nine_when_one_fails_and_names_the_failure() {
     let h = capped(8, 4, "ask");
     for n in 1..=10 {

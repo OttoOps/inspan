@@ -5659,7 +5659,7 @@ impl Wf {
         }
     }
 
-    async fn check_launch_target(
+    pub(crate) async fn check_launch_target(
         &self,
         slug: &str,
         node: Option<&str>,
