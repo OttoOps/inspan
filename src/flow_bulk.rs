@@ -279,9 +279,16 @@ impl Wf {
                 out.push(BulkFlowResult::failed(&issue, "error", AT_CAP.into()));
                 continue;
             }
+            let slug = format!("{repo}#{number}");
+            if node.is_some()
+                && let Err((why, _)) = self.check_launch_target(&slug, node.as_deref(), false, false).await
+            {
+                out.push(BulkFlowResult::failed(&issue, "error", why));
+                continue;
+            }
             let args = LaunchArgs {
                 node,
-                issue: format!("{repo}#{number}"),
+                issue: slug,
                 parent_issue: None,
                 part: None,
                 project: None,
