@@ -2164,7 +2164,9 @@ async fn swap_and_remove_retired_weights(linked: bool) {
     assert_eq!(f.manager.installed().unwrap().weights, sha(&f.duo_ud));
     assert_eq!(std::fs::read(&old).unwrap(), f.nvfp4);
 
-    drop(lease);
+    if let Some(lease) = lease {
+        lease.unlock().unwrap();
+    }
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     assert!(old.exists(), "an unrelated install must not delete previously deferred files");
     f.twin(f.manifest.clone()).remove_all().await.unwrap();
@@ -2185,8 +2187,9 @@ async fn a_repair_keeps_damaged_weights_while_a_worker_holds_the_lease() {
     assert_eq!(std::fs::read(f.small_file()).unwrap(), b"damaged");
     assert!(f.cached(&f.small).exists());
 
-    drop(lease);
-    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    lease.unlock().unwrap();
+    let retry = f.install("small").await;
+    assert_eq!(retry.stage, JobStage::Done, "{retry:?}");
     assert_eq!(std::fs::read(f.small_file()).unwrap(), f.small);
 }
 

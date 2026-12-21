@@ -712,7 +712,7 @@ async fn a_decision_retries_startup_after_cleanup_releases_the_worker_lease() {
     assert!(test.message.unwrap().contains(&reason));
     let decision = f.h.app.wf.decide(ask()).await.unwrap_err();
     assert!(decision.to_string().contains(&reason), "{decision}");
-    drop(lease);
+    lease.unlock().unwrap();
 
     assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
     until(f, WorkerState::Ready).await;
