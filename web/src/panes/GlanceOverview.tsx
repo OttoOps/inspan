@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { Icon } from "../layout/icons";
 import { glanceState, STATUS_LABEL, type glancePortfolio, type GlanceList } from "./glance";
 import { doneOf, type GlanceRow, type Kept } from "./initiatives";
@@ -54,7 +54,7 @@ function Rings({ entries, onPick }: { entries: Entry[]; onPick: (id: string) => 
               </>
             ) : null}
             {e.inspect ? (
-              <circle className="pg-ring-hit" cx="100" cy="100" r={r} strokeWidth="22" onClick={() => onPick(e.id)}>
+              <circle className="pg-ring-hit" data-ring={e.id} cx="100" cy="100" r={r} strokeWidth="22" onClick={() => onPick(e.id)}>
                 <title>{`Inspect ${e.name}`}</title>
               </circle>
             ) : null}
@@ -92,9 +92,25 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
     "aria-disabled": !lists[list].count || undefined,
     onClick: () => { if (lists[list].count) onShow(list); },
   });
-  const slots = rows.slice(0, COLORS.length);
-  const firstBlock = rows.find(({ x }) => x.mark === "fail");
-  if (firstBlock && !slots.includes(firstBlock)) slots[slots.length - 1] = firstBlock;
+  const view = status?.state ?? lists.scope;
+  const dial = useRef<HTMLDivElement>(null);
+  const chart = useRef<{ view: GlanceList; keys: string[] } | null>(null);
+  const held = lists.held && chart.current?.view === view
+    ? chart.current.keys.flatMap(key => rows.find(row => row.key === key) ?? [])
+    : [];
+  const slots = held.length === Math.min(rows.length, COLORS.length) ? held : rows.slice(0, COLORS.length);
+  const liveBlock = ({ x, gone }: Kept<GlanceRow>) => !gone && x.mark === "fail";
+  const firstBlock = rows.find(liveBlock);
+  if (firstBlock && !slots.some(liveBlock)) {
+    const ring = dial.current?.querySelector(".pg-ring-hit:hover")?.getAttribute("data-ring");
+    const free = ({ key }: Kept<GlanceRow>) => key !== ring && !buttons.current.get(key)?.matches(":focus, :hover");
+    const gone = slots.findLastIndex(slot => slot.gone && free(slot));
+    const index = gone >= 0 ? gone : slots.findLastIndex(free);
+    if (index >= 0) slots[index] = firstBlock;
+  }
+  useLayoutEffect(() => {
+    chart.current = { view, keys: slots.map(slot => slot.key) };
+  });
   const entries = slots.map(entry);
   return (
     <section className="pg-hero" aria-label="Initiative progress" tabIndex={-1}>
@@ -130,7 +146,7 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
       ) : null}
       {entries.length ? (
         <div className="pg-chart">
-          <div className="pg-dial">
+          <div className="pg-dial" ref={dial}>
             {lists.updates ? (
               <button type="button" title="Show updates" aria-label="Show updates" onClick={(e) => {
                 e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus();
