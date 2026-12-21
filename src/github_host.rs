@@ -8,7 +8,7 @@ use crate::codehost::{
     Author, Branch, Change, ChangeRef, ChangeReply, ChangeRequest, ClosingPr, CodeHost, Detail, Forge, Landed, Landing,
     Named, OpenChange, OpenRead, REQUESTED_CHANGES_CAP, Read, RequestedChange, RequestedChanges, Rollup, State, Viewed,
 };
-use crate::github::{GitHub, errors};
+use crate::github::{GitHub, errors, owner_batches};
 use crate::report_state::{IssueAsk, IssueFacts, ReadOutcome};
 use crate::review_text::{EXCERPT_CHARS, clean, clip, summary};
 use crate::t3::BoxFut;
@@ -382,7 +382,7 @@ fn batch_read(resp: &Value, i: usize) -> Read {
     }
 }
 
-type ClosingAsk<'a> = (&'a ChangeRef, Option<String>);
+type ClosingAsk<'a> = (&'a ChangeRef, Option<String>, usize);
 
 fn closing_query(batch: &[&ChangeRef], chunk: &[ClosingAsk]) -> (String, Value) {
     let mut repos: Vec<(&ChangeRef, Vec<usize>)> = Vec::new();
@@ -391,7 +391,7 @@ fn closing_query(batch: &[&ChangeRef], chunk: &[ClosingAsk]) -> (String, Value) 
             repos.push((r, Vec::new()));
         }
     }
-    for (k, (r, _)) in chunk.iter().enumerate() {
+    for (k, (r, ..)) in chunk.iter().enumerate() {
         if let Some((_, ks)) = repos.iter_mut().find(|(first, _)| first.key() == r.key()) {
             ks.push(k);
         }
@@ -407,7 +407,7 @@ fn closing_query(batch: &[&ChangeRef], chunk: &[ClosingAsk]) -> (String, Value) 
         let issues: Vec<String> = ks
             .iter()
             .map(|k| {
-                let (issue, after) = &chunk[*k];
+                let (issue, after, _) = &chunk[*k];
                 params.push(format!("$n{k}: Int!"));
                 vars.insert(format!("n{k}"), json!(issue.number));
                 let after = match after {
@@ -432,13 +432,13 @@ fn closing_query(batch: &[&ChangeRef], chunk: &[ClosingAsk]) -> (String, Value) 
 
 /// The open pull requests one page of the closing read found, and the asks whose connection has
 /// another page, each with the cursor to read it from.
-fn closing_found<'a>(resp: &Value, chunk: &[ClosingAsk<'a>]) -> (Vec<ClosingPr>, Vec<ClosingAsk<'a>>) {
+fn closing_found<'a>(resp: &Value, chunk: &[ClosingAsk<'a>]) -> (Vec<(usize, ClosingPr)>, Vec<ClosingAsk<'a>>) {
     let mut out = Vec::new();
     let mut next = Vec::new();
     for repo in resp["data"].as_object().into_iter().flat_map(|d| d.values()) {
         for (alias, issue) in repo.as_object().into_iter().flatten() {
             let Some(at) = alias.strip_prefix('i').and_then(|k| k.parse::<usize>().ok()) else { continue };
-            let Some((asked, _)) = chunk.get(at) else { continue };
+            let Some((asked, _, index)) = chunk.get(at) else { continue };
             let found = &issue["closedByPullRequestsReferences"];
             for pr in found["nodes"].as_array().into_iter().flatten() {
                 let (Some(name), Some(number), Some(url)) =
@@ -450,13 +450,16 @@ fn closing_found<'a>(resp: &Value, chunk: &[ClosingAsk<'a>]) -> (Vec<ClosingPr>,
                     && let Some(id) = pr["repository"]["id"].as_str()
                 {
                     let pr = ChangeRef::github(&name.to_ascii_lowercase(), number);
-                    out.push(ClosingPr { repo_id: id.to_owned(), issue: (*asked).clone(), pr, url: url.to_string() });
+                    out.push((
+                        *index,
+                        ClosingPr { repo_id: id.to_owned(), issue: (*asked).clone(), pr, url: url.to_string() },
+                    ));
                 }
             }
             if found["pageInfo"]["hasNextPage"] == true
                 && let Some(cursor) = found["pageInfo"]["endCursor"].as_str()
             {
-                next.push((*asked, Some(cursor.to_string())));
+                next.push((*asked, Some(cursor.to_string()), *index));
             }
         }
     }
@@ -550,21 +553,24 @@ fn open_query(repos: &[(&str, &str)], names: &[(&str, &str)]) -> (String, Value)
     (format!("query OpenPrs({}) {{ {} }}", params.join(", "), fields.join(" ")), Value::Object(vars))
 }
 
-fn open_found(resp: &Value, repos: &[(&str, &str)]) -> Vec<OpenChange> {
+fn open_found(resp: &Value, repos: &[(&str, &str)]) -> Vec<(usize, OpenChange)> {
     let mut out = Vec::new();
     for (alias, repo) in resp["data"].as_object().into_iter().flatten() {
         let Some(name) = repo["nameWithOwner"].as_str() else { continue };
-        let at = alias.strip_prefix('r').and_then(|j| j.parse::<usize>().ok());
-        let Some((owner, asked)) = at.and_then(|j| repos.get(j)) else { continue };
+        let Some(at) = alias.strip_prefix('r').and_then(|j| j.parse::<usize>().ok()) else { continue };
+        let Some((owner, asked)) = repos.get(at) else { continue };
         for pr in repo["pullRequests"]["nodes"].as_array().into_iter().flatten() {
             let (Some(number), Some(url)) = (pr["number"].as_u64(), pr["url"].as_str()) else { continue };
-            out.push(OpenChange {
-                asked: format!("{owner}/{asked}"),
-                pr: ChangeRef::github(&name.to_ascii_lowercase(), number),
-                url: url.to_string(),
-                title: pr["title"].as_str().unwrap_or_default().to_string(),
-                author: author(pr),
-            });
+            out.push((
+                at,
+                OpenChange {
+                    asked: format!("{owner}/{asked}"),
+                    pr: ChangeRef::github(&name.to_ascii_lowercase(), number),
+                    url: url.to_string(),
+                    title: pr["title"].as_str().unwrap_or_default().to_string(),
+                    author: author(pr),
+                },
+            ));
         }
     }
     out
@@ -722,19 +728,22 @@ impl CodeHost for GithubHost {
             let ours: Vec<&ChangeRef> = issues.iter().filter(|r| r.forge == Forge::Github).filter(fits).collect();
             let mut out = Vec::new();
             let mut failed = Vec::new();
-            let batches = ours.chunks(BATCH).len();
+            let mut batches = 0;
             for chunk in ours.chunks(BATCH) {
-                match crate::github::paged(self.closing_batch(chunk)).await {
-                    Ok(found) => out.extend(found),
-                    Err(e) => failed.push(e),
+                let repos: Vec<_> = chunk.iter().map(|r| r.repo.as_str()).collect();
+                let mut ordered = Vec::new();
+                for batch in owner_batches(&*self.0, &repos).await {
+                    batches += 1;
+                    let refs: Vec<_> = batch.indices.iter().map(|&i| chunk[i]).collect();
+                    match batch.run(self.closing_batch(&refs, &batch.indices)).await {
+                        Ok(found) => ordered.extend(found),
+                        Err(e) => failed.push(e),
+                    }
                 }
+                ordered.sort_by_key(|(i, _)| *i);
+                out.extend(ordered.into_iter().map(|(_, pr)| pr));
             }
-            if batches > 0 && failed.len() == batches {
-                bail!("GitHub closing pull requests query failed: {}", failed.join("; "));
-            }
-            if !failed.is_empty() {
-                tracing::warn!("GitHub closing pull requests query failed for a batch: {}", failed.join("; "));
-            }
+            check_batches("closing pull requests", batches, failed)?;
             Ok(out)
         })
     }
@@ -745,27 +754,44 @@ impl CodeHost for GithubHost {
 
     fn issue_states<'a>(&'a self, asks: &'a [IssueAsk]) -> BoxFut<'a, Result<Vec<ReadOutcome>>> {
         Box::pin(async move {
-            let mut out = Vec::with_capacity(asks.len());
+            let mut out = vec![ReadOutcome::Failed; asks.len()];
             let mut failed = Vec::new();
-            let batches = asks.chunks(BATCH).len();
-            for chunk in asks.chunks(BATCH) {
-                match self.issue_batch(chunk).await {
-                    Ok(read) => out.extend(read),
-                    Err(e) => {
-                        failed.push(e);
-                        out.extend(chunk.iter().map(|_| ReadOutcome::Failed));
+            let mut batches = 0;
+            for (chunk, answers) in asks.chunks(BATCH).zip(out.chunks_mut(BATCH)) {
+                let sent: Vec<_> = chunk
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.node.is_some() || (1..=i32::MAX as u64).contains(&a.number))
+                    .collect();
+                let repos: Vec<_> = sent.iter().map(|(_, a)| a.repo.as_str()).collect();
+                for batch in owner_batches(&*self.0, &repos).await {
+                    batches += 1;
+                    let asks: Vec<_> = batch.indices.iter().map(|&i| sent[i].1).collect();
+                    match batch.run(self.issue_batch(&asks)).await {
+                        Ok(read) => {
+                            for (&i, outcome) in batch.indices.iter().zip(read) {
+                                answers[sent[i].0] = outcome;
+                            }
+                        }
+                        Err(e) => failed.push(e),
                     }
                 }
             }
-            if batches > 0 && failed.len() == batches {
-                bail!("GitHub reported issue query failed: {}", failed.join("; "));
-            }
-            if !failed.is_empty() {
-                tracing::warn!("GitHub reported issue query failed for a batch: {}", failed.join("; "));
-            }
+            check_batches("reported issue", batches, failed)?;
             Ok(out)
         })
     }
+}
+
+fn check_batches(kind: &str, batches: usize, failed: Vec<String>) -> Result<()> {
+    if !failed.is_empty() {
+        let why = failed.join("; ");
+        if failed.len() == batches {
+            bail!("GitHub {kind} query failed: {why}");
+        }
+        tracing::warn!("GitHub {kind} query failed for a batch: {why}");
+    }
+    Ok(())
 }
 
 fn open_names(resp: &Value, names: &[(&str, &str)]) -> std::collections::HashMap<String, Named> {
@@ -791,11 +817,16 @@ fn open_names(resp: &Value, names: &[(&str, &str)]) -> std::collections::HashMap
 impl GithubHost {
     /// One batch's closing read, every page as the identity its first page ran as, with a reason in
     /// place of a batch whose first page failed.
-    async fn closing_batch(&self, chunk: &[&ChangeRef]) -> std::result::Result<Vec<ClosingPr>, String> {
+    async fn closing_batch(
+        &self,
+        chunk: &[&ChangeRef],
+        indices: &[usize],
+    ) -> std::result::Result<Vec<(usize, ClosingPr)>, String> {
         let mut out = Vec::new();
-        let mut asks: Vec<ClosingAsk> = chunk.iter().map(|r| (*r, None)).collect();
+        let mut asks: Vec<ClosingAsk> = chunk.iter().zip(indices).map(|(r, &i)| (*r, None, i)).collect();
         for page in 0..CLOSING_PAGES {
-            let resp = match self.closing_page(chunk, &asks).await {
+            let (query, vars) = closing_query(chunk, &asks);
+            let resp = match self.read_batch(&query, vars, "closing pull requests").await {
                 Ok(resp) => resp,
                 Err(e) if page == 0 => return Err(e),
                 Err(e) => {
@@ -819,11 +850,8 @@ impl GithubHost {
         Ok(out)
     }
 
-    /// One page of the closing read, with a reason in place of a read that returned no data. Every
-    /// page names each repository of its batch, so later pages ask for the first page's scope.
-    async fn closing_page(&self, batch: &[&ChangeRef], asks: &[ClosingAsk<'_>]) -> std::result::Result<Value, String> {
-        let (query, vars) = closing_query(batch, asks);
-        let resp = match self.0.graphql(&query, vars).await {
+    async fn read_batch(&self, query: &str, vars: Value, kind: &str) -> std::result::Result<Value, String> {
+        let resp = match self.0.graphql(query, vars).await {
             Ok(resp) if resp["data"].is_object() => resp,
             Ok(resp) => return Err(errors(&resp).unwrap_or_else(|| "no data".into())),
             Err(e) => return Err(format!("{e:#}")),
@@ -831,70 +859,49 @@ impl GithubHost {
         let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
         let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
         if !why.is_empty() {
-            tracing::warn!("GitHub closing pull requests query read in part: {}", why.join("; "));
+            tracing::warn!("GitHub {kind} query read in part: {}", why.join("; "));
         }
         Ok(resp)
     }
 
-    /// One batch of reported issues, read as the batch's owner, with a reason in place of a read
-    /// that returned no data. An ask GraphQL's `Int` can't hold fails without being sent.
-    async fn issue_batch(&self, chunk: &[IssueAsk]) -> std::result::Result<Vec<ReadOutcome>, String> {
-        let fits = |a: &&IssueAsk| a.node.is_some() || (1..=i32::MAX as u64).contains(&a.number);
-        let sent: Vec<&IssueAsk> = chunk.iter().filter(fits).collect();
-        let resp = if sent.is_empty() {
-            json!({"data": {}})
-        } else {
-            let (query, vars) = issue_state_query(&sent);
-            let repos: Vec<&str> = sent.iter().map(|a| a.repo.as_str()).collect();
-            match crate::github::as_repos(&repos, self.0.graphql(&query, vars)).await {
-                Ok(resp) if resp["data"].is_object() => resp,
-                Ok(resp) => return Err(errors(&resp).unwrap_or_else(|| "no data".into())),
-                Err(e) => return Err(format!("{e:#}")),
-            }
-        };
-        let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
-        let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
-        if !why.is_empty() {
-            tracing::warn!("GitHub reported issue query read in part: {}", why.join("; "));
-        }
-        let mut k = 0;
-        Ok(chunk
-            .iter()
-            .map(|a| {
-                if !fits(&a) {
-                    return ReadOutcome::Failed;
-                }
-                k += 1;
-                issue_state(&resp, k - 1, a)
-            })
-            .collect())
+    async fn issue_batch(&self, asks: &[&IssueAsk]) -> std::result::Result<Vec<ReadOutcome>, String> {
+        let (query, vars) = issue_state_query(asks);
+        let resp = self.read_batch(&query, vars, "reported issue").await?;
+        Ok(asks.iter().enumerate().map(|(k, a)| issue_state(&resp, k, a)).collect())
     }
 
     async fn read_open(&self, repos: &[String], names: &[String]) -> Result<OpenRead> {
-        let valid = |rs: &'_ [String]| -> Vec<(String, String)> {
-            rs.iter()
-                .filter_map(|r| r.split_once('/'))
-                .filter(|(o, n)| crate::github_app::is_owner(o) && crate::github_app::is_repo_name(n))
-                .map(|(o, n)| (o.to_string(), n.to_string()))
-                .collect()
-        };
-        let (named, asked) = (valid(repos), valid(names));
-        let named: Vec<(&str, &str)> = named.iter().map(|(o, n)| (o.as_str(), n.as_str())).collect();
-        let asked: Vec<(&str, &str)> = asked.iter().map(|(o, n)| (o.as_str(), n.as_str())).collect();
-        if named.is_empty() && (!repos.is_empty() || asked.is_empty()) {
+        let valid: Vec<_> = repos
+            .iter()
+            .chain(names)
+            .enumerate()
+            .filter_map(|(i, repo)| crate::github_app::split_repo(repo).map(|key| (i, repo.as_str(), key)))
+            .collect();
+        let watched = valid.partition_point(|(i, ..)| *i < repos.len());
+        if watched == 0 && !repos.is_empty() {
             return Ok(OpenRead::default());
         }
-        let (query, vars) = open_query(&named, &asked);
-        let resp = self.0.graphql(&query, vars).await?;
-        if !resp["data"].is_object() {
-            bail!("GitHub open pull requests query failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));
+        let scope: Vec<_> = valid.iter().map(|(_, repo, _)| *repo).collect();
+        let batches = owner_batches(&*self.0, &scope).await;
+        let mut failed = Vec::new();
+        let mut changes = Vec::new();
+        let mut names = std::collections::HashMap::new();
+        for batch in &batches {
+            let split = batch.indices.partition_point(|&i| i < watched);
+            let keys: Vec<_> = batch.indices.iter().map(|&i| valid[i].2).collect();
+            let (named, asked) = keys.split_at(split);
+            let (query, vars) = open_query(named, asked);
+            match batch.run(self.read_batch(&query, vars, "open pull requests")).await {
+                Ok(resp) => {
+                    changes.extend(open_found(&resp, named).into_iter().map(|(i, c)| (batch.indices[i], c)));
+                    names.extend(open_names(&resp, asked));
+                }
+                Err(e) => failed.push(e),
+            }
         }
-        let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
-        let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
-        if !why.is_empty() {
-            tracing::warn!("GitHub open pull requests query read in part: {}", why.join("; "));
-        }
-        Ok(OpenRead { changes: open_found(&resp, &named), names: open_names(&resp, &asked) })
+        check_batches("open pull requests", batches.len(), failed)?;
+        changes.sort_by_key(|(i, _)| *i);
+        Ok(OpenRead { changes: changes.into_iter().map(|(_, c)| c).collect(), names })
     }
 }
 
@@ -1287,7 +1294,7 @@ mod tests {
         );
         assert_eq!(read.names.get("acme/missing"), Some(&Named::Gone));
         let scope = crate::github::request_scope(&gh.calls()[0]["variables"]).unwrap();
-        assert_eq!(scope.names, ["widgets", "gadgets"], "only the watched repositories choose the credentials");
+        assert_eq!(scope.names, ["widgets", "gadgets"], "the standard variables name the watched repositories");
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].pr, ChangeRef::github("acme/widgets", 7));
         assert_eq!(found[0].url, "https://github.com/acme/widgets/pull/7");

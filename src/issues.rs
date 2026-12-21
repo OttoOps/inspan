@@ -24,7 +24,6 @@ use crate::wf::{NO_CALLER, WATCHER, Wf};
 const MAX_TITLE: usize = 300;
 const MAX_NOTE: usize = 2000;
 const MAX_LABEL: usize = 50;
-const REPORT_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const MAX_GRAPHQL_ISSUE_NUMBER: u64 = i32::MAX as u64;
 
 const COLOR_TRACK: &str = "1d76db";
@@ -3556,20 +3555,14 @@ impl Wf {
         *self.report_owner.lock().unwrap_or_else(|e| e.into_inner()) = Some(owner.clone());
         let plan = report_state::plan(due);
         let at = self.now();
-        let (outcomes, failed) = match tokio::time::timeout(REPORT_READ_DEADLINE, self.host.issue_states(&plan.asks))
-            .await
-        {
-            Ok(Ok(outcomes)) if outcomes.len() == plan.asks.len() => (outcomes, None),
-            Ok(Ok(outcomes)) if outcomes.is_empty() => return Ok(0),
-            Ok(Ok(outcomes)) => {
+        let (outcomes, failed) = match github::owner_read(self.host.issue_states(&plan.asks)).await {
+            Ok(outcomes) if outcomes.len() == plan.asks.len() => (outcomes, None),
+            Ok(outcomes) if outcomes.is_empty() => return Ok(0),
+            Ok(outcomes) => {
                 let why = anyhow!("GitHub returned {} reads for {} reported issues", outcomes.len(), plan.asks.len());
                 (Vec::new(), Some(why))
             }
-            Ok(Err(e)) => (Vec::new(), Some(e)),
-            Err(_) => {
-                let why = anyhow!("GitHub gave no answer in {}s", REPORT_READ_DEADLINE.as_secs());
-                (Vec::new(), Some(why))
-            }
+            Err(e) => (Vec::new(), Some(e)),
         };
         let changed = self.apply_reads(&plan.reads(&outcomes, &at), &returning).await?;
         failed.map_or(Ok(changed), Err)
