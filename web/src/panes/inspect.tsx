@@ -2,7 +2,7 @@ import { firstRow, focusStop, openerOf, stopOf, stopsIn } from "../layout/rowNav
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export type InspectTarget =
-  | { kind: "init"; key: string }
+  | { kind: "init"; key: string; includeRollup?: boolean }
   | { kind: "ticket"; key: string; worker: string | null; card?: string | null; decision?: string | null; pr?: string | null }
   | { kind: "card"; key: string }
   | { kind: "issue"; key: string }
@@ -10,11 +10,12 @@ export type InspectTarget =
 
 export interface Inspector {
   readonly current: InspectTarget | null;
+  readonly origin: InspectTarget | null;
   inspect(target: InspectTarget, from: HTMLElement | null): void;
   close(restore?: boolean): void;
 }
 
-const NONE: Inspector = { current: null, inspect: () => {}, close: () => {} };
+const NONE: Inspector = { current: null, origin: null, inspect: () => {}, close: () => {} };
 
 const InspectContext = createContext<Inspector>(NONE);
 
@@ -134,7 +135,7 @@ export function InspectProvider({
     restoreFocus(r.opener);
   }, [current]);
 
-  const value = useMemo(() => ({ current, inspect, close }), [current, inspect, close]);
+  const value = useMemo(() => ({ current, origin: opener.current?.sub ?? null, inspect, close }), [current, inspect, close]);
   return <InspectContext.Provider value={value}>{children}</InspectContext.Provider>;
 }
 

@@ -32,6 +32,7 @@ async function openBoard(page: Page, s: Scene, incomplete = false) {
   }));
   const initiatives = s.projects.map((p, i) => ({
     id: "run-" + i, kind: "epic_run", runId: "run-" + i, name: p.name, repo: "acme/widgets", ticketThreads: [thread(i)],
+    completed: p.done === p.total || undefined,
     progress: {
       done: p.done, total: incomplete && i === 0 ? null : p.total, moreSubIssues: incomplete && i === 1, running: p.running, blocked: Number(!!p.blocked), failed: 0, needsYou: s.asks.filter(q => q.project === i).length,
       idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 0, graphWaiting: [], graphReady: [], graphDone: [], graphSkipped: [],
@@ -163,6 +164,319 @@ test("five visible answers in Glance", async ({ page, isMobile }, info) => {
 
 test.describe("phone dashboard", () => {
   test.skip(({ isMobile }) => !isMobile, "Phone layout");
+
+  async function openBlockedInitiative(page: Page, scenario: "dependency" | "external" | "track" = "dependency") {
+    await page.clock.install();
+    const external = scenario === "external";
+    const track = scenario === "track";
+    const board = { ...boardState(), flow: true, tree: [] };
+    const flow = loadFlow();
+    const base = flow.initiatives[0]!;
+    const id = "acme/widgets#2";
+    const waiting = {
+      ...base, name: "Mobile launch", repo: "acme/widgets", runId: null, ticketThreads: ["active"],
+      ...(track ? { id: "track:mobile-launch", kind: "track", epicId: null } : { id: "epic:acme/widgets#1", kind: "epic", epicId: "acme/widgets#1" }),
+      progress: { ...base.progress, done: track ? 0 : 1, total: track ? null : 2, ready: 0, graphReady: [], graphDone: track ? [] : ["acme/widgets#3"], waiting: 1, graphWaiting: [id] },
+    };
+    const node = {
+      id, label: "widgets#2", title: "Ship mobile", number: 2, repo: waiting.repo, url: "https://github.com/acme/widgets/issues/2",
+      state: "open", tracked: true, labels: external ? ["blocked: external"] : [], priority: null, milestone: null, track: track ? "mobile-launch" : "", trackBy: "", parent: waiting.epicId,
+      subIssues: [], moreSubIssues: false, blockedBy: external ? [] : ["acme/widgets#9"], moreBlockers: false, unlocks: [], flowList: track ? "blocked" : null,
+      ready: false, external, ticket: null, warnings: [], initiativeId: waiting.id,
+    };
+    const settled = Array.from({ length: 5 }, (_, i) => ({
+      ...waiting, id: "run-" + i, name: i ? "Release " + i : "Offered root", kind: "lane_run", runId: "run-" + i, epicId: null, ticketThreads: [],
+      progress: { ...waiting.progress, total: 1, done: 1, waiting: 0, graphWaiting: [], graphDone: ["acme/widgets#" + (20 + i)] },
+      completed: i ? true : undefined, health: { state: i ? "done" : "needs_you", reason: "" },
+    }));
+    await serveBoard(page, board);
+    const emit = await liveStream(page, board);
+    await page.route(/\/api\/flow$/, route => route.fulfill({ json: {
+      ...flow, queue: [], initiatives: [waiting, ...settled], graph: { ...flow.graph, nodes: [node] },
+    } }));
+    await page.goto("./");
+    await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+    await expect(page.locator(".pg-summary")).toContainText("1 blocked");
+    const hero = page.locator(".pg-legend");
+    const mobile = hero.getByRole("button", { name: /Mobile launch/ });
+    const startSibling = async () => {
+      await emit({ ...board, rev: 2, tree: [{ thread: "active", label: "widgets#8", issue: "acme/widgets#8", repo: waiting.repo, status: "running", done: false }] });
+      await page.clock.fastForward(7000);
+      await expect(page.locator("tr[data-init]").filter({ hasText: waiting.name })).toContainText("1/3");
+    };
+    return { hero, mobile, startSibling };
+  }
+
+  for (const status of ["blocked", "blocked: external"]) {
+    test(`the ${status} filter finds an unqueued child with and without an active sibling`, async ({ page }) => {
+      const { mobile, startSibling } = await openBlockedInitiative(page, status === "blocked" ? "dependency" : "external");
+      await page.getByRole("button", { name: /Glance, board views/ }).tap();
+      await searchBox(page);
+      await page.getByRole("button", { name: "Status filter", exact: true }).tap();
+      await page.getByRole("checkbox", { name: status, exact: true }).check();
+      await expect(page.locator("tr[data-init]")).toHaveCount(1);
+      await expect(mobile).toContainText("Blocked");
+      await expect(page.getByText(/Nothing on the board matches/)).toHaveCount(0);
+      await startSibling();
+      await expect(page.locator(".pg-summary")).toContainText("1 blocked");
+    });
+  }
+
+  test("a track without tickets counts open issues in the legend and the list", async ({ page }) => {
+    const { mobile } = await openBlockedInitiative(page, "track");
+    const label = "1 issue open with no ticket yet, done and total unknown";
+    await expect(mobile.locator("strong")).toHaveAttribute("aria-label", label);
+    const progress = page.locator("tr[data-init]").filter({ hasText: "Mobile launch" }).locator(".ini-g-done");
+    await expect(progress).toHaveAttribute("title", label);
+    await expect(progress.locator(".sr")).toHaveText(label);
+    await expect(page.locator("tr[data-init]").filter({ hasText: "Mobile launch" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "View all 6 initiatives" })).toBeVisible();
+  });
+
+  const repo = "acme/widgets";
+  const first = { thread: "t1", label: "widgets#2", title: "Searchable sibling", issue: repo + "#2", repo, status: "running", done: false };
+  const sibling = { ...first, thread: "t2", label: "widgets#3", title: "Second ticket", issue: repo + "#3" };
+  const ask = { ...gateCards(1, 1)[0]!, ticket: sibling.thread, label: sibling.label };
+
+  async function openLiveInitiative(page: Page, tree: typeof first[], cards: unknown[] = [], waiting = false) {
+    await page.clock.install();
+    const board = { ...boardState(cards), flow: true, tree };
+    const flow = loadFlow();
+    const base = flow.initiatives[0]!;
+    const initiative = {
+      ...base, name: "Mobile launch", id: "epic:acme/widgets#1", kind: "epic", repo, epicId: repo + "#1", runId: null,
+      ticketThreads: tree.map(t => t.thread), health: { state: waiting ? "blocked_on_operator" : "advancing", reason: "" },
+      progress: {
+        ...base.progress, total: tree.length + Number(waiting), done: 0, ready: 0, graphReady: [], graphDone: [],
+        failed: tree.filter(t => t.status === "failed").length, running: tree.filter(t => t.status === "running").length,
+        blocked: Number(waiting), waiting: Number(waiting), graphWaiting: waiting ? [repo + "#4"] : [],
+      },
+    };
+    await serveBoard(page, board);
+    const emit = await liveStream(page, board);
+    await page.route(/\/api\/flow$/, route => route.fulfill({ json: { ...flow, queue: [], initiatives: [initiative] } }));
+    await page.goto("./");
+    await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+    const mobile = page.locator(".pg-legend").getByRole("button", { name: /Mobile launch/ });
+    const update = async (next: Partial<typeof board>) => {
+      await emit({ ...board, rev: 2, ...next });
+      await page.clock.fastForward(7000);
+    };
+    const checkStatus = async (status: string) => {
+      await expect(mobile).toContainText(status);
+      await expect(page.locator(".pg-summary")).toContainText(status === "Blocked" ? "1 blocked" : "No blocks");
+      await expect(page.locator(".ini-g-health")).toContainText(status);
+      await mobile.tap();
+      await expect(page.getByRole("dialog").locator(".insp-zhead")).toContainText(status);
+    };
+    return { mobile, update, checkStatus };
+  }
+
+  for (const change of ["failure", "recovery"]) {
+    test(`Glance and the inspector agree on a live ticket ${change} before the flow refresh`, async ({ page }) => {
+      const failed = change === "failure";
+      const failure = { ...sibling, status: "failed" };
+      const { mobile, update, checkStatus } = await openLiveInitiative(page, [first, failed ? sibling : failure]);
+      await expect(mobile).toContainText(failed ? "Advancing" : "Blocked");
+      await update({ tree: [first, failed ? failure : sibling] });
+      await checkStatus(failed ? "Blocked" : "Advancing");
+    });
+  }
+
+  test("closing the last blocked ticket clears stale health before the flow refresh", async ({ page }) => {
+    const { mobile, update, checkStatus } = await openLiveInitiative(page, [{ ...sibling, status: "idle" }], [ask], true);
+    await expect(mobile).toContainText("Blocked");
+    await update({ tree: [{ ...sibling, status: "done", done: true }], cards: [] });
+    await checkStatus("Waiting");
+  });
+
+  test("a filtered initiative reflects a recovered escalation in both views", async ({ page }) => {
+    const escalation = { thread: sibling.thread, reason: "failed", recovered: false, idleSince: ask.at, nudges: 1 };
+    const card = { ...ask, kind: "escalate", escalation };
+    const { mobile, update, checkStatus } = await openLiveInitiative(page, [first, sibling], [card]);
+    await expect(mobile).toContainText("Blocked");
+    await page.getByRole("button", { name: /Glance, board views/ }).tap();
+    await (await searchBox(page)).fill(first.title);
+    await expect(mobile).toContainText("Blocked");
+    await update({ cards: [{ ...card, escalation: { ...escalation, recovered: true } }] });
+    await checkStatus("Advancing");
+  });
+
+  test("search hides an unmatched decision link but preserves the initiative status", async ({ page }) => {
+    const { mobile, checkStatus } = await openLiveInitiative(page, [first, sibling], [{ ...ask, kind: "gate" }]);
+    await expect(mobile).toContainText("Needs you");
+    await page.getByRole("button", { name: /Glance, board views/ }).tap();
+    await (await searchBox(page)).fill(first.title);
+    await expect(page.locator("tr[data-init] .ini-ask")).toHaveCount(0);
+    await checkStatus("Needs you");
+  });
+
+  for (const stage of ["before", "after"]) {
+    test(`inspector agrees with the blocked initiative ${stage} a sibling starts`, async ({ page }) => {
+      const { mobile, startSibling } = await openBlockedInitiative(page);
+      if (stage === "after") await startSibling();
+      await expect(mobile).toContainText("Blocked");
+      await mobile.tap();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText("Waiting on dependencies");
+      await expect(dialog.locator(".insp-zhead")).toContainText("Blocked");
+      await dialog.getByRole("button", { name: /Inspect .*Ship mobile/ }).tap();
+      const back = dialog.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Mobile launch" });
+      await expect(back).toBeVisible();
+      await back.tap();
+      await expect(dialog.locator(".insp-zhead")).toContainText("Blocked");
+    });
+  }
+
+  test("shows graph blockers, unfinished roots and all completed initiatives without tickets", async ({ page }) => {
+    const { hero, mobile, startSibling } = await openBlockedInitiative(page);
+    await expect(hero.getByText("Offered root").locator("..")).toContainText("Needs you");
+    await mobile.tap();
+    await expect(page.getByRole("dialog")).toContainText("Waiting on dependencies");
+    await page.goBack();
+    await expect(mobile).toBeFocused();
+    await page.getByRole("button", { name: "View all 6 initiatives" }).tap();
+    await expect(page.locator("tr[data-init]")).toHaveCount(6);
+    await expect(page.locator("tr[data-init]").filter({ hasText: "Release 4" })).toContainText("Completed");
+    await page.getByRole("button", { name: /Glance, board views/ }).tap();
+    const search = await searchBox(page);
+    await search.fill("Release 4");
+    await expect(hero).toContainText("Release 4");
+    await expect(page.getByText(/Nothing on the board matches/)).toHaveCount(0);
+    await expect(page.locator("tr[data-init]")).toHaveCount(1);
+    await expect(page.locator(".pg-summary")).toContainText("No blocks");
+    await search.fill("Ship mobile");
+    await expect(mobile).toBeVisible();
+    await startSibling();
+    await expect(mobile).toBeVisible();
+    await search.fill("");
+    await expect(page.locator(".pg-summary")).toContainText("1 blocked");
+    await expect(page.locator("tr[data-init]")).toHaveCount(6);
+  });
+
+  test("names the merge action for a bare instruction with or without a title", async ({ page }) => {
+    const cards = gateCards(2).map((c, i) => ({
+      ...c, label: i ? "widgets#12: Improve caching" : "widgets#10", repo: "acme/widgets",
+      prUrl: "https://github.com/acme/widgets/pull/" + (81 + i), text: `Reply "merge" to merge PR #${81 + i} at d4db97c.`, options: ["merge", "hold"],
+    }));
+    const board = boardState(cards);
+    await serveBoard(page, board);
+    await liveStream(page, board);
+    await page.goto("./");
+    await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+    await expect(page.locator("[data-jump-card] strong")).toHaveText(/Merge PR acme\/widgets#8[12]\?/);
+    await expect(page.locator(".pg-next")).toHaveText(/Next · Merge PR acme\/widgets#8[12]\?/);
+  });
+
+  test("holds new interval evidence and keeps focus on an expired link", async ({ page }) => {
+    await page.clock.install();
+    const { state, emit } = await openBoard(page, { ...scenes[0]!, events: [[59.9, "start", 0, "Aging start"]] });
+    const chart = page.locator(".pg-timeline");
+    await chart.press("End");
+    const h = state.history;
+    const old = h.events[0]!;
+    const observedAt = new Date().toISOString();
+    const event = { ...old, id: "held", observedAt, tickets: [{ ...old.tickets[0]!, label: "New start" }] };
+    await emit({ ...state, rev: 2, history: { ...h, asOf: observedAt, events: [event, old], starts: { total: 2, shown: 2 } } });
+    const pending = page.getByRole("button", { name: "Show 1 new in Last hour" });
+    await expect(pending).toBeVisible();
+    await expect(chart.getByRole("status")).toContainText("0 merged · 0 started");
+    await chart.press("Enter");
+    await expect(page.getByText("No listed changes in this interval.")).toBeVisible();
+    await chart.press("Escape");
+    const link = page.locator(".pg-recent a").first();
+    await link.focus();
+    await page.clock.fastForward(10_000);
+    await expect(page.locator("[data-move][data-gone]")).toContainText("no longer in the last hour");
+    await expect(link).toBeFocused();
+    await pending.press("Enter");
+    await expect(page.locator(".mv-row").first()).toContainText("New start");
+  });
+
+  test("keeps an expired link focused inside the selected interval", async ({ page }) => {
+    await page.clock.install();
+    await openBoard(page, { ...scenes[0]!, events: [[3, "start", 0, "Recent"], [59.9, "start", 0, "Oldest"]] });
+    const chart = page.locator(".pg-timeline");
+    await chart.press("Home");
+    await chart.press("Enter");
+    const oldest = page.getByRole("link", { name: /Oldest/ });
+    await oldest.focus();
+    await page.clock.fastForward(10_000);
+    await expect(oldest).toBeFocused();
+    await expect(page.locator("[data-move][data-gone]")).toContainText("no longer in the last hour");
+    await expect(page.locator(".pg-interval")).toContainText("0 merged · 0 started");
+  });
+
+  test("labels a held selection with its original clock times as the hour advances", async ({ page }) => {
+    await page.clock.install({ time: Date.now() - 10_000 });
+    const { state } = await openBoard(page, { ...scenes[0]!, events: [[1, "start", 0, "Earlier start"]] });
+    const chart = page.locator(".pg-timeline");
+    await chart.press("End");
+    await chart.press("Enter");
+    await expect(page.locator(".pg-interval h3")).toHaveText("Last 2 minutes");
+    const { start, end } = await page.evaluate(from => {
+      const time = (min: number) => new Date(Date.parse(from) + min * 60_000).toTimeString().slice(0, 5);
+      return { start: time(58), end: time(60) };
+    }, state.history.from);
+    await page.clock.fastForward(180_000);
+    await expect(page.locator(".pg-interval h3")).toHaveText(`${start} to ${end}`);
+    await expect(chart.locator(".pg-scale")).toContainText(end);
+    await chart.press("End");
+    await expect(chart.getByRole("status")).toContainText(`${start} to ${end}`);
+    await expect(page.getByRole("link", { name: /Earlier start/ })).toBeVisible();
+  });
+
+  test("keeps focus in the held row when its only thread link disappears", async ({ page }) => {
+    const { state, emit } = await openBoard(page, { ...scenes[0]!, events: [[5, "start", 0, "Thread-only start"]] });
+    const event = state.history.events[0]!;
+    const ticket = { ...event.tickets[0]!, issue: null };
+    const href = "https://example.org/thread/past-0";
+    const asOf = new Date(Date.now() + 1000).toISOString();
+    await emit({ ...state, rev: 2, tree: [...state.tree, { ...ticket, link: href, status: "running" }],
+      history: { ...state.history, asOf, events: [{ ...event, tickets: [ticket] }] } });
+    const row = page.locator(".pg-recent");
+    const link = row.getByRole("link");
+    await expect(link).toHaveAttribute("href", href);
+    await link.focus();
+    await emit({ ...state, rev: 3, history: { ...state.history, asOf: new Date(Date.now() + 2000).toISOString(), events: [], starts: { total: 0, shown: 0 } } });
+    await expect(row).toContainText("no longer listed");
+    await expect(link).toHaveCount(0);
+    await expect(row).toBeFocused();
+  });
+
+  test("keeps keyboard focus at both ends of the timeline", async ({ page }) => {
+    await openBoard(page, scenes[0]!);
+    const chart = page.locator(".pg-timeline");
+    for (const [edge, step, name] of [["Home", "ArrowRight", "Previous interval"], ["End", "ArrowLeft", "Next interval"]] as const) {
+      await chart.press(edge);
+      await chart.press(step);
+      await chart.press("Enter");
+      const button = page.getByRole("button", { name });
+      await button.press("Enter");
+      await expect(button).toBeDisabled();
+      await expect(button).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(button).toBeFocused();
+    }
+  });
+
+  test("changes timeline intervals without pointer coordinates or arrow keys", async ({ page }) => {
+    await openBoard(page, { ...scenes[0]!, events: [[3, "start", 0, "Older start"]] });
+    const last = page.getByRole("region", { name: "Last hour" });
+    const announcement = last.locator('[aria-live="polite"]');
+    await expect(announcement).toHaveText("Latest");
+    const initial = await announcement.elementHandle();
+    await last.locator(".pg-timeline").evaluate((button: HTMLButtonElement) => button.click());
+    expect(await initial.textContent()).toContain("Last 2 minutes");
+    await expect(announcement).toContainText("0 merged · 0 started");
+    await last.getByRole("button", { name: "Previous interval" }).tap();
+    expect(await initial.textContent()).toContain("0 merged · 1 started");
+    await expect(last.getByRole("heading")).toHaveText("4 to 2 min ago");
+    await expect(last.getByText("Older start")).toBeVisible();
+    await last.getByRole("button", { name: "Next interval" }).tap();
+    await expect(last.getByRole("heading")).toHaveText("Last 2 minutes");
+    await expect(last.getByRole("button", { name: "Next interval" })).toBeDisabled();
+  });
 
   test("scrubs intervals, opens evidence and returns to the latest changes", async ({ page }, info) => {
     const violations = await watchCsp(page);

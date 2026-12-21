@@ -32,7 +32,7 @@ it("inspects an initiative with queued work and no ticket, and leads its queued 
   const hit = find({ kind: "init", key: "track:billing" }, ctx);
   if (hit?.kind !== "init") throw new Error("no initiative hit");
   expect(hit.g.id).toBe("track:billing");
-  expect(initRowOf(hit.g, ctx)).toMatchObject({ name: "Billing", queued: 2, ready: 2, open: 0 });
+  expect(initRowOf(hit, ctx)).toMatchObject({ name: "Billing", queued: 2, ready: 2, open: 0 });
   expect(backlogOf(hit.g, ctx)).toEqual([{ word: "Ready", ids: ["acme/widgets#30", "acme/widgets#31"] }]);
   expect(hitGroup({ kind: "issue", n: fx.nodes.get("acme/widgets#42")! }, ctx)?.id).toBe("epic:acme/widgets#40");
   expect(goneSaid({ kind: "init", key: "track:billing" })).toBe("This initiative has no open tickets or queued work now.");
@@ -47,7 +47,7 @@ it("lists an issue the flow holds blocked with no open dependency under waiting,
   const ctx = ctxOf(board, fx, d, NOW);
   const hit = find({ kind: "init", key: "epic:acme/widgets#40" }, ctx);
   if (hit?.kind !== "init") throw new Error("no initiative hit");
-  expect(initRowOf(hit.g, ctx)?.blockedIds).toEqual(["acme/widgets#42", "acme/widgets#43"]);
+  expect(initRowOf(hit, ctx)?.blockedIds).toEqual(["acme/widgets#42", "acme/widgets#43"]);
   expect(backlogOf(hit.g, ctx)).toEqual([{ word: "Waiting on dependencies", ids: ["acme/widgets#42", "acme/widgets#43"] }]);
 });
 
@@ -65,6 +65,9 @@ it("lists an epic's queued root in the backlog of its row with no ticket, and a 
   const stalled = find({ kind: "init", key: "run-7" }, ctx);
   if (stalled?.kind !== "init") throw new Error("no run hit");
   expect(stalled.g.queued?.map((q) => q.phase)).toEqual([["blocked"], ["blocked"]]);
+  const phone = find({ kind: "init", key: "run-7", includeRollup: true }, ctx);
+  if (phone?.kind !== "init") throw new Error("no phone initiative");
+  expect(initRowOf(phone, ctx)).toMatchObject({ word: "Blocked", queued: 2, open: 0 });
   expect(backlogOf(stalled.g, ctx)).toEqual([{ word: "Waiting on dependencies", ids: ["acme/widgets#70", "acme/widgets#71"] }]);
 });
 

@@ -4,6 +4,7 @@ import { cardKey } from "../api/board";
 import type { HistoryKind } from "../api/generated/HistoryKind";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
+import { matchingInitiatives } from "../filter/initiatives";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
 import { PhoneOverviewSlot, useGlance } from "../layout/context";
@@ -38,7 +39,7 @@ interface InitView {
   place: Placer;
 }
 
-function useInitRows(now: number): InitView | null {
+function useInitRows(now: number, phone = false): InitView | null {
   const view = useDispatch(now);
   const filter = useBoardFilter();
   const offline = useBoard((s) => (s.connection === "live" ? null : (s.boardAt ?? s.offlineSince ?? now)));
@@ -49,23 +50,28 @@ function useInitRows(now: number): InitView | null {
     if (!view) return null;
     const { board, fx, d } = view;
     const ctx = healthCtx(d, fx, board.stallThresholdMins, view.now);
-    const all = initRows(d, ctx);
+    const all = initRows(d, ctx, phone);
     const read = offline === null ? view.now : Math.min(view.now, offline);
     const t3Down = board.service?.t3?.connected === false;
     const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
     const asOf = offline === null ? null : read;
     const place = placerOf(d, fx);
     if (!filter.on) return { rows: all, all, inv, asOf, t3Down, filter, place };
-    const groups = new Map([...d.groups, ...d.ticketless].map((g) => [g.id, g]));
-    const hit = (id: string) => {
-      const g = groups.get(id);
-      return !!g && filter.group(g);
-    };
+    const matches = matchingInitiatives(d, fx, filter, phone);
+    if (phone) {
+      const rows = all.filter((x) => matches.has(x.id)).map((x) => ({
+        ...x,
+        asks: x.asks.filter((a) => filter.card(a.card)),
+        offers: x.offers.filter((a) => filter.card(a.card)),
+      }));
+      return { rows, all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
+    }
     const seen = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: view.now, attention: visibleAttention(d.attention, filter.card) });
     const nth = new Map(all.flatMap((x) => x.asks.map((a) => [cardKey(a.card), a.nth] as const)));
-    const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now)).map((x) => ({ ...x, asks: x.asks.map((a) => ({ ...a, nth: nth.get(cardKey(a.card)) ?? a.nth })) }));
-    return { rows: rows.filter((x) => hit(x.id)), all, inv: inv.filter((x) => hit(x.init)), asOf, t3Down, filter, place };
-  }, [view, now, offline, graph, graphStale, filter]);
+    const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now))
+      .map((x) => ({ ...x, asks: x.asks.map((a) => ({ ...a, nth: nth.get(cardKey(a.card)) ?? a.nth })) }));
+    return { rows: rows.filter((x) => matches.has(x.id)), all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
+  }, [view, now, offline, graph, graphStale, filter, phone]);
 }
 
 const SINCE: Record<Investigation["kind"], [string, string]> = {
@@ -455,10 +461,10 @@ export function Initiatives() {
   const now = useNow(AGE_TICK_MS);
   const store = useBoardStore();
   useEffect(() => store.watchFlow(), [store]);
-  const shown = useInitRows(now);
+  const overview = useContext(PhoneOverviewSlot);
+  const shown = useInitRows(now, !!overview);
   const moved = useMovement();
   const glance = useGlance();
-  const overview = useContext(PhoneOverviewSlot);
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
@@ -561,7 +567,7 @@ export function Initiatives() {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
   }
-  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id }, from);
+  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...(overview && { includeRollup: true }) }, from);
   const leaving = (key: string) => {
     const el = [...(pane.current?.querySelectorAll<HTMLElement>("tr[data-init]") ?? [])].find((r) => r.dataset.init === key);
     if (el) sizes.current.set(key, el.getBoundingClientRect().height);
@@ -608,7 +614,6 @@ export function Initiatives() {
         <div {...hold.also}>
           <PhoneOverview
             slots={[...bodySlots, ...footSlots]}
-            rollups={v?.initiatives ?? []}
             filtered={shown.filter.on}
             uncertain={!!(asOfNow || freshNow || t3Now || flow?.error || (flow && !flow.data) || arrived.length)}
             onInspect={onInspect}

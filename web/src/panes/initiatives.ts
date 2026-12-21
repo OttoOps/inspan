@@ -16,12 +16,14 @@ import { runHeld, startOrder } from "./queueLead";
 import {
   activeSlotsOf,
   AD_HOC,
+  groupInfo,
   healthOf,
   looseReports,
   liveRow,
   offersOf,
   minsText,
   ownState,
+  rowState,
   sinceMins,
   type Dispatch,
   type Health,
@@ -215,7 +217,7 @@ export function progressOf(g: TicketGroup, c: Counts, asks = true): Progress {
     ["g-skip", c.skipped],
   ];
   const sum = segs.reduce((a, [, n]) => a + n, 0);
-  const lead = c.total !== null ? (g.queued ? `${c.done}/${Math.max(c.total, sum)}${g.init?.progress.moreSubIssues ? "+" : ""} done` : `${c.done}/${c.total} done`) : route ? `Step ${route.step}/${route.of}` : g.queued ? `${queuedCount(c)} open · ? total` : `${open.length} open`;
+  const lead = c.total !== null ? (g.queued ? `${c.done}/${Math.max(c.total, sum)}${g.init?.progress.moreSubIssues ? "+" : ""} done` : `${c.done}/${c.total} done`) : route ? `Step ${route.step}/${route.of}` : !g.rows.length ? `${queuedCount(c)} open · ? total` : `${open.length} open`;
   return { lead, rest: rest.join(" · "), segs: segs.filter(([, n]) => n > 0), sum };
 }
 
@@ -374,15 +376,65 @@ function keysOf(g: TicketGroup, clash: Set<string>): string[] {
   });
 }
 
-export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
+export function rollupGroup(id: string, fx: FlowIndex): TicketGroup | null {
+  if (!fx.enabled || id === AD_HOC || !fx.rollups.has(id)) return null;
+  return { id, ...groupInfo(id, fx, [], new Map()), rows: [], all: [], attention: false, stall: null };
+}
+
+function withRollups(groups: TicketGroup[], fx: FlowIndex): TicketGroup[] {
+  const live = new Set(groups.map((g) => g.id));
+  const extra = [...fx.rollups.keys()].flatMap((id) => {
+    const g = live.has(id) ? null : rollupGroup(id, fx);
+    return g ? [g] : [];
+  });
+  extra.sort((a, b) => Number(!!a.init?.completed) - Number(!!b.init?.completed));
+  return [...groups, ...extra];
+}
+
+export function graphBlocked(n: GraphNode | null | undefined, fx: FlowIndex): boolean {
+  if (!n || n.state === "closed") return false;
+  return n.external || n.flowList === "blocked" || (n.blockedBy ?? []).some((id) => fx.nodes.get(refKey(id))?.state !== "closed");
+}
+
+function liveHealthGroup(g: TicketGroup): TicketGroup {
+  if (!g.rows.some((r) => r.cards.some((c) => c.escalation?.recovered))) return g;
+  const rows = g.rows.map((r) => {
+    const cards = r.cards.filter((c) => !c.escalation?.recovered);
+    return cards.length === r.cards.length ? r : { ...r, cards, st: rowState(r.t, cards) };
+  });
+  return { ...g, rows };
+}
+
+function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts): [Mark, string] | null {
+  const blocked = c.blocked || c.failed || g.rows.some((r) =>
+    r.t.status === "blocked" || failureOf(r.t) || graphBlocked(r.n, fx) ||
+    r.open.some((card) => !card.resolved && !card.escalation?.recovered && FAIL_KINDS.has(card.kind)),
+  );
+  if (blocked || g.queued?.some((q) => q.phase.includes("blocked"))) return ["fail", "Blocked"];
+  const i = g.init;
+  if (!i) return null;
+  const p = i.progress;
+  const refs = [i.epicId, ...(p.graphWaiting ?? [])];
+  if (refs.some((id) => id && graphBlocked(fx.nodes.get(refKey(id)), fx))) return ["fail", "Blocked"];
+  if (g.rows.length) return null;
+  if (i.completed === true && c.total && c.done === c.total && !p.moreSubIssues) return ["idle", "Completed"];
+  if (!i.ticketThreads?.length && i.health.state === "needs_you") return ["need", "Needs you"];
+  if (c.ready) return ["idle", "Ready"];
+  if (c.waiting) return ["idle", "Waiting"];
+  return null;
+}
+
+export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false): InitRow[] {
   const clash = clashes(d.open);
-  const rowOf = (g: TicketGroup): InitRow => {
+  const rowOf = (source: TicketGroup): InitRow => {
+    const g = includeRollups ? liveHealthGroup(source) : source;
     const tag = trackerOf(g);
     const health = healthOf(g, ctx);
-    const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
     const adHoc = g.kind === AD_HOC;
-    const asks = asksOf(g);
+    const asks = asksOf(source);
     const counts = countsOf(g, tag, d.held);
+    const status = includeRollups ? rollupStatus(g, ctx.fx, counts) : null;
+    const [mark, word] = status ?? HEALTH[health.state] ?? ["idle", "Idle"];
     const progress = progressOf(g, counts, false);
     const n = g.rows.length;
     const work = g.rows.filter((r) => !r.watcher);
@@ -392,7 +444,7 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       meta: adHoc ? `non-initiative${progress.lead.endsWith(" open") ? "" : ` · ${n} ${n === 1 ? "ticket" : "tickets"}`}` : g.kind === "milestone" ? "milestone" : g.sub,
       tag,
       mark,
-      word: word + (health.state === "stalled" ? ` ${minsText(health.mins ?? 0)}` : ""),
+      word: word + (!status && health.state === "stalled" ? ` ${minsText(health.mins ?? 0)}` : ""),
       progress,
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
@@ -413,11 +465,12 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       runId: g.init?.runId ?? null,
       phases: phasesOf(g),
       waits: waitsOf(g, health, ctx),
-      queued: g.queued ? queuedCount(counts) : null,
+      queued: n ? null : queuedCount(counts),
       blockedIds: (g.queued ?? []).filter((q) => q.phase.includes("blocked")).map((q) => refKey(q.id)),
     };
   };
-  return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.ticketless, ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
+  const groups = [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.ticketless, ...d.groups.filter((g) => g.kind === AD_HOC)];
+  return (includeRollups ? withRollups(groups, ctx.fx) : groups).map(rowOf);
 }
 
 export type InvKind = "failed" | "stuck" | "gone" | "escalated" | "blocker" | "stalled" | "silent";

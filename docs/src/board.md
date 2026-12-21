@@ -1625,22 +1625,34 @@ On a phone, tap the **Glance** tab for a dashboard.
   to bottom. The center adds the done counts for those rings. A dotted track
   means there is no exact fraction to draw. In that case the center counts
   the entries shown. A **+** after a total marks a lower bound and **?**
-  means the total is unknown. With no active work, the dashboard can show
-  completed initiatives from the latest sync.
-- Tap a name to inspect active work. Tap the rings to reach all the rows.
+  means the total is unknown. An initiative can have all its counted
+  issues done while its launch is still pending. **Completed** appears
+  only when the flow confirms completion.
+- Tap a name to inspect an initiative. Tap the rings to reach all the rows,
+  including initiatives waiting on dependencies before their first ticket
+  starts and completed initiatives from the latest sync.
   The running count covers workers across the board. The blocked count
   covers initiatives in the current view, including any below the rings.
+  A failed ticket or an external blocker counts even while another ticket
+  is running. The rings, list and inspector use the latest ticket state
+  while the dependency graph refreshes. Search narrows the links you see.
+  The status still covers the whole initiative.
 - The decision card shows the top question, target and age. Tap it or press
   Enter to review the options and reply in **Needs you**. **Show all** opens
   the full cards in Glance and **Show fewer** folds them. Drafts and pending
   replies stay open so you can keep writing or press **Undo**.
 - **Last hour** plots recorded merges above ticket starts in two-minute
   intervals. Drag across the bars for counts, then tap an interval for its
-  changes. With a keyboard use the arrow keys, Home or End, then Enter.
-  Escape clears the selection. **Latest** lists the three newest changes.
+  changes. Once selected, use **Previous interval** and **Next interval**
+  to step through the hour. With a keyboard use the arrow keys, Home or
+  End, then Enter. Escape clears the selection. **Latest** lists the three
+  newest changes.
   Tap a linked title for its source, or **See all** for the full list.
-  The bars count only listed events. A partial record can have more changes
-  than the chart shows. **Unknown** means the record could not be read.
+  The bars count only listed events. When you hold the list and the hour
+  advances, the chart shows the original intervals in local clock time.
+  Choose **N new** or release the hold to see arrivals in the chart and
+  list together. A partial record can have more changes than the chart
+  shows. **Unknown** means the record could not be read.
 
 On larger screens, each width class with no saved layout opens in Glance.
 Use **Glance** in the top bar to return to your previous preset. To go

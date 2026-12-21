@@ -11,7 +11,7 @@ import { stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
 import { asNode, graphData, type GNode, type GraphData } from "./model";
 
-function phaseOf(n: GNode): string[] {
+export function nodePhases(n: GNode, blocked = n.flowList === "blocked"): string[] {
   const phase: string[] = [];
   if (isPendingNode(asNode(n))) {
     const s = n.ticket?.status || "launching";
@@ -19,7 +19,7 @@ function phaseOf(n: GNode): string[] {
   }
   if (n.ready) phase.push("ready");
   if (n.external) phase.push("external");
-  if (n.flowList === "blocked") phase.push("blocked");
+  if (blocked) phase.push("blocked");
   if (n.state === "closed") phase.push("done");
   return phase;
 }
@@ -28,7 +28,7 @@ function nodeHit(n: GNode, ctx: Ctx, filter: BoardFilter): boolean {
   const t = graphTicket(asNode(n), ctx) ?? pendingTicket(asNode(n), ctx);
   const extra = [n.id, n.track, n.milestone?.title ?? null];
   if (t) return filter.ticketWith(t, [n.label, n.title, n.repo, ...extra]);
-  return filter.flowIssue({ repo: n.repo, label: n.label, title: n.title, extra }, phaseOf(n));
+  return filter.flowIssue({ repo: n.repo, label: n.label, title: n.title, extra }, nodePhases(n));
 }
 
 export function useGraphModel(steady = false) {
