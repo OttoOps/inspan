@@ -24,7 +24,7 @@ interface OverviewProps {
   lists: ReturnType<typeof glancePortfolio>;
   chosen: GlanceScope | null;
   selected: GlanceState | null;
-  onShow: (next: GlanceList, stay?: boolean) => void;
+  onShow: (next: GlanceList | null, stay?: boolean) => void;
   view: DispatchView;
   moved: Moved;
   refresh: () => void;
@@ -131,15 +131,15 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       first?.scrollIntoView({ block: "center" });
     });
   };
-  const reset = (next: GlanceScope) => {
+  const reset = (next: GlanceScope | null = null) => {
     onShow(next, true);
-    expand(false);
+    if (next || selected) expand(false);
   };
-  useImperativeHandle(resetOverview, () => () => reset(scope));
+  useImperativeHandle(resetOverview, () => reset);
   const hero = useRef<HTMLElement>(null);
   const clearStatus = () => {
     hero.current?.querySelector<HTMLButtonElement>('.pg-summary [aria-pressed="true"]')?.focus({ preventScroll: true });
-    reset(scope);
+    reset();
   };
   const control = (list: GlanceScope | "tickets" | "workers") => ({
     disabled: !lists[list].items.length,
@@ -287,7 +287,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
               onInspect={onInspect}
               onClear={clearStatus}
               onSelect={state => {
-                onShow(state === selected ? scope : state, true);
+                onShow(state === selected ? null : state, true);
                 expand(false);
               }}
             />

@@ -57,7 +57,7 @@ function reason(row: GlanceRow, name: string, state: GlanceState) {
     };
   }
   const why = workBrief(row, name);
-  return { detail: state === "blocked" || state === "stalled" ? <strong>{why}</strong> : why };
+  return { why, detail: state === "blocked" || state === "stalled" ? <strong>{why}</strong> : why };
 }
 
 function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow>; named?: GlanceRow[]; compact?: boolean }) {
@@ -65,8 +65,8 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<P
   const name = names.get(x.id) ?? x.name;
   const ref = compact && name.length > 32 && /^epic:([^/\s]+\/[^#\s]+#\d+)$/.exec(x.id)?.[1];
   const label = ref && ref.length < name.length ? ref : name;
-  const { join, detail } = reason(x, name, state);
-  const details = useProjectDetails(x, onInspect, { gone, label, reason: typeof detail === "string" ? detail : undefined });
+  const { join, detail, why } = reason(x, name, state);
+  const details = useProjectDetails(x, onInspect, { gone, label, reason: why });
   const concurrent = state === "blocked" && x.motion && !named?.includes(x);
   const button = (
     <button
@@ -82,7 +82,7 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<P
       {state === "needs" && x.motion && !gone ? <span className="pg-running">{activityLabel(x)}</span> : null}
       {gone ? null : <Progress row={x} />}
       <span className="pg-why">
-        <span className="sr">{x.word} · {join && !gone ? "Waiting on " : null}</span>
+        <span className="sr">{join && !gone ? `${join} ` : `${x.word} · `}</span>
         {gone ? "No longer listed" : detail}
         {!gone && concurrent ? <span className="pg-running">{activityLabel(x)} · {taskTitle(x.motion)}</span> : null}
       </span>

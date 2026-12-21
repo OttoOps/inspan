@@ -1456,12 +1456,63 @@ test("Glance keeps its headline and status buttons in sight and restores the ove
   await blocked.press("Enter");
   await expect(blocked).toBeFocused();
   await hero.getByRole("button", { name: "Board details" }).click();
+  const issues = page.getByRole("tab", { name: "Issues in progress", exact: true });
+  await issues.click();
   const back = page.getByRole("button", { name: "Back to overview" });
   await expect(back).toBeInViewport({ ratio: 1 });
   await back.click();
+  await expect(issues).toHaveAttribute("aria-selected", "true");
   await expect(blocked).toHaveAttribute("aria-pressed", "false");
   await expect(hero.locator("h1")).toBeInViewport({ ratio: 1 });
   await expect(names).toHaveText(original);
+});
+
+test("returning to the overview keeps automatic scope when the last project completes", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  await page.clock.install();
+  const scene = scenes.find(s => s.name === "Blocked")!;
+  const { state, flow } = snapshot(scene);
+  const done = snapshot({ ...scene, projects: scene.projects.map(p => ({ ...p, done: p.total, blocked: undefined })) });
+  const emit = await show(page, state, flow);
+  const hero = page.locator(".pg-hero");
+  await hero.getByRole("button", { name: "Board details" }).click();
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await page.mouse.move(2, 2);
+  await page.clock.fastForward(7000);
+  Object.assign(flow, done.flow);
+  await emit({ ...done.state, rev: 2 });
+  await page.clock.fastForward(7000);
+  await expect(hero.getByRole("button", { name: "Current work 0" })).toBeDisabled();
+  await expect(hero.getByRole("button", { name: "All groups 3" })).toHaveAttribute("aria-pressed", "true");
+  await expect(hero.locator("h1")).toHaveText("All 3 groups are complete");
+});
+
+test("blocked and stalled projects add the ticket without repeating the reason", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const scene = scenes.find(s => s.name === "Blocked")!;
+  const { state, flow } = snapshot({ ...scene, asks: [{ project: 0, age: 15, text: "Approve the sandbox", action: "Approve" }] });
+  state.tree[1]!.lastProgressAt = new Date(Date.now() - 8 * 3600000).toISOString();
+  await show(page, state, flow);
+  const hero = page.locator(".pg-hero");
+  for (const [reason, ticket] of [["Test bank unavailable", "widgets#10"], ["No progress in 8h", "widgets#11"]] as const) {
+    const project = hero.locator(".pg-work").filter({ hasText: reason });
+    await project.click();
+    const details = hero.locator(".pg-facts");
+    await expect(details).toContainText(ticket);
+    await expect(details).not.toContainText(reason);
+  }
+});
+
+test("dependency details include the project's pending check", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const { state, flow } = snapshot(scenes.find(s => s.name === "Blocked")!);
+  const waiting = { ...state.tree[0]!, readyWait: { pr: "acme/widgets#81", head: "abcdef1234567", since: null } };
+  await show(page, { ...state, tree: [waiting, ...state.tree.slice(1)] }, flow);
+  const hero = page.locator(".pg-hero");
+  await hero.locator(".pg-work").filter({ hasText: "Payments" }).click();
+  const details = hero.locator(".pg-facts");
+  await expect(details).toContainText("Blocked by");
+  await expect(details).toContainText("Waiting for PR readiness");
 });
 
 test.describe("Glance on a touch desktop", () => {
@@ -1544,6 +1595,7 @@ test("Glance explains a project inline and opens the inspector only on request",
   await expect(project).toHaveAttribute("aria-expanded", "true");
   const region = page.getByRole("region", { name: "Refunds details" });
   await expect(region).toContainText("Tax approval");
+  const border = await region.evaluate(el => getComputedStyle(el).borderLeftColor);
   expect((await project.boundingBox())!.y).toBe(y);
   await expect(hero.locator("h1")).toBeInViewport();
   await region.getByRole("button", { name: "Open full inspector" }).click();
@@ -1559,6 +1611,8 @@ test("Glance explains a project inline and opens the inspector only on request",
   await row.locator(".ini-g-name").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(region).toContainText("Tax approval");
+  await expect(region).not.toContainText("Refunds");
+  await expect(region).toHaveCSS("border-left-color", border);
   await expect(row).toBeInViewport();
   await page.getByRole("button", { name: "Back to overview" }).click();
   await expect(region).toHaveCount(0);

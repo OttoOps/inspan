@@ -269,7 +269,7 @@ function MileCell({ mile, links }: { mile: Milestone | null; links: Links }) {
 }
 
 function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: GlanceRow; removed: ReadonlySet<string>; inspected: boolean; onInspect: OnInspect; jump: Jump; links: Links }) {
-  const details = useProjectDetails(x, onInspect);
+  const details = useProjectDetails(x, onInspect, { label: x.name });
   const done = doneOf(x);
   const cap = capacityOf(x);
   const p = x.progress;
@@ -650,8 +650,9 @@ export function Initiatives() {
   const scope = status?.state ?? (pick === "tickets" || pick === "workers" || pick === "current" ? pick : "all");
   const work = scope === "workers" || scope === "tickets" ? lists[scope] : null;
   const selected = status ?? (scope === "current" ? lists.current : lists.all);
-  const show = (next: GlanceList, stay = false) => {
+  const show = (next: GlanceList | null, stay = false) => {
     setProject(null);
+    if (next === null) return select(chosen ?? "all");
     if (next === "all" || next === "current") choose(next);
     select(next);
     if (stay) return overview?.revealInitiatives?.();
