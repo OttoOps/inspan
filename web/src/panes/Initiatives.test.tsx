@@ -9,7 +9,7 @@ import { FilterProvider } from "../filter/FilterProvider";
 import { boardState, card } from "../test/fixtures";
 import { at, capacity, issue, wait } from "../test/flow";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
-import { GlanceContext, PhoneOverviewSlot } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { glanceRows, initRows, investigations, keepSlots, launchOf, placerOf } from "./initiatives";
 import { FlowIndex } from "./needs";
@@ -1334,9 +1334,9 @@ describe("Initiatives with queued work and no ticket", () => {
       <FilterProvider storage={null}>
         <FilterBar phone />
         <GlanceContext.Provider value="phone">
-          <PhoneOverviewSlot.Provider value={document.createElement("div")}>
+          <GlanceOverviewSlot.Provider value={{ target: document.createElement("div") }}>
             <Initiatives />
-          </PhoneOverviewSlot.Provider>
+          </GlanceOverviewSlot.Provider>
         </GlanceContext.Provider>
       </FilterProvider>,
       boardState({ flow: true, tree }),

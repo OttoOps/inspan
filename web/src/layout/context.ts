@@ -20,4 +20,9 @@ export function useGlance(): boolean {
   return !!useContext(GlanceContext);
 }
 
-export const PhoneOverviewSlot = createContext<HTMLDivElement | null>(null);
+interface OverviewSlot {
+  target: HTMLDivElement | null;
+  place?: (slot: HTMLDivElement | null) => void;
+}
+
+export const GlanceOverviewSlot = createContext<OverviewSlot | null>(null);

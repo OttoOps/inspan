@@ -123,3 +123,23 @@
 @media (forced-colors: active) {
   .pg-timeline i { forced-color-adjust: none; border: 1px solid CanvasText; }
 }
+
+.pane:not(.phone-pane) .mv {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 16px;
+  & .mv-body { grid-area: 2 / 1 / auto / -1; }
+  & .mv-period { font-size: 13px; padding-block: 4px; }
+  & .pg-timeline {
+    grid-area: 1 / 2; min-width: 0; margin: 0; padding: 3px 0; display: flex; gap: 8px; align-items: end;
+    font: 500 12px/1.3 var(--sans); color: var(--fg-2);
+    & .pg-bars { flex: 1; height: 26px; gap: 3px; }
+    & .pg-scale { display: contents; }
+    & .pg-scale > :first-child { order: -1; }
+    & .pg-scale > :not(:first-child, :last-child) { display: none; }
+    & .pg-readout:not(:empty) { top: calc(100% + 4px); bottom: auto; z-index: 2; }
+  }
+}
+@container pane (max-width: 760px) {
+  .pane:not(.phone-pane) .mv {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

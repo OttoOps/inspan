@@ -1830,3 +1830,215 @@ test("a milestone follows the filter and leaves its row on time with no new push
   await expect(mile(page, "run-1")).toHaveText("");
   await expect(effort(page, "run-1").locator(".ini-g-done")).toContainText("3/8 done");
 });
+
+test("turning on desktop Glance keeps both decisions reachable during a quiet hour", async ({ page }, info) => {
+  const cards = [ask(0, { options: [], text: "Which release should we publish?" }), ask(1, { options: [], text: "Which build should we submit for review?" })];
+  await openEfforts(page, cards, { width: 1366, height: 735, theme: "dark", layouts: new FakeLayouts("stacked-dispatch") });
+  const toggle = page.getByRole("button", { name: "Glance", exact: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(line(page)).toContainText("2 due");
+  await expect(tiles(page).getByRole("button", { name: /Reply with decision/ })).toBeInViewport();
+  await expect(pane(page, "needs").locator(".pg-rings")).toBeInViewport({ ratio: 1 });
+  await expect(moveHead(page)).toContainText("No recorded changes");
+  await expect(moves(page).locator(".pg-bars i")).toHaveCount(0);
+  const all = line(page).getByRole("button", { name: "Show all 2" });
+  await expect(all).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath("two-due.png") });
+  await all.click();
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(tiles(page).locator("button", { hasText: "Reply with decision" })).toHaveCount(2);
+  await expect(pane(page, "needs").locator(".pg-rings")).toBeInViewport();
+  const fewer = line(page).getByRole("button", { name: "Show fewer" });
+  await expect(fewer).toBeEnabled();
+  await fewer.click();
+  await expect(tiles(page)).toHaveCount(1);
+  await expect(pane(page, "needs").locator(".pg-rings")).toBeInViewport({ ratio: 1 });
+});
+
+test("desktop Glance shows live progress beside the decision and drills into the last hour", async ({ page }, info) => {
+  const cards = [ask(0), ask(1)];
+  const { emit } = await openEfforts(page, cards, { width: 1280, height: 720, theme: "dark", state: effortBoard(cards, efforts().tree, busyHour()) });
+  const toggle = page.getByRole("button", { name: "Glance", exact: true });
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(line(page)).toContainText("2 due");
+  await expect(tiles(page)).toHaveCount(1);
+  const progress = page.getByRole("region", { name: "Initiative progress" });
+  const chart = moves(page).getByRole("button", { name: /Inspect two-minute intervals/ });
+  await expect(pane(page, "needs").locator(".pg-rings")).toBeInViewport({ ratio: 1 });
+  await expect(progress.getByRole("button", { name: "View all 21 initiatives" })).toBeVisible();
+  await expect(chart).toBeInViewport({ ratio: 1 });
+  await expect(line(page).getByRole("button", { name: "Show all 2" })).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("desktop.png") });
+  await progress.getByRole("button", { name: /Sync engine v2/ }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toContainText("Sync engine v2");
+  await page.keyboard.press("Escape");
+  await chart.press("End");
+  await chart.press("Enter");
+  await expect(moves(page)).toContainText("No listed changes in this interval");
+  await chart.press("Escape");
+  await expect(moves(page).locator(".mv-body")).toHaveCount(0);
+  await expect(moveHead(page)).toHaveAttribute("aria-expanded", "false");
+  const stop = ini(page).locator(".ini-inv-go").first();
+  await stop.hover();
+  await chart.blur();
+  const before = await stop.boundingBox();
+  await emit(effortBoard([], efforts().tree, busyHour()));
+  await expect(line(page)).toContainText("Nothing needs you now");
+  expect(await stop.boundingBox()).toEqual(before);
+  await away(page);
+  await expect(ini(page).locator(".pg-rings")).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath("quiet.png") });
+  await progress.getByRole("button", { name: /View all/ }).click();
+  await expect(ini(page).locator("tbody tr[data-init]").first()).toBeFocused();
+  await toggle.click();
+  await expect(progress).toHaveCount(0);
+  await expect(chart).toHaveCount(0);
+});
+
+test("desktop Glance matches the edge bars to their evidence and holds new arrivals", async ({ page }) => {
+  const events = [started(12, 59), merged(81, 1)];
+  const { emit } = await open(page, [], { state: board([], 8, hour(events)) });
+  const chart = moves(page).getByRole("button", { name: /Inspect two-minute intervals/ });
+  await chart.locator(".pg-bars > span").first().click();
+  await expect(moveRows(page)).toHaveCount(1);
+  await expect(moveRows(page).getByRole("link")).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
+  await chart.press("End");
+  await chart.press("Enter");
+  await expect(moveRows(page).getByRole("link")).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+  await page.keyboard.press("Tab");
+  await expect(moveRows(page).getByRole("link")).toBeFocused();
+  await emit(board([], 8, hour([started(14, 1), ...events])));
+  const more = moves(page).getByRole("button", { name: "Show 1 new in Last hour" });
+  await expect(more).toBeVisible();
+  await expect(chart.locator(".pg-bars > span").last().locator("i")).toHaveCount(1);
+  await more.click();
+  await expect(moveRows(page)).toHaveCount(3);
+  await expect(moveRows(page).getByRole("link", { name: /widgets#14/ })).toBeFocused();
+});
+
+test("desktop Glance keeps the selected evidence focused when the hour rolls past it", async ({ page }) => {
+  await page.clock.install();
+  await open(page, [], { state: board([], 8, hour([started(12, 59), merged(81, 1)])) });
+  const chart = moves(page).getByRole("button", { name: /Inspect two-minute intervals/ });
+  await chart.press("Home");
+  await chart.press("Enter");
+  const issue = moveRows(page).getByRole("link", { name: "Issue widgets#12" });
+  await issue.focus();
+  await page.clock.fastForward("01:05");
+  await expect(moveHead(page)).toContainText("Last hour · 1 PR merged");
+  await expect(issue).toBeFocused();
+  await expect(moveRows(page)).toContainText("no longer in the last hour");
+  await away(page);
+  await expect(moveRows(page)).toHaveCount(0);
+});
+
+test("desktop Glance distinguishes a capped list from a recording gap", async ({ page }) => {
+  const events = Array.from({ length: 50 }, (_, i) => merged(i + 1, i + 1));
+  const history = hour(events, { merges: { total: 51, shown: 50 }, truncated: true });
+  const { emit } = await open(page, [], { state: board([], 8, history) });
+  await expect(moveHead(page)).toContainText("list capped");
+  await expect(moveHead(page)).not.toContainText("partial");
+  await emit(board([], 8, { ...history, status: "partial", gaps: [{ kind: "watcher", since: null }] }));
+  await expect(moveHead(page)).toContainText("partial");
+  await expect(moveHead(page)).toContainText("list capped");
+  await moveHead(page).click();
+  await expect(moves(page)).toContainText("Listing the newest 50");
+});
+
+test("desktop Glance reveals the table from a different tab and keeps progress after a resized decision clears", async ({ page }) => {
+  const { emit } = await openEfforts(page, [ask(0)]);
+  const rings = pane(page, "needs").getByRole("button", { name: /View all .* initiatives/ });
+  await expect(rings).toBeVisible();
+  await page.getByRole("tab", { name: "Issues in progress", exact: true }).click();
+  await expect(pane(page, "issues")).toBeVisible();
+  await rings.click();
+  await expect(ini(page).locator("tbody tr[data-init]").first()).toBeFocused();
+  const sash = page.getByRole("separator", { name: "Resize Needs you and Initiatives" });
+  await sash.press("ArrowDown");
+  await away(page);
+  await emit(effortBoard([]));
+  await expect(line(page)).toContainText("Nothing needs you now");
+  await expect(ini(page).locator(".pg-rings")).toBeVisible();
+});
+
+test("desktop Glance keeps the full list on Escape and clears the interval when the chart no longer fits", async ({ page }) => {
+  await open(page, [], { state: board([], 8, hour([merged(81, 1)])) });
+  const chart = moves(page).getByRole("button", { name: /Inspect two-minute intervals/ });
+  await moveHead(page).click();
+  await chart.press("Escape");
+  await expect(moveHead(page)).toHaveAttribute("aria-expanded", "true");
+  await chart.press("End");
+  await chart.press("Enter");
+  await expect(moves(page).locator(".mv-period")).toBeVisible();
+  await expect(chart).toBeFocused();
+  await slot(page, "initiatives", 750);
+  await expect(chart).toBeHidden();
+  await expect(moves(page).locator(".mv-body")).toHaveCount(0);
+  await expect(moveHead(page)).toBeFocused();
+});
+
+test("desktop Glance keeps keyboard focus on the rings when the window gets shorter", async ({ page }) => {
+  await openEfforts(page, [ask(0)]);
+  const rings = page.getByRole("button", { name: /View all .* initiatives/ });
+  await expect(pane(page, "needs").locator(".pg-rings")).toBeVisible();
+  await rings.focus();
+  await page.setViewportSize({ width: 1440, height: 400 });
+  await expect.poll(() => height(page, "needs")).toBeLessThan(200);
+  await expect(rings).toBeFocused();
+  await away(page);
+  await expect(ini(page).locator(".pg-rings")).toBeVisible();
+});
+
+test("desktop Glance keeps progress steady when the decision wraps below the fold", async ({ page }) => {
+  const options = Array.from({ length: 14 }, (_, i) => `https://github.com/acme/release-tools/pull/${120 + i}`);
+  await openEfforts(page, [ask(0, { options })], { width: 1040 });
+  const needs = pane(page, "needs");
+  const target = needs.locator(".nc-target");
+  await expect(needs.locator(".pg-rings")).toBeVisible();
+  await expect(target).toContainText("Which one");
+  await needs.locator(".pane-body").evaluate((el) => { el.style.maxHeight = "190px"; });
+  await expect(line(page).locator(".nc-glance-jump")).toBeVisible();
+  const widths = await target.evaluate(async (el) => {
+    const samples = new Set<number>();
+    for (let i = 0; i < 12; i++) {
+      await new Promise(requestAnimationFrame);
+      samples.add(el.clientWidth);
+    }
+    return [...samples];
+  });
+  expect(widths).toHaveLength(1);
+  await expect(needs.locator(".pg-rings")).toBeVisible();
+});
+
+test("desktop Glance uses clock times for the whole chart while a selected interval ages", async ({ page }) => {
+  await page.clock.install({ time: Date.now() - 10_000 });
+  const history = hour([merged(81, 1)]);
+  await open(page, [], { state: board([], 8, history) });
+  const chart = moves(page).locator(".pg-timeline");
+  await chart.press("End");
+  await chart.press("Enter");
+  const selected = moves(page).locator(".mv-period");
+  await expect(selected).toHaveText("Last 2 minutes");
+  const { before, start, end } = await page.evaluate((from) => {
+    const time = (min: number) => new Date(Date.parse(from) + min * 60_000).toTimeString().slice(0, 5);
+    return { before: time(56), start: time(58), end: time(60) };
+  }, history.from);
+  await page.clock.fastForward(240_000);
+  await expect(selected).toHaveText(`${start} to ${end}`);
+  await expect(chart.locator(".pg-scale")).toContainText(end);
+  await chart.press("ArrowLeft");
+  await expect(chart.getByRole("status")).toContainText(`${before} to ${start}`);
+  await expect(moveRows(page).getByRole("link")).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+});
+
+test("desktop Glance shows completed progress without navigation when there are no active initiatives", async ({ page }) => {
+  const done = rollupOf({ id: "epic:acme/widgets#40", name: "Export formats", kind: "epic", done: 5, total: 5, threads: [] });
+  const flow = { ...effortFlow([]), initiatives: [{ ...done, completed: true }] };
+  await open(page, [], { state: effortBoard([], []), flow });
+  const progress = ini(page).getByRole("region", { name: "Initiative progress" });
+  await expect(progress.locator(".pg-rings")).toBeVisible();
+  await expect(progress.locator(".pg-legend")).toContainText("Export formats");
+  await expect(progress.locator(".pg-legend")).toContainText("5/5 Completed");
+  await expect(progress.getByRole("button")).toHaveCount(0);
+});

@@ -11,7 +11,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
-import { GlanceContext, WorkbenchContext } from "./context";
+import { GlanceContext, GlanceOverviewSlot, WorkbenchContext } from "./context";
 import { WorkbenchController, type FoldState } from "./controller";
 import { dockSpan } from "./dock";
 import { EditBar } from "./EditBar";
@@ -323,6 +323,8 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const glanceSelected = layout.active === GLANCE_PRESET;
   const beforeGlance = layout.beforeGlance;
   const glance = glanceSelected && !needsMaximized;
+  const [target, place] = useState<HTMLDivElement | null>(null);
+  const overview = useMemo(() => glance ? { target, place } : null, [glance, target]);
   const glanceButton = useRef<HTMLButtonElement>(null);
   const [retry, setRetry] = useState<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
@@ -573,16 +575,18 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
                 </p>
               ) : null}
               <div className="bench-dock" ref={dock}>
-                <DockviewReact
-                  className="workbench"
-                  theme={THEME}
-                  components={components}
-                  defaultTabComponent={Tab}
-                  onReady={onReady}
-                  disableDnd={!editing}
-                  disableFloatingGroups
-                  singleTabMode="fullwidth"
-                />
+                <GlanceOverviewSlot.Provider value={overview}>
+                  <DockviewReact
+                    className="workbench"
+                    theme={THEME}
+                    components={components}
+                    defaultTabComponent={Tab}
+                    onReady={onReady}
+                    disableDnd={!editing}
+                    disableFloatingGroups
+                    singleTabMode="fullwidth"
+                  />
+                </GlanceOverviewSlot.Provider>
               </div>
             </div>
           </div>
