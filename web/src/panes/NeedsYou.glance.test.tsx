@@ -143,6 +143,22 @@ describe("Needs you in Glance", () => {
     expect(answerCard).not.toHaveBeenCalled();
   });
 
+  it.each([true, "phone"] as const)("hides a reply cut off by the board in Glance (%s)", async (on) => {
+    const text = 'Done. Action: check the queue, then reply "ready f...'.padStart(403, "x");
+    await mountPane(<Glance on={on} />, boardState({ cards: [card({ text, options: ["ready for review", "hold"] })] }));
+    const preview = on === "phone" ? screen.getByRole("button", { name: /reply/i }) : screen.getByRole("article");
+    expect(preview).toHaveTextContent("Check the queue, then reply…");
+    expect(preview).not.toHaveTextContent('reply "ready f');
+  });
+
+  it("hides the incomplete reply even when the server has stripped the action marker", async () => {
+    const text = ' Then reply "ready f...'.padStart(403, "x");
+    await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text })] }));
+    const preview = screen.getByRole("button", { name: /reply/i });
+    expect(preview).toHaveTextContent("Then reply…");
+    expect(preview).not.toHaveTextContent('reply "ready f');
+  });
+
   it("can fold two asks after Show all moves focus to the second one", async () => {
     const { user } = await mount(boardState({ cards: [due(1), due(2)] }));
     await user.click(within(line()).getByRole("button", { name: "Show all 2" }));

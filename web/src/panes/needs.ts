@@ -7,7 +7,7 @@ import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
-import { askAt, gateBody, type Inline, mdInline, requestText } from "./markdown";
+import { askAt, gateBody, type Inline, mdInline, PROSE_QUOTES as QUOTED, requestText } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, exception: 1, report: 2 };
@@ -72,7 +72,6 @@ export function cardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "opti
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 
 const TOK_ANY = /\[\[[a-z]+:[^[\]\n]+\]\]|\[\[[a-z]*(?::[^[\]\n]*?)?\]?(?:\.\.\.|…)(?=[*_`~]*$)/g;
-const QUOTED = String.raw`"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
 
 export function tidy(raw: string): string {
   const toks: string[] = [];
@@ -627,8 +626,10 @@ const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*
 
 const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
 
+const clippedPreview = (text: string) => text.endsWith("...") && [...text].length === CARD_CHARS + 3;
+
 function clipOf(text: string, own: Change | null, gate: boolean): { at: number; kind: string; part: string } | null {
-  const preview = text.endsWith("...") && [...text].length === CARD_CHARS + 3;
+  const preview = clippedPreview(text);
   const url = preview ? CUT_URL.exec(text) : null;
   if (url) return { at: url.index, kind: url[1]?.toLowerCase() === "pull" ? "PR" : "MR", part: "link" };
   const m = preview ? CLIPPED.exec(text) : null;
@@ -788,7 +789,11 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
 
 export function glanceRequest(card: PlacedCard): string | null {
   if (card.exception || card.loosePr || card.escalation || card.kind === "report") return null;
-  const text = requestText(card.ask || card.text) ?? card.ask;
+  const source = card.ask || card.text;
+  const preview = clippedPreview(source)
+    ? source.replace(/\b((?:reply|answer|say)(?: with)?)\s+(?:"[^"]*|“[^”]*|'[^']*|‘[^’]*|`[^`]*)(?:\.\.\.)$/i, "$1…")
+    : source;
+  const text = requestText(preview) ?? (card.ask || preview !== source ? preview : null);
   if (!text) return null;
   return parseAsk({ ...card, text }, true, false).ask || null;
 }
