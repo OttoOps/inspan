@@ -183,6 +183,12 @@ struct Minted {
 
 const ALL_REPOS: &str = "all";
 
+pub(crate) struct ReadSelection {
+    pub token: Secret,
+    pub outside: HashSet<String>,
+    pub unresolved: HashSet<String>,
+}
+
 pub struct GithubApp {
     app_id: AppId,
     key: RsaKeyPair,
@@ -325,16 +331,17 @@ impl GithubApp {
         names: &[String],
         now: Timestamp,
         route_by: Instant,
-    ) -> Result<Option<(Secret, HashSet<String>)>> {
+    ) -> Result<Option<ReadSelection>> {
         if self.known_missing(owner, now) {
             return Ok(None);
         }
         let Some(token) = timeout_at(route_by, self.token(owner, now)).await?? else {
-            bail!("the GitHub App has no installation on {owner}");
+            warn_once(owner, &format!("the GitHub App has no installation on {owner}"));
+            return Ok(None);
         };
-        let mut outside = HashSet::new();
+        let mut selection = ReadSelection { token: token.token, outside: HashSet::new(), unresolved: HashSet::new() };
         if token.all_repos {
-            return Ok(Some((token.token, outside)));
+            return Ok(Some(selection));
         }
         let cache = self.load_cache();
         let mut missing = Vec::new();
@@ -343,10 +350,10 @@ impl GithubApp {
             match cache.repos.get(&key).and_then(|c| c.holds(token.installation, now)) {
                 Some(true) => {}
                 Some(false) => {
-                    outside.insert(key);
+                    selection.outside.insert(key);
                 }
                 None => {
-                    outside.insert(key);
+                    selection.unresolved.insert(key);
                     missing.push(name.clone());
                 }
             }
@@ -370,9 +377,9 @@ impl GithubApp {
             let key = repo_key(owner, &name);
             match result {
                 Ok(check) => {
-                    if check.reachable {
-                        outside.remove(&key);
-                    } else {
+                    selection.unresolved.remove(&key);
+                    if !check.reachable {
+                        selection.outside.insert(key.clone());
                         warn_once(owner, &unreachable_reason(owner, &name));
                     }
                     fresh.push((key, check));
@@ -383,7 +390,7 @@ impl GithubApp {
         if !fresh.is_empty() {
             self.save_checks(fresh, now).await;
         }
-        Ok(Some((token.token, outside)))
+        Ok(Some(selection))
     }
 
     /// Whether this App's installation routes `owner/name`.

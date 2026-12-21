@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::future::Future;
@@ -542,11 +543,16 @@ pub(crate) async fn owner_read<T>(read: impl Future<Output = Result<T>>) -> Resu
 
 pub(crate) struct OwnerBatch {
     pub indices: Vec<usize>,
+    unresolved: HashSet<String>,
     scope: Option<Scope>,
     pin: Arc<Pin>,
 }
 
 impl OwnerBatch {
+    pub fn unresolved(&self, repo: &str) -> bool {
+        !self.unresolved.is_empty() && self.unresolved.contains(&repo.to_ascii_lowercase())
+    }
+
     pub async fn run<F: Future>(&self, read: F) -> F::Output {
         let read = PIN.scope(self.pin.clone(), read);
         match self.scope.clone() {
@@ -560,20 +566,22 @@ pub(crate) async fn owner_batches(gh: &dyn GitHub, repos: &[&str]) -> Vec<OwnerB
     if repos.is_empty() {
         return Vec::new();
     }
-    let batch = |indices: Vec<usize>, token| {
+    let batch = |indices: Vec<usize>, token, unresolved| {
         let names: Vec<_> = indices.iter().map(|&i| repos[i]).collect();
-        OwnerBatch { indices, scope: repos_scope(&names), pin: Arc::new(Pin(OnceCell::new_with(token))) }
+        OwnerBatch { indices, unresolved, scope: repos_scope(&names), pin: Arc::new(Pin(OnceCell::new_with(token))) }
     };
     let app = match gh.batch_app() {
         Ok(Some(app)) => app,
-        Ok(None) => return vec![batch((0..repos.len()).collect(), None)],
+        Ok(None) => return vec![batch((0..repos.len()).collect(), None, HashSet::new())],
         Err(e) => {
             warn_once(repos[0], &format!("{e:#}"));
-            return vec![batch((0..repos.len()).collect(), Some(None))];
+            let unresolved = repos.iter().map(|repo| repo.to_ascii_lowercase()).collect();
+            return vec![batch((0..repos.len()).collect(), Some(None), unresolved)];
         }
     };
     let mut owners = std::collections::BTreeMap::<String, Vec<usize>>::new();
     let mut user = Vec::new();
+    let mut unresolved = HashSet::new();
     for (i, repo) in repos.iter().enumerate() {
         match crate::github_app::split_repo(repo) {
             Some((owner, _)) => owners.entry(owner.to_ascii_lowercase()).or_default().push(i),
@@ -588,24 +596,28 @@ pub(crate) async fn owner_batches(gh: &dyn GitHub, repos: &[&str]) -> Vec<OwnerB
         let names: Vec<_> = indices.iter().map(|&i| repos[i]).collect();
         let scope = repos_scope(&names).unwrap();
         match app.read_selection(&owner, &scope.names, jiff::Timestamp::now(), route_by).await {
-            Ok(Some((token, outside))) => {
-                let (other, selected): (Vec<_>, Vec<_>) =
-                    indices.into_iter().partition(|&i| outside.contains(&repos[i].to_ascii_lowercase()));
+            Ok(Some(selection)) => {
+                let (other, selected): (Vec<_>, Vec<_>) = indices.into_iter().partition(|&i| {
+                    let key = repos[i].to_ascii_lowercase();
+                    selection.outside.contains(&key) || selection.unresolved.contains(&key)
+                });
+                unresolved.extend(selection.unresolved);
                 user.extend(other);
                 if !selected.is_empty() {
-                    batches.push(batch(selected, Some(Some(token))));
+                    batches.push(batch(selected, Some(Some(selection.token)), HashSet::new()));
                 }
             }
             Ok(None) => user.extend(indices),
             Err(e) => {
                 warn_once(&owner, &format!("{e:#}"));
+                unresolved.extend(names.into_iter().map(str::to_ascii_lowercase));
                 user.extend(indices);
             }
         }
     }
     if !user.is_empty() {
         user.sort_unstable();
-        batches.push(batch(user, Some(None)));
+        batches.push(batch(user, Some(None), unresolved));
     }
     batches
 }
