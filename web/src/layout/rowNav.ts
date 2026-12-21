@@ -57,7 +57,10 @@ export function firstRow(body: ParentNode): HTMLElement | undefined {
 }
 
 export function stopOf(el: Element | null): HTMLElement | null {
-  return el ? el.closest<HTMLElement>(ROW_STOPS) : null;
+  const details = el?.closest<HTMLElement>("tr.ini-details[data-key]");
+  if (!details) return el?.closest<HTMLElement>(ROW_STOPS) ?? null;
+  const owner = details.previousElementSibling;
+  return owner instanceof HTMLTableRowElement && owner.dataset.init === details.dataset.key ? owner : null;
 }
 
 function currentBody(root: ParentNode, active: Element | null): HTMLElement | null {
