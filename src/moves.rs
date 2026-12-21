@@ -215,7 +215,7 @@ impl Wf {
         let new = match self.store.meta_get(&key)? {
             Some(new) => new,
             None => {
-                let new = self.harness().transfer(old, &o.title).await?;
+                let new = self.harness().transfer(old, &o.run, &o.title).await?;
                 self.store.meta_set(&key, &new).map_err(|e| {
                     anyhow!(
                         "forked {} as {new}, but recording the fork failed, so nothing moved and answering \

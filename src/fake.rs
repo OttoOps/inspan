@@ -234,9 +234,14 @@ impl crate::harness::Harness for LimitedHarness {
         }
     }
 
-    fn transfer<'a>(&'a self, thread_id: &'a str, title: &'a str) -> BoxFut<'a, crate::harness::Result<String>> {
+    fn transfer<'a>(
+        &'a self,
+        thread_id: &'a str,
+        run_id: &'a str,
+        title: &'a str,
+    ) -> BoxFut<'a, crate::harness::Result<String>> {
         match self.features.pool_moves {
-            true => self.inner.transfer(thread_id, title),
+            true => self.inner.transfer(thread_id, run_id, title),
             false => {
                 Box::pin(async { Err(crate::harness::HarnessError::Unsupported("moving a thread to a new thread")) })
             }
@@ -1032,6 +1037,20 @@ impl FakeT3 {
                 let Some(src) = st.threads.get(id).cloned() else {
                     return Err(T3Error::Tool(format!("t3_thread_transfer: thread {id} not found")));
                 };
+                let kind = args["sourcePoint"]["type"].as_str().unwrap_or("latest_stable");
+                let runs = match st.runs.get(id) {
+                    Some(runs) => runs.clone(),
+                    None => vec![json!({"runId": src["latestRunId"], "status": src["status"]})],
+                };
+                let source = match kind {
+                    "run" => runs.iter().find(|r| r["runId"] == args["sourcePoint"]["runId"]),
+                    _ => runs.iter().find(|r| r["status"] == "completed"),
+                };
+                let Some(source) = source.map(|r| r["runId"].clone()) else {
+                    return Err(T3Error::Tool(format!(
+                        "t3_thread_transfer: No stable source run was found for fork source {kind}."
+                    )));
+                };
                 st.forks += 1;
                 let new = format!("fork:{}", st.forks);
                 let mut th = thread(&new, "idle", "2026-11-17T12:00:00Z");
@@ -1041,6 +1060,7 @@ impl FakeT3 {
                 th["title"] = args.get("title").cloned().unwrap_or_else(|| src["title"].clone());
                 th["latestRunId"] = Value::Null;
                 th["forkedFrom"] = json!(id);
+                th["forkedFromRun"] = source;
                 st.threads.insert(new.clone(), th);
                 Ok(json!({"sequence": st.forks, "targetThreadId": new}))
             }

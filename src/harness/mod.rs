@@ -323,7 +323,7 @@ pub trait Harness: Send + Sync {
         Box::pin(async { Err(HarnessError::Unsupported("reading a thread's model")) })
     }
 
-    fn transfer<'a>(&'a self, _thread_id: &'a str, _title: &'a str) -> BoxFut<'a, Result<String>> {
+    fn transfer<'a>(&'a self, _thread_id: &'a str, _run_id: &'a str, _title: &'a str) -> BoxFut<'a, Result<String>> {
         Box::pin(async { Err(HarnessError::Unsupported("moving a thread to a new thread")) })
     }
 
@@ -403,7 +403,7 @@ mod tests {
         let unsupported = [
             h.interrupt(&stop).await.unwrap_err(),
             h.configure("t", &model).await.unwrap_err(),
-            h.transfer("t", "x").await.map(drop).unwrap_err(),
+            h.transfer("t", "r", "x").await.map(drop).unwrap_err(),
             h.launch_status("req-1").await.map(drop).unwrap_err(),
         ];
         for e in unsupported {
