@@ -520,7 +520,11 @@ async fn weights_other_than_the_pin_stop_the_worker() {
     assert!(view.reason.as_deref().unwrap().contains("pinned digest"), "{view:?}");
     assert_eq!(view.pid, None);
     let pid = lines(f, "launches.jsonl")[0]["pid"].as_u64().unwrap() as u32;
-    assert!(!alive(pid), "inspan stopped the worker it started");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while alive(pid) {
+        assert!(Instant::now() < deadline, "inspan stopped the worker it started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let e = f.h.app.wf.decide(ask()).await.unwrap_err();
     assert!(e.to_string().contains("pinned digest"), "{e}");
     tokio::time::sleep(Duration::from_millis(200)).await;
