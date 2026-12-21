@@ -374,7 +374,7 @@ impl Wf {
         Ok(out)
     }
 
-    /// Read one owner's issues a pass, at most 100, in turn, so one query keeps that owner's credentials.
+    /// Read one owner's issues a pass, at most 100, in turn.
     async fn closing_found(&self) -> Result<Vec<ClosingPr>> {
         let known = self.known_issues()?;
         if known.is_empty() {
@@ -433,8 +433,7 @@ impl Wf {
             discovered.into_iter().map(|(name, id)| (name.clone(), Named::Is { name, id })).collect();
         for repos in owners.values() {
             for chunk in repos.chunks(REPO_NAMES_PER_BATCH) {
-                let scope: Vec<_> = chunk.iter().map(String::as_str).collect();
-                let read = match crate::github::as_repos(&scope, self.host.open_changes(&[], chunk)).await {
+                let read = match self.host.open_changes(&[], chunk).await {
                     Ok(read) => read,
                     Err(e) => {
                         tracing::warn!("closing pull requests: repository names unavailable: {e:#}");
@@ -487,10 +486,15 @@ impl Wf {
 
     pub(crate) async fn learn_closing_prs(&self) -> Result<bool> {
         let claims = self.store.closing_claims()?;
-        let found = self.closing_found().await;
+        let (found, names, states) = crate::github::owner_read(async {
+            let found = self.closing_found().await;
+            let discovered = found.as_deref().unwrap_or_default();
+            let names = self.closing_names(discovered, &claims).await?;
+            let states = self.released_states(&claims, discovered, &names).await?;
+            Ok((found, names, states))
+        })
+        .await?;
         let discovered = found.as_deref().unwrap_or_default();
-        let names = self.closing_names(discovered, &claims).await?;
-        let states = self.released_states(&claims, discovered, &names).await?;
         let _g = self.lock.lock().await;
         let linked = self.linked_github_prs()?;
         let mut changed = false;
@@ -656,14 +660,14 @@ impl Wf {
 
     /// Take onto the board, under Standalone, the open pull requests the board's user or its App
     /// bot opened in a watched repository that no ticket, worker, link or loose row shows. Reads
-    /// one owner's repositories a pass, at most 50, in turn, so one query keeps that owner's
-    /// credentials, and drops a standalone row once something else shows its pull request. The same
-    /// query reads the current name of each of that owner's repositories a claim or loose row names,
+    /// one owner's repositories a pass, at most 50, in turn, and drops a standalone row once
+    /// something else shows its pull request. The read also checks the current name of each
+    /// repository a claim or loose row names for that owner,
     /// so a pull request held under a renamed repository's other name is not taken twice, and a
     /// found pull request whose number such a name holds is left for a later pass while that name
     /// stays unread.
     pub(crate) async fn learn_standalone_prs(&self) -> Result<bool> {
-        let found = self.standalone_found().await;
+        let found = crate::github::owner_read(self.standalone_found()).await;
         if let Ok(read) = &found {
             for c in &read.changes {
                 self.record_github_repo_alias(&c.asked, &c.pr.key());

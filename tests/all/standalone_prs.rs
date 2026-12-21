@@ -1,7 +1,7 @@
 use crate::common::*;
 use inspan::board::{BOARD, Card};
 use inspan::fake::{
-    Failure, Rule, base_ref, check_run, github_pr, project, pull_request, review_threads, thread as thread_json,
+    Failure, Gate, Rule, base_ref, check_run, github_pr, project, pull_request, review_threads, thread as thread_json,
 };
 use serde_json::{Value, json};
 
@@ -47,6 +47,25 @@ fn loose_cards(h: &H) -> Vec<Card> {
 
 fn pr_cards(h: &H) -> Vec<Card> {
     h.app.wf.cards().unwrap().into_iter().filter(|c| c.kind == "report" && c.text.contains("acme/widgets#7")).collect()
+}
+
+#[tokio::test]
+async fn stalled_closing_and_standalone_reads_each_get_one_minute() {
+    let h = H::new();
+    watched(&h, &[REPO]);
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    let closing = Gate::new();
+    let standalone = Gate::new();
+    h.github.fault(Rule::on("closingPrs").gate(&closing));
+    h.github.fault(Rule::on("openPrs").gate(&standalone));
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let pass = tokio::time::timeout(std::time::Duration::from_secs(125), h.app.wf.reconcile()).await.unwrap();
+    let err = format!("{:#}", pass.unwrap_err());
+    assert!(err.contains("pull requests that close board issues: GitHub gave no answer in 60s"), "{err}");
+    assert!(err.contains("standalone pull requests: GitHub gave no answer in 60s"), "{err}");
+    assert!(start.elapsed().as_secs() >= 120);
 }
 
 #[tokio::test]

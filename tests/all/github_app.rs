@@ -2325,6 +2325,128 @@ async fn a_renamed_repository_follows_github_s_redirect() {
     assert_eq!(app.unreachable(&token, "acme", &["old-widgets"], true, now()).await.unwrap(), None);
 }
 
+#[tokio::test]
+async fn owner_reads_split_by_app_reachability() {
+    use inspan::codehost::{ChangeRef, CodeHost, Named};
+    use inspan::report_state::{IssueAsk, ReadOutcome};
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var_os("INSPAN_TEST_OWNER_READS").is_none() {
+        let fake = Fake::new();
+        fake.select(11, &["a"]);
+        let cli = Cli::with(Setup::with(fake).await);
+        let dir = cli.s.dir.path();
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            r#"#!/bin/sh
+input=$(cat)
+case "$GH_TOKEN" in
+    "$EXPECTED_APP") repo=a ;;
+    "") repo=b ;;
+    *) exit 1 ;;
+esac
+printf '%s\n' "$input" >> "$repo.calls"
+[ ! -f "$repo.fail" ] || exit 1
+case "$input" in
+    *ReportStates*) cat "$repo.issue" ;;
+    *ClosingPrs*) cat "$repo.closing" ;;
+    *OpenPrs*) cat "$repo.open" ;;
+    *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (repo, number) in [("a", 1), ("b", 2)] {
+            let name = format!("acme/{repo}");
+            let repository = json!({"id": repo, "nameWithOwner": name});
+            let issue = json!({"id": repo, "number": number, "repository": repository, "state": "OPEN",
+                "closedAt": null, "createdAt": NOW});
+            let answer = if repo == "a" { issue } else { json!({"issue":issue}) };
+            let pr = json!({"number": number, "url": format!("https://github.com/{name}/pull/{number}"),
+                "repository": repository, "state": "OPEN"});
+            let write =
+                |op, data| std::fs::write(dir.join(format!("{repo}.{op}")), json!({"data":data}).to_string()).unwrap();
+            write("issue", json!({"q0":answer, "q1":{"issue":null}}));
+            write("closing", json!({"r0":{"i0":{"closedByPullRequestsReferences":{"nodes":[pr]}}}}));
+            write("open", json!({"r0":{"nameWithOwner":name,"pullRequests":{"nodes":[pr]}}, "n0":repository}));
+        }
+        let mut cmd = command(&std::env::current_exe().unwrap(), &cli.config, dir);
+        cmd.args(["--exact", "github_app::owner_reads_split_by_app_reachability", "--nocapture"])
+            .env("INSPAN_TEST_OWNER_READS", "1")
+            .env("EXPECTED_APP", Fake::token(1))
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()));
+        let (ok, out, err) = finish(cmd, "").await;
+        assert!(ok, "{out}\n{err}");
+        assert_eq!(cli.s.fake.repo_lookups.load(Ordering::SeqCst), 2);
+        assert_eq!(cli.s.fake.mints.load(Ordering::SeqCst), 1);
+        return;
+    }
+
+    let host = inspan::github_host::GithubHost::new(Arc::new(inspan::github::GhCli::default()));
+    let repos = ["acme/b".to_owned(), "acme/a".to_owned()];
+    let asks = [
+        IssueAsk { repo: repos[0].clone(), number: 2, node: None },
+        IssueAsk { repo: repos[1].clone(), number: 1, node: Some("a".into()) },
+        IssueAsk { repo: "Acme/B".into(), number: 3, node: None },
+    ];
+    let issues = [ChangeRef::github(&repos[0], 2), ChangeRef::github(&repos[1], 1)];
+    let reads = host.issue_states(&asks).await.unwrap();
+    assert!(
+        matches!(&reads[..], [ReadOutcome::Found(b), ReadOutcome::Found(a), ReadOutcome::Failed]
+        if b.repo == repos[0] && a.repo == repos[1]),
+        "{reads:?}"
+    );
+    let closing = host.closing_prs(&issues).await.unwrap();
+    assert_eq!(
+        closing.iter().map(|c| (&c.issue, &c.pr)).collect::<Vec<_>>(),
+        [(&issues[0], &issues[0]), (&issues[1], &issues[1])]
+    );
+    let names = host.open_changes(&[], &repos).await.unwrap();
+    assert!(names.changes.is_empty());
+    let open = host.open_changes(&repos, &repos).await.unwrap();
+    assert_eq!(open.changes.iter().map(|c| &c.asked).collect::<Vec<_>>(), [&repos[0], &repos[1]]);
+    assert_eq!(open.names, names.names);
+    for repo in ["a", "b"] {
+        let name = format!("acme/{repo}");
+        assert_eq!(names.names[&name], Named::Is { name: name.clone(), id: repo.into() });
+        let calls = std::fs::read_to_string(format!("{repo}.calls")).unwrap();
+        let vars: Vec<Value> =
+            calls.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["variables"].take()).collect();
+        assert_eq!(vars.len(), 4);
+        assert_eq!(
+            vars[0],
+            if repo == "a" {
+                json!({"id0":"a"})
+            } else {
+                json!({"ro0":"acme","rn0":"b","in0":2,"ro1":"Acme","rn1":"B","in1":3})
+            }
+        );
+        assert_eq!(vars[1]["r0"], repo);
+        assert!(vars[1].get("r1").is_none());
+        assert_eq!(vars[2], json!({"p0":"acme","q0":repo}));
+        assert_eq!(vars[3], json!({"p0":"acme","q0":repo,"o0":"acme","r0":repo}));
+    }
+
+    let held = host.open_changes(&repos[1..], &repos[..1]).await.unwrap();
+    assert_eq!(held.changes, open.changes[1..]);
+    assert_eq!(held.names.len(), 1);
+    assert_eq!(held.names["acme/b"], names.names["acme/b"]);
+
+    std::fs::write("b.fail", "").unwrap();
+    assert!(matches!(
+        &host.issue_states(&asks).await.unwrap()[..],
+        [ReadOutcome::Failed, ReadOutcome::Found(_), ReadOutcome::Failed]
+    ));
+    assert_eq!(host.closing_prs(&issues).await.unwrap(), closing[1..]);
+    let partial = host.open_changes(&repos, &repos).await.unwrap();
+    assert_eq!(partial.changes, open.changes[1..]);
+    assert!(!partial.names.contains_key("acme/b"));
+    std::fs::write("a.fail", "").unwrap();
+    assert!(host.open_changes(&repos, &repos).await.is_err());
+}
+
 struct FlipMint {
     config: GithubAppConfig,
     cache: PathBuf,

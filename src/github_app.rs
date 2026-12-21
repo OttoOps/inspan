@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use futures_util::{StreamExt, stream};
 use jiff::{SignedDuration, Timestamp};
 use reqwest::{Method, StatusCode};
 use ring::rand::SystemRandom;
@@ -97,6 +98,7 @@ impl Need {
 const API_VERSION: &str = "2022-11-28";
 const MESSAGE_CAP: usize = 200;
 const REDIRECTS: usize = 3;
+const REPO_LOOKUPS_IN_FLIGHT: usize = 8;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -280,18 +282,10 @@ impl GithubApp {
             let reachable = match known {
                 Some(r) => r,
                 None => {
-                    let found = self.repo_installation(&owner, name, now).await?;
-                    let reachable = found == Some(token.installation);
-                    let check = RepoCheck {
-                        installation: token.installation,
-                        reachable,
-                        until: now.checked_add(MISS_TTL).map(iso).unwrap_or_default(),
-                    };
+                    let check = self.check_repo(&owner, name, token.installation, now).await?;
+                    let reachable = check.reachable;
                     if !token.all_repos {
-                        let _ = self.update_cache(|c| {
-                            c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
-                            c.repos.insert(key, check);
-                        });
+                        self.save_checks([(key, check)], now);
                     }
                     reachable
                 }
@@ -301,6 +295,80 @@ impl GithubApp {
             }
         }
         Ok(None)
+    }
+
+    async fn check_repo(&self, owner: &str, name: &str, installation: u64, now: Timestamp) -> Result<RepoCheck> {
+        if !is_repo_name(name) {
+            bail!("{name:?} is not a GitHub repository name");
+        }
+        let reachable = self.repo_installation(owner, name, now).await? == Some(installation);
+        Ok(RepoCheck { installation, reachable, until: now.checked_add(MISS_TTL).map(iso).unwrap_or_default() })
+    }
+
+    fn save_checks(&self, checks: impl IntoIterator<Item = (String, RepoCheck)>, now: Timestamp) {
+        let _ = self.update_cache(|c| {
+            c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+            c.repos.extend(checks);
+        });
+    }
+
+    pub(crate) async fn read_selection(
+        &self,
+        owner: &str,
+        names: &[String],
+        now: Timestamp,
+    ) -> Result<Option<(Secret, HashSet<String>)>> {
+        if self.known_missing(owner, now) {
+            return Ok(None);
+        }
+        let Some(token) = self.token(owner, now).await? else {
+            bail!("the GitHub App has no installation on {owner}");
+        };
+        let mut outside = HashSet::new();
+        if token.all_repos {
+            return Ok(Some((token.token, outside)));
+        }
+        let cache = self.load_cache();
+        let mut missing = Vec::new();
+        for name in names {
+            let key = repo_key(owner, name);
+            match cache.repos.get(&key).and_then(|c| c.holds(token.installation, now)) {
+                Some(true) => {}
+                Some(false) => {
+                    outside.insert(key);
+                }
+                None => missing.push(name.clone()),
+            }
+        }
+        let owner = owner.to_ascii_lowercase();
+        let owner = owner.as_str();
+        let mut lookups = stream::iter(missing)
+            .map(|name| async move {
+                let result = self.check_repo(owner, &name, token.installation, now).await;
+                (name, result)
+            })
+            .buffer_unordered(REPO_LOOKUPS_IN_FLIGHT);
+        let mut fresh = Vec::new();
+        while let Some((name, result)) = lookups.next().await {
+            let key = repo_key(owner, &name);
+            match result {
+                Ok(check) => {
+                    if !check.reachable {
+                        warn_once(owner, &unreachable_reason(owner, &name));
+                        outside.insert(key.clone());
+                    }
+                    fresh.push((key, check));
+                }
+                Err(e) => {
+                    warn_once(owner, &format!("{e:#}"));
+                    outside.insert(key);
+                }
+            }
+        }
+        if !fresh.is_empty() {
+            self.save_checks(fresh, now);
+        }
+        Ok(Some((token.token, outside)))
     }
 
     /// Whether this App's installation routes `owner/name`.
@@ -958,15 +1026,27 @@ pub fn fallback_line(reason: &str, then: &str) -> String {
     format!("inspan github-app: {}; {then}", lines.join(" "))
 }
 
-pub async fn own_call_token(owner: &str, names: &[&str]) -> Result<Option<Secret>, String> {
+pub(crate) fn warn_once(owner: &str, reason: &str) {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    let key = format!("{owner}\n{reason}");
+    let fresh = SEEN.get_or_init(Default::default).lock().is_ok_and(|mut seen| seen.insert(key));
+    if fresh {
+        tracing::warn!("{}", fallback_line(reason, "the service's gh uses your own GitHub login"));
+    }
+}
+
+pub(crate) fn own_config() -> Result<Option<GithubAppConfig>> {
     if token_in_env() {
         return Ok(None);
     }
-    let config = crate::config::Config::load(&crate::config::default_path()).map_err(|e| format!("{e:#}"))?;
-    if config.github_app.is_none() {
+    Ok(crate::config::Config::load(&crate::config::default_path())?.github_app)
+}
+
+pub async fn own_call_token(owner: &str, names: &[&str]) -> Result<Option<Secret>, String> {
+    let Some(config) = own_config().map_err(|e| format!("{e:#}"))? else {
         return Ok(None);
-    }
-    match route(config.github_app.as_ref(), GithubApp::default_cache_path(), owner, names, Timestamp::now()).await {
+    };
+    match route(Some(&config), GithubApp::default_cache_path(), owner, names, Timestamp::now()).await {
         Route::App(token) => Ok(Some(token.token)),
         Route::Known(_) => Ok(None),
         Route::User(reason) => Err(reason),

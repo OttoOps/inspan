@@ -551,11 +551,13 @@ opens with `gh` show the App's bot as their author.
 do not set `T3CODE_THREAD_ID`, and the service removes it from each `gh`
 call's environment in any case, so the `gh` link passes the call through and
 never overrides its choice. `inspan update` does the same, also when an
-agent runs it. Its
-`gh` calls run with an
-installation token when every repository they name has one owner, which
-covers its batched reads, and when the owner's installation reaches every
-one of those repositories. Writes that name only node IDs, such as adding a
+agent runs it. The service uses an installation token when the repositories
+in a call share an owner and the installation reaches them all. For reported
+issues, closing pull requests and standalone pull requests, the board splits
+each owner's batch by repository access. It queries the repositories the App
+can reach with its token and the rest separately with your login. This also
+applies to repository names the board checks for renames.
+Writes that name only node IDs, such as adding a
 label, linking issues or setting an issue's status, use the repository they
 change, and both repositories when they link two issues; the installation
 must reach each of them.

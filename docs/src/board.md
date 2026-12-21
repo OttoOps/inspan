@@ -5404,16 +5404,23 @@ a tracked pull request is queued or waiting, and every
 one too, at most once every 30 seconds.
 `docs/adr/0002-github-reconcile.md` in the repository has the reasoning.
 
-Before that query, each check that knows any GitHub issue, from an open
-ticket or from New issues, runs one more query. It asks the issues of one
+Before that query, the board checks for closing pull requests, standalone
+pull requests and changes to reported issues. Each of these three reads has
+60 seconds, including the time to check repository access. When the GitHub
+App reaches only some repositories in an owner's batch, the board queries
+those with the App token and the rest separately with your login. If one
+query fails, the board keeps the other query's results.
+
+For closing pull requests, the board takes GitHub issues from open tickets
+and New issues. It asks about the issues of one
 repository owner, up to 100 of them, taking the other owners and the rest in
 turn on later checks, for their open pull requests from
 `closedByPullRequestsReferences`, grouped by repository, and puts those the
 board does not already show in PRs in progress. It reads up to 100 closing
 references for each issue, then asks for the next page of each issue that has
-one, in one more query that holds only those issues, up to 500 references an
-issue. GitHub lists merged pull requests there too, so they count toward
-those limits. Every page runs on the App's token, or on your own `gh` login,
+one, grouping those issues by credential, up to 500 references an issue.
+GitHub lists merged pull requests there too, so they count toward those
+limits. Every page runs on the App's token, or on your own `gh` login,
 as the first page chose.
 A check that knows no issue makes no such call.
 `docs/adr/0037-read-closing-pull-requests-on-the-reconcile.md`,
@@ -5421,7 +5428,7 @@ A check that knows no issue makes no such call.
 `docs/adr/0042-pin-one-github-identity-across-a-paged-read.md` have the
 reasoning.
 
-Each check that has a watched repository then runs one more query for
+Each check that has a watched repository then looks for
 [standalone pull requests](#what-the-page-shows). It reads one owner's
 repositories, up to 50 of them, taking the other owners and the rest in turn
 on later checks, for up to 100 open pull requests each with their title and
@@ -5434,8 +5441,8 @@ repository makes no such call.
 `docs/adr/0039-show-the-boards-own-open-pull-requests-as-standalone.md` has
 the reasoning.
 
-Each check with a [new issue](#new-issues) due for a read then runs one more
-query. It asks GitHub about the due entries of one repository owner, up to
+When a [new issue](#new-issues) is due for a read, the board then asks
+GitHub about the due entries of one repository owner, up to
 100 of them in up to 20 repositories. The entry that has waited longest goes
 first, counting from its last read or, before any read, from when it was
 reported, and later checks take the other owners and the rest in turn. It

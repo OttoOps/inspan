@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OnceCell;
 
-use crate::github_app::Secret;
+use crate::github_app::{GithubApp, Secret, warn_once};
 
 use crate::t3::BoxFut;
 
@@ -283,6 +283,10 @@ pub const FLOW_PR_FILES: &str = "query FlowPrFiles($id: ID!, $after: String!) {
 pub const FLOW_BRANCH_MERGED: &str = "query FlowBranchMerged(";
 
 pub trait GitHub: Send + Sync {
+    fn batch_app(&self) -> Result<Option<GithubApp>> {
+        Ok(None)
+    }
+
     fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> BoxFut<'a, Result<Value>>;
 
     fn graphql_with_headers<'a>(
@@ -329,6 +333,10 @@ impl Drop for WroteOnDrop<'_> {
 }
 
 impl GitHub for CountingWrites {
+    fn batch_app(&self) -> Result<Option<GithubApp>> {
+        self.inner.batch_app()
+    }
+
     fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> BoxFut<'a, Result<Value>> {
         self.counted(query, self.inner.graphql(query, variables))
     }
@@ -345,6 +353,10 @@ impl GitHub for CountingWrites {
 
 /// The GitHub identity a call runs as: an App installation token, or `None` for the user's own login.
 pub trait CallIdentity: Send + Sync {
+    fn batch_app(&self) -> Result<Option<GithubApp>> {
+        Ok(None)
+    }
+
     fn token<'a>(&'a self, scope: &'a Scope) -> BoxFut<'a, std::result::Result<Option<Secret>, String>>;
 }
 
@@ -352,6 +364,12 @@ pub trait CallIdentity: Send + Sync {
 pub struct AppRoute;
 
 impl CallIdentity for AppRoute {
+    fn batch_app(&self) -> Result<Option<GithubApp>> {
+        crate::github_app::own_config()?
+            .map(|config| GithubApp::new(&config, GithubApp::default_cache_path()))
+            .transpose()
+    }
+
     fn token<'a>(&'a self, scope: &'a Scope) -> BoxFut<'a, std::result::Result<Option<Secret>, String>> {
         Box::pin(async move {
             let names: Vec<&str> = scope.names.iter().map(String::as_str).collect();
@@ -378,6 +396,10 @@ impl GhCli {
 }
 
 impl GitHub for GhCli {
+    fn batch_app(&self) -> Result<Option<GithubApp>> {
+        self.identity.batch_app()
+    }
+
     fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> BoxFut<'a, Result<Value>> {
         self.graphql_with_headers(query, variables, &[])
     }
@@ -491,6 +513,63 @@ tokio::task_local! {
     static SCOPE: Scope;
 }
 
+pub(crate) async fn owner_read<T>(read: impl Future<Output = Result<T>>) -> Result<T> {
+    const DEADLINE: Duration = Duration::from_secs(60);
+    tokio::time::timeout(DEADLINE, read)
+        .await
+        .map_err(|_| anyhow!("GitHub gave no answer in {}s", DEADLINE.as_secs()))?
+}
+
+pub(crate) struct OwnerBatch {
+    pub indices: Vec<usize>,
+    scope: Option<Scope>,
+    pin: Arc<Pin>,
+}
+
+impl OwnerBatch {
+    pub async fn run<F: Future>(&self, read: F) -> F::Output {
+        let read = PIN.scope(self.pin.clone(), read);
+        match self.scope.clone() {
+            Some(scope) => SCOPE.scope(scope, read).await,
+            None => read.await,
+        }
+    }
+}
+
+pub(crate) async fn owner_batches(gh: &dyn GitHub, repos: &[&str]) -> Vec<OwnerBatch> {
+    if repos.is_empty() {
+        return Vec::new();
+    }
+    let scope = repos_scope(repos);
+    let single =
+        |pin| vec![OwnerBatch { indices: (0..repos.len()).collect(), scope: scope.clone(), pin: Arc::new(pin) }];
+    let Some(scope) = &scope else { return single(Pin::default()) };
+    let selection = match gh.batch_app() {
+        Ok(Some(app)) => app.read_selection(&scope.owner, &scope.names, jiff::Timestamp::now()).await,
+        Ok(None) => return single(Pin::default()),
+        Err(e) => Err(e),
+    };
+    let pinned = |token| Pin(OnceCell::new_with(Some(token)));
+    let (token, outside) = match selection {
+        Ok(Some(selection)) => selection,
+        Ok(None) => return single(pinned(None)),
+        Err(e) => {
+            warn_once(&scope.owner, &format!("{e:#}"));
+            return single(pinned(None));
+        }
+    };
+    let (user, app): (Vec<_>, Vec<_>) =
+        (0..repos.len()).partition(|&i| outside.contains(&repos[i].to_ascii_lowercase()));
+    [(app, Some(token)), (user, None)]
+        .into_iter()
+        .filter(|(indices, _)| !indices.is_empty())
+        .map(|(indices, token)| {
+            let names: Vec<_> = indices.iter().map(|&i| repos[i]).collect();
+            OwnerBatch { indices, scope: repos_scope(&names), pin: Arc::new(pinned(token)) }
+        })
+        .collect()
+}
+
 pub async fn as_repos<F: std::future::Future>(repos: &[&str], f: F) -> F::Output {
     match repos_scope(repos) {
         Some(scope) => SCOPE.scope(scope, f).await,
@@ -548,15 +627,6 @@ pub fn request_scope(variables: &Value) -> Option<Scope> {
     }
     let names = if every_named { names } else { Vec::new() };
     owner.map(|o| Scope::new(o, names))
-}
-
-fn warn_once(owner: &str, reason: &str) {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
-    let key = format!("{owner}\n{reason}");
-    let fresh = SEEN.get_or_init(Default::default).lock().is_ok_and(|mut seen| seen.insert(key));
-    if fresh {
-        tracing::warn!("{}", crate::github_app::fallback_line(reason, "the service's gh uses your own GitHub login"));
-    }
 }
 
 pub fn gh_response(ok: bool, stdout: &[u8], stderr: &[u8]) -> Result<Value> {
