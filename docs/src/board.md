@@ -4462,6 +4462,8 @@ the current picks:
 
 Each issue then shows its own result, and the footer sums them up. When some
 failed, **Retry N failed** sends the same action again for those issues only.
+If the GitHub node ID changes or disappears, the planner holds that pick.
+Remove it and pick it again to act on the issue now at that address.
 When no reply comes back, each issue says it may or may not have applied.
 A launch that T3 has not confirmed says so, since the board sends it again
 itself. Neither offers a retry, and the planner will not send that action for
@@ -5124,8 +5126,9 @@ no library:
   says how many issues changed and lists each one that failed, by number,
   with the reason; the rest stay applied, and **Select failed** narrows the
   selection to the failures so you can retry them. The selection stays
-  through live updates. An issue that leaves the graph drops out of it, and
-  the grouped and expanded zoom levels hide the bar until All issues is back.
+  through live updates. An issue drops out of the selection if it leaves the
+  graph or its GitHub node ID changes. **Select failed** skips it too.
+  The grouped and expanded zoom levels hide the bar until All issues is back.
 - **Keyboard.** The graph is one tab stop. The arrow keys move between
   issues lane by lane and left to right, as do `j` and `k` while single-key
   shortcuts are on, and Home and End jump to the first and last, and `x`

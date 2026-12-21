@@ -934,7 +934,7 @@ describe("Dependency graph pane", () => {
       expect(bulkFlow).not.toHaveBeenCalled();
     });
 
-    it("asks again when the same reference now points at a different GitHub node", async () => {
+    it("drops a replaced issue from the selection until explicitly picked again", async () => {
       const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(2)], flow: null }));
       const v = ten(false);
       let read = v;
@@ -944,11 +944,26 @@ describe("Dependency graph pane", () => {
       read = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((n) => (n.number === 2 ? { ...n, node: "I_new" } : n)) } };
       await act(() => store.refreshFlow({ force: true }));
       await settle();
-      const launch = within(bar()).getByRole("button", { name: /Launch 1 of/ });
-      await user.click(launch);
-      expect(bulkFlow).not.toHaveBeenCalled();
-      await user.click(launch);
+      expect(selectedIds()).toEqual([]);
+      expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+      fireEvent.click(btn(2), { ctrlKey: true });
+      await user.click(within(bar()).getByRole("button", { name: /Launch 1 of/ }));
       expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_new" }] });
+    });
+
+    it("keeps matching lane picks and skips a replacement when selecting failed issues", async () => {
+      const v = ten(false);
+      const flow = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((n) => (n.number === 2 ? { ...n, node: "I_new" } : n)) } };
+      const bulkFlow = vi.fn(async () => ({ ok: false, action: "addToFlow", results: [res(1, false, "Try again"), res(2, false, "Another issue")], flow }));
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: v, api: { bulkFlow } });
+      await settle();
+      fireEvent.contextMenu(lane("core"));
+      await user.click(screen.getByRole("menuitem", { name: "Select the issues in lane core" }));
+      await user.click(within(bar()).getByRole("button", { name: /Add .*selected issues to the flow/ }));
+      await settle();
+      expect(selectedIds()).not.toContain("acme/widgets#2");
+      await user.click(screen.getByRole("button", { name: "Select failed" }));
+      expect(selectedIds()).toEqual(["acme/widgets#1"]);
     });
 
     it("asks again when a refresh changes which selected issues Launch now starts", async () => {
