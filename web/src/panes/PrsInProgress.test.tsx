@@ -190,6 +190,11 @@ describe("PRs in progress pane", () => {
 
   it.each([
     ["Merge #81?", []],
+    ["For [[issue:acme/gizmo#81]], PR acme/widgets#81 is ready to merge.", ["PR #81"]],
+    ['Reply "merge acme/gizmo#81" or merge PR acme/widgets#81.', ["PR #81"]],
+    ["Merge [[pr:acme/widgets PR #81]]?", ["PR #81"]],
+    ["Merge acme/widgets#81 after https://github.com/acme/gizmo/pull/81 and https://github.com/acme/ledger/pull/82 land, here: https://github.com/acme/widgets/issues/12", ["PR #81"]],
+    ["Merge acme/widgets#81".padStart(400, " ") + "...", []],
     ["Merge #81 after https://github.com/acme/gizmo/pull/81 lands.", []],
     ["Merge [[pr:gizmo#81]]?", ["PR acme/gizmo#81"]],
     ["Merge github.com/acme/widgets#81?", ["PR #81"]],
@@ -210,6 +215,21 @@ describe("PRs in progress pane", () => {
 
   it("rejects a different repository even when the ticket shows only one PR", async () => {
     await mount({ tree: [ticket(12, { pr: pr(81) })], cards: [card({ ticket: "th-12", text: "Merge acme/gizmo#81?" })] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
+  });
+
+  it("counts a PR shared with an earlier ticket before deciding a number is unique", async () => {
+    const shared = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const tree = [ticket(11, { pr: shared }), ticket(12, { pr: pr(81), otherPrs: [shared] })];
+    await mount({ tree, cards: [card({ ticket: "th-12", text: "Merge #81?" })] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
+  });
+
+  it.each([
+    ["Merge PR acme/widgets#81?", "https://gitlab.example/acme/widgets/-/merge_requests/81"],
+    ["Merge forge.example/acme/widgets#81?", "https://github.com/forge.example/acme/widgets/pull/81"],
+  ])("keeps %s off a different forge or change type", async (text, url) => {
+    await mount({ tree: [ticket(12, { pr: pr(81, { url }) })], cards: [card({ ticket: "th-12", text })] });
     expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
   });
 
@@ -554,6 +574,11 @@ describe("PRs in progress pane", () => {
         at: minsAgo(3),
         ...overrides,
       }) as unknown as JsonValue;
+
+    it("resolves a short repository token to a unique standalone PR", async () => {
+      await mount({ tree: [], loosePrs: [loose(605)], cards: [card({ ticket: null, text: "Merge [[pr:widgets#605]]?" })] });
+      expect(screen.getByRole("button", { name: /^View the decision/ })).toBeInTheDocument();
+    });
 
     it("keeps a ticketless number-only gate off a standalone PR", async () => {
       await mount({ tree: [], loosePrs: [loose(605)], cards: [card({ ticket: null, text: "Merge #605?" })] });

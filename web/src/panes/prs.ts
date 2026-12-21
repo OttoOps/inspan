@@ -2,7 +2,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { MarkState } from "./Mark";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeNum, forgeLabel } from "../forge";
-import { isMergeGate, mergeTarget, plain, refKey, safeUrl, shortRef } from "./needs";
+import { isMergeGate, mergeRowTarget, refKey, safeUrl, shortRef } from "./needs";
 import { AD_HOC, ownState, tixKey, titleOf, workerState, type Dispatch, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
 type PrMark = MarkState;
@@ -98,31 +98,23 @@ function changeAt(url: string) {
   return { host, repo: m[2]!, kind: m[3], number: Number(m[4]) };
 }
 
-function rowForGate(card: PlacedCard, rows: readonly PrRow[]): PrRow | null {
-  const at = mergeTarget(card);
-  if (!at) return null;
-  const text = plain(card.text);
-  const named = /\bmerge\s+(?:(?:PR|MR|pull request|merge request)\s+)?([\w.-]+(?:\/[\w.-]+)*)?[#!](\d+)\b/i.exec(text);
-  const url = card.prUrl ?? (!named || /\bhere:/i.test(text) ? at.url : null);
-  const inScope = (r: PrRow) => !card.ticket || card.ticket === r.t.thread;
-  if (url) {
-    const id = prIdentity(url);
-    return rows.find((r) => r.pr && inScope(r) && prIdentity(r.pr.url) === id) ?? null;
-  }
-
-  const ref = named ?? /([\w.-]+(?:\/[\w.-]+)+)[#!](\d+)\b/.exec(text);
-  const path = ref?.[1]?.toLowerCase().replace(/^www\.github\.com\//, "github.com/");
-  const number = ref ? Number(ref[2]) : at.number;
-  const matches = rows.filter((r) => {
-    if (!r.pr || r.pr.number !== number || !inScope(r)) return false;
-    if (!path) return true;
-    const row = changeAt(r.pr.url);
-    if (!row) return false;
-    return path === row.repo || path === `${row.host}/${row.repo}` || path === row.repo.split("/").at(-1);
+function rowForGate(card: PlacedCard, rows: readonly PrRow[], tickets: ReadonlyMap<string, Set<string>>): PrRow | null {
+  const target = mergeRowTarget(card);
+  if (!target) return null;
+  const id = target.url ? prIdentity(target.url) : null;
+  const matches = rows.filter(({ pr }) => {
+    if (!pr || pr.number !== target.n) return false;
+    const key = prIdentity(pr.url);
+    if (card.ticket && !tickets.get(key)?.has(card.ticket)) return false;
+    if (id) return key === id;
+    const row = changeAt(pr.url);
+    if (!row || (target.mr !== undefined && target.mr !== (row.kind === "merge_requests"))) return false;
+    if (target.host && target.host.replace(/^www\.github\.com$/, "github.com") !== row.host) return false;
+    return !target.repo || target.repo === (target.short ? row.repo.split("/").at(-1) : row.repo);
   });
   const [row] = matches;
   if (matches.length !== 1 || !row) return null;
-  return row.t.thread || path?.includes("/") ? row : null;
+  return row.t.thread || target.repo ? row : null;
 }
 
 export interface Station {
@@ -210,7 +202,15 @@ export function prIdentity(url: string): string {
 
 export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[], loose: readonly LoosePr[] = []): PrRow[] {
   const rows: PrRow[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, Set<string>>();
+  function repeated(id: string, t: Ticket): boolean {
+    const existing = seen.get(id);
+    const threads = existing ?? new Set<string>();
+    if (t.thread) threads.add(t.thread);
+    if (existing) return true;
+    seen.set(id, threads);
+    return false;
+  }
   for (const t of tickets) {
     if (t.done) continue;
     const of = t.progress?.of ?? 0;
@@ -223,8 +223,7 @@ export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[],
       for (const pr of [...prs, ...(wip ? [null] : [])]) {
         const key = pr ? `pr:${pr.url}` : `w:${w?.thread ?? ""}`;
         const id = pr ? prIdentity(pr.url) : key.toLowerCase();
-        if (seen.has(id)) continue;
-        seen.add(id);
+        if (repeated(id, t)) continue;
         const verdict = pr ? prVerdict(pr) : null;
         rows.push({
           key,
@@ -242,15 +241,15 @@ export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[],
   }
   for (const p of loose) {
     const pr = livePr(p);
-    if (!pr || seen.has(prIdentity(pr.url))) continue;
-    seen.add(prIdentity(pr.url));
-    const key = `pr:${pr.url}`;
+    if (!pr) continue;
     const t = looseTicket(p, tickets);
+    if (repeated(prIdentity(pr.url), t)) continue;
+    const key = `pr:${pr.url}`;
     const verdict = prVerdict(pr);
     rows.push({ key, t, w: null, pr, s: stationOf(null, pr, t, cards), of: 0, merged: verdict === "merged", closed: verdict === "closed", at: Date.parse(p.at ?? "") || 0 });
   }
   for (const card of cards) {
-    const row = rowForGate(card, rows);
+    const row = rowForGate(card, rows, seen);
     if (row && !row.merged && !row.closed && !row.s.card) row.s = { ...row.s, kind: "gate", card };
   }
   return rows.sort((a, b) => RANK[a.s.kind] - RANK[b.s.kind] || b.at - a.at);
