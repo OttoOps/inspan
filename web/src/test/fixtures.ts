@@ -85,6 +85,7 @@ export function boardState(overrides: Partial<BoardState> = {}): BoardState {
       openLinks: "tab",
       undoSecs: 5,
       update: null,
+      restart: { calls: 0, drainSecs: 40 },
       skills: null,
       modelsRev: 0,
       modelsSession: "s",

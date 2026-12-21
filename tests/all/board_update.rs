@@ -5,7 +5,7 @@ use futures_util::future::BoxFuture;
 use inspan::board_update::{Launcher, UpdateJob, UpdateProgress, UpdateStage, Updater, read_progress, write_progress};
 use serde_json::{Value, json};
 
-use crate::board::{Srv, start};
+use crate::board::{Srv, next_state, start};
 use crate::common::*;
 
 const PORT: u16 = 47999;
@@ -265,6 +265,34 @@ async fn checking_for_a_newer_offer_requires_csrf_and_never_installs() {
     assert_eq!(s.post(route, json!({}), None, None).await.status(), 403);
     assert_eq!(s.post(route, json!({}), Some(&s.csrf()), None).await.status(), 202);
     assert!(launcher.jobs().is_empty());
+}
+
+#[tokio::test]
+async fn the_board_counts_the_calls_in_flight_and_says_what_a_restart_does_to_them() {
+    let s = start(H::new()).await;
+    let drain = inspan::server::Grace::default().drain.as_secs();
+    let secs = if cfg!(target_os = "linux") { json!(drain) } else { Value::Null };
+    let calls = [s.h.app.drain.admit().unwrap(), s.h.app.drain.admit().unwrap()];
+    let want = json!({"calls": 2, "drainSecs": secs});
+    assert_eq!(s.get("/api/state").await["service"]["restart"], want);
+    assert_eq!(s.get("/api/update/restart").await, want);
+    drop(calls);
+    assert_eq!(s.get("/api/update/restart").await, json!({"calls": 0, "drainSecs": secs}));
+}
+
+#[tokio::test]
+async fn a_changing_call_count_pushes_no_board_state() {
+    let s = start(H::new()).await;
+    let mut r = s.http.get(format!("{}/api/events", s.base)).send().await.unwrap();
+    let mut buf = Vec::new();
+    let first = next_state(&mut r, &mut buf).await;
+    assert_eq!(first["service"]["restart"]["calls"], 0, "{first}");
+    let call = s.h.app.drain.admit().unwrap();
+    let pushed = tokio::time::timeout(std::time::Duration::from_millis(600), next_state(&mut r, &mut buf)).await;
+    assert!(pushed.is_err(), "a call started and the board state was pushed: {pushed:?}");
+    s.h.app.wf.changed();
+    assert_eq!(next_state(&mut r, &mut buf).await["service"]["restart"]["calls"], 1);
+    drop(call);
 }
 
 #[tokio::test]

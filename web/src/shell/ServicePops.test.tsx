@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { RestartView } from "../api/generated/RestartView";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import { boardState } from "../test/fixtures";
 import type { DictSnapshot, Dictation } from "../voice/dictation";
@@ -11,8 +12,8 @@ import { BoardStoreProvider } from "../store/react";
 import { VoiceProvider } from "../voice/Voice";
 import { PlanContext, type PlanApi } from "../panes/PlanWork";
 import { memoryStorage, renderWithStore } from "./harness";
-import { driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, updateProgress, updateRefusal } from "./service";
-import { AUTO_RELOAD_RETRY_MS, DriftButton, UpdateButton } from "./ServicePops";
+import { callsLine, driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, updateProgress, updateRefusal } from "./service";
+import { AUTO_RELOAD_RETRY_MS, DriftButton, UPDATE_POLL_MS, UpdateButton } from "./ServicePops";
 
 const service = boardState().service;
 const offer = { current: "0.35.0", latest: "0.36.0", available: true, notes: "https://example.test/releases/tag/v0.36.0", command: "inspan update" };
@@ -68,7 +69,7 @@ describe("Update button", () => {
     expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", notes);
     await user.click(within(pop).getByRole("button", { name: "Update now" }));
     await emit({ update: { ...offer, latest: "0.38.0" } });
-    expect(pop).toHaveTextContent("0.38.0 when it last checked");
+    expect(pop).toHaveTextContent("Update to 0.38.0?");
     expect(checkUpdate).toHaveBeenCalledTimes(1);
   });
 
@@ -141,11 +142,12 @@ const progress = (patch: Partial<UpdateProgress> = {}): UpdateProgress => ({
 
 const refused = (status: number, body: Record<string, JsonValue>) => new ApiError("http", String(body.error ?? `HTTP ${status}`), status, body);
 
+const copyOf = (pop: HTMLElement) => [...pop.querySelectorAll("p")].map((p) => p.textContent);
+
 describe("Update now", () => {
-  async function confirm(api: Partial<BoardApi>) {
-    const user = userEvent.setup();
+  async function confirm(api: Partial<BoardApi>, patch: Partial<typeof service> = {}, user = userEvent.setup()) {
     const out = renderPops(memoryStorage(), api);
-    await out.emit({ update: offer });
+    await out.emit({ update: offer, ...patch });
     await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
     await user.click(screen.getByRole("button", { name: "Update now" }));
     return { ...out, user, pop: screen.getByRole("group", { name: "inspan update" }) };
@@ -154,12 +156,59 @@ describe("Update now", () => {
   it("asks first, and Cancel starts nothing", async () => {
     const startUpdate = vi.fn(async () => ({ progress: progress() }));
     const { user, pop } = await confirm({ startUpdate });
-    expect(pop).toHaveTextContent("Update now? Inspan installs the latest release (0.36.0 when it last checked) and restarts.");
-    expect(pop).toHaveTextContent("new tool calls are refused with a retry message");
+    expect(within(pop).getByRole("heading", { name: "Update to 0.36.0?" })).toBeInTheDocument();
+    expect(copyOf(pop)).toEqual(["Inspan restarts and the board reconnects by itself. Your agent threads keep running."]);
+    expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", offer.notes);
     expect(within(pop).getByRole("button", { name: "Update and restart" })).toHaveFocus();
     await user.click(within(pop).getByRole("button", { name: "Cancel" }));
     expect(startUpdate).not.toHaveBeenCalled();
     expect(within(pop).getByRole("button", { name: "Update now" })).toHaveFocus();
+  });
+
+  it.each<[string, RestartView, string]>([
+    ["one call on a service that drains", { calls: 1, drainSecs: 40 }, "1 tool call is running. It gets up to 40 seconds to finish."],
+    ["several calls on a service that drains", { calls: 2, drainSecs: 25 }, "2 tool calls are running. They get up to 25 seconds to finish."],
+    ["one call on a service that is interrupted", { calls: 1, drainSecs: null }, "1 tool call is running. The restart will interrupt it."],
+    ["several calls on a service that is interrupted", { calls: 2, drainSecs: null }, "2 tool calls are running. The restart will interrupt them."],
+  ])("adds one line for %s", async (_name, restart, line) => {
+    const { pop } = await confirm({}, { restart });
+    expect(copyOf(pop)).toEqual([expect.stringContaining("Your agent threads keep running."), line]);
+    expect(pop).not.toHaveTextContent(/systemd|stop timeout|macOS|Windows|Linux/i);
+  });
+
+  it("asks the plain question of a service that does not report its restart, and never polls it", async () => {
+    const updateRestart = vi.fn(async () => ({ calls: 2, drainSecs: 40 }));
+    const { pop } = await confirm({ updateRestart }, { restart: undefined as unknown as RestartView });
+    expect(copyOf(pop)).toHaveLength(1);
+    expect(updateRestart).not.toHaveBeenCalled();
+  });
+
+  it("keeps the count live while it asks, without a board push, and stops reading once it closes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    let restart: RestartView = { calls: 1, drainSecs: 40 };
+    const updateRestart = vi.fn(async () => ({ ...restart }));
+    const tick = () => act(async () => void (await vi.advanceTimersByTimeAsync(UPDATE_POLL_MS)));
+    const { user, pop } = await confirm(
+      { updateRestart },
+      { restart: { calls: 3, drainSecs: 40 } },
+      userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) }),
+    );
+    expect(pop).toHaveTextContent("1 tool call is running. It gets up to 40 seconds to finish.");
+    restart = { calls: 2, drainSecs: 40 };
+    await tick();
+    expect(pop).toHaveTextContent("2 tool calls are running.");
+    updateRestart.mockRejectedValueOnce(new ApiError("network", "The board could not reach inspan.", 0, null));
+    await tick();
+    expect(pop).toHaveTextContent("2 tool calls are running.");
+    restart = { calls: 0, drainSecs: 40 };
+    await tick();
+    expect(copyOf(pop)).toHaveLength(1);
+    await user.click(within(pop).getByRole("button", { name: "Cancel" }));
+    updateRestart.mockClear();
+    await tick();
+    await tick();
+    expect(updateRestart).not.toHaveBeenCalled();
   });
 
   it("starts the update and follows each stage the service reports", async () => {
@@ -451,7 +500,7 @@ describe("Update now", () => {
     expect(pop).toHaveTextContent("The update failed: checksum mismatch.");
     expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", notes);
     await user.click(within(pop).getByRole("button", { name: "Try again from the board" }));
-    expect(pop).toHaveTextContent("0.37.0 when it last checked");
+    expect(pop).toHaveTextContent("Update to 0.37.0?");
   });
 
   it("skips rechecking when reopening a tracked failure with no offer", async () => {
@@ -803,5 +852,19 @@ describe("Auto-reload after an update", () => {
     } finally {
       window.removeEventListener("beforeunload", veto);
     }
+  });
+});
+
+describe("callsLine", () => {
+  it("says nothing with no calls in flight, or when the service does not say how it restarts", () => {
+    expect(callsLine(undefined)).toBeNull();
+    expect(callsLine({ calls: 0, drainSecs: 40 })).toBeNull();
+    expect(callsLine({ calls: 0, drainSecs: null })).toBeNull();
+    expect(callsLine({ calls: 2 } as RestartView)).toBeNull();
+    expect(callsLine({ drainSecs: 40 } as RestartView)).toBeNull();
+  });
+
+  it("names a one-second drain in the singular", () => {
+    expect(callsLine({ calls: 2, drainSecs: 1 })).toBe("2 tool calls are running. They get up to 1 second to finish.");
   });
 });

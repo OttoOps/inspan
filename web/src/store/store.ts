@@ -48,6 +48,7 @@ import type { ContextBody } from "../api/generated/ContextBody";
 import type { ContextDeleted } from "../api/generated/ContextDeleted";
 import type { ContextSaved } from "../api/generated/ContextSaved";
 import type { FlowView } from "../api/generated/FlowView";
+import type { RestartView } from "../api/generated/RestartView";
 import type { RunView } from "../api/generated/RunView";
 import type { Saved } from "../api/generated/Saved";
 import type { SettingsBody } from "../api/generated/SettingsBody";
@@ -361,6 +362,7 @@ export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoM
   clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
   checkUpdate(): Promise<unknown>;
   startUpdate(): Promise<UpdateStarted>;
+  updateRestart(signal?: AbortSignal): Promise<RestartView>;
   putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
   clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number, session: string | null): Promise<JsonValue>;
   putWorkflowTier(tier: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
@@ -1366,6 +1368,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       clearWorkflowSlot: (slot) => owner(() => options.api.clearWorkflowSlot(slot)),
       checkUpdate: () => owner(() => options.api.checkUpdate()),
       startUpdate: () => owner(() => options.api.startUpdate()),
+      updateRestart: (signal) => owner(() => options.api.updateRestart(signalOf(signal))),
       putRepoOverride: (slot, repo, value, rev, session) => owner(() => options.api.putRepoOverride(slot, repo, value, rev, session)),
       clearRepoOverride: (slot, repo, rev, session) => owner(() => options.api.clearRepoOverride(slot, repo, rev, session)),
       putWorkflowTier: (tier, value, rev, session) => owner(() => options.api.putWorkflowTier(tier, value, rev, session)),

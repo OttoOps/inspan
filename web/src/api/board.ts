@@ -9,6 +9,7 @@ import type { FlowView } from "./generated/FlowView";
 import type { LaunchOverrides } from "./generated/LaunchOverrides";
 import type { MapPreview } from "./generated/MapPreview";
 import type { PlacedCard } from "./generated/PlacedCard";
+import type { RestartView } from "./generated/RestartView";
 import type { Saved } from "./generated/Saved";
 import type { SettingsBody } from "./generated/SettingsBody";
 import type { SettingsView } from "./generated/SettingsView";
@@ -428,6 +429,7 @@ export interface BoardApi {
   clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
   checkUpdate(): Promise<unknown>;
   startUpdate(): Promise<UpdateStarted>;
+  updateRestart(options?: RequestOptions): Promise<RestartView>;
   putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
   clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number, session: string | null): Promise<JsonValue>;
   putWorkflowTier(tier: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
@@ -516,6 +518,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     clearWorkflowSlot: (slot) => http.request<JsonValue>("DELETE", `/api/settings/workflow/${slot}`),
     checkUpdate: () => http.request("POST", "/api/update/check", { body: {} }),
     startUpdate: () => http.request<UpdateStarted>("POST", "/api/update", { body: {} }),
+    updateRestart: (options) => http.get<RestartView>("/api/update/restart", options),
     putRepoOverride: (slot, repo, value, rev, session) => http.request<JsonValue>("PUT", `/api/settings/workflow/repos/${slot}`, { body: { repo, value, rev, ...(session === null ? {} : { session }) } }),
     clearRepoOverride: (slot, repo, rev, session) => http.request<JsonValue>("DELETE", `/api/settings/workflow/repos/${slot}`, { body: { repo, rev, ...(session === null ? {} : { session }) } }),
     putWorkflowTier: (tier, value, rev, session) => http.request<JsonValue>("PUT", "/api/settings/workflow/tiers", { body: { tier, value, rev, ...(session === null ? {} : { session }) } }),

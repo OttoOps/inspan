@@ -331,6 +331,18 @@ fn powershell(script: &str) -> Step {
 }
 
 impl Manager {
+    fn here() -> Option<Manager> {
+        if cfg!(target_os = "linux") {
+            Some(Manager::Systemd)
+        } else if cfg!(target_os = "macos") {
+            Some(Manager::Launchd)
+        } else if cfg!(windows) {
+            Some(Manager::Task)
+        } else {
+            None
+        }
+    }
+
     fn job(uid: u32) -> String {
         format!("gui/{uid}/{LABEL}")
     }
@@ -406,15 +418,17 @@ async fn run_step(s: &Step) -> Option<std::process::Output> {
 }
 
 async fn manager() -> Option<Manager> {
-    if cfg!(target_os = "linux") {
-        ok("systemctl", &["--user", "cat", UNIT]).await.then_some(Manager::Systemd)
-    } else if cfg!(target_os = "macos") {
-        ok("launchctl", &["print", &Manager::job(uid())]).await.then_some(Manager::Launchd)
-    } else if cfg!(windows) {
-        ok("schtasks", &["/Query", "/TN", TASK]).await.then_some(Manager::Task)
-    } else {
-        None
-    }
+    let m = Manager::here()?;
+    let installed = match m {
+        Manager::Systemd => ok("systemctl", &["--user", "cat", UNIT]).await,
+        Manager::Launchd => ok("launchctl", &["print", &Manager::job(uid())]).await,
+        Manager::Task => ok("schtasks", &["/Query", "/TN", TASK]).await,
+    };
+    installed.then_some(m)
+}
+
+pub(crate) fn restart_drains() -> bool {
+    Manager::here().is_some_and(Manager::drains)
 }
 
 async fn active(m: Manager) -> bool {
@@ -2667,6 +2681,7 @@ mod tests {
         assert_eq!(argv(&Manager::Task.restart_steps(0)), ["schtasks /End /TN inspan", "schtasks /Run /TN inspan"]);
         assert_eq!(Manager::Task.restart_hint(0), "schtasks /End /TN inspan; schtasks /Run /TN inspan");
         assert!(Manager::Systemd.drains() && !Manager::Launchd.drains() && !Manager::Task.drains());
+        assert_eq!(restart_drains(), cfg!(target_os = "linux"));
     }
 
     #[test]

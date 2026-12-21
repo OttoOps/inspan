@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { isApiError } from "../api/errors";
+import type { RestartView } from "../api/generated/RestartView";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import type { UpdateStage } from "../api/generated/UpdateStage";
 import { readPageVersion } from "../api/version";
@@ -13,6 +14,7 @@ import type { Dictation } from "../voice/dictation";
 import { useOptionalDictation } from "../voice/Voice";
 import { CopyButton, escapeCloses, useOutside } from "./popover";
 import {
+  callsLine,
   driftOf,
   forgetReloaded,
   markReloaded,
@@ -124,6 +126,29 @@ function useAutoReload(target: string | null, session: SessionStore | null, stor
     }, AUTO_RELOAD_RETRY_MS);
     return () => clearInterval(timer);
   }, [target, session, store]);
+}
+
+function useRestart(store: BoardStore, pushed: RestartView | undefined, asking: boolean): RestartView | undefined {
+  const [read, setRead] = useState<RestartView>();
+  const reading = asking && pushed !== undefined;
+  useEffect(() => {
+    if (!reading) return;
+    const gone = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      const next = await store.settings.updateRestart(gone.signal).catch(() => undefined);
+      if (gone.signal.aborted) return;
+      if (next) setRead((cur) => (cur?.calls === next.calls && cur.drainSecs === next.drainSecs ? cur : next));
+      timer = setTimeout(() => void tick(), UPDATE_POLL_MS);
+    };
+    void tick();
+    return () => {
+      gone.abort();
+      clearTimeout(timer);
+      setRead(undefined);
+    };
+  }, [store, reading]);
+  return read ?? pushed;
 }
 
 const reloadPage = () => window.location.reload();
@@ -270,6 +295,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   if (open && !offer) setOpen(false);
   const shown = open && offer !== null;
   const latest = offer?.latest ?? "";
+  const calls = callsLine(useRestart(store, service?.restart, shown && (phase.kind === "confirm" || phase.kind === "sending")));
 
   const failed = progress?.stage === "failed";
   const to = progress?.to || latest || "the latest release";
@@ -383,10 +409,9 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
       const sending = phase.kind === "sending";
       return (
         <>
-          <p>
-            Update now? Inspan installs the latest release ({o.latest} when it last checked) and restarts. Under systemd, runs in flight get until the stop timeout to finish, and new tool calls
-            are refused with a retry message until the service is back; on macOS and Windows the restart ends runs in flight.
-          </p>
+          <h2>Update to {o.latest}?</h2>
+          <p>Inspan restarts and the board reconnects by itself. Your agent threads keep running.</p>
+          {calls ? <p>{calls}</p> : null}
           <div className="pop-row upd-acts">
             <button type="button" className="pbtn upd-go" data-focus="" aria-disabled={sending ? "true" : undefined} onClick={() => (sending ? undefined : void start())}>
               {sending ? "Starting…" : "Update and restart"}
@@ -394,6 +419,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
             <button type="button" className="pbtn" disabled={sending} onClick={() => setPhase({ kind: "offer" })}>
               Cancel
             </button>
+            {notes}
           </div>
         </>
       );

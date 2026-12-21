@@ -49,6 +49,7 @@ export function settingsFakes(): Pick<
   | "testUnridden"
   | "checkUpdate"
   | "startUpdate"
+  | "updateRestart"
 > {
   return {
     decideException: vi.fn<BoardApi["decideException"]>(async (card, decision) => {
@@ -69,6 +70,7 @@ export function settingsFakes(): Pick<
     clearWorkflowSlot: vi.fn(async () => ({})),
     checkUpdate: vi.fn(async () => ({})),
     startUpdate: vi.fn(() => new Promise<never>(() => {})),
+    updateRestart: vi.fn(() => new Promise<never>(() => {})),
     putRepoOverride: vi.fn(async () => ({})),
     clearRepoOverride: vi.fn(async () => ({})),
     putWorkflowTier: vi.fn(async () => ({})),

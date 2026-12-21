@@ -1,4 +1,5 @@
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { RestartView } from "../api/generated/RestartView";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import type { UpdateStage } from "../api/generated/UpdateStage";
 
@@ -95,6 +96,16 @@ export function updateProgress(update: JsonValue | undefined): UpdateProgress | 
 
 export function updateFinished(p: UpdateProgress): boolean {
   return p.stage === "done" || p.stage === "failed";
+}
+
+export function callsLine(restart: RestartView | null | undefined): string | null {
+  const calls = restart?.calls ?? 0;
+  const secs = restart?.drainSecs;
+  if (calls < 1 || secs === undefined) return null;
+  const one = calls === 1;
+  const running = `${calls} tool ${one ? "call is" : "calls are"} running.`;
+  if (secs === null) return `${running} The restart will interrupt ${one ? "it" : "them"}.`;
+  return `${running} ${one ? "It gets" : "They get"} up to ${secs} ${secs === 1 ? "second" : "seconds"} to finish.`;
 }
 
 export type UpdateRefusal = { kind: "busy"; progress: UpdateProgress | null } | { kind: "manual" } | { kind: "error"; message: string };
