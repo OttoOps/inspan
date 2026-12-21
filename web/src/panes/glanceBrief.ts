@@ -51,13 +51,13 @@ function dependencyTopic(label: string) {
   return topic.split(" ").length >= 2 && topic.length <= 52 ? topic : text;
 }
 
-function dependencyReason({ issue, requirements }: DependencyBlock) {
+export function dependencyReason({ issue, requirements }: DependencyBlock) {
   const labels = requirements.slice(0, 2).map(({ id, title }) => title ? dependencyTopic(title) : shortRef(id));
   const extra = requirements.length - labels.length;
   const suffix = extra ? ` +${extra} more` : issue.moreBlockers ? " + more" : "";
   const first = labels[0]!;
-  if (labels.length === 1 && !suffix && first === requirements[0]!.title && /\b(?:needs?|unavailable|is|are|has|have|failed|blocked|waiting)\b/i.test(first)) return first;
-  return `Waiting on ${labels.join(" and ")}${suffix}`;
+  const standalone = labels.length === 1 && !suffix && first === requirements[0]!.title && /\b(?:needs?|unavailable|is|are|has|have|failed|blocked|waiting)\b/i.test(first);
+  return { prefix: standalone ? "" : "Waiting on ", labels, suffix };
 }
 
 export function downstream(items: readonly Kept<GlanceRow>[], fx: FlowIndex, merged: ReadonlySet<string>) {
@@ -76,7 +76,10 @@ export function workBrief(row: GlanceRow, name?: string) {
   const state = glanceState(row);
   const title = taskTitle(row.motion);
   const motion = name && title.startsWith(name + ": ") ? title.slice(name.length + 2) : title;
-  if (state === "blocked" && row.dependency) return [dependencyReason(row.dependency), row.stall].filter(Boolean).join(" · ");
+  if (state === "blocked" && row.dependency) {
+    const { prefix, labels, suffix } = dependencyReason(row.dependency);
+    return [prefix + labels.join(" and ") + suffix, row.stall].filter(Boolean).join(" · ");
+  }
   if (state === "blocked" && row.blocker && !row.stall && !row.delay) {
     const ask = row.asks.find(a => a.card.cause && row.blocker === `${a.card.label} · ${a.card.cause}`);
     if (ask?.card.cause) return compact(ask.card.cause);

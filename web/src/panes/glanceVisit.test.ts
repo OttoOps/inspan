@@ -34,6 +34,8 @@ describe("visits to Glance", () => {
     expect(transitionText({ id, before: stopped, now: before })).toBe("worker running, still blocked");
     expect(transitionText({ id, before: stopped, now: waiting })).toBe("unblocked, still waiting");
     expect(transitionText({ id, before: stopped, now: running })).toBe("unblocked and running");
+    expect(transitionText({ id, before: waiting, now: running })).toBe("worker now running");
+    expect(transitionText({ id, before: waiting, now: { ...running, activity: "ticket" } })).toBe("ticket now active");
   });
 
   it("distinguishes an active parent ticket from a worker joining the same blocked project", () => {

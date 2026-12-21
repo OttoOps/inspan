@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon } from "../layout/icons";
 import { activityLabel, glanceState, type glancePortfolio, type GlanceState } from "./glance";
-import { taskTitle, workBrief, workEvidence } from "./glanceBrief";
+import { dependencyReason, taskTitle, workBrief, workEvidence } from "./glanceBrief";
 import { GlanceStream } from "./GlanceStream";
 import { doneOf, type GlanceRow, type Kept } from "./initiatives";
 
@@ -20,6 +20,7 @@ interface ProjectsProps {
   hasRequests: boolean;
   brief: boolean;
   named: GlanceRow[];
+  activity: ReactNode;
   held: boolean;
   selected: GlanceState | null;
   onSelect: (state: GlanceState, event: MouseEvent) => void;
@@ -37,10 +38,30 @@ export function Progress({ row }: { row: GlanceRow }) {
   );
 }
 
+function reason(row: GlanceRow, name: string, state: GlanceState) {
+  if (state === "needs" && !row.stall && !row.motion && !row.delay && (row.asks.length || row.offers.length)) return {};
+  if (state === "blocked" && row.dependency) {
+    const { prefix, labels, suffix } = dependencyReason(row.dependency);
+    const pair = labels.length > 1;
+    return {
+      join: pair ? "needs" : null,
+      detail: (
+        <>
+          {pair ? null : prefix}<strong className="pg-prerequisite">{labels[0]}</strong>
+          {pair ? <> <span className="pg-prerequisite">and <strong>{labels[1]}</strong></span></> : null}
+          {suffix}{row.stall ? " · " + row.stall : null}
+        </>
+      ),
+    };
+  }
+  const why = workBrief(row, name);
+  return { detail: state === "blocked" || state === "stalled" ? <strong>{why}</strong> : why };
+}
+
 function WorkRow({ slot: { x, gone }, names, onInspect, named }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow>; named?: GlanceRow[] }) {
   const state = glanceState(x);
   const name = names.get(x.id) ?? x.name;
-  const why = state === "needs" && !x.stall && !x.motion && !x.delay && (x.asks.length || x.offers.length) ? "" : workBrief(x, name);
+  const { join, detail } = reason(x, name, state);
   const concurrent = state === "blocked" && x.motion && !named?.includes(x);
   return (
     <button
@@ -52,12 +73,12 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named }: Pick<ProjectsPr
       title={gone ? undefined : `${x.name} · ${workEvidence(x)}`}
       onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
     >
-      <span className="pg-name">{name}</span>
+      <span className="pg-subject"><span className="pg-name">{name}</span>{!gone && join ? <span className="pg-join" aria-hidden="true"> {join}</span> : null}</span>
       {state === "needs" && x.motion && !gone ? <span className="pg-running">{activityLabel(x)}</span> : null}
       {gone ? null : <Progress row={x} />}
       <span className="pg-why">
-        <span className="sr">{x.word} · </span>
-        {gone ? "No longer listed" : why}
+        <span className="sr">{x.word} · {join && !gone ? "Waiting on " : null}</span>
+        {gone ? "No longer listed" : detail}
         {!gone && concurrent ? <span className="pg-running">{activityLabel(x)} · {taskTitle(x.motion)}</span> : null}
       </span>
       <Icon name="chevron" small />
@@ -148,6 +169,7 @@ export function GlanceProjects(props: ProjectsProps) {
             </section>
           ))}
         </div>
+        {props.activity}
         {selected ? (
           <div className="pg-list">
             {bands.find(b => b.state === selected)?.items.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />)}
