@@ -19,6 +19,7 @@ MACOS_PATHS = {
     ".github/scripts/ci_scope.py",
     ".github/scripts/macos_scope.py",
     "build.rs",
+    "crates/inspan-core/build.rs",
     "deploy/install.sh",
     "src/sandbox.rs",
     "tests/all/sandbox.rs",

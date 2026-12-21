@@ -10,6 +10,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - build.rs
+      - crates/**
       - src/**
       - skills/**
       - web/**

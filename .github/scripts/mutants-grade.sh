@@ -22,7 +22,7 @@ for re in "${regexes[@]}"; do
 done
 cargo mutants --version
 selected="$RUNNER_TEMP/selected-$label.json"
-cargo mutants --list --json "${args[@]}" >"$selected" || exit 1
+cargo mutants --workspace --list --json "${args[@]}" >"$selected" || exit 1
 python3 "$script_dir/mutants_nightly.py" check-selection "$plan" "$shard" "$selected" "$label" || exit 1
 echo "Shard $label grades ${#regexes[@]} mutants, stopping after $((limit / 60)) minutes."
 
@@ -32,7 +32,7 @@ stop="$RUNNER_TEMP/stop-saver-$label"
 saver=$!
 sudo systemd-run --scope --quiet --unit="mutants-$label" -p MemoryMax=10G -p MemorySwapMax=0 -p OOMPolicy=continue -p "RuntimeMaxSec=$limit" -- \
   sudo -u "$USER" env -u CARGO_INCREMENTAL "PATH=$PATH" "CARGO_TERM_COLOR=${CARGO_TERM_COLOR:-always}" \
-  cargo mutants --in-place "${args[@]}" --output "mutants-$label"
+  cargo mutants --workspace --in-place "${args[@]}" --output "mutants-$label"
 code=$?
 result=$(systemctl show "mutants-$label.scope" -p Result --value 2>/dev/null)
 sudo systemctl stop "mutants-$label.scope" 2>/dev/null

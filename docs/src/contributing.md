@@ -276,7 +276,7 @@ from the Actions tab. It has two parts:
   trace and the seeds that shrank to it. The job summary lists each hash and
   the `Reach` hit rates per 1,000 seeds.
 - **Coverage and reach.** `cargo-llvm-cov` line and region coverage of `src/`
-  by the `pr_chaos` tests, with the text summary and the `Reach` table in the
+  and `crates/` by the `pr_chaos` tests, with the text summary and the `Reach` table in the
   job summary and an `lcov.info` in the `chaos-coverage` artifact.
 
 A dispatch can set the seed count, the first seed, and a planted sentinel. A

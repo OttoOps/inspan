@@ -34,7 +34,7 @@ def build_input(path: str) -> bool:
 
 def native_only(path: str) -> bool:
     return (
-        (path.startswith("src/") and path.endswith(".rs"))
+        (path.startswith(("src/", "crates/")) and path.endswith((".rs", "/Cargo.toml")))
         or path.startswith(("tests/", "skills/", "fuzz/", ".cargo/"))
         or path in {"Cargo.toml", "Cargo.lock", "rustfmt.toml"}
         or path in NATIVE_FILES

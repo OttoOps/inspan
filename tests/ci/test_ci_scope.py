@@ -78,6 +78,8 @@ class TestScope(RepoCase):
         self.version("1.1.0")
         for path in [
             "src/store.rs",
+            "crates/inspan-core/src/slots.rs",
+            "crates/inspan-core/Cargo.toml",
             "tests/all.rs",
             "docs/guide.md",
             "fuzz/Cargo.lock",
@@ -100,6 +102,7 @@ class TestScope(RepoCase):
             "web/package-lock.json",
             "src/pcm-worklet.js",
             "src/pair.html",
+            "crates/inspan-core/src/new.html",
             "new/input",
             "new/input.md",
             "build.rs",
@@ -161,6 +164,7 @@ class TestScope(RepoCase):
             self.write(
                 "fuzz/Cargo.lock",
                 f'[[package]]\nname = "inspan"\nversion = "{local}"\n'
+                f'[[package]]\nname = "inspan-core"\nversion = "0.0.0"\n'
                 f'[[package]]\nname = "arbitrary"\nversion = "{dep}"\n',
             )
             return subprocess.run(
@@ -239,6 +243,7 @@ class TestReleaseScope(RepoCase):
 
     def test_an_ordinary_pull_request_builds_what_the_install_test_needs(self) -> None:
         self.write("src/store.rs")
+        self.write("crates/inspan-core/src/slots.rs")
         self.write("web/board.ts", "wider\n")
         self.commit()
         self.assertEqual(self.scope(), (True, [self.MUSL], [self.MUSL]))
@@ -248,6 +253,8 @@ class TestReleaseScope(RepoCase):
             ("Cargo.toml", '[package]\nname = "inspan"\nversion = "1.0.0"\nedition = "2024"\n', False),
             ("Cargo.lock", '[[package]]\nname = "inspan"\nversion = "1.0.0"\n\n[[package]]\nname = "a"\n', False),
             ("build.rs", "fn main() {}\n", True),
+            ("crates/inspan-core/build.rs", "fn main() {}\n", True),
+            ("crates/inspan-core/Cargo.toml", '[package]\nname = "inspan-core"\n', False),
             (".github/workflows/release.yml", "name: release\n", True),
             (".github/scripts/release_scope.py", "changed\n", False),
             ("src/arch.rs", '#[cfg(target_arch = "aarch64")]\n', False),

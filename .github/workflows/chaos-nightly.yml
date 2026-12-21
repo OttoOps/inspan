@@ -130,7 +130,7 @@ jobs:
           cargo llvm-cov report --summary-only | tee coverage/summary.txt
           cargo llvm-cov report --lcov --output-path coverage/lcov.info
           {
-            echo "## Coverage of src/ by pr_chaos"
+            echo "## Coverage of src/ and crates/ by pr_chaos"
             echo
             echo "cargo-llvm-cov line and region coverage on stable Rust."
             echo

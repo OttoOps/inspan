@@ -127,7 +127,7 @@ jobs:
         env:
           WIDTH: ${{ steps.scope.outputs.width }}
         run: |
-          cargo mutants --list --json --in-diff plan/pr.diff >plan/mutants.json
+          cargo mutants --workspace --list --json --in-diff plan/pr.diff >plan/mutants.json
           count=$(jq -s 'add // [] | length' plan/mutants.json)
           if ((count == 0)); then
             {
@@ -199,7 +199,7 @@ jobs:
           set +e
           sudo systemd-run --scope --quiet --unit="mutants-$SHARD" -p MemoryMax=10G -p MemorySwapMax=0 -p OOMPolicy=continue -p "RuntimeMaxSec=$LIMIT" -- \
             sudo -u "$USER" env -u CARGO_INCREMENTAL "PATH=$PATH" "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" \
-            cargo mutants --in-place --in-diff "$RUNNER_TEMP/plan/pr.diff" --shard "$SHARD/$SHARDS" --sharding round-robin --output "mutants-$SHARD"
+            cargo mutants --workspace --in-place --in-diff "$RUNNER_TEMP/plan/pr.diff" --shard "$SHARD/$SHARDS" --sharding round-robin --output "mutants-$SHARD"
           code=$?
           result=$(systemctl show "mutants-$SHARD.scope" -p Result --value 2>/dev/null)
           sudo systemctl stop "mutants-$SHARD.scope" 2>/dev/null

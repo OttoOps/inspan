@@ -150,8 +150,8 @@ running T3 Code server.
 **Installer changes.** The release workflow's `install` job installs this run's
 own archives on Linux and macOS, starts the service, checks
 `inspan status`, and uninstalls. It runs on pull requests that touch what is
-built into the binary, which is `src/`, `skills/`, `web/`, `build.rs` and the
-Cargo files, and on pull requests that touch `deploy/`, the workflow or its fake
+built into the binary, which is `src/`, `crates/`, `skills/`, `web/`,
+`build.rs` and the Cargo files, and on pull requests that touch `deploy/`, the workflow or its fake
 release host. Most pull requests build only the x86-64 musl archive; see
 [ADR 0099](../docs/adr/0099-build-one-release-target-on-most-pull-requests.md)
 for what adds the other targets. To try `install.sh` locally without replacing your own install,

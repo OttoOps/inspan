@@ -32,6 +32,8 @@ BUILD_PATHS = {
     "Cargo.lock",
     "Cargo.toml",
     "build.rs",
+    "crates/inspan-core/Cargo.toml",
+    "crates/inspan-core/build.rs",
 }
 TARGET_CODE_RE = re.compile(rb"target_arch|target_env|target_feature|target_pointer_width|consts::ARCH")
 

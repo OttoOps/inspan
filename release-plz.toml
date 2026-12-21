@@ -7,6 +7,14 @@ semver_check = false
 features_always_increment_minor = true
 pr_labels = ["release"]
 
+# release-plz can only add another package's commits as a patch. The link
+# .github/release-plz/inspan-core puts this crate's sources in the root package,
+# so they count like the ones in src/.
+[[package]]
+name = "inspan-core"
+release = false
+git_only = false
+
 [changelog]
 commit_parsers = [
     { message = '(?i)^.*\bround[- ]?\d+\b', skip = true },

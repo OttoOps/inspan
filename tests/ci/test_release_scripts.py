@@ -4,6 +4,7 @@ import importlib.util
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from types import ModuleType
@@ -51,6 +52,7 @@ class TestIsReleaseBump(unittest.TestCase):
         )
         (self.repo / "Cargo.lock").write_text(
             'version = 4\n\n[[package]]\nname = "inspan"\nversion = "0.24.0"\n'
+            '\n[[package]]\nname = "inspan-core"\nversion = "0.0.0"\n'
             '\n[[package]]\nname = "anyhow"\nversion = "1.0.0"\n'
             'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
             encoding="utf-8",
@@ -65,7 +67,7 @@ class TestIsReleaseBump(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _bump(self, new_ver: str = "0.24.1", lock_ver: str | None = None) -> None:
+    def _bump(self, new_ver: str = "0.24.1", lock_ver: str | None = None, core_ver: str = "0.0.0") -> None:
         lock_v = new_ver if lock_ver is None else lock_ver
         (self.repo / "Cargo.toml").write_text(
             f'[package]\nname = "inspan"\nversion = "{new_ver}"\nedition = "2024"\n',
@@ -73,6 +75,7 @@ class TestIsReleaseBump(unittest.TestCase):
         )
         (self.repo / "Cargo.lock").write_text(
             f'version = 4\n\n[[package]]\nname = "inspan"\nversion = "{lock_v}"\n'
+            f'\n[[package]]\nname = "inspan-core"\nversion = "{core_ver}"\n'
             '\n[[package]]\nname = "anyhow"\nversion = "1.0.0"\n'
             'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
             encoding="utf-8",
@@ -113,12 +116,20 @@ class TestIsReleaseBump(unittest.TestCase):
         self._bump("0.24.1")
         (self.repo / "Cargo.lock").write_text(
             'version = 4\n\n[[package]]\nname = "inspan"\nversion = "0.24.1"\n'
+            '\n[[package]]\nname = "inspan-core"\nversion = "0.0.0"\n'
             '\n[[package]]\nname = "anyhow"\nversion = "1.0.99"\n'
             'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
             encoding="utf-8",
         )
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-m", "chore: lock dep bump")
+        ok, msg = is_release_bump.check_release_bump(self.base, "HEAD", self.repo)
+        self.assertFalse(ok, msg)
+
+    def test_rejects_a_version_change_in_the_nested_crate(self) -> None:
+        self._bump("0.24.1", core_ver="0.0.1")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-m", "chore: release with core")
         ok, msg = is_release_bump.check_release_bump(self.base, "HEAD", self.repo)
         self.assertFalse(ok, msg)
 
@@ -149,6 +160,24 @@ class TestIsReleaseBump(unittest.TestCase):
     def test_rejects_empty_diff(self) -> None:
         ok, msg = is_release_bump.check_release_bump(self.base, "HEAD", self.repo)
         self.assertFalse(ok, msg)
+
+
+class TestReleasePlzConfig(unittest.TestCase):
+    def test_only_the_root_package_is_released_and_it_owns_every_nested_source(self) -> None:
+        root = tomllib.loads((REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        config = tomllib.loads((REPO_ROOT / "release-plz.toml").read_text(encoding="utf-8"))
+        packages = {package["name"]: package for package in config["package"]}
+        members = root["workspace"]["members"]
+        self.assertEqual(members, ["crates/inspan-core"])
+        for member in members:
+            manifest = tomllib.loads((REPO_ROOT / member / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+            name = manifest["name"]
+            with self.subTest(package=name):
+                self.assertEqual((manifest["version"], manifest["publish"]), ("0.0.0", False))
+                self.assertEqual(packages[name], {"name": name, "release": False, "git_only": False})
+                link = REPO_ROOT / ".github" / "release-plz" / name
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(link.resolve(), (REPO_ROOT / member / "src").resolve())
 
 
 class TestChangelogNotes(unittest.TestCase):

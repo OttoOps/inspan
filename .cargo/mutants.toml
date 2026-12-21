@@ -4,9 +4,13 @@ examine_globs = [
   "src/merge.rs",
   "src/board.rs",
   "src/wf.rs",
+  "crates/inspan-core/src/ids.rs",
+  "crates/inspan-core/src/remotes.rs",
+  "crates/inspan-core/src/tracker.rs",
 ]
 profile = "mutants"
 test_tool = "nextest"
+test_package = ["inspan"]
 additional_cargo_args = ["--test", "all"]
 minimum_test_timeout = 60
 timeout_multiplier = 2.0

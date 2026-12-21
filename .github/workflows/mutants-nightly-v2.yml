@@ -209,7 +209,7 @@ jobs:
             printf '%s\n' "$files"
             args+=(--in-diff plan/pr.diff)
           fi
-          cargo mutants --list --json "${args[@]}" >plan/mutants.json
+          cargo mutants --workspace --list --json "${args[@]}" >plan/mutants.json
           count=$(jq -s 'add // [] | length' plan/mutants.json)
           if ((count == 0)); then
             echo "run=false" >>"$GITHUB_OUTPUT"
