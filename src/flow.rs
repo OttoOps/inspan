@@ -1187,7 +1187,7 @@ fn parse_node(repo: &str, n: &Value) -> Result<Read> {
     let subs = targets(&n["subIssues"]);
     let more_subs = more(&n["subIssues"], n["subIssues"]["nodes"].as_array().map_or(0, Vec::len));
     let blockers: Vec<&Value> = n["blockedBy"]["nodes"].as_array().into_iter().flatten().collect();
-    let more_blockers = n["blockedBy"]["totalCount"].as_u64().is_some_and(|t| t > blockers.len() as u64);
+    let more_blockers = blockers.len() != all_blockers.len() || more(&n["blockedBy"], all_blockers.len());
     let key = compute_skip_key(&labels, &all_blockers, more_blockers, &[], &[]);
     let (open, closed): (Vec<&Value>, Vec<&Value>) = blockers.into_iter().partition(|b| b["state"] != "CLOSED");
     let milestone = n["milestone"]["title"]
@@ -6584,6 +6584,17 @@ mod prop_tests {
     const CREATED_AT: &[&str] =
         &["2026-10-01T09:00:00Z", "2026-10-02T09:00:00Z", "2026-10-03T09:00:00Z", "2026-10-04T09:00:00Z"];
     const PRIORITY_OPTS: &[Option<&'static str>] = &[Some("high"), Some("medium"), Some("low"), None, Some("urgent")];
+
+    #[test]
+    fn a_redacted_blocker_leaves_the_dependency_list_incomplete() {
+        let visible = json!({"repository": {"nameWithOwner": "acme/widgets"}, "number": 2, "state": "OPEN"});
+        for missing in [Value::Null, json!({"number": 3})] {
+            let node = json!({"number": 1, "blockedBy": {"totalCount": 2, "nodes": [visible, missing]}});
+            let read = parse_node("acme/widgets", &node).unwrap();
+            assert_eq!(read.blockers.len(), 1);
+            assert!(read.more_blockers);
+        }
+    }
 
     fn prop<P>(budget_ms: u64, property: P)
     where
