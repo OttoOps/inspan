@@ -31,7 +31,7 @@ BUILD_PATHS = {
     "Cargo.toml",
     "build.rs",
 }
-TARGET_CODE_RE = re.compile(rb"target_arch|target_env|target_pointer_width|consts::ARCH")
+TARGET_CODE_RE = re.compile(rb"target_arch|target_env|target_feature|target_pointer_width|consts::ARCH")
 
 
 def needs_every_linux(base: str, head: str = "HEAD", repo: Path | None = None) -> bool:
@@ -49,6 +49,14 @@ def needs_every_linux(base: str, head: str = "HEAD", repo: Path | None = None) -
     return False
 
 
+def release_bump(base: str) -> bool:
+    try:
+        return check_release_bump(base)[0]
+    except Exception as error:
+        print(f"not a pure release bump: {error}", file=sys.stderr)
+        return False
+
+
 def scope(event: str) -> tuple[bool, list[dict[str, str]]]:
     if event != "pull_request":
         return True, [INSTALLED, *OTHER_LINUX, MAC]
@@ -61,7 +69,7 @@ def scope(event: str) -> tuple[bool, list[dict[str, str]]]:
         print(reason, file=sys.stderr)
     if mac:
         targets.append(MAC)
-    return not check_release_bump(base)[0], targets
+    return not release_bump(base), targets
 
 
 if __name__ == "__main__":

@@ -48,6 +48,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
+        exclude:
+          - os: macos-15
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -64,7 +66,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || runner.os == 'macOS' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
 
@@ -88,6 +90,8 @@ jobs:
           name: web-dist
           path: web/dist
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - name: Install mold
         if: runner.os == 'Linux'
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
@@ -101,6 +105,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || runner.os == 'macOS' }}
+      - name: Lint in the same macOS job, because macOS runners are scarce
+        if: runner.os == 'macOS'
+        run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --locked
       - name: Verify mold linked the binary
         if: runner.os == 'Linux'
