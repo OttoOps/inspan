@@ -10,7 +10,7 @@ import { activityOf, type ActivityKind } from "./activity";
 import type { InspectTarget } from "./inspect";
 import type { Milestone, Placer } from "./movement";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
-import { routeOf } from "./prs";
+import { prRepoName, routeOf } from "./prs";
 import { wakeText } from "./snooze";
 import { issueId, WAIT_WORD } from "./queue";
 import { runHeld, startOrder } from "./queueLead";
@@ -99,11 +99,24 @@ const PR_WAITS = {
   readiness: { chip: "PR readiness", label: "Waiting for PR readiness", source: "pull request readiness" },
 };
 
-function prWait(node: TreeWorker): keyof typeof PR_WAITS | null {
-  const prs = [node.pr, ...node.otherPrs ?? []];
-  if (prs.some(p => p?.state === "queued")) return "queue";
-  if (prs.some(p => p?.state === "open" && p.readiness?.checks === "pending")) return "ci";
-  return node.readyWait ? "readiness" : null;
+interface PrWait {
+  code: keyof typeof PR_WAITS;
+  ref: string;
+}
+
+function prWaits(node: TreeWorker): PrWait[] {
+  const target = node.readyWait?.pr;
+  const waits: PrWait[] = target ? [{ code: "readiness", ref: target }] : [];
+  for (const pr of [node.pr, ...node.otherPrs ?? []]) {
+    const code = pr?.state === "queued" ? "queue" : pr?.state === "open" && pr.readiness?.checks === "pending" ? "ci" : null;
+    if (!pr || !code) continue;
+    const host = pr.url?.match(/^https?:\/\/([^/@]+)\/[^?#]+\/-\/merge_requests\//i)?.[1];
+    const repo = prRepoName(pr);
+    const ref = pr.number ? `${host ? host + "/" : ""}${repo}#${pr.number}` : "";
+    if (target && refKey(ref) === refKey(target)) waits[0] = { code, ref: target };
+    else waits.push({ code, ref });
+  }
+  return waits;
 }
 
 export interface Wait {
@@ -306,7 +319,7 @@ function waitOf(t: Ticket): Omit<Wait, "fact"> | null {
   if (nodes.some((x) => x.paused === true || x.status === "paused")) return null;
   const ref = t.label;
   for (const node of nodes) {
-    const code = prWait(node);
+    const code = prWaits(node)[0]?.code;
     if (code) return { ref, code, label: PR_WAITS[code].chip, inferred: false, source: `Wait of ${ref}, from its ${PR_WAITS[code].source}` };
   }
   if (nodes.some((x) => !!x.gate && protocolGate(x.gate))) return null;
@@ -463,9 +476,12 @@ function knownWaits(t: Ticket): string[] {
     const name = blind(node) ? ref + " · Last known" : ref;
     if (node.paused || node.status === "paused") return [name + " · Paused"];
     if (node.status !== "waiting" && node.status !== "idle") return [];
-    const wait = prWait(node);
-    const reason = node.gate === "review" ? WAIT_LABELS.review : wait && PR_WAITS[wait].label;
-    return reason ? [name + " · " + reason] : [];
+    if (node.gate === "review") return [name + " · " + WAIT_LABELS.review];
+    const waits = prWaits(node);
+    return waits.map(({ code, ref }, i) => {
+      const label = node.readyWait && i > 0 && code === "ci" ? "Checks pending" : PR_WAITS[code].label;
+      return [name, waits.length > 1 && ref, label].filter(Boolean).join(" · ");
+    });
   });
 }
 
@@ -683,7 +699,7 @@ function failureOf(t: Ticket): Failure | null {
 }
 
 function expectedWait(t: Ticket): boolean {
-  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || !!prWait(x);
+  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || prWaits(x).length > 0;
   return parked(t) || (!!t.launch && t.launch !== "stuck") || (t.workers ?? []).some((w) => !w.done && parked(w));
 }
 
@@ -807,7 +823,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
         trace: impact().trace,
       });
     }
-    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !prWait(node)))) continue;
+    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !prWaits(node).length))) continue;
     const quiet = g.rows
       .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
       .map((r) => [r, sinceMins(r.t, ctx.now)] as const)
@@ -927,7 +943,7 @@ export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation
       const reason = w ? holdWord(w) + (pr ? ` ${pr.repo === issue.repo ? "" : pr.repo}#${pr.number}` : "") : "Blocked in queue";
       blocker = `${issue.label} · ${reason}`;
     }
-    const stall = own.find(i => i.stall)?.stall;
+    const stall = own.map(i => i.stall).filter(Boolean).join(" · ") || undefined;
     return { ...x, blocker, sig, stall, sigs: own.length, launch, phase, wait: shownWait(x, sig, launch, phase), mile: miles.get(x.id) ?? null };
   });
 }
