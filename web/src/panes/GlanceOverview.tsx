@@ -7,7 +7,9 @@ import { Icon, type IconName } from "../layout/icons";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
 import { glanceState, STATUS_LABEL, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
-import { workBrief, workEvidence, taskTitle } from "./glanceBrief";
+import { GlanceChanges } from "./GlanceChanges";
+import { useGlanceVisit } from "./glanceVisit";
+import { projectNames, workBrief, workEvidence, taskTitle } from "./glanceBrief";
 import { LastHour } from "./GlanceMovement";
 import { doneOf, type GlanceRow, type Kept, unread } from "./initiatives";
 import type { Moved } from "./movement";
@@ -174,6 +176,8 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const idle = d.every.filter(t => !t.isEpicWatcher && !unread(t) && t.status === "idle" && !t.workers?.some(w => !w.done && w.status === "running")).length;
   const uncertain = offline || stale || syncing || down || unconfirmed;
   const hidden = d.attention.due.length - asks.length;
+  const names = projectNames(all);
+  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, moved.movement, !uncertain && !filter.on && !changes && !selected);
   const reset = (next: GlanceScope) => {
     onShow(next, true);
     expand(false);
@@ -228,7 +232,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   return (
     <section className="pg-hero" tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
       <div className="pg-intro">
-        <div className="pg-heading">
+        <div className="pg-heading" ref={heading}>
           <h2>{offline ? "Board offline" : down || unconfirmed ? "Worker status unconfirmed" : workers}</h2>
           {changes ? (
             <button type="button" className="pg-update" onClick={e => {
@@ -239,6 +243,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
             <span>{filter.on ? "Board-wide workers · Filtered work" : idle ? `${idle} idle ${idle === 1 ? "ticket" : "tickets"}` : null}</span>
           )}
         </div>
+        <GlanceChanges since={since} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
         <LastHour movement={moved.movement} view={view} onOpen={() => onDetails("history")} />
       </div>
       {uncertain || hidden || d.attention.pending.length ? (
