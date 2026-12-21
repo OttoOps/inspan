@@ -70,10 +70,11 @@ export function GlanceChanges(props: ChangesProps) {
   const { activity, at } = since;
   const lead = changes[0];
   if (!lead && !activity && !arrivals) return null;
-  const recent = activity && [
+  const unavailable = held && !props.since?.activity;
+  const recent = activity && (unavailable ? "History unavailable" : [
     activity.merges && `${activity.merges} ${activity.merges === 1 ? "merge" : "merges"}`,
     activity.starts && `${activity.starts} ${activity.starts === 1 ? "start" : "starts"}`,
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(" · "));
   const incoming = arrivals ? `${arrivals} new ${arrivals === 1 ? "request" : "requests"}` : "";
   const title = stamp(new Date(at).toISOString());
   const sameDay = new Date(at).toDateString() === new Date().toDateString();
@@ -97,7 +98,7 @@ export function GlanceChanges(props: ChangesProps) {
             <Icon name="chevron" small />
           </button>
         ))}
-        {recent ? <button type="button" aria-disabled={held || undefined} onClick={held ? undefined : onHistory}>Recorded since then · {recent}<Icon name="chevron" small /></button> : null}
+        {recent ? <button type="button" aria-disabled={held || undefined} onClick={held ? undefined : onHistory}>{unavailable ? recent : `Recorded since then · ${recent}`}<Icon name="chevron" small /></button> : null}
       </div>
     </details>
   );

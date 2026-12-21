@@ -1681,16 +1681,18 @@ see the overview.
   the previous and current states, including changes in worker count.
   A project can have fewer prerequisites and still be blocked. Glance
   compares those counts when both visits show the full list for the
-  same issue. Select a change to inspect the project.
-  **Review** jumps to requests created since the last observation that
-  are still due, even if merge history has gaps. Counts for starts and
+  same issue and every prerequisite has a known status. Select a change
+  to inspect the project.
+  **Review** jumps to requests that are due now and were absent from
+  the previous visit, even if merge history has gaps. A request moving
+  to another ticket still counts as the same request. Counts for starts and
   merges require a complete history for that interval. Visits can miss
   intermediate changes.
 - Glance remembers a visit after the heading stays in view for 1.5 seconds
   on a live, unfiltered board with no updates on hold. This browser keeps
   one local record of times, hashed identifiers, counts and states for
-  up to 256 initiatives. It also remembers up to 256 hashed identifiers
-  to distinguish requests and events recorded in the same second.
+  up to 256 initiatives. It also remembers hashes for the open requests
+  and for events recorded in the same second as the snapshot.
   It stores no request text or project names in that record.
   A different browser, a restart of the board service, a record older
   than seven days, blocked storage or unavailable browser digest support

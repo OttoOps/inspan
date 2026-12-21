@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { decisionOf } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { safeStorage, type PrefStorage } from "../theme/prefs";
 import { glanceState, STATES, type GlanceState } from "./glance";
@@ -23,6 +24,7 @@ export interface Visit {
   through: number | null;
   session: string;
   groups: Record<string, Observation>;
+  decisions?: string[];
   boundary?: string[];
   incompleteHistory?: boolean;
 }
@@ -48,7 +50,9 @@ export function readVisit(store: PrefStorage | null, now: number): Visit | null 
     if (Array.isArray(v.groups) || groups.length > MAX_GROUPS || groups.some(([key, o]) =>
       !code(key) || !STATES.includes(o.state) || !(o.activity === null || o.activity === "worker" || o.activity === "ticket") ||
       !count(o.workers) || !count(o.prerequisites) || (o.issue !== undefined && !code(o.issue)))) return null;
-    if (v.boundary !== undefined && (!Array.isArray(v.boundary) || v.boundary.length > MAX_BOUNDARY || !v.boundary.every(code))) return null;
+    for (const keys of [v.decisions, v.boundary]) {
+      if (keys !== undefined && (!Array.isArray(keys) || keys.length > MAX_BOUNDARY || !keys.every(code))) return null;
+    }
     if (v.incompleteHistory !== undefined && typeof v.incompleteHistory !== "boolean") return null;
     return v;
   } catch {
@@ -120,12 +124,11 @@ export function arrivedSince(at: string, since: { from: number | null; to: numbe
   return arrived <= since.to && (arrived > since.from || (arrived === since.from && !!key && !!since.added?.has(key)));
 }
 
-function boundaryKeys(at: number | null, cards: PlacedCard[], movement: Movement | null) {
+const decisionKey = (card: PlacedCard) => "decision:" + decisionOf(card.token);
+
+function boundaryKeys(at: number | null, movement: Movement | null) {
   if (!at) return [];
-  const keys = [
-    ...cards.filter(c => Date.parse(c.at) === at).map(c => "card:" + c.id),
-    ...(movement?.events ?? []).filter(e => Date.parse(e.observedAt) === at).map(e => "event:" + e.id),
-  ];
+  const keys = (movement?.events ?? []).filter(e => Date.parse(e.observedAt) === at).map(e => "event:" + e.id);
   return keys.length > MAX_BOUNDARY ? undefined : keys.sort();
 }
 
@@ -137,10 +140,11 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], cards:
   const groups = items.filter(s => !s.gone && !s.x.foot).slice(0, MAX_GROUPS).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
   const ids = groups.map(s => s.key);
   const through = movement?.asOf ?? null;
-  const startKeys = previous?.boundary ? boundaryKeys(previous.through, cards, movement) : undefined;
-  const endKeys = boundaryKeys(through, cards, movement);
-  const issues = groups.map(({ x }) => x.dependency && !x.dependency.issue.moreBlockers ? "issue:" + x.dependency.issue.id : null);
-  const extra = [...new Set([...issues.filter((id): id is string => !!id), ...(startKeys ?? []), ...(endKeys ?? [])])].sort();
+  const decisions = cards.length <= MAX_BOUNDARY && cards.every(c => c.token) ? cards.map(decisionKey).sort() : undefined;
+  const startKeys = previous?.boundary ? boundaryKeys(previous.through, movement) : undefined;
+  const endKeys = boundaryKeys(through, movement);
+  const issues = groups.map(({ x }) => x.dependency?.confirmed ? "issue:" + x.dependency.issue.id : null);
+  const extra = [...new Set([...issues.filter((id): id is string => !!id), ...(decisions ?? []), ...(startKeys ?? []), ...(endKeys ?? [])])].sort();
   const input = JSON.stringify([session, ids, extra]);
 
   useEffect(() => {
@@ -178,6 +182,7 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], cards:
     at: Date.now(),
     through,
     session: keys.board,
+    decisions: decisions?.map(k => keys.aliases.get(k)!),
     boundary: endKeys?.map(k => keys.aliases.get(k)!),
     incompleteHistory: !movement || movement.state === "unknown" || !listsAll(movement),
     groups: Object.fromEntries(groups.map(({ x }, i) => [keys.groups[i]!, {
@@ -186,7 +191,7 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], cards:
       prerequisites: issues[i] ? x.dependency?.requirements.length : undefined,
     }])),
   } : null;
-  const frame = current && visible && !held ? JSON.stringify([current.session, current.groups, movement?.events[0]?.id, current.boundary]) : null;
+  const frame = current && visible && !held ? JSON.stringify([current.session, current.groups, current.decisions, movement?.events[0]?.id, current.boundary]) : null;
   const sample = useRef<Visit | null>(null);
   const seen = useRef<string | null>(null);
   useEffect(() => {
@@ -210,8 +215,14 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], cards:
   if (!previous || !current || !keys || previous.session !== current.session) return { heading, since: null };
   const changes = changedGroups(previous, current, ids, keys.groups);
   const added = new Set(startKeys?.filter(k => !previous.boundary!.includes(keys.aliases.get(k)!)));
+  const known = previous.decisions && decisions ? new Set(previous.decisions) : null;
+  const isNew = (card: PlacedCard) => {
+    if (!known) return arrivedSince(card.at, { from: previous.through, to: current.through });
+    const key = card.token && keys.aliases.get(decisionKey(card));
+    return !!key && !known.has(key);
+  };
   return { heading, since: {
-    at: previous.at, from: previous.through, to: current.through, added,
+    at: previous.at, isNew,
     changes, activity: recentActivity(previous, movement, added),
   } };
 }

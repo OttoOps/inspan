@@ -134,6 +134,7 @@ export interface Wait {
 
 export interface DependencyBlock {
   issue: GraphNode;
+  confirmed: boolean;
   requirements: { id: string; title: string | null }[];
 }
 
@@ -519,7 +520,11 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode | Dependen
     if (!n || !graphBlocked(n, fx)) continue;
     blocked.push(n);
     const deps = (n.blockedBy ?? []).filter((id) => fx.nodes.get(refKey(id))?.state !== "closed");
-    if (deps.length) return { issue: n, requirements: deps.map(id => ({ id, title: fx.nodes.get(refKey(id))?.title ?? null })) };
+    if (deps.length) return {
+      issue: n,
+      confirmed: !n.moreBlockers && deps.every(id => fx.nodes.get(refKey(id))?.state === "open"),
+      requirements: deps.map(id => ({ id, title: fx.nodes.get(refKey(id))?.title ?? null })),
+    };
   }
   if (blocked.length > 1 && blocked.every(n => n.external)) return `${blocked.length} issues have external blockers`;
   const first = blocked[0];

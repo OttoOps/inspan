@@ -106,6 +106,7 @@ describe("visits to Glance", () => {
     const store: PrefStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
     for (const invalid of [
       { boundary: ["raw"] }, { boundary: Array(257).fill(key) }, { incompleteHistory: 1 },
+      { decisions: ["raw"] }, { decisions: Array(257).fill(key) },
       ...[{ workers: -1 }, { prerequisites: 0.5 }, { issue: "raw" }].map(v => ({ groups: { [key]: { ...previous.groups[key], ...v } } })),
     ]) {
       data.set(VISIT_KEY, JSON.stringify({ ...previous, ...invalid }));
