@@ -190,6 +190,11 @@ describe("PRs in progress pane", () => {
 
   it.each([
     ["Merge #81?", []],
+    ["Merge PR #81 in acme/widgets.", ["PR #81"]],
+    ["Merge PR #81 in github.com/acme/gizmo.", ["PR acme/gizmo#81"]],
+    ["Merge PR #81 (https://github.com/acme/gizmo/pull/81)?", ["PR acme/gizmo#81"]],
+    ["Merge PR #81 (https://github.com/acme/gizmo/pull/82)?", []],
+    ["Merge PR #81 (https://github.com/acme/gizmo/pull/81), here: https://github.com/acme/widgets/pull/81", []],
     ["Merge https://github.com/acme/widgets/pull/81 or https://github.com/acme/gizmo/pull/81?", []],
     ["Merge acme/widgets#81 or acme/gizmo#81?", []],
     ["Reply `merge acme/gizmo#81` or merge PR acme/widgets#81.", ["PR #81"]],
@@ -218,6 +223,22 @@ describe("PRs in progress pane", () => {
     expect(buttons).toHaveLength(targets.length);
     targets.forEach((target, i) => expect(buttons[i]).toHaveAccessibleName(`View the decision for ${target} in Needs you`));
     expect(screen.getByTestId("summary")).toHaveTextContent(targets.length ? /^2 1 merge gate gate$/ : /^2$/);
+  });
+
+  it("keeps dots inside the repository name before a sentence-ending period", async () => {
+    const dotted = pr(81, { url: "https://github.com/acme/widgets.js/pull/81" });
+    const gate = card({ ticket: "th-12", text: "Merge PR #81 in acme/widgets.js." });
+    await mount({ tree: [ticket(12, { pr: dotted })], cards: [gate] });
+    expect(screen.getByRole("button", { name: /^View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${dotted.url}`);
+  });
+
+  it("uses the URL beside a merge number even when only another repository has that number on the ticket", async () => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const cards = [card({ ticket: "th-12", text: `Merge PR #81 (${other.url})?`, prUrl: other.url })];
+    const { emit } = await mount({ tree: [ticket(12, { pr: pr(81) })], cards });
+    expect(screen.queryByRole("button", { name: /^View the decision/ })).toBeNull();
+    await emit(boardState({ rev: 2, tree: [ticket(12, { pr: pr(81), otherPrs: [other] })], cards }));
+    expect(screen.getByRole("button", { name: /^View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${other.url}`);
   });
 
   it("keeps a prerequisite URL inferred by the server from redirecting the decision", async () => {
