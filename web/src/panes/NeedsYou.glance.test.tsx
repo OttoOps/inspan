@@ -23,7 +23,7 @@ function Summary() {
   return <output aria-label="Needs you summary">{`${s.count ?? "-"} ${s.text}`}</output>;
 }
 
-function Glance({ on = true, children }: { on?: boolean; children?: ReactNode }) {
+function Glance({ on = true, children }: { on?: boolean | "phone"; children?: ReactNode }) {
   return (
     <FilterProvider storage={null}>
       <FilterBar />
@@ -102,6 +102,45 @@ describe("Needs you in Glance", () => {
     await user.click(all);
     expect(tiles()).toEqual(["c1", "c2", "c3"]);
     expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("puts the request and linked target before the answers and long title, keeping the evidence in Full message", async () => {
+    const title = "Keep offline search results in sync when a user reconnects from a second device after a long interruption";
+    const status = "Compatibility checks passed. The pilot build is signed and the rollout window closes tomorrow.";
+    const request = "Please confirm the pilot rollout for PR #81.";
+    const text = `${status} ${request} The release is still paused.`;
+    const prUrl = "https://github.com/acme/widgets/pull/81";
+    const answerCard = vi.fn<BoardApi["answerCard"]>();
+    const { user } = await mount(boardState({
+      tree: [{ thread: "thread-1", title }],
+      cards: [card({ text, prUrl, options: ["publish", "hold"] })],
+    }), { api: { answerCard, message: vi.fn(async () => ({ body: text, from: "thread-1" })) } });
+    const tile = screen.getByRole("article", { name: `widgets#12, ${request}` });
+    const lead = within(tile).getByText(request);
+    expect(lead).toHaveAttribute("title", text);
+    expect(within(tile).getByRole("link", { name: "Open PR acme/widgets#81" })).toHaveAttribute("href", prUrl);
+    expect(lead).toAppearBefore(within(tile).getByRole("button", { name: /^publish, reply/ }));
+    expect(lead).toAppearBefore(within(tile).getByText(title));
+    await user.click(within(tile).getByRole("button", { name: "Open full message" }));
+    await wait(0);
+    expect(screen.getByRole("dialog")).toHaveTextContent(text);
+    expect(answerCard).not.toHaveBeenCalled();
+  });
+
+  it("uses the blocker's own question and previews the next request without answering either", async () => {
+    const ask = "The checks passed. Ship the pilot to the first ten accounts, or hold it?";
+    const next = 'All tests passed. Reply "merge" to merge PR #81 at d4db97c.';
+    const answerCard = vi.fn<BoardApi["answerCard"]>();
+    await mountPane(<Glance on="phone" />, boardState({ cards: [
+      card({ kind: "blocker", ask, text: `${ask} A second test group is waiting.`, options: ["ship", "hold"] }),
+      card({ ...due(2), text: next, prUrl: "https://github.com/acme/widgets/pull/81" }),
+    ] }), { api: { answerCard } });
+    const jump = screen.getByRole("button", { name: /Ship the pilot/ });
+    expect(jump).toHaveTextContent("acme/widgets#12");
+    expect(jump).not.toHaveTextContent("checks passed");
+    expect(screen.getByRole("button", { name: "Show all 2" })).toHaveTextContent("Next · Merge PR acme/widgets#81?");
+    await wait(6000);
+    expect(answerCard).not.toHaveBeenCalled();
   });
 
   it("can fold two asks after Show all moves focus to the second one", async () => {

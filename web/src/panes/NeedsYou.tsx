@@ -18,7 +18,7 @@ import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/R
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -609,6 +609,8 @@ function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
 }
 
 function phoneQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>) {
+  const request = glanceRequest(card);
+  if (request) return plain(isMergeGate(card) && !tileAsk(card, request) ? decision.text : request);
   const text = tileText(card, parseAsk(card, true), "");
   return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
 }
@@ -818,6 +820,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
   const decision = useDecision(card);
+  const request = useGlance() ? glanceRequest(card) : null;
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
@@ -1145,7 +1148,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   ];
 
   const ageText = age(card.at, now) || card.atLocal;
-  const label = `${card.label ?? "No ticket"}, ${untok(lead)}`;
+  const label = `${card.label ?? "No ticket"}, ${untok(request || lead)}`;
 
   return (
     <RefTime at={card.at}>
@@ -1186,9 +1189,14 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       </p>
       <p className="nc-target nc-open" data-fit-keep="" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
         <span className="nc-target-in">
+        {request ? (
+          <RefTab.Provider value={-1}>
+            <span className="nc-request" title={plain(card.text)}><RefText text={request} /></span>
+          </RefTab.Provider>
+        ) : null}
         {decision.sure ? null : <Icon name="warning" small />}
         <span className="nc-target-text">
-          {decision.pre}
+          {request && decision.sure ? null : decision.pre}
           {decision.target && decision.change && decision.url ? (
             <a className="nc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`} onClick={(e) => e.stopPropagation()}>
               {decision.target}
@@ -1198,7 +1206,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           ) : (
             decision.target
           )}
-          {decision.post}
+          {request && decision.sure ? null : decision.post}
         </span>
         {decision.sure ? null : <> <span className="nc-target-see">See Full message.</span></>}
         {decision.step ? <> <span className="nc-step num">{decision.step}</span></> : null}
@@ -1411,11 +1419,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {failed.error}
         </p>
       ) : null}
-      <RefTab.Provider value={-1}>
-        <p className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
-          <RefText text={lead} />
-        </p>
-      </RefTab.Provider>
+      {!request || heading ? (
+        <RefTab.Provider value={-1}>
+          <p className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
+            <RefText text={lead} />
+          </p>
+        </RefTab.Provider>
+      ) : null}
       <div className="nc-body">
         <RefTab.Provider value={-1}>
           <p className="nc-q nc-open" data-esc={card.escalation ? "" : undefined} data-loose={card.loosePr ? "" : undefined} title={rest && !parked ? plain(card.text) : undefined} onClick={openDetails}>
@@ -1430,7 +1440,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   {failed.error}
                 </span>
               </>
-            ) : rest ? (
+            ) : rest && !request ? (
               <RefText text={rest} />
             ) : null}
           </p>

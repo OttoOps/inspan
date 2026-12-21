@@ -108,6 +108,60 @@ async function firstScreen(page: Page) {
   });
 }
 
+test("Glance leads with the whole request and target before a long ticket title or status", async ({ page, isMobile }) => {
+  await pinFonts(page);
+  const title = "Restore offline access to saved searches and reconcile edits made on other devices during the staged rollout";
+  const status = "The compatibility checks passed on both mobile platforms. The release candidate is ready for the next group of testers.";
+  const request = 'Reply "publish" to release the offline search changes in PR #81 to the pilot group, or "hold" to wait for the next window.';
+  const card = { ...gateCards(1)[0]!, text: `${status} ${request}`, options: ["publish", "hold"], prUrl: "https://github.com/acme/widgets/pull/81" };
+  const state = { ...boardState([card]), tree: [{ thread: card.ticket, label: card.label, issue: "acme/widgets#10", title, status: "idle", done: false }] };
+  const layouts = new FakeLayouts();
+  layouts.buckets.set("desktop", { bucket: "desktop", active: "glance", layout: null, updatedAt: card.at });
+  await serveBoard(page, state, layouts);
+  await liveStream(page, state);
+  await page.route("**/api/msg/m0", route => route.fulfill({ json: { body: card.text, from: card.ticket } }));
+  await page.route("**/api/cards/c0/context", route => route.fulfill({ json: { thread: card.ticket, message: "" } }));
+  const replies: string[] = [];
+  await page.route("**/api/cards/c0/answer", route => {
+    replies.push(route.request().postDataJSON().text);
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("./");
+  const jump = page.locator('[data-jump-card="c0"]');
+  const tile = page.locator('article[data-card="c0"]');
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  await expect(page.locator(".nc-glance")).toContainText("1 due");
+  const preview = isMobile ? jump : tile;
+  await expect(preview).toBeVisible();
+  await expect.poll(() => firstScreen(page)).toContain(request.toLowerCase());
+  expect(await firstScreen(page)).toContain("pr acme/widgets#81");
+  await expect(preview).not.toContainText(status);
+  if (isMobile) {
+    await jump.tap();
+    await expect(page.getByRole("tab", { name: "Needs you" })).toHaveAttribute("aria-selected", "true");
+    await expect(tile).toBeFocused();
+  } else {
+    const lead = tile.getByText(request, { exact: true });
+    const heading = tile.getByText(title, { exact: true });
+    await expect(heading).toBeVisible();
+    expect((await lead.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y);
+    await lead.click();
+    await expect(page.locator(".insp")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".insp")).toBeHidden();
+  }
+  await expect(tile.getByRole("link", { name: "Open PR acme/widgets#81" })).toHaveAttribute("href", card.prUrl);
+  await tile.getByRole("button", { name: "Open full message" }).press("Enter");
+  const dialog = page.locator("dialog.nc-dlg");
+  await expect(dialog).toContainText(status);
+  await expect(dialog).toContainText(request);
+  await page.keyboard.press("Escape");
+  await tile.getByRole("button", { name: /^hold, reply to c0/ }).press("Enter");
+  await tile.getByRole("button", { name: "Undo reply “hold” to c0" }).click();
+  await expect(tile.getByRole("button", { name: /^hold, reply to c0/ })).toBeVisible();
+  expect(replies).toEqual([]);
+});
+
 function answers(s: Scene, text: string) {
   const p = s.projects[0]!;
   const blocks = s.projects.filter(x => x.blocked);

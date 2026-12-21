@@ -7,7 +7,7 @@ import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
-import { askAt, gateBody, type Inline, mdInline } from "./markdown";
+import { askAt, gateBody, type Inline, mdInline, requestText } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, exception: 1, report: 2 };
@@ -784,6 +784,13 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
   if (!s || s === whole) return s;
   s = cap(s);
   return /[.?!…:]$/.test(s) ? s : s + ".";
+}
+
+export function glanceRequest(card: PlacedCard): string | null {
+  if (card.exception || card.loosePr || card.escalation || card.kind === "report") return null;
+  const text = requestText(card.ask || card.text) ?? card.ask;
+  if (!text) return null;
+  return parseAsk({ ...card, text }, true, false).ask || null;
 }
 
 export interface Decision {

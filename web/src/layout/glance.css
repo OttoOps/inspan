@@ -43,8 +43,8 @@
     & .nc-list { gap: 0; }
     & .nc-jump { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 12px; border: 0; padding: 0; color: var(--fg); background: none; }
     & .nc-jump strong {
-      font: 700 clamp(18px, 5.4vw, 22px)/1.34 var(--sans); letter-spacing: -.025em; text-wrap: balance;
-      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+      font: 700 clamp(18px, 5.4vw, 22px)/1.34 var(--sans); letter-spacing: -.025em; text-wrap: balance; overflow-wrap: anywhere;
+      @media (max-height: 500px) { font-size: 16px; line-height: 1.25; }
     }
     & .pg-target { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--fg-2); font: 500 13px/18px var(--sans); }
     & .pg-target > span { white-space: normal; overflow-wrap: anywhere; }
@@ -53,10 +53,9 @@
       position: absolute; top: 13px; right: var(--pg-pad); max-width: 65%;
     }
     & .pg-arrow { display: grid; place-content: center; width: 34px; height: 34px; border-radius: 50%; color: var(--go-ink); background: var(--go-hover); font: 600 21px/1 var(--sans); }
-    & .nc-next .nc-btn.nc-all { display: flex; gap: 8px; margin: 4px 0 -8px; padding: 0; width: 100%; min-height: 38px; justify-content: space-between; font-size: 13px; }
+    & .nc-next .nc-btn.nc-all { display: flex; gap: 8px; margin: 4px 0 -8px; padding: 0; width: 100%; height: auto; min-height: 38px; justify-content: space-between; font-size: 13px; }
     & .pg-next {
-      text-align: left; font-weight: 500; color: var(--fg-2); white-space: normal; overflow: hidden; line-height: 17px; padding-block: 3px;
-      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
+      text-align: left; font-weight: 500; color: var(--fg-2); white-space: normal; line-height: 17px; padding-block: 3px; overflow-wrap: anywhere;
     }
   }
 }
@@ -130,6 +129,9 @@
   .pg-rings { forced-color-adjust: none; }
 }
 
+.nc-request { display: inline-block; max-width: 100%; margin-right: 8px; font-weight: 700; color: var(--fg); }
+.nc-request ~ .nc-target-text { display: inline-block; max-width: 100%; color: var(--fg-2); }
+.nc-pane[data-glance] .nc-q:empty { display: none; }
 .nc-overview { position: sticky; top: 0; align-self: start; }
 .nc-overview:empty { display: none; }
 .nc-pane:not(:has(.nc-list)) .nc-overview { contain: size; }
