@@ -40,6 +40,10 @@ the expected weights.
 Both installed `build.json` files list CUDA architectures `80;86;89;90;120`
 and ship `libcublas.so.12`, `libcublasLt.so.12` and `libcudart.so.12`.
 
+Glimmer inference on the CUDA 12 worker remains unmeasured. The run needs
+about 24 GB of free VRAM, and [#1449](https://github.com/OttoOps/inspan/issues/1449)
+tracks it.
+
 ### Compute capability 10.0
 
 Unridden 0.6.1, the latest release, builds its CUDA workers with
