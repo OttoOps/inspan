@@ -1306,7 +1306,7 @@ impl Wf {
             )
         };
         let dismissed = |k: &LoosePr| -> Result<bool> {
-            Ok(k.report(&self.store.reports_with_seq()?).is_some_and(|i| i.dismissed_at.is_some()))
+            Ok(k.report(&self.store.reports_with_seq()?)?.is_some_and(|i| i.dismissed_at.is_some()))
         };
         let mut row = match (e.issue.as_deref(), kept) {
             (None, Some(k)) if !dismissed(&k)? => {

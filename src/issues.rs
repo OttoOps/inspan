@@ -3159,7 +3159,9 @@ impl Wf {
         let reported_link =
             |thread: &str| reports.iter().find(|(_, i)| i.thread == thread).and_then(|(_, i)| i.thread_link.clone());
         let reported_node = |row: &LoosePr| {
-            row.issue_node.clone().or_else(|| row.report(&reports).and_then(|i| i.github.node_id.clone()))
+            row.issue_node
+                .clone()
+                .or_else(|| row.report(&reports).ok().flatten().and_then(|i| i.github.node_id.clone()))
         };
         let loose_link = |row: &LoosePr| {
             self.live_of(&row.thread)
@@ -3482,17 +3484,22 @@ impl Wf {
     /// lock that dismissing and restoring take, so neither is lost to a read. Returns how many
     /// reads changed at least one report.
     pub async fn apply_report_reads(&self, reads: &[ReportRead]) -> Result<usize> {
-        self.apply_reads(reads, &HashSet::new()).await
+        self.apply_reads(reads, &HashSet::new(), None).await
     }
 
     /// [`Wf::apply_report_reads`], putting a launched report under one of the `returning` keys
     /// back on New issues when its read finds the issue reopened after a verified close.
-    async fn apply_reads(&self, reads: &[ReportRead], returning: &HashSet<String>) -> Result<usize> {
+    async fn apply_reads(
+        &self,
+        reads: &[ReportRead],
+        returning: &HashSet<String>,
+        active: Option<&HashSet<i64>>,
+    ) -> Result<usize> {
         let _g = self.lock.lock().await;
         let mut changed = 0;
         let mut failed = None;
         for read in reads {
-            match self.store.new_issue_apply_read_returning(read, returning) {
+            match self.store.apply_report_read(read, returning, active) {
                 Ok((c, back)) => {
                     changed += usize::from(c);
                     if let Some(seq) = back {
@@ -3526,8 +3533,14 @@ impl Wf {
     pub(crate) async fn read_report_states(&self) -> Result<usize> {
         let tickets = self.ticket_marks()?;
         let now = self.clock.now();
-        let mut reports = self.store.new_issues_by_key()?;
-        reports.retain(|(_, i)| i.dismissed_at.is_none() && !self.ticketed(&tickets, i));
+        let mut reports = Vec::new();
+        let mut active = HashSet::new();
+        for (seq, key, i) in self.store.active_report_reads()? {
+            if i.dismissed_at.is_none() && !self.ticketed(&tickets, &i) && i.github.due(now) {
+                active.insert(seq);
+                reports.push((key, i));
+            }
+        }
         let mut returning = HashSet::new();
         for (key, stored, i) in self.store.launched_reports_by_key()? {
             if i.dismissed_at.is_some() || self.ticketed(&tickets, &i) || !i.github.launched_due(now) {
@@ -3559,7 +3572,7 @@ impl Wf {
                 (Vec::new(), Some(why))
             }
         };
-        let changed = self.apply_reads(&plan.reads(&outcomes, &at), &returning).await?;
+        let changed = self.apply_reads(&plan.reads(&outcomes, &at), &returning, Some(&active)).await?;
         failed.map_or(Ok(changed), Err)
     }
 

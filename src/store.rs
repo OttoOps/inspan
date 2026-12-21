@@ -1335,7 +1335,7 @@ fn matching_report(
         }
     }
     match report_nodes_at(tx, slug)?.as_slice() {
-        [Some(id)] if node.is_none() => Ok(by_key(&node_key(id))?),
+        [Some(id)] if matches!(which, ReportMatch::Rereport) => Ok(by_key(&node_key(id))?),
         [None] => Ok(by_key(slug)?),
         _ if matches!(which, ReportMatch::Rereport) => Ok(by_key(slug)?),
         _ => Ok(None),
@@ -1344,7 +1344,7 @@ fn matching_report(
 
 fn restore_launched_in(tx: &Connection, key: &str, node: Option<&str>, which: ReportMatch) -> Result<Option<i64>> {
     let row = matching_report(tx, "launched_reports", key, node, which)?;
-    row.map_or(Ok(None), |(row, _)| restore_launched_row(tx, row))
+    row.map_or(Ok(None), |(row, _)| restore_launched_row(tx, row, false))
 }
 
 fn return_launched_seq_in(tx: &Connection, seq: i64) -> Result<Option<(i64, NewIssue)>> {
@@ -1352,23 +1352,25 @@ fn return_launched_seq_in(tx: &Connection, seq: i64) -> Result<Option<(i64, NewI
         .query_row("SELECT rowid FROM launched_reports WHERE seq = ?1 ORDER BY rowid DESC LIMIT 1", [seq], |r| r.get(0))
         .optional()?;
     let Some(rowid) = row else { return Ok(None) };
-    let Some(restored_seq) = restore_launched_row(tx, rowid)? else { return Ok(None) };
+    let Some(restored_seq) = restore_launched_row(tx, rowid, true)? else { return Ok(None) };
     let data: String = tx.query_row("SELECT data FROM new_issues WHERE seq = ?1", [restored_seq], |r| r.get(0))?;
     Ok(Some((restored_seq, serde_json::from_str(&data)?)))
 }
 
-fn restore_launched_row(tx: &Connection, row: i64) -> Result<Option<i64>> {
+fn restore_launched_row(tx: &Connection, row: i64, exact: bool) -> Result<Option<i64>> {
     let stored: String = tx.query_row("SELECT key FROM launched_reports WHERE rowid = ?1", [row], |r| r.get(0))?;
     let key = base_key(&stored);
     let n = tx.execute(
         "INSERT INTO new_issues (seq, key, data)
          SELECT CASE WHEN l.seq IS NULL OR EXISTS (SELECT 1 FROM new_issues n WHERE n.seq = l.seq) THEN NULL
-                     ELSE l.seq END, ?1, l.data
+                     ELSE l.seq END,
+                CASE WHEN EXISTS (SELECT 1 FROM new_issues WHERE key = ?1)
+                     THEN ?1 || ' n' || l.seq ELSE ?1 END, l.data
          FROM launched_reports l
-         WHERE l.rowid = ?2 AND NOT EXISTS (
+         WHERE l.rowid = ?2 AND (?3 OR NOT EXISTS (
              SELECT 1 FROM new_issues n WHERE n.key = ?1 OR substr(n.key, 1, length(?1) + 2) = ?1 || ' n'
-         )",
-        params![key, row],
+         ))",
+        params![key, row, exact && key.starts_with("node:")],
     )?;
     if n == 0 {
         return Ok(None);
@@ -8729,8 +8731,8 @@ impl Store {
         Ok(rows.into_iter().map(|(i, n, at)| (i, (n.max(0) as u64, at))).collect())
     }
 
-    pub(crate) fn ambiguous_report_slug(&self, slug: &str) -> Result<bool> {
-        Ok(report_nodes_at(&self.lock(), slug)?.len() > 1)
+    pub(crate) fn has_verified_report_at(&self, slug: &str) -> Result<bool> {
+        Ok(report_nodes_at(&self.lock(), slug)?.iter().any(Option::is_some))
     }
 
     pub fn new_issue_add(&self, key: &str, issue: &NewIssue) -> Result<Option<i64>> {
@@ -8778,11 +8780,15 @@ impl Store {
 
     /// The new issues by the key a [`ReportRead`] names them by.
     pub fn new_issues_by_key(&self) -> Result<Vec<(String, NewIssue)>> {
-        let rows: Vec<(String, String)> = self.with(|c| {
-            let mut st = c.prepare("SELECT key, data FROM new_issues ORDER BY seq")?;
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        Ok(self.active_report_reads()?.into_iter().map(|(_, key, i)| (key, i)).collect())
+    }
+
+    pub(crate) fn active_report_reads(&self) -> Result<Vec<(i64, String, NewIssue)>> {
+        let rows: Vec<(i64, String, String)> = self.with(|c| {
+            let mut st = c.prepare("SELECT seq, key, data FROM new_issues ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()
         })?;
-        rows.into_iter().map(|(key, d)| Ok((base_key(&key).to_owned(), serde_json::from_str(&d)?))).collect()
+        rows.into_iter().map(|(seq, key, d)| Ok((seq, base_key(&key).to_owned(), serde_json::from_str(&d)?))).collect()
     }
 
     pub fn new_issue_update(&self, seq: i64, issue: &NewIssue) -> Result<()> {
@@ -8804,7 +8810,8 @@ impl Store {
     /// pull request for it still reaches the board. A report an older release launched and then
     /// took again keeps both: the first stays under the key, the later one beside it under its id.
     pub fn new_issue_launch(&self, key: &str) -> Result<bool> {
-        self.launch_report(key, key.strip_prefix("node:"))
+        let Some((seq, _)) = self.new_issue_by_key(key)? else { return Ok(false) };
+        self.new_issue_launch_seq(seq)
     }
 
     pub(crate) fn launch_report_seq(&self, slug: &str, node: Option<&str>) -> Result<Option<i64>> {
@@ -8857,8 +8864,7 @@ impl Store {
         self.restore_launched(key, node, ReportMatch::Launch)
     }
 
-    /// Put back the exact launched report `seq` onto `new_issues`, if it is still archived in
-    /// `launched_reports` and no open report already occupies its original key.
+    /// Return the exact archived filing, keeping any other filing verified as the same node.
     pub fn new_issue_return_launched_seq(&self, seq: i64) -> Result<Option<(i64, NewIssue)>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -8877,8 +8883,7 @@ impl Store {
     }
 
     /// Apply one GitHub read to every report stored under its key, or kept beside it among the
-    /// launched reports, touching nothing but each report's `github` record. A report the read did
-    /// not ask about stays as it is. True when one changed.
+    /// launched reports. A newly verified alias inherits the original filing's dismissal.
     pub fn new_issue_apply_read(&self, read: &ReportRead) -> Result<bool> {
         Ok(self.new_issue_apply_read_returning(read, &HashSet::new())?.0)
     }
@@ -8892,20 +8897,42 @@ impl Store {
         read: &ReportRead,
         returning: &HashSet<String>,
     ) -> Result<(bool, Option<i64>)> {
+        self.apply_report_read(read, returning, None)
+    }
+
+    pub(crate) fn apply_report_read(
+        &self,
+        read: &ReportRead,
+        returning: &HashSet<String>,
+        active: Option<&HashSet<i64>>,
+    ) -> Result<(bool, Option<i64>)> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut changed = false;
         let mut reopened = None;
         for table in ["new_issues", "launched_reports"] {
-            let rows: Vec<(i64, String, String)> = {
+            let rows = {
                 let mut st = tx.prepare(&format!(
-                    "SELECT rowid, key, data FROM {table}
+                    "SELECT rowid, key, data, seq FROM {table}
                      WHERE key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n' ORDER BY rowid"
                 ))?;
-                st.query_map([&read.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                    .collect::<rusqlite::Result<_>>()?
+                st.query_map([&read.key], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
             };
-            for (row, key, raw) in rows {
+            for (row, key, raw, seq) in rows {
+                if let Some(active) = active
+                    && !seq.is_some_and(|id| active.contains(&id))
+                    && !(table == "launched_reports" && returning.contains(&key))
+                {
+                    continue;
+                }
                 let report: NewIssue = serde_json::from_str(&raw)?;
                 let Some(github) = crate::report_state::apply(&report, read) else { continue };
                 tx.execute(
@@ -8919,8 +8946,11 @@ impl Store {
                         tx.execute(
                             "UPDATE new_issues AS alias SET data = json_set(alias.data, '$.dismissedAt',
                                 json_extract(original.data, '$.dismissedAt'))
-                             FROM new_issues AS original WHERE original.key = ?1 AND alias.seq = ?2
-                                AND json_extract(original.data, '$.dismissedAt') IS NOT NULL",
+                             FROM new_issues AS original WHERE alias.seq = ?2 AND original.seq = (
+                                SELECT seq FROM new_issues
+                                WHERE (key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n')
+                                    AND json_extract(data, '$.dismissedAt') IS NOT NULL
+                                ORDER BY seq LIMIT 1)",
                             params![node_key(node), row],
                         )?;
                     }
@@ -8937,7 +8967,7 @@ impl Store {
             }
         }
         let back = match reopened {
-            Some(row) => restore_launched_row(&tx, row)?,
+            Some(row) => restore_launched_row(&tx, row, false)?,
             None => None,
         };
         self.commit(tx)?;

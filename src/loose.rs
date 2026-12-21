@@ -92,7 +92,7 @@ fn issue_ref(i: &NewIssue) -> String {
 }
 
 impl LoosePr {
-    pub(crate) fn report<'a>(&self, reports: &'a [(Option<i64>, NewIssue)]) -> Option<&'a NewIssue> {
+    pub(crate) fn report<'a>(&self, reports: &'a [(Option<i64>, NewIssue)]) -> Result<Option<&'a NewIssue>> {
         let mut matches = reports.iter().filter(|(seq, i)| {
             i.thread == self.thread
                 && match (self.issue_seq, &self.issue_node) {
@@ -101,8 +101,11 @@ impl LoosePr {
                     _ => i.url.eq_ignore_ascii_case(&self.issue) || issue_ref(i).eq_ignore_ascii_case(&self.issue_ref),
                 }
         });
-        let (_, report) = matches.next()?;
-        matches.next().is_none().then_some(report)
+        let report = matches.next();
+        if matches.next().is_some() {
+            bail!("wf.pr: more than one report matches {}; name the issue with the issue argument", self.issue_ref);
+        }
+        Ok(report.map(|(_, i)| i))
     }
 }
 
@@ -141,7 +144,12 @@ impl Wf {
             let Some(key) = parse_github_issue_only(named).map(|i| issue_key(&i)) else {
                 bail!("wf.pr: issue must be a GitHub issue this thread reported with wf.issue, got {named:?}");
             };
-            return match open.into_iter().find(|(_, i)| issue_ref(i).eq_ignore_ascii_case(&key)) {
+            let mut matches = open.into_iter().filter(|(_, i)| issue_ref(i).eq_ignore_ascii_case(&key));
+            let first = matches.next();
+            if matches.next().is_some() {
+                bail!("wf.pr: more than one open report matches {named}");
+            }
+            return match first {
                 Some(i) => Ok(Some(i)),
                 None => bail!("wf.pr: {named} is not an open board issue this thread reported with wf.issue"),
             };
