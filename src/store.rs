@@ -2259,28 +2259,32 @@ impl Store {
     where
         F: FnOnce(Option<&str>, Option<&str>) -> (Option<Option<String>>, Option<Option<String>>),
     {
-        self.meta_update_pair_notifying(first, second, None, f)
+        self.meta_update_pair_notifying(first, second, None, |a, b, _| f(a, b))
     }
 
     pub(crate) fn meta_update_pair_notifying<F>(
         &self,
         first: &str,
         second: &str,
-        notice: Option<(&str, &str)>,
+        notice: Option<(&str, &str, &str)>,
         f: F,
     ) -> Result<(bool, bool)>
     where
-        F: FnOnce(Option<&str>, Option<&str>) -> (Option<Option<String>>, Option<Option<String>>),
+        F: FnOnce(Option<&str>, Option<&str>, &mut Option<i64>) -> (Option<Option<String>>, Option<Option<String>>),
     {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let a = Self::meta_row(&tx, first)?;
         let b = Self::meta_row(&tx, second)?;
-        let (next_a, next_b) = f(a.as_deref(), b.as_deref());
+        let mut close = None;
+        let (next_a, next_b) = f(a.as_deref(), b.as_deref(), &mut close);
         let changed = (Self::write_meta_row(&tx, first, next_a)?, Self::write_meta_row(&tx, second, next_b)?);
         if changed.0
-            && let Some((key, value)) = notice
+            && let Some((key, value, now)) = notice
         {
+            if let Some(seq) = close {
+                Self::resolve_seq(&tx, crate::board::BOARD, seq, Some("fix thread stopped"), now)?;
+            }
             tx.execute("INSERT INTO meta (key, value) VALUES (?1, ?2)", params![key, value])?;
         }
         self.commit(tx)?;
@@ -2336,6 +2340,64 @@ impl Store {
             self.saved(link, saved);
         }
         Ok(())
+    }
+
+    pub(crate) fn ask_loose_delivery(
+        &self,
+        key: &str,
+        expected: &str,
+        prior: Option<i64>,
+        mut item: WaitingItem,
+        data: &Value,
+        next: impl FnOnce(i64) -> Result<String>,
+    ) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let owner = crate::board::BOARD;
+        let open = tx
+            .query_row(
+                "SELECT seq FROM waiting WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, prior],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let seq = match open {
+            Some(seq) => seq,
+            None => {
+                let (idx, id) = Self::waiting_slot(&tx, owner)?;
+                item.id = id;
+                Self::insert_waiting(&tx, owner, &item, Some(data))?;
+                let seq = tx.last_insert_rowid();
+                Self::write_meta_row(&tx, &format!("waiting_cursor:{owner}"), Some(Some(idx.to_string())))?;
+                seq
+            }
+        };
+        if tx.execute("UPDATE meta SET value = ?3 WHERE key = ?1 AND value = ?2", params![key, expected, next(seq)?])?
+            != 1
+        {
+            bail!("fix instruction changed; retry");
+        }
+        self.commit(tx)
+    }
+
+    pub(crate) fn answer_loose_delivery(
+        &self,
+        key: &str,
+        expected: &str,
+        next: &str,
+        seq: i64,
+        answer: &str,
+        now: &str,
+    ) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::resolve_seq(&tx, crate::board::BOARD, seq, Some(answer), now)? != 1
+            || tx.execute("UPDATE meta SET value = ?3 WHERE key = ?1 AND value = ?2", params![key, expected, next])?
+                != 1
+        {
+            bail!("delivery question changed; refresh the board");
+        }
+        self.commit(tx)
     }
 
     pub(crate) fn post_loose_error(

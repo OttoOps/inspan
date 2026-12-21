@@ -1480,7 +1480,7 @@ async fn queued_checks_retry_an_uncertain_result_with_the_same_request_id() {
 #[tokio::test(start_paused = true)]
 async fn queued_checks_do_not_replay_an_uncertain_send_in_a_new_session() {
     let h = H::new();
-    queued_checks(&h).await;
+    let conflict = queued_checks(&h).await;
     h.fake.fault(Rule::on("t3_thread_send").call(1).fail_after_effect(Failure::refused(
         "t3_thread_send: orchestration_error: Unable to load thread launch:1 in project widgets.",
     )));
@@ -1495,6 +1495,76 @@ async fn queued_checks_do_not_replay_an_uncertain_send_in_a_new_session() {
     let stopped = error_cards(&h);
     assert_eq!(stopped.len(), 1);
     assert!(stopped[0].text.contains("T3 session changed"));
+    let verify = &stopped[0];
+    assert_eq!(verify.options, ["Already received", "Send again"]);
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").fail(Failure::down("lost connection")));
+    assert!(h.app.wf.answer(&conflict.id, "Rebase & resolve").await.is_err());
+    h.fake.clear_faults_on("t3_thread_read");
+    board_pass(&h, 4).await;
+    assert_eq!(h.fake.sent().len(), 1);
+    assert_eq!(error_cards(&h).len(), 1);
+    assert!(h.app.wf.answer(&conflict.id, "Rebase & resolve").await.is_err());
+    assert_eq!(h.fake.sent().len(), 1);
+    assert_eq!(error_cards(&h).len(), 1);
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_answer BEFORE UPDATE ON meta WHEN NEW.key = 'loose_fix:acme/widgets#7'
+         BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+    )
+    .unwrap();
+    assert!(h.app.wf.answer(&verify.id, "Send again").await.is_err());
+    assert_eq!(error_cards(&h).len(), 1);
+    assert_eq!(pending_fix(&h)["backgroundPaused"], true);
+    db.execute_batch("DROP TRIGGER no_answer").unwrap();
+    h.peer().wf.answer(&verify.id, "Already received").await.unwrap();
+    board_pass(&h, 5).await;
+    assert_eq!(h.fake.sent().len(), 1);
+    assert!(error_cards(&h).is_empty());
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_from_before_the_upgrade_require_a_delivery_decision() {
+    let h = H::new();
+    let conflict = queued_checks(&h).await;
+    let mut old = pending_fix(&h);
+    old["pendingExtraSends"][0]
+        .as_object_mut()
+        .unwrap()
+        .retain(|k, _| matches!(k.as_str(), "cause" | "head" | "prompt" | "clientRequestId"));
+    h.app.store.meta_set(PENDING_FIX, &old.to_string()).unwrap();
+    h.fake.renew_session();
+    board_pass(&h, 2).await;
+    assert!(h.fake.sent().is_empty());
+    let verify = error_cards(&h).pop().unwrap();
+    assert!(verify.text.contains("Fix checks"));
+    h.app.wf.dismiss(&verify.id).await.unwrap();
+    assert!(h.app.wf.answer(&conflict.id, "Rebase & resolve").await.is_err());
+    assert!(h.fake.sent().is_empty());
+    let verify = error_cards(&h).pop().unwrap();
+    assert!(h.app.wf.answer(&verify.id, "Fix checks").await.is_err());
+    h.app.wf.answer(&verify.id, "Send again").await.unwrap();
+    board_pass(&h, 3).await;
+    assert_eq!(h.fake.sent().len(), 1);
+    assert!(sent_checks_task(&h, "launch:1"));
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_retire_the_delivery_question_when_the_thread_stops() {
+    let h = H::new();
+    let conflict = queued_checks(&h).await;
+    h.fake.fault(Rule::on("t3_thread_send").call(1).fail_after_effect(Failure::down("lost reply")));
+    board_pass(&h, 2).await;
+    h.fake.renew_session();
+    board_pass(&h, 3).await;
+    let verify = error_cards(&h).pop().unwrap();
+    h.fake.update("launch:1", json!({"status": "failed"}));
+    h.fake.set_launch_initial_status(None);
+    h.app.wf.answer(&conflict.id, "Rebase & resolve").await.unwrap();
+    assert!(sent_checks_task(&h, "launch:2"));
+    assert!(h.app.wf.cards().unwrap().iter().all(|c| c.seq != verify.seq));
+    assert!(h.app.wf.answer(&verify.id, "Send again").await.is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1573,7 +1643,7 @@ async fn queued_checks_added_during_the_final_read_are_drained_before_tracking()
         let mut rec = pending_fix(&h);
         assert_eq!(rec["pendingExtraSends"][0]["delivered"], true);
         rec["pendingExtraSends"].as_array_mut().unwrap().push(json!({
-            "cause": "threads", "head": HEAD, "prompt": "Resolve review threads", "clientRequestId": "new-cause"
+            "cause": "threads", "head": HEAD, "prompt": "Resolve review threads", "clientRequestId": "new-cause", "attempt": "fresh"
         }));
         peer.store.meta_set(PENDING_FIX, &rec.to_string()).unwrap();
         read.release();

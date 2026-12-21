@@ -16,9 +16,11 @@ use crate::harness::{
     WorkspaceStrategy,
 };
 use crate::merge::checks;
-use crate::store::{Identity, LaunchModel, Link, LinkPr, LooseSource};
+use crate::store::{Identity, LaunchModel, Link, LinkPr, LooseSource, WaitingItem};
 use crate::wf::{Wf, capped, header};
 
+const RECEIVED: &str = "Already received";
+const RESEND: &str = "Send again";
 const PENDING_LOOSE_PREFIX: &str = "loose_fix:";
 const LOOSE_ERROR_PREFIX: &str = "loose_fix_error:";
 const FAILED_LOOSE_BRANCHES_PREFIX: &str = "loose_fix_failed:";
@@ -207,8 +209,18 @@ struct PendingExtraSend {
     client_request_id: String,
     #[serde(default)]
     delivered: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    namespace: Option<String>,
+    #[serde(default)]
+    attempt: SendAttempt,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SendAttempt {
+    #[default]
+    Unknown,
+    Fresh,
+    Session(String),
+    Verify(i64),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -542,7 +554,7 @@ impl Wf {
                     prompt: build_fix_prompt(&other, live, pr_url, head_branch, local_branch, failing_summary),
                     client_request_id: format!("inspan-loose-add-{}", random_id()),
                     delivered: false,
-                    namespace: None,
+                    attempt: SendAttempt::Fresh,
                 }
             })
             .collect()
@@ -727,6 +739,9 @@ impl Wf {
         else {
             return Ok(());
         };
+        if matches!(extra.attempt, SendAttempt::Unknown | SendAttempt::Verify(_)) {
+            return self.ask_loose_delivery(key, req_id, send_id);
+        }
         let send = Message {
             thread_id: thread_id.to_owned(),
             message: extra.prompt,
@@ -735,7 +750,9 @@ impl Wf {
         };
         let mut session_changed = false;
         let mut before = |ns: Option<String>, _| {
-            if extra.namespace.is_some() && extra.namespace != ns {
+            if let SendAttempt::Session(original) = &extra.attempt
+                && ns.as_ref() != Some(original)
+            {
                 session_changed = true;
                 return false;
             }
@@ -752,7 +769,7 @@ impl Wf {
                         .pending_extra_sends
                         .iter_mut()
                         .find(|e| e.client_request_id == send_id && !e.delivered)?;
-                    queued.namespace = ns;
+                    queued.attempt = ns.map(SendAttempt::Session).unwrap_or_default();
                     serde_json::to_string(&current).ok().map(Some)
                 })
                 .unwrap_or(false)
@@ -760,10 +777,7 @@ impl Wf {
         let result = self.harness().send_checked(&send, &mut before).await;
         let refusal = match result {
             Ok(_) => None,
-            Err(_) if session_changed => Some(format!(
-                "the T3 session changed before delivery could be confirmed. Check the fix thread and retry only if the {:?} instruction is missing",
-                LooseCause::parse(&extra.cause).map(|cause| cause.action_label()).unwrap_or("fix")
-            )),
+            Err(_) if session_changed => return self.ask_loose_delivery(key, req_id, send_id),
             Err(e) if e.is_uncertain_send() => return Err(e.into()),
             Err(e @ (HarnessError::Tool(_) | HarnessError::Unsupported(_))) => {
                 Some(self.redact(format!("sending it the next instruction failed ({e})")))
@@ -779,6 +793,88 @@ impl Wf {
             bail!("{reason}");
         }
         Ok(())
+    }
+
+    fn ask_loose_delivery(&self, key: &str, req_id: &str, send_id: &str) -> Result<()> {
+        let raw = self.store.meta_get(key)?.ok_or_else(|| anyhow!("fix reservation disappeared"))?;
+        let mut rec: PendingLooseFix = serde_json::from_str(&raw)?;
+        let Some(index) = rec
+            .pending_extra_sends
+            .iter()
+            .position(|e| e.client_request_id == send_id && !e.delivered && rec.client_request_id == req_id)
+        else {
+            bail!("fix instruction changed; retry")
+        };
+        let extra = &rec.pending_extra_sends[index];
+        let cause = LooseCause::parse(&extra.cause).ok_or_else(|| anyhow!("unknown fix instruction"))?;
+        let prior = match extra.attempt {
+            SendAttempt::Verify(seq) => Some(seq),
+            SendAttempt::Fresh => bail!("fix instruction changed; retry"),
+            _ => None,
+        };
+        let why = if matches!(extra.attempt, SendAttempt::Session(_)) {
+            "The T3 session changed"
+        } else {
+            "Delivery history is unavailable"
+        };
+        let head = if extra.head.is_empty() { &rec.head } else { &extra.head };
+        let text = self.redact(format!(
+            "{why}. Check the fix thread for {}#{} at {}. Did it receive the {:?} instruction?",
+            rec.repo,
+            rec.number,
+            short_sha(head),
+            cause.action_label()
+        ));
+        let loose = CardLoose {
+            cause,
+            repo: rec.repo.clone(),
+            number: rec.number,
+            head: head.clone(),
+            branch: None,
+            base_branch: None,
+            action: Some("Verify delivery".into()),
+            reason: Some(text.clone()),
+        };
+        let data = json!({"kind": "error", "options": [RECEIVED, RESEND], "loosePr": loose, "pr": {"url": rec.pr_url}});
+        let item = WaitingItem {
+            id: String::new(),
+            from: Some(format!("{}#{}", rec.repo, rec.number)),
+            text: crate::board::card_text(&text),
+            link: rec.link.clone(),
+            at: self.now(),
+        };
+        rec.slot_held = false;
+        rec.background_paused = true;
+        self.store.ask_loose_delivery(key, &raw, prior, item, &data, |seq| {
+            rec.pending_extra_sends[index].attempt = SendAttempt::Verify(seq);
+            Ok(serde_json::to_string(&rec)?)
+        })?;
+        self.changed();
+        bail!("{text} Choose {RECEIVED:?} or {RESEND:?} on the board.")
+    }
+
+    fn answer_loose_delivery(&self, card: &Card, loose: &CardLoose, text: &str) -> Result<Value> {
+        let received = text.eq_ignore_ascii_case(RECEIVED);
+        if !received && !text.eq_ignore_ascii_case(RESEND) {
+            bail!("choose {RECEIVED:?} or {RESEND:?}");
+        }
+        let key = self.pending_loose_key(&loose.repo, loose.number);
+        let raw = self.store.meta_get(&key)?.ok_or_else(|| anyhow!("this fix is no longer pending"))?;
+        let mut rec: PendingLooseFix = serde_json::from_str(&raw)?;
+        let Some(extra) = rec
+            .pending_extra_sends
+            .iter_mut()
+            .find(|e| matches!(e.attempt, SendAttempt::Verify(seq) if seq == card.seq))
+        else {
+            bail!("this delivery question is no longer current")
+        };
+        extra.delivered = received;
+        extra.attempt = SendAttempt::Fresh;
+        rec.background_paused = false;
+        self.store.answer_loose_delivery(&key, &raw, &serde_json::to_string(&rec)?, card.seq, text, &self.now())?;
+        self.changed();
+        self.follow_up_loose_fix(&key, &rec.client_request_id);
+        Ok(json!({"card":card.id, "received":received}))
     }
 
     fn retry_loose_write_later(&self, key: String, req_id: String, send_id: String) {
@@ -836,8 +932,8 @@ impl Wf {
         let (changed, _) = self.store.meta_update_pair_notifying(
             key,
             &failed_key,
-            Some((&notice_key, &notice)),
-            |pending, failed| {
+            Some((&notice_key, &notice, &self.now())),
+            |pending, failed, close| {
                 let Some(mut current) = pending
                     .and_then(|raw| serde_json::from_str::<PendingLooseFix>(raw).ok())
                     .filter(|r| r.client_request_id == rec.client_request_id)
@@ -850,11 +946,15 @@ impl Wf {
                     else {
                         return (None, None);
                     };
-                    extra.namespace = None;
+                    extra.attempt = SendAttempt::Fresh;
                     current.slot_held = false;
                     current.background_paused = true;
                     (serde_json::to_string(&current).ok().map(Some), None)
                 } else {
+                    *close = current.pending_extra_sends.iter().find_map(|e| match e.attempt {
+                        SendAttempt::Verify(seq) => Some(seq),
+                        _ => None,
+                    });
                     let causes = CarriedCause::of(&current, true);
                     (Some(None), merge_failed_loose(failed, &current.head, Some(&current.branch), &causes))
                 }
@@ -1429,7 +1529,7 @@ impl Wf {
                     prompt: extra_prompt,
                     client_request_id: format!("inspan-loose-add-{}", random_id()),
                     delivered: false,
-                    namespace: None,
+                    attempt: SendAttempt::Fresh,
                 });
             }
         })?;
@@ -1478,6 +1578,11 @@ impl Wf {
     async fn recheck_pending(&self, pending_key: &str, rec: &mut PendingLooseFix) -> Result<ThreadState> {
         let tid = rec.thread_id.clone().unwrap_or_default();
         let state = self.await_thread_ready(&tid).await;
+        if !matches!(state, Ok(ThreadState::Failed(_)))
+            && let Some(extra) = rec.pending_extra_sends.iter().find(|e| matches!(e.attempt, SendAttempt::Verify(_)))
+        {
+            self.ask_loose_delivery(pending_key, &rec.client_request_id, &extra.client_request_id)?;
+        }
         if !matches!(state, Ok(ThreadState::Ready { .. } | ThreadState::Failed(_))) && rec.background_paused {
             let _ = self.mutate_pending_loose(pending_key, &rec.client_request_id, |r| r.background_paused = false);
             rec.background_paused = false;
@@ -1895,6 +2000,9 @@ impl Wf {
         text: &str,
         want: &CardRef<'_>,
     ) -> Result<Value> {
+        if card.kind == "error" {
+            return self.answer_loose_delivery(card, loose, text);
+        }
         let want_action = loose.cause.action_label();
         if loose.action.is_none() {
             let why = loose.reason.as_deref().unwrap_or("this pull request cannot launch a fix thread");
