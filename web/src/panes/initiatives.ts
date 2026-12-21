@@ -107,6 +107,7 @@ export interface InitRow {
   tag: string | null;
   mark: Mark;
   word: string;
+  overview: { mark: Mark; word: string };
   progress: Progress;
   keys: string[];
   slots: number;
@@ -424,17 +425,24 @@ function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts): [Mark, string] 
   return null;
 }
 
+function healthLabel(health: Health): InitRow["overview"] {
+  const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
+  return { mark, word: health.state === "stalled" ? `${word} ${minsText(health.mins ?? 0)}` : word };
+}
+
 export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false): InitRow[] {
   const clash = clashes(d.open);
   const rowOf = (source: TicketGroup): InitRow => {
-    const g = includeRollups ? liveHealthGroup(source) : source;
+    const live = liveHealthGroup(source);
+    const g = includeRollups ? live : source;
     const tag = trackerOf(g);
     const health = healthOf(g, ctx);
     const adHoc = g.kind === AD_HOC;
     const asks = asksOf(source);
     const counts = countsOf(g, tag, d.held);
-    const status = includeRollups ? rollupStatus(g, ctx.fx, counts) : null;
-    const [mark, word] = status ?? HEALTH[health.state] ?? ["idle", "Idle"];
+    const label = healthLabel(health);
+    const status = rollupStatus(live, ctx.fx, live === g ? counts : countsOf(live, tag, d.held));
+    const overview = status ? { mark: status[0], word: status[1] } : live === g ? label : healthLabel(healthOf(live, ctx));
     const progress = progressOf(g, counts, false);
     const n = g.rows.length;
     const work = g.rows.filter((r) => !r.watcher);
@@ -443,8 +451,8 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       name: adHoc ? "Standalone" : g.name,
       meta: adHoc ? `non-initiative${progress.lead.endsWith(" open") ? "" : ` · ${n} ${n === 1 ? "ticket" : "tickets"}`}` : g.kind === "milestone" ? "milestone" : g.sub,
       tag,
-      mark,
-      word: word + (!status && health.state === "stalled" ? ` ${minsText(health.mins ?? 0)}` : ""),
+      ...(includeRollups ? overview : label),
+      overview,
       progress,
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
