@@ -1478,6 +1478,55 @@ async fn queued_checks_retry_an_uncertain_result_with_the_same_request_id() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn queued_checks_do_not_replay_an_uncertain_send_in_a_new_session() {
+    let h = H::new();
+    queued_checks(&h).await;
+    h.fake.fault(Rule::on("t3_thread_send").call(1).fail_after_effect(Failure::refused(
+        "t3_thread_send: orchestration_error: Unable to load thread launch:1 in project widgets.",
+    )));
+    board_pass(&h, 2).await;
+    assert!(sent_checks_task(&h, "launch:1"));
+    h.fake.renew_session();
+    h.peer().wf.board_tick().await.unwrap();
+    board_pass(&h, 3).await;
+    assert_eq!(h.fake.sent().len(), 1);
+    assert_eq!(pending_fix(&h)["backgroundPaused"], true);
+    assert_eq!(pending_fix(&h)["slotHeld"], false);
+    let stopped = error_cards(&h);
+    assert_eq!(stopped.len(), 1);
+    assert!(stopped[0].text.contains("T3 session changed"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_manual_replacement_waits_for_the_stop_notice() {
+    let h = H::new();
+    let conflict = queued_checks(&h).await;
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_notice BEFORE INSERT ON meta WHEN NEW.key GLOB 'loose_fix_error:*'
+         BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+    )
+    .unwrap();
+    let slow = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").call(1).gate_after_effect(&slow));
+    let stop = async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), slow.arrived()).await.unwrap();
+        h.fake.update("launch:1", json!({"status": "failed"}));
+        slow.release();
+    };
+    tokio::join!(board_pass(&h, 2), stop);
+    assert_eq!(pending_fix(&h)["pendingExtraSends"][0]["delivered"], true);
+    h.fake.set_launch_initial_status(None);
+    let retry = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await;
+    assert!(retry.is_err(), "{retry:?}");
+    assert_eq!(h.fake.launched().len(), 1);
+    db.execute_batch("DROP TRIGGER no_notice").unwrap();
+    h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert!(sent_checks_task(&h, "launch:2"));
+    assert_eq!(error_cards(&h).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn queued_checks_survive_a_thread_stopping_before_the_send_returns() {
     for foreground in [false, true] {
         let h = H::new();

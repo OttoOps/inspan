@@ -177,6 +177,18 @@ fn project(tool: &str, raw: &Value) -> Result<Project> {
     })
 }
 
+fn send_args(send: &Message) -> Value {
+    let mode = match send.delivery {
+        Delivery::Auto => "auto",
+        Delivery::Queue => "queue",
+    };
+    let mut args = json!({"threadId": send.thread_id, "message": send.message, "mode": mode});
+    if let Some(id) = &send.client_request_id {
+        args["clientRequestId"] = json!(id);
+    }
+    args
+}
+
 fn organize_action(action: Organize) -> &'static str {
     match action {
         Organize::Settle => "settle",
@@ -312,16 +324,17 @@ impl Harness for T3CodeHarness {
     }
 
     fn send<'a>(&'a self, send: &'a Message) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move { self.call("t3_thread_send", send_args(send)).await.map(drop) })
+    }
+
+    fn send_checked<'a>(
+        &'a self,
+        send: &'a Message,
+        before: &'a mut crate::t3::BeforePost<'_>,
+    ) -> BoxFut<'a, Result<()>> {
         Box::pin(async move {
-            let mode = match send.delivery {
-                Delivery::Auto => "auto",
-                Delivery::Queue => "queue",
-            };
-            let mut args = json!({"threadId": send.thread_id, "message": send.message, "mode": mode});
-            if let Some(id) = &send.client_request_id {
-                args["clientRequestId"] = json!(id);
-            }
-            self.call("t3_thread_send", args).await.map(drop)
+            self.t3.call_checked("t3_thread_send", send_args(send), before).await?;
+            Ok(())
         })
     }
 

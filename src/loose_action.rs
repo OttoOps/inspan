@@ -207,6 +207,8 @@ struct PendingExtraSend {
     client_request_id: String,
     #[serde(default)]
     delivered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -540,6 +542,7 @@ impl Wf {
                     prompt: build_fix_prompt(&other, live, pr_url, head_branch, local_branch, failing_summary),
                     client_request_id: format!("inspan-loose-add-{}", random_id()),
                     delivered: false,
+                    namespace: None,
                 }
             })
             .collect()
@@ -730,8 +733,37 @@ impl Wf {
             delivery: Delivery::Queue,
             client_request_id: Some(extra.client_request_id),
         };
-        let refusal = match self.harness().send(&send).await {
+        let mut session_changed = false;
+        let mut before = |ns: Option<String>, _| {
+            if extra.namespace.is_some() && extra.namespace != ns {
+                session_changed = true;
+                return false;
+            }
+            self.store
+                .meta_update(key, |raw| {
+                    let mut current: PendingLooseFix = serde_json::from_str(raw?).ok()?;
+                    if current.client_request_id != req_id
+                        || current.background_paused
+                        || current.thread_id.as_deref().is_some_and(|id| id != thread_id)
+                    {
+                        return None;
+                    }
+                    let queued = current
+                        .pending_extra_sends
+                        .iter_mut()
+                        .find(|e| e.client_request_id == send_id && !e.delivered)?;
+                    queued.namespace = ns;
+                    serde_json::to_string(&current).ok().map(Some)
+                })
+                .unwrap_or(false)
+        };
+        let result = self.harness().send_checked(&send, &mut before).await;
+        let refusal = match result {
             Ok(_) => None,
+            Err(_) if session_changed => Some(format!(
+                "the T3 session changed before delivery could be confirmed. Check the fix thread and retry only if the {:?} instruction is missing",
+                LooseCause::parse(&extra.cause).map(|cause| cause.action_label()).unwrap_or("fix")
+            )),
             Err(e) if e.is_uncertain_send() => return Err(e.into()),
             Err(e @ (HarnessError::Tool(_) | HarnessError::Unsupported(_))) => {
                 Some(self.redact(format!("sending it the next instruction failed ({e})")))
@@ -813,9 +845,12 @@ impl Wf {
                     return (None, None);
                 };
                 if let Some(id) = refused_send {
-                    if !current.pending_extra_sends.iter().any(|e| e.client_request_id == id && !e.delivered) {
+                    let Some(extra) =
+                        current.pending_extra_sends.iter_mut().find(|e| e.client_request_id == id && !e.delivered)
+                    else {
                         return (None, None);
-                    }
+                    };
+                    extra.namespace = None;
                     current.slot_held = false;
                     current.background_paused = true;
                     (serde_json::to_string(&current).ok().map(Some), None)
@@ -1394,6 +1429,7 @@ impl Wf {
                     prompt: extra_prompt,
                     client_request_id: format!("inspan-loose-add-{}", random_id()),
                     delivered: false,
+                    namespace: None,
                 });
             }
         })?;
@@ -2051,16 +2087,13 @@ impl Wf {
                                 &FixThread::of(&updated),
                             );
                         }
-                        Ok(ThreadState::Failed(_)) => {
-                            self.fail_pending_loose(
+                        Ok(ThreadState::Failed(why)) => {
+                            self.stop_loose_delivery(
                                 &pending_key,
-                                &saved_req_id,
-                                &loose.repo,
-                                loose.number,
-                                &live.head,
-                                Some(&updated.branch),
-                                true,
-                            );
+                                &updated,
+                                None,
+                                &format!("its thread stopped before it was linked ({why})"),
+                            )?;
                             pending = None;
                         }
                         Err(e) => {
