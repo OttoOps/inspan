@@ -1979,6 +1979,34 @@ async fn a_gpu_returning_during_status_cannot_make_a_refused_device_runnable() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_named_gpu_needs_a_compatible_driver_on_linux_and_is_refused_on_a_mac() {
+    let f = mixed_gpus("GPU-1").await;
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.record();
+    assert_eq!(before["active"], "duo");
+    let check = async |message: &str| {
+        let status = f.manager.status().await;
+        assert!(!status.supported);
+        let why = status.refused.unwrap();
+        assert!(why.contains(message), "{why}");
+        assert!(!status.models.iter().find(|m| m.id == "small").unwrap().quants[0].runs);
+        assert!(matches!(f.manager.activate("small").await, Err(Refused::Unsupported(reason)) if reason == why));
+        assert_eq!(f.record(), before);
+    };
+    f.host.set(|p| p.driver = Some((510, 0)));
+    check("compatible NVIDIA driver").await;
+    f.on_a_mac(64 * GIB);
+    f.host.set(|p| {
+        p.driver = None;
+        p.compute = None;
+    });
+    *f.host.gpus.lock().unwrap() = None;
+    check("on macOS set it to").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn repair_preserves_cuda_when_a_named_gpu_cannot_be_resolved() {
     let f = Fixture::quanted(on_device("GPU-0")).await;
     on_blackwell(&f);

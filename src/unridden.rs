@@ -821,9 +821,24 @@ impl Manager {
         }
     }
 
-    async fn install_capabilities(&self, probe: &mut Probe, device: &str) -> Result<HardwareCapabilities, String> {
+    async fn install_capabilities(
+        &self,
+        probe: &mut Probe,
+        device: &str,
+        installed: Option<Flavor>,
+    ) -> Result<HardwareCapabilities, String> {
         if probe.platform == LINUX_X64 && device != "cpu" {
-            let caps = match self.capabilities(Flavor::for_driver(probe.driver), device).await {
+            let flavor = Flavor::for_driver(probe.driver);
+            if flavor == Flavor::Cpu
+                && device != "auto"
+                && let Some(cuda @ (Flavor::Cuda12 | Flavor::Cuda13)) = installed
+            {
+                self.capabilities(cuda, device).await?;
+                return Err(format!(
+                    "decisions.unridden.device is {device:?}, but inspan could not confirm a compatible NVIDIA driver"
+                ));
+            }
+            let caps = match self.capabilities(flavor, device).await {
                 Ok(caps) => caps,
                 Err(_) if device == "auto" => HardwareCapabilities::cpu(),
                 Err(why) => return Err(why),
@@ -846,11 +861,14 @@ impl Manager {
     }
 
     async fn live_capabilities(&self, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
-        if let Some(rt) = self.runtime_ready(rec) {
-            return self.capabilities(rt.flavor, device).await;
+        let installed = self.runtime_ready(rec).map(|rt| rt.flavor);
+        if let Some(flavor) = installed
+            && (matches!(device, "auto" | "cpu") || !matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13))
+        {
+            return self.capabilities(flavor, device).await;
         }
         let mut probe = self.host.probe(&self.root).await;
-        self.install_capabilities(&mut probe, device).await
+        self.install_capabilities(&mut probe, device, installed).await
     }
 
     fn write_record(&self, rec: &Record) -> Result<()> {
@@ -1187,28 +1205,17 @@ impl Manager {
         let mut probe = self.host.probe(&self.root).await;
         let rec = self.read_record();
         let device = self.device();
-        let selected = self.install_capabilities(&mut probe, &device).await;
-        let flavor = self.flavor(&probe);
         let runtime = self.runtime_ready(&rec);
-        let caps = selected.as_ref().ok().copied();
-        let mut device_error = selected.err();
-        let live = match (caps, runtime.as_ref().map(|rt| rt.flavor)) {
+        let installed = runtime.as_ref().map(|rt| rt.flavor);
+        let selected = self.install_capabilities(&mut probe, &device, installed).await;
+        let flavor = self.flavor(&probe);
+        let refused = self.refusal(&probe).or_else(|| selected.as_ref().err().cloned());
+        let caps = selected.ok();
+        let live = match (caps, installed) {
             (Some(c), Some(Flavor::Cuda12 | Flavor::Cuda13)) if c.cuda_compute.is_some() => Some(c),
             (Some(_), Some(installed)) if installed != flavor => self.capabilities(installed, &device).await.ok(),
-            (None, Some(cuda @ (Flavor::Cuda12 | Flavor::Cuda13)))
-                if Flavor::for_driver(probe.driver) == Flavor::Cpu =>
-            {
-                device_error = Some(match self.capabilities(cuda, &device).await {
-                    Err(why) => why,
-                    Ok(_) => format!(
-                        "decisions.unridden.device is {device:?}, but inspan could not confirm a compatible NVIDIA driver"
-                    ),
-                });
-                None
-            }
             _ => caps,
         };
-        let refused = self.refusal(&probe).or(device_error);
         let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
             let installed = ready.is_some_and(|r| r.id == q.id);
             let runs = if installed { live } else { caps }.is_some_and(|c| c.meets(q.requires));
@@ -1346,7 +1353,7 @@ impl Manager {
         };
         let rec = self.load_record()?;
         let caps = self
-            .install_capabilities(&mut probe, &self.device())
+            .install_capabilities(&mut probe, &self.device(), self.runtime_ready(&rec).map(|rt| rt.flavor))
             .await
             .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
         let quant = match asked {
@@ -1991,7 +1998,8 @@ impl Manager {
                     && matches!(rec.runtime.as_ref().map(|r| r.flavor), Some(Flavor::Cuda12 | Flavor::Cuda13)) =>
             {
                 let mut probe = self.host.probe(&self.root).await;
-                let caps = self.install_capabilities(&mut probe, device).await?;
+                let caps =
+                    self.install_capabilities(&mut probe, device, rec.runtime.as_ref().map(|rt| rt.flavor)).await?;
                 if caps.cuda_compute.is_some() {
                     return Err("CUDA is available again. Retry the install to use the GPU.".into());
                 }
