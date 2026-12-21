@@ -31,6 +31,7 @@ export interface GlanceSelection {
 
 interface OverviewSlot {
   target: HTMLDivElement | null;
+  reset?: RefObject<(() => void) | null>;
   details?: () => void;
   revealInitiatives?: () => void;
   selection?: RefObject<GlanceSelection | null>;

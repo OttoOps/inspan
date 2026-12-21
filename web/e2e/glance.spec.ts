@@ -732,6 +732,12 @@ test("the investigation heading and the decision area stay in view while Initiat
   await expect.poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight + 100)).toBe(true);
   await body.evaluate((el) => (el.scrollTop = el.scrollHeight));
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  const bottom = await body.evaluate(el => el.scrollTop);
+  await body.hover();
+  await page.mouse.wheel(0, -80);
+  await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeLessThan(bottom);
+  await expect(dashboard(page).locator("h1")).not.toBeInViewport();
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight));
   const inside = async (l: ReturnType<typeof pane>) => {
     const b = await body.boundingBox();
     const x = await l.boundingBox();
@@ -1886,7 +1892,7 @@ test("turning on desktop Glance keeps both decisions reachable during a quiet ho
   await expect(fewer).toBeEnabled();
   await fewer.click();
   await expect(tiles(page)).toHaveCount(1);
-  await line(page).getByRole("button", { name: /Overview/ }).click();
+  await pane(page, "needs").getByRole("button", { name: "Back to overview" }).click();
   await expect(dashboard(page).locator(".pg-summary")).toBeInViewport({ ratio: 1 });
 });
 
@@ -1926,7 +1932,7 @@ test("desktop Glance shows live progress beside the decision and drills into the
   await expect(line(page)).toContainText("Nothing needs you now");
   expect(await stop.boundingBox()).toEqual(before);
   await away(page);
-  await line(page).getByRole("button", { name: /Overview/ }).click();
+  await pane(page, "needs").getByRole("button", { name: "Back to overview" }).click();
   await away(page);
   await expect(progress.locator(".pg-summary")).toBeInViewport({ ratio: 1 });
   await expect(progress.locator(".pg-clear")).toContainText("No blocks");
@@ -2128,7 +2134,7 @@ test("Board details keeps an Overview return when Needs you is hidden", async ({
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(pane(page, "needs")).toHaveCount(0);
   await dashboard(page).getByRole("button", { name: /Board details/ }).click();
-  const back = page.getByRole("button", { name: "Overview", exact: true });
+  const back = page.getByRole("button", { name: "Back to overview", exact: true });
   await expect(back).toBeInViewport();
   await back.press("Enter");
   await expect(dashboard(page).locator("h2")).toBeInViewport();
@@ -2152,7 +2158,8 @@ test("portfolio counts reveal only the work they count and return to the full li
   const rows = ini(page).locator("tr[data-init]");
   await hero.getByRole("button", { name: "All groups 8" }).click();
   await hero.getByRole("button", { name: "3 blocked" }).click();
-  await expect(ini(page).getByRole("heading", { name: "Blocked groups · 3" })).toBeFocused();
+  await expect(hero.getByRole("button", { name: "3 blocked" })).toBeFocused();
+  await expect(ini(page).getByRole("heading", { name: "Blocked groups · 3" })).toBeVisible();
   await expect(rows.locator(".ini-name")).toHaveText(["Accounts", "Delivery", "Unstarted"]);
   await rows.last().getByRole("button", { name: "Inspect Unstarted" }).click();
   await expect(page.getByRole("dialog").locator(".insp-zhead")).toContainText("Blocked");

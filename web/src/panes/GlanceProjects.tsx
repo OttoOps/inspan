@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../layout/icons";
 import { activityLabel, glanceState, type glancePortfolio, type GlanceState } from "./glance";
 import { dependencyReason, taskTitle, workBrief, workEvidence } from "./glanceBrief";
@@ -23,7 +23,8 @@ interface ProjectsProps {
   activity: ReactNode;
   held: boolean;
   selected: GlanceState | null;
-  onSelect: (state: GlanceState, event: MouseEvent) => void;
+  onSelect: (state: GlanceState) => void;
+  onClear: () => void;
   onInspect: (id: string, from: HTMLElement) => void;
 }
 
@@ -44,7 +45,7 @@ function reason(row: GlanceRow, name: string, state: GlanceState) {
     const { prefix, labels, suffix } = dependencyReason(row.dependency);
     const pair = labels.length > 1;
     return {
-      join: pair ? "needs" : null,
+      join: pair ? "is blocked by" : null,
       detail: (
         <>
           {pair ? null : prefix}<strong className="pg-prerequisite">{labels[0]}</strong>
@@ -100,7 +101,7 @@ export function GlanceProjects(props: ProjectsProps) {
   const shortBlocks = !hasRequests && bands.every(b => b.state !== "blocked" || b.items.every(s =>
     !s.x.motion && !s.x.stall && !s.x.dependency && workBrief(s.x).length <= 40));
   const showTogether = stuck <= 4 && (shortBlocks || count("stalled") > 0);
-  const stuckLimit = !phone && (!brief || showTogether) ? 4 : both ? 2 : 1;
+  const stuckLimit = !phone && (!brief || showTogether || (!hasRequests && stuck <= 3)) ? 4 : both ? 2 : 1;
   const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
   const size = bands.reduce((sum, b) => sum + b.count, 0);
   const dense = size > 16;
@@ -138,7 +139,7 @@ export function GlanceProjects(props: ProjectsProps) {
     return { state, key, total, control, open, shown, index, end };
   });
   useLayoutEffect(() => {
-    occupied.current = new Map(rows.map(b => [b.state, b.end]));
+    if (!selected) occupied.current = new Map(rows.map(b => [b.state, b.end]));
   });
 
   return (
@@ -155,15 +156,19 @@ export function GlanceProjects(props: ProjectsProps) {
           </div>
         ) : null}
         <div className="pg-map" style={{ gridTemplateRows: `repeat(${bands.length}, auto auto)` }}>
-          <GlanceStream bands={bands} selected={selected} onSelect={(state, e) => { expand(null); onSelect(state, e); }} />
-          {rows.map(({ state, key, index, control, total, open }) => control ? (
+          <GlanceStream bands={bands} selected={selected} onSelect={state => { expand(null); onSelect(state); }} />
+          {rows.map(({ state, key, index, control, total, open }) => state === selected ? (
+            <button type="button" className="pg-rest" key={state} style={{ gridRow: index * 2 + 1 }} aria-label="Clear status filter" onClick={props.onClear}>
+              Clear filter
+            </button>
+          ) : control ? (
             <button type="button" className="pg-rest" key={state} style={{ gridRow: index * 2 + 1 }} aria-expanded={open} onClick={() => expand(open ? null : key)}>
               {open ? "Show fewer" : `See all ${total}`}
             </button>
           ) : null)}
           {rows.map(({ state, index, shown }) => (
             <section className="pg-lane" key={state} data-state={state} style={{ gridRow: index * 2 + 2 }}>
-              {!selected && shown.length ? (
+              {(!selected || selected === state) && shown.length ? (
                 <>
                   <h3 className="sr">{state === "needs" && shown.some(s => s.x.stall) ? "What’s stuck and needs you" : heading[state]}</h3>
                   {shown.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} named={props.named} />)}
@@ -173,11 +178,6 @@ export function GlanceProjects(props: ProjectsProps) {
           ))}
         </div>
         {props.activity}
-        {selected ? (
-          <div className="pg-list">
-            {bands.find(b => b.state === selected)?.items.map(s => <WorkRow key={s.key} slot={s} names={names} onInspect={onInspect} />)}
-          </div>
-        ) : null}
       </div>
       {!brief && !selected && waits.length ? (
         <section className="pg-other">
