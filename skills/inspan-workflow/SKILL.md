@@ -277,14 +277,32 @@ the live PR even with a watch. On GitHub, call T3's `pull_request_read`
 directly in this thread with these arguments, substituting the repository
 and number. Inspan's service connection lacks the thread context this
 read requires. T3 can resolve that pair on the project's own forge.
-Before using any head or conversation, match the returned `url` to the
-owned PR's canonical URL (`pr.url === url`) on every page. On mismatch, discard the result
-and read the forge by exact URL. Follow `conversation.nextCursor`. Handle
-missed failures, comments, reviews and conflicts before waiting.
 
 ```json
 {"repository": "acme/widgets", "number": 7, "include": ["checks", "comments", "threads"]}
 ```
+
+Follow `conversation.nextCursor`. A final page can still be incomplete.
+Check every page against the owned PR's canonical URL before using its
+head or conversation. Discard mismatches. If this test fails on any
+page, read the forge directly by exact URL.
+
+```js
+(pr, url) => pr.url === url && !!pr.headSha && !!pr.checks && !pr.checks.incomplete &&
+  !!pr.conversation && !pr.conversation.truncated && !pr.unresolvedThreadsTruncated &&
+  !pr.conversation.reviewThreads?.some(thread => thread.moreComments)
+```
+
+Always use an uncached forge read on resume, including the queued check,
+and after pushing. T3 can still hold the previous head and conversation.
+On GitHub start with
+`gh pr view <URL> --json url,state,headRefOid,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments`.
+Verify the URL and head. Paginate the forge API for that host, repository
+and PR through all checks, reviews, issue comments, review threads and
+each thread's replies. If the head changes, repeat for the new head.
+Handle missed failures, comments, reviews and conflicts. If the read
+stays incomplete, report the gap and arrange a manual check. Keep the
+watch and withhold readiness.
 
 For a conflict, check that the worktree is clean, the remote and branch are
 yours and local HEAD matches the full PR head. Save that SHA, fetch the
@@ -315,6 +333,7 @@ async () => {
   if (!["file and fix", "worker", "owner", "watch check"].includes(assignment)) throw Error("Check PR ownership");
   const threadId = "<thread id>", url = "<PR URL>";
   const recovery = "Check manually and resume to restore the watch.";
+  let recheckError;
   try {
     let cursor;
     do {
@@ -325,10 +344,9 @@ async () => {
       cursor = page.nextCursor;
     } while (cursor);
     if (assignment === "watch check") return { url, error: "Watch missing", recovery };
-    const message = "One-time watch check for " + url + ". If still owned, verify the watch and reread " +
-      "the exact PR for missed events, even with pending checks. Respect all gates. " +
+    const message = "One-time watch check for " + url + ". If still owned, verify the watch and use an " +
+      "uncached, paginated forge read by this exact URL for missed events, even with pending checks. Respect all gates. " +
       "Never queue another check from this turn. If unwatched, report the gap and arrange manual checks.";
-    let recheckError;
     try {
       const sent = await t3.t3_thread_send({ threadId, mode: "queue", message });
       if (sent.threadId !== threadId || sent.delivery !== "queued") recheckError = "Queue unconfirmed";
@@ -340,27 +358,25 @@ async () => {
       if (["merged", "closed"].includes(result.state)) return { url, state: result.state };
       if (result.watching === true) return { ...result, recheckError };
     }
-    return { url, error: "Watch unconfirmed", recovery };
+    return { url, error: "Watch unconfirmed", recheckError, recovery };
   } catch (e) {
-    return { url, error: String(e), recovery };
+    return { url, error: String(e), recheckError, recovery };
   }
 }
 ```
 
 End the turn on confirmation. In the queued turn, verify ownership and
-the watch, then repeat the live read and handle missed events, even if
+the watch, then use the uncached forge read above and act even if
 checks were pending. A conflict or review arriving between the first
 read and registration can become part of T3's initial state without a
 wake. Follow `next` for checks already passed. Keep all gates. Never queue
 another turn from this check or retry a failed registration from it.
-If the PR ended, follow the delivery instructions. If the watch started
-but the follow-up didn't queue (`recheckError`), report that gap and arrange an immediate
-manual read with the user or orchestrator.
-
-If T3 is unavailable, refuses or fails to confirm, tell the user or
-orchestrator immediately that monitoring is unconfirmed. Give the PR
-URL, current head and reason. Arrange manual checks and resume here
-once T3 can watch again. A board reconcile won't wake the author.
+If the PR ended, follow the delivery instructions. Report every failure
+to the user or orchestrator immediately, including both `recheckError`
+and `error` when both calls fail. Give the URL, current head and reasons.
+Arrange an immediate manual read if the follow-up didn't queue. If the
+watch is unavailable, refused or unconfirmed, arrange manual checks
+until you can restore it. A board reconcile won't wake the author.
 
 ## What each role supplies
 

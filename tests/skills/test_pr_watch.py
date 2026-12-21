@@ -17,7 +17,7 @@ WORKFLOW = live.SKILLS / "inspan-workflow"
 RULE = (WORKFLOW / "rules/report-filed-issues.md").read_text()
 WORKER = (live.SKILLS / "inspan-worker/procedure.md").read_text()
 WATCH = (WORKFLOW / "SKILL.md").read_text().split("## Confirm the PR watch\n", 1)[1].split("\n## ", 1)[0]
-READ, CONFIRM = re.findall(r"```(?:json|js)\n(.*?)\n```", WATCH, re.S)
+READ, COMPLETE, CONFIRM = re.findall(r"```(?:json|js)\n(.*?)\n```", WATCH, re.S)
 
 BRIDGE = """
 const {execFileSync} = require("node:child_process");
@@ -57,6 +57,7 @@ class PrWatch(unittest.TestCase):
         self.head = self.git("rev-parse", "HEAD")
         self.pr = {"url": URL, "repository": "acme/widgets", "number": 7, "state": "open",
                    "checks": {"pending": 1, "passed": 0, "failed": []},
+                   "conversation": {"truncated": False, "reviewThreads": [], "comments": [], "nextCursor": None},
                    "headSha": self.head, "mergeability": "mergeable", "linked": False, "watching": False}
         self.seed()
         config = self.box.repo / ".mcp.json"
@@ -93,11 +94,19 @@ class PrWatch(unittest.TestCase):
         return self.execute(f'async () => direct("link_pull_request", {{url: "{URL}"}})')
 
     def read(self) -> dict[str, Any]:
-        guard = re.search(r"`(pr\.url [^`]+)`", WATCH).group(1)
         return self.execute(f'''async () => {{
             const url = "{URL}", pr = direct("pull_request_read", {READ});
-            return {guard} ? pr : {{error: "Read by exact URL"}};
+            return ({COMPLETE})(pr, url) ? pr : {{error: "Read by exact URL"}};
         }}''')
+
+    def forge_read(self, **fields: Any) -> dict[str, Any]:
+        pr = {"url": URL, "state": "OPEN", "headRefOid": self.head, **fields}
+        (self.box.root / "gh.json").write_text(json.dumps({"pr": pr}))
+        command = re.search(r"`(gh pr view <URL> [^`]+)`", WATCH).group(1)
+        args = shlex.split(command.replace("<URL>", URL))
+        self.assertEqual(args[:4], ["gh", "pr", "view", URL])
+        self.assertTrue(set(pr).issubset(args[args.index("--json") + 1].split(",")))
+        return json.loads(subprocess.check_output(args, cwd=self.box.repo, env=self.box.environ(), timeout=20))
 
     def calls(self) -> list[dict[str, Any]]:
         return live.read_jsonl(self.box.t3_log)
@@ -202,9 +211,19 @@ class PrWatch(unittest.TestCase):
         self.assertEqual(self.read(), {"error": "Read by exact URL"})
         self.assertEqual(self.tools(), ["pull_request_read"])
 
+    def test_exhausted_cursor_does_not_make_truncated_data_complete(self) -> None:
+        for fields in ({"conversation": {"truncated": True, "nextCursor": None}},
+                       {"conversation": {"reviewThreads": [{"moreComments": True}], "nextCursor": None}},
+                       {"unresolvedThreadsTruncated": True}, {"checks": {"incomplete": True}}):
+            with self.subTest(fields=fields):
+                page = dict(self.pr, **fields)
+                (self.box.root / "t3.json").write_text(json.dumps({"pull_request_read": page}))
+                self.assertEqual(self.read(), {"error": "Read by exact URL"})
+
     def test_one_queued_read_catches_registration_gap_during_pending_checks(self) -> None:
         self.seed(linked=True)
-        self.assertEqual(self.read()["mergeability"], "mergeable")
+        cached = self.read()
+        (self.box.root / "t3.json").write_text(json.dumps({"pull_request_read": cached}))
         self.seed(mergeability="conflicting", conversation={"comments": [{"id": "new"}]})
         result = self.confirm()
         self.assertNotIn("recheckError", result)
@@ -213,11 +232,26 @@ class PrWatch(unittest.TestCase):
         sent = self.calls()[-2]["input"]
         self.assertEqual((sent["threadId"], sent["mode"]), (live.SELF, "queue"))
         self.assertIn(URL, sent["message"])
+        self.assertIn("uncached", sent["message"])
         self.assertTrue(self.confirm("watch check")["watching"])
-        pr = self.read()
-        self.assertEqual(pr["mergeability"], "conflicting")
-        self.assertEqual(pr["conversation"]["comments"][0]["id"], "new")
-        self.assertEqual(self.tools()[-2:], ["list_thread_pull_requests", "pull_request_read"])
+        self.assertEqual(self.read()["mergeability"], "mergeable")
+        pr = self.forge_read(mergeable="CONFLICTING", reviews=[{"id": "new"}])
+        self.assertEqual(pr["mergeable"], "CONFLICTING")
+        self.assertEqual(pr["reviews"][0]["id"], "new")
+        self.assertEqual(self.tools().count("watch_pull_request"), 1)
+        self.assertEqual(self.tools().count("t3_thread_send"), 1)
+
+    def test_queue_and_watch_failures_both_reach_the_owner(self) -> None:
+        for reply in (None, {"url": URL, "watching": False}):
+            with self.subTest(reply=reply):
+                failures = {"t3_thread_send": None, "watch_pull_request": reply}
+                (self.box.root / "t3.json").write_text(json.dumps(failures))
+                result = self.confirm("worker")
+                self.assertIn("t3_thread_send unavailable", result["recheckError"])
+                expected = "watch_pull_request unavailable" if reply is None else "Watch unconfirmed"
+                self.assertIn(expected, result["error"])
+                self.assertNotIn("watching", result)
+                self.assertEqual(self.tools()[-2:], ["t3_thread_send", "watch_pull_request"])
 
     def test_queue_failure_is_visible_even_if_registration_succeeds(self) -> None:
         (self.box.root / "t3.json").write_text(json.dumps({"t3_thread_send": None}))
@@ -234,15 +268,15 @@ class PrWatch(unittest.TestCase):
         self.assertTrue(result["watching"])
         self.assertEqual(result["checksState"], "passing")
         self.assertIn("Act on that now", result["next"])
-        self.assertTrue(self.confirm("worker")["watching"])
-        live_pr = self.read()
-        self.assertEqual(live_pr["checks"], self.pr["checks"])
+        self.assertTrue(self.confirm("watch check")["watching"])
+        live_pr = self.forge_read(statusCheckRollup=[{"conclusion": "SUCCESS"}])
+        self.assertEqual(live_pr["statusCheckRollup"][0]["conclusion"], "SUCCESS")
         ready = re.search(r'(wf\.pr\(\{ event: "ready".*?\}\))', WORKER).group(1)
         report = self.execute("async () => " + ready.replace("<repo>", "acme/widgets").replace("<number>", "7")
-                              .replace("<sha>", live_pr["headSha"]))
+                              .replace("<sha>", live_pr["headRefOid"]))
         self.assertEqual(report["status"], "gated")
         self.assertEqual(self.tools(), ["pull_request_read", "list_thread_pull_requests", "t3_thread_send", "watch_pull_request",
-                                        "list_thread_pull_requests", "pull_request_read", "execute"])
+                                        "list_thread_pull_requests", "execute"])
 
     def test_worker_reports_a_refusal_immediately_even_at_a_review_gate(self) -> None:
         self.seed(linked=True)
