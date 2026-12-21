@@ -190,6 +190,12 @@ describe("PRs in progress pane", () => {
 
   it.each([
     ["Merge #81?", []],
+    ["Merge https://github.com/acme/widgets/pull/81 or https://github.com/acme/gizmo/pull/81?", []],
+    ["Merge acme/widgets#81 or acme/gizmo#81?", []],
+    ["Reply `merge acme/gizmo#81` or merge PR acme/widgets#81.", ["PR #81"]],
+    ["Merge **acme/widgets#81** after PR acme/gizmo#81 lands?", ["PR #81"]],
+    ["Merge `acme/widgets#81` after PR acme/gizmo#81 lands?", ["PR #81"]],
+    ["Merge acme/widgets#81 after section 1".padStart(400) + "...", ["PR #81"]],
     ["For [[issue:acme/gizmo#81]], PR acme/widgets#81 is ready to merge.", ["PR #81"]],
     ['Reply "merge acme/gizmo#81" or merge PR acme/widgets#81.', ["PR #81"]],
     ["Merge [[pr:acme/widgets PR #81]]?", ["PR #81"]],
@@ -197,6 +203,7 @@ describe("PRs in progress pane", () => {
     ["Merge acme/widgets#81".padStart(400, " ") + "...", []],
     ["Merge #81 after https://github.com/acme/gizmo/pull/81 lands.", []],
     ["Merge [[pr:gizmo#81]]?", ["PR acme/gizmo#81"]],
+    ["[[pr:gizmo#81]] is ready to merge.", ["PR acme/gizmo#81"]],
     ["Merge github.com/acme/widgets#81?", ["PR #81"]],
     ["Merge PR Acme/Gizmo#81?", ["PR acme/gizmo#81"]],
     ["Merge [[pr:acme/widgets#81]]?", ["PR #81"]],
@@ -211,6 +218,35 @@ describe("PRs in progress pane", () => {
     expect(buttons).toHaveLength(targets.length);
     targets.forEach((target, i) => expect(buttons[i]).toHaveAccessibleName(`View the decision for ${target} in Needs you`));
     expect(screen.getByTestId("summary")).toHaveTextContent(targets.length ? /^2 1 merge gate gate$/ : /^2$/);
+  });
+
+  it("keeps a prerequisite URL inferred by the server from redirecting the decision", async () => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
+    const gate = card({ ticket: "th-12", text: `Merge PR acme/widgets#81 after ${other.url} lands.`, prUrl: other.url });
+    await mount({ tree, cards: [gate] });
+    expect(screen.getByRole("button", { name: /^View the decision/ })).toHaveAccessibleName("View the decision for PR #81 in Needs you");
+  });
+
+  it("requires the complete target when a card preview ends at the number sign", async () => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
+    const prefix = `After ${other.url} lands, merge acme/widgets#`.padStart(400);
+    const gate = card({ ticket: "th-12", text: prefix + "...", prUrl: other.url });
+    const { emit } = await mount({ tree, cards: [gate] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
+    await emit(boardState({ rev: 2, tree, cards: [{ ...gate, glanceText: prefix + "81?" }] }));
+    expect(screen.getByRole("button", { name: /^View the decision/ })).toHaveAccessibleName("View the decision for PR #81 in Needs you");
+  });
+
+  it("counts a URL-free MR gate and leaves a dotted group ambiguous when it also names a host", async () => {
+    const nested = pr(81, { url: "https://gitlab.com/team.name/sub/widgets/-/merge_requests/81" });
+    const hosted = pr(81, { url: "https://team.name/sub/widgets/-/merge_requests/81" });
+    const cards = [card({ ticket: "th-12", text: "Merge MR team.name/sub/widgets!81?" })];
+    const { emit } = await mount({ tree: [ticket(12, { pr: nested })], cards });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1 1 merge gate gate$/);
+    await emit(boardState({ rev: 2, tree: [ticket(12, { pr: nested, otherPrs: [hosted] })], cards }));
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
   });
 
   it("rejects a different repository even when the ticket shows only one PR", async () => {

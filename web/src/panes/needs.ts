@@ -722,33 +722,63 @@ function changesIn(card: CardChanges, whole: (u: string) => string | null): Chan
   return found;
 }
 
-export function mergeRowTarget(card: CardChanges): Change | null {
-  if (!isMergeGate(card)) return null;
-  if (card.prUrl) return urlChange(card.prUrl);
-  if (clippedPreview(card.text) && /\d\.\.\.$/.test(card.text)) return null;
+function mergeActionText(nodes: Inline[]): string {
+  return nodes.map((node) => {
+    if (node.t === "b") return mergeActionText(node.kids);
+    if (node.t === "a") return ` ${node.href} `;
+    if (node.t === "code") return /\bmerge\b/i.test(node.s) ? " " : node.s;
+    if (node.t === "text") return node.s;
+    const ref = node.kind === "pr" ? PR_TOK.exec(node.id) : null;
+    return ref ? `[[pr:${ref[1] ?? ""}#${ref[2]}]]` : " ";
+  }).join("");
+}
 
-  const here = urlChange(hereUrl(card.text) ?? "");
-  if (here) return here;
+function mergeAction(card: PlacedCard): string | null {
+  if (!clippedPreview(card.text)) return card.text;
+  const prefix = card.text.slice(0, -3);
+  const full = card.glanceText?.split("\n").find((line) => line.includes(prefix));
+  if (full && !clippedPreview(full, ACT_MAX)) return full;
+  if (CLIPPED.test(card.text) || CUT_URL.test(card.text) || REF_TOK_CUT.test(card.text)) return null;
+  return card.text;
+}
 
-  const action = actionOf(card.text).links[0] ?? card.text;
-  const text = unquoted(action).replace(REF_TOK, (_, kind: string, id: string) => {
-    const m = kind === "pr" ? PR_TOK.exec(id.trim()) : null;
-    return m ? `PR ${m[1] ?? ""}#${m[2]}` : " ";
-  });
-  const named = /\bmerge\s+(?:(PR|MR|pull request|merge request)\s+)?([\w.-]+(?:\/[\w.-]+)*)?([#!])(\d+)\b/i.exec(text);
-  if (named) {
-    const [, type, path, sigil, digits] = named;
+const MERGE_REF = /\b(merge|or|and)\s+(?:(PR|MR|pull request|merge request)\s+)?(?:(https?:\/\/\S+)|([\w.-]+(?:\/[\w.-]+)*)?([#!])(\d+)\b(?:\s+in\s+([\w.-]+(?:\/[\w.-]+)+))?)/gi;
+
+export function mergeRowTarget(card: PlacedCard): Change | null {
+  if (card.kind !== "gate") return null;
+  const action = mergeAction(card);
+  if (!action) return null;
+  const line = actionOf(action).links[0] ?? action;
+  const marked = mergeActionText(mdInline(unquoted(line)));
+  const text = untok(marked);
+  if (!/\bmerge\b/i.test(text)) return null;
+  const direct = [...text.matchAll(MERGE_REF)].find((m) => m[1]?.toLowerCase() === "merge");
+  const here = urlChange(hereUrl(action) ?? "");
+  const own = card.prUrl ? urlChange(card.prUrl) : null;
+  const mentioned = own && prRefs(action).some(([repo, n]) => repo === own.repo && n === own.n);
+  const known = mentioned ? null : own;
+  if (direct) {
+    const rest = text.slice(direct.index + direct[0].length);
+    const clause = rest.split(/\b(?:after|once|when|until|because|if)\b/i, 1)[0] ?? "";
+    if (clause.match(MERGE_REF)) return null;
+    const [, , type, url, path, sigil, digits, inRepo] = direct;
+    if (url) return urlChange(url);
     const n = Number(digits);
     const mr = sigil === "!";
-    if (!path) return type || mr ? { n, mr } : { n };
-    return { ...namedChange(path, n, mr), short: !path.includes("/") };
+    if (type && /^m/i.test(type) !== mr) return null;
+    const repo = path ?? inRepo;
+    const target = repo ? { ...namedChange(repo, n, mr), short: !repo.includes("/") } : type || mr ? { n, mr } : { n };
+    const link = here ?? known;
+    if (link) return same(target, link) ? link : null;
+    return target;
   }
-
-  const direct = /\bmerge\s+(?:PR |MR )?(https?:\/\/\S+)/i.exec(text);
-  if (direct) return urlChange(CHANGE_URL.exec(direct[1]!)?.[0] ?? "");
-  const refs = changesIn({ ...card, text: action }, wholeUrl(card));
+  if (here) return here;
+  if (/\bmerge\s+(?:after|once|when|until|if)\b/i.test(text)) return null;
+  const refs = changesIn({ ...card, text: marked }, wholeUrl(card));
   const one = refs.find((r) => r.url) ?? refs.find((r) => r.repo) ?? refs[0];
-  return one && refs.every((r) => exact(r, one)) ? one : null;
+  if (!one) return known;
+  if (!refs.every((r) => exact(r, one))) return null;
+  return known && same(known, one) ? known : one;
 }
 
 export function tilePr(card: CardChanges, request?: string): TilePr | null {
