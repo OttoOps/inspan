@@ -231,7 +231,34 @@
   gap: 4px 24px; padding-block: 3px;
   & .pg-activity { display: flex; gap: inherit; flex-wrap: wrap; margin-right: auto; }
 }
-.pg-hero[data-quiet] { padding-block: clamp(14px, 5vh, 56px); }
+.pg-hero[data-calm] {
+  display: flex; flex-direction: column;
+  min-height: min(780px, calc(100svh - 144px));
+  padding-block: clamp(10px, 3vh, 32px) 10px;
+  & .pg-columns { margin-block: auto; padding-block: clamp(24px, 5svh, 60px); }
+  & .pg-panel { max-width: 760px; width: 100%; justify-self: center; }
+  & .pg-map { --stream: clamp(72px, 32%, 232px); }
+  & .pg-work { padding-block: 10px; }
+  & .pg-clear { color: var(--done); font-size: 15px; font-weight: 550; margin-top: 12px; }
+  & .pg-scopes { margin-top: 0; }
+}
+.pg-hero[data-quiet] {
+  & .pg-map { --stream: clamp(50px, 22%, 128px); }
+  & .pg-lane .pg-work { min-height: 50px; align-items: center; }
+  & .pg-progress progress { display: none; }
+}
+@media (max-width: 720px) and (min-height: 690px) {
+  .pg-hero[data-calm] {
+    min-height: calc(100svh - 115px);
+    & h1 { font-size: clamp(27px, 8.5cqw, 36px); }
+    & .pg-name { font-size: 18px; }
+    & .pg-why { font-size: 15px; }
+    & .pg-work { min-height: 58px; }
+  }
+}
+@media (max-height: 640px) {
+  .pg-hero[data-calm] .pg-columns { padding-block: 16px; }
+}
 @container dashboard (min-width: 721px) {
   .pg-hero .pg-columns:has(.pg-distribution) {
     & .pg-lane { padding-bottom: 5px; }
@@ -317,12 +344,16 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .pg-hero:not([data-uncertain]) .pg-flow {
-    & .pg-route { transition: d .6s cubic-bezier(.2,.7,.18,1); }
-    & .pg-pulse { display: block; stroke: var(--pg-active); stroke-width: 3.8; stroke-dasharray: 11 89; animation: pg-travel 2.8s ease-in-out infinite; }
+    & .pg-route, & .pg-pulse { transition: d .55s cubic-bezier(.2,.7,.18,1); }
+    & .pg-pulse {
+      display: block; stroke: var(--pg-active); stroke-width: 4px; stroke-dasharray: 13 100;
+      animation: pg-travel 2.3s ease-in-out 2 both;
+    }
+    & [data-state="moving"] .pg-pulse { stroke: color-mix(in srgb, var(--pg-active) 32%, var(--fg)); }
   }
 }
 @keyframes pg-travel {
-  0% { stroke-dashoffset: 11; opacity: 0; }
+  0% { stroke-dashoffset: 13; opacity: 0; }
   20%,65% { opacity: 1; }
   90%,100% { stroke-dashoffset: -100; opacity: 0; }
 }
