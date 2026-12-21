@@ -1306,8 +1306,17 @@ impl Wf {
             )
         };
         let dismissed = |k: &LoosePr| -> Result<bool> {
-            let row = self.store.new_issue_by_key(&k.issue_ref.to_ascii_lowercase())?;
-            Ok(row.is_some_and(|(_, i)| i.dismissed_at.is_some()))
+            Ok(self.store.new_issues()?.iter().any(|(_, i)| {
+                i.thread == k.thread
+                    && i.dismissed_at.is_some()
+                    && match &k.issue_node {
+                        Some(node) => i.github.node_id.as_ref() == Some(node),
+                        None => {
+                            i.url.eq_ignore_ascii_case(&k.issue)
+                                || format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&k.issue_ref)
+                        }
+                    }
+            }))
         };
         let mut row = match (e.issue.as_deref(), kept) {
             (None, Some(k)) if !dismissed(&k)? => {

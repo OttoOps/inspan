@@ -65,11 +65,7 @@ impl Wf {
             }
         }
         let restored = match p.launch.new_issue_seq {
-            Some(seq) => match self.store.new_issue_return_launched_seq(seq) {
-                Ok(Some(hit)) => Ok(Some(hit)),
-                Ok(None) => self.store.new_issue_return_launched(&issue_key(&issue), p.identity.issue_node.as_deref()),
-                Err(e) => Err(e),
-            },
+            Some(seq) => self.store.new_issue_return_launched_seq(seq),
             None => self.store.new_issue_return_launched(&issue_key(&issue), p.identity.issue_node.as_deref()),
         };
         match restored {
@@ -185,8 +181,8 @@ impl Wf {
     pub(crate) fn issue_held_elsewhere(&self, row: &Pending, slug: &str) -> Result<bool> {
         let node = row.identity.issue_node.as_deref();
         let same = |other_slug: Option<&str>, other_node: Option<&str>| {
-            other_slug.is_some_and(|i| self.same_issue_slug(i, slug))
-                && !node.zip(other_node).is_some_and(|(a, b)| a != b)
+            node.zip(other_node)
+                .map_or_else(|| other_slug.is_some_and(|i| self.same_issue_slug(i, slug)), |(a, b)| a == b)
         };
         let links = self.store.children(BOARD, true)?;
         let pending = self.store.pending_all()?;

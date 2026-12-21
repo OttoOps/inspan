@@ -271,6 +271,27 @@ async fn a_pr_goes_to_the_reported_issue_in_its_own_repo_or_the_one_named() {
 }
 
 #[tokio::test]
+async fn a_loose_update_checks_dismissal_on_the_node_its_thread_reported() {
+    let mut h = H::new();
+    report_issue(&h, SOLO).await;
+    let mut first = h.app.store.new_issue_get(1).unwrap().unwrap();
+    first.github.node_id = Some("I_first".into());
+    h.app.store.new_issue_update(1, &first).unwrap();
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+
+    let mut second = first;
+    second.github.node_id = Some("I_second".into());
+    assert_eq!(h.app.store.new_issue_add("acme/widgets#41", &second).unwrap(), Some(2));
+    h.app.wf.dismiss_new_issue("n2").await.unwrap();
+    report(&h, SOLO, "https://github.com/Acme/widgets/issues/43").await;
+    h.reopen();
+    let update = json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED});
+    assert_eq!(h.wf(SOLO, "pr", update.clone()).await["issue"], ISSUE);
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    assert_eq!(h.wf(SOLO, "pr", update).await["issue"], "https://github.com/Acme/widgets/issues/43");
+}
+
+#[tokio::test]
 async fn an_update_moves_off_a_dismissed_issue_and_hides_the_old_heads_readiness() {
     let h = H::new();
     report_issue(&h, SOLO).await;
@@ -355,6 +376,7 @@ async fn a_github_outage_spends_github_rechecks_and_keeps_gitlab_ones_it_never_t
         thread: SOLO.into(),
         issue: ISSUE.into(),
         issue_ref: "Acme/widgets#41".into(),
+        issue_node: None,
         issue_title: None,
         title: None,
         source: inspan::store::LooseSource::T3,

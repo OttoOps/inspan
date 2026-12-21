@@ -203,7 +203,7 @@ async fn a_report_keeps_its_id_filing_dismissal_and_state_through_a_restart_and_
     h.clock.set(&at(90));
     h.reopen();
 
-    h.app.wf.apply_report_reads(&[failed_read("acme/widgets#41", &at(95))]).await.unwrap();
+    h.app.wf.apply_report_reads(&[failed_read("node:I_Acme/widgets#41", &at(95))]).await.unwrap();
     let again = result(&h.exec_as(TICKET, "async () => wf.issue({ url: 'acme/WIDGETS#41', title: 'Other' })").await);
     assert_eq!(again["reason"], "reported", "{again}");
     let i = &again["issue"];
@@ -269,6 +269,73 @@ async fn an_issue_wf_file_issues_files_is_reported_with_its_node() {
     assert_eq!(github["repo"], "Acme/widgets");
     assert_eq!(github["number"], 1);
     assert_eq!(github["state"], "unknown", "filing is not a read: {github}");
+}
+
+#[tokio::test]
+async fn filing_at_a_reused_slug_keeps_both_verified_reports() {
+    let mut h = H::new();
+    h.github.add_repo("Acme/widgets");
+    result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#1' })").await);
+    let verified = found_as("acme/widgets#1", "Acme/widgets", &at(1), "I_old", "Acme/widgets", 1);
+    h.app.wf.apply_report_reads(&[verified]).await.unwrap();
+    let r = result(
+        &h.exec_as(TICKET, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "Filed" }] })"#)
+            .await,
+    );
+    let reported = &r["issues"][0]["reported"];
+    assert_eq!(reported["added"], true, "{r}");
+    assert_eq!(reported["issue"]["id"], "n2");
+    h.github.update_issue("Acme/widgets", 1, json!({"id": reported["issue"]["github"]["nodeId"]}));
+    h.reopen();
+    h.clock.set(&at(40));
+    h.app.wf.reconcile().await.unwrap();
+    let rows = h.app.store.new_issues().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].1.github.node_id.as_deref(), Some("I_old"));
+    assert_eq!(rows[0].1.github.checked_at, Some(at(1)));
+    assert!(rows[0].1.github.stale.is_some());
+    assert_eq!(rows[1].1.github.node_id.as_deref(), Some("I_acme/widgets#1"));
+    assert_eq!(rows[1].1.github.state, ReportState::Open);
+    assert_eq!(rows[1].1.github.stale, None);
+}
+
+#[tokio::test]
+async fn reporting_at_a_reused_slug_and_restoring_by_the_new_name_keep_both_ids() {
+    let h = H::new();
+    result(&h.exec_as(WORKER, REPORT).await);
+    let moved = found_as("acme/widgets#41", "Acme/widgets", &at(1), "I_old", "Acme/new", 41);
+    h.app.wf.apply_report_reads(&[moved]).await.unwrap();
+    let fresh = result(&h.exec_as(TICKET, REPORT).await);
+    assert_eq!(fresh["added"], true, "{fresh}");
+    assert_eq!(fresh["issue"]["id"], "n2");
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
+    let back = result(&h.exec_as(TICKET, "async () => wf.issue({ url: 'Acme/new#41' })").await);
+    assert_eq!(back["restored"], true, "{back}");
+    assert_eq!(back["issue"]["id"], "n1");
+    assert_eq!(back["issue"]["thread"], WORKER);
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n2"), json!("n1")]);
+}
+
+#[tokio::test]
+async fn filing_matches_a_renamed_report_by_node_even_when_its_old_slug_is_occupied() {
+    let h = H::new();
+    h.github.add_repo("Acme/widgets");
+    result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/old#9' })").await);
+    let verified = found_as("acme/old#9", "Acme/old", &at(1), "I_acme/widgets#1", "Acme/old", 9);
+    h.app.wf.apply_report_reads(&[verified]).await.unwrap();
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
+    let mut other = h.app.store.launched_reports().unwrap().remove(0);
+    other.github.node_id = Some("I_other".into());
+    h.app.store.new_issue_add("acme/old#9", &other).unwrap();
+    let r = result(
+        &h.exec_as(TICKET, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "Filed" }] })"#)
+            .await,
+    );
+    let back = &r["issues"][0]["reported"];
+    assert_eq!(back["restored"], true, "{back}");
+    assert_eq!(back["issue"]["id"], "n1");
+    assert_eq!(back["issue"]["thread"], WORKER);
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n2"), json!("n1")]);
 }
 
 #[tokio::test]
@@ -372,7 +439,7 @@ async fn a_report_an_older_release_left_launched_comes_back_as_first_reported() 
     h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
     result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
     assert!(h.app.store.new_issues().unwrap().is_empty());
-    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(40), true)]).await.unwrap();
+    h.app.wf.apply_report_reads(&[read_of("node:I_Acme/widgets#41", "Acme/widgets", &at(40), true)]).await.unwrap();
     let p = h.app.store.pending_all().unwrap().remove(0);
     h.app.store.pending_remove(BOARD, &p.label).unwrap();
     h.clock.set(&at(60));
@@ -2040,7 +2107,7 @@ async fn wf_file_issues_reports_board_store_failure_without_hiding_created_githu
         let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
         db.execute(
             "CREATE TRIGGER fail_second_issue BEFORE INSERT ON new_issues \
-             WHEN NEW.key = 'acme/widgets#2' \
+             WHEN json_extract(NEW.data, '$.number') = 2 \
              BEGIN SELECT RAISE(ABORT, 'simulated store failure'); END;",
             [],
         )
@@ -3512,7 +3579,7 @@ async fn standalone_pr_evidence_stays_on_report_after_merge_and_after_issue_clos
     h.github.set_pr("acme/widgets", 9, merged);
     h.clock.set(&at(25));
     h.app.wf.reconcile().await.unwrap();
-    h.app.wf.apply_report_reads(&[read_of("acme/widgets#44", "Acme/widgets", &at(30), false)]).await.unwrap();
+    h.app.wf.apply_report_reads(&[read_of("node:I_Acme/widgets#44", "Acme/widgets", &at(30), false)]).await.unwrap();
     let open_entry = entry(&h, "Acme/widgets", 44);
     assert_eq!(open_entry["disposition"], "triage", "{open_entry}");
     assert_eq!(open_entry["coveredBy"][0]["kind"], "merged", "{open_entry}");
@@ -3702,7 +3769,7 @@ async fn launching_a_transferred_report_archives_the_exact_source_row_and_keeps_
         }),
     };
     let moved_read = ReportRead {
-        key: "acme/old#41".into(),
+        key: "node:I_moved_41".into(),
         asked: "Acme/old".into(),
         number: 41,
         at: at(30),

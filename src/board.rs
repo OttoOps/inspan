@@ -6113,9 +6113,10 @@ impl Wf {
                 tracing::warn!("{label} launched, but taking report n{seq} off the new issues failed: {e:#}");
             }
         } else if let Some(key) = &after.new_issue
-            && let Err(e) = self.store.new_issue_launch(key)
+            && let Err(e) = self.store.launch_report(key, after.status_node.as_deref())
         {
             steps.left.new_issue = Some(key.clone());
+            steps.left.status_node = after.status_node.clone();
             tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
         }
         Ok((out, Some(steps)))
@@ -7547,9 +7548,10 @@ impl Wf {
                 tracing::warn!("{label} launched, but taking report n{seq} off the new issues failed: {e:#}");
             }
         } else if let Some(key) = &after.new_issue
-            && let Err(e) = self.store.new_issue_launch(key)
+            && let Err(e) = self.store.launch_report(key, after.status_node.as_deref())
         {
             left.new_issue = Some(key.clone());
+            left.status_node = after.status_node.clone();
             tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
         }
         if let Some(ask) = &after.ask {
