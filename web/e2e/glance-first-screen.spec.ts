@@ -143,8 +143,8 @@ test("Glance leads with the whole request and target before a long ticket title 
   if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
   await expect(page.locator(".nc-glance")).toContainText("1 due");
   await expect(jump).toBeInViewport({ ratio: 1 });
-  await expect.poll(() => visibleWords(jump)).toContain(request.toLowerCase());
-  expect(await visibleWords(jump)).toContain("pr acme/widgets#81");
+  await expect.poll(() => visibleWords(jump.locator("strong"))).toBe(request.toLowerCase());
+  expect(await visibleWords(jump.locator(".pg-meta b"))).toBe("pr acme/widgets#81");
   await expect(jump).not.toContainText(status);
   if (isMobile) {
     await jump.tap();
@@ -173,11 +173,10 @@ test("Glance leads with the whole request and target before a long ticket title 
   expect(replies).toEqual([]);
 });
 
-function answers(s: Scene, text: string, firstRequest: string) {
+function answers(s: Scene, text: string, preview: { target: string; request: string } | null) {
   const p = s.projects[0]!;
   const blocks = s.projects.filter(x => x.blocked);
   const first = [...s.asks].sort((a, b) => b.age - a.age)[0];
-  const requested = first && firstRequest.includes("acme/widgets#" + (10 + first.project)) && firstRequest.includes(first.text.toLowerCase());
   const latest = s.events?.[0];
   const event = latest && (latest[1] === "merge" ? "merged · acme/widgets#50 · " : "started · ") + latest[3].toLowerCase();
   const count = (n: number, noun: string) => new RegExp("\\b" + n + " (?:" + noun + ")\\b").test(text);
@@ -189,7 +188,8 @@ function answers(s: Scene, text: string, firstRequest: string) {
       ? blocks.every(b => text.includes(b.name.toLowerCase()) && text.includes(b.blocked!.toLowerCase())) && /\bblocked\b/.test(text)
       : /\b(no|0) (blocks?|blockers?|blocked)\b/.test(text),
     decisions: first
-      ? requested && count(s.asks.length, "due|decisions?|need[s]? you") && text.includes(s.asks[0]!.text.toLowerCase())
+      ? preview?.target === "acme/widgets#" + (10 + first.project) && preview.request === first.text.toLowerCase()
+        && count(s.asks.length, "due|decisions?|need[s]? you") && text.includes(s.asks[0]!.text.toLowerCase())
       : /nothing (needs you|due)|no decisions|0 (due|decisions)/.test(text),
     hour: text.includes("last hour") && (s.events === null ? /unknown|unavailable/.test(text)
       : event ? text.includes(event) && count(changes("merge"), "(?:prs? )?merged") && count(changes("start"), "(?:tickets? )?started")
@@ -221,8 +221,11 @@ test("five visible answers in Glance", async ({ page, isMobile }, info) => {
         await view.waitForTimeout(950);
         const hero = view.locator(".pg-hero");
         const text = await visibleWords(hero);
-        const firstRequest = scene.asks.length ? await visibleWords(hero.locator(".pg-question").first()) : "";
-        const result = answers(scene, text, firstRequest);
+        const first = hero.locator(".pg-question").first();
+        const result = answers(scene, text, scene.asks.length ? {
+          target: await visibleWords(first.locator(".pg-meta b")),
+          request: await visibleWords(first.locator("strong")),
+        } : null);
         const missing = Object.entries(result).filter(([, value]) => !value).map(([key]) => key);
         misses += missing.length;
         if (missing.length) console.log(scene.name, width, missing, text);
