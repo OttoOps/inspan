@@ -175,6 +175,20 @@ fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
     Ok(())
 }
 
+fn retire_report_archive(tx: &Connection, p: &Pending) -> Result<()> {
+    if p.parent == crate::board::BOARD
+        && let Some(thread) = &p.thread
+    {
+        tx.execute(
+            "UPDATE launch_after SET data = json_remove(data, '$.after.newIssueSeq', '$.after.newIssue', '$.after.reportLaunchId')
+             WHERE thread = ?1 AND (json_extract(data, '$.after.reportLaunchId') IS NULL
+                 OR json_extract(data, '$.after.reportLaunchId') = ?2)",
+            params![thread, p.launch_id],
+        )?;
+    }
+    Ok(())
+}
+
 fn drop_pending_in(
     tx: &rusqlite::Transaction,
     board: &str,
@@ -200,6 +214,7 @@ fn drop_pending_in(
     }
     ensure_not_joined(tx, parent, label)?;
     tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
+    retire_report_archive(tx, &pending)?;
     let mut picks = Vec::new();
     if let Some(h) = &pending.launch.pick
         && rollback_pick(tx, h.seq, &h.pool, &h.debit)?
@@ -856,6 +871,8 @@ pub struct AfterLaunch {
     pub new_issue: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_issue_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_launch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3483,6 +3500,7 @@ impl Store {
         let deleted = tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])? > 0;
         let mut flow_changed = false;
         if deleted {
+            retire_report_archive(&tx, &p)?;
             if let Some(seq) = restore_seq {
                 let _ = return_launched_seq_in(&tx, seq)?;
             }
@@ -3542,6 +3560,7 @@ impl Store {
             return Ok(false);
         }
         tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![crate::board::BOARD, label])?;
+        retire_report_archive(&tx, &p)?;
         tx.execute(
             "UPDATE waiting SET resolved_at = ?3, note = ?4
              WHERE owner = ?1 AND resolved_at IS NULL AND json_extract(data, '$.ticket') = ?2",
@@ -8835,37 +8854,54 @@ impl Store {
         Ok(matching_report(&tx, "new_issues", slug, node, ReportMatch::Launch)?.map(|(seq, _)| seq))
     }
 
-    pub(crate) fn launch_report(&self, slug: &str, node: Option<&str>) -> Result<bool> {
+    pub(crate) fn archive_after_launch(&self, thread: &str, after: &AfterLaunch) -> Result<()> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some((seq, _)) = matching_report(&tx, "new_issues", slug, node, ReportMatch::Launch)? else {
-            return Ok(false);
+        let owned: bool = tx.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM pending WHERE parent = ?1 AND json_extract(data, '$.thread') = ?2
+                    AND (?3 IS NULL OR json_extract(data, '$.launchId') = ?3)
+                UNION ALL
+                SELECT 1 FROM links WHERE parent = ?1 AND child = ?2 AND closed = 0
+                    AND (?3 IS NULL OR json_extract(data, '$.launchId') = ?3)
+             )",
+            params![crate::board::BOARD, thread, after.report_launch_id],
+            |r| r.get(0),
+        )?;
+        if !owned {
+            return Ok(());
+        }
+        let node = after.status_node.as_deref();
+        let seq = match (after.new_issue_seq, &after.new_issue) {
+            (Some(seq), _) => seq,
+            (None, Some(slug)) => {
+                let Some((seq, _)) = matching_report(&tx, "new_issues", slug, node, ReportMatch::Launch)? else {
+                    return Ok(());
+                };
+                seq
+            }
+            _ => return Ok(()),
         };
-        let archived = Self::archive_report(&tx, seq, node)?;
-        self.commit(tx)?;
-        Ok(archived)
+        Self::archive_report(&tx, seq, Some(after))?;
+        self.commit(tx)
     }
 
     pub fn new_issue_launch_seq(&self, seq: i64) -> Result<bool> {
-        self.archive_launch_seq(seq, None)
-    }
-
-    pub(crate) fn archive_launch_seq(&self, seq: i64, node: Option<&str>) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let archived = Self::archive_report(&tx, seq, node)?;
+        let archived = Self::archive_report(&tx, seq, None)?;
         self.commit(tx)?;
         Ok(archived)
     }
 
-    fn archive_report(tx: &Connection, seq: i64, node: Option<&str>) -> Result<bool> {
+    fn archive_report(tx: &Connection, seq: i64, launch: Option<&AfterLaunch>) -> Result<bool> {
         let inserted = tx.execute(
             "INSERT INTO launched_reports (key, data, seq)
              SELECT CASE WHEN EXISTS (SELECT 1 FROM launched_reports l WHERE l.key = n.key)
                          THEN n.key || ' n' || n.seq ELSE n.key END, n.data, n.seq
              FROM new_issues n WHERE n.seq = ?1
-               AND (?2 IS NULL OR coalesce(json_extract(n.data, '$.github.nodeId'), ?2) = ?2)",
-            params![seq, node],
+               AND (?2 OR json_extract(n.data, '$.github.nodeId') IS NULL OR json_extract(n.data, '$.github.nodeId') = ?3)",
+            params![seq, launch.is_none(), launch.and_then(|a| a.status_node.as_deref())],
         )?;
         if inserted > 0 {
             tx.execute("DELETE FROM new_issues WHERE seq = ?1", [seq])?;
@@ -9454,7 +9490,8 @@ mod tests {
         drop(store);
         let store = Store::open(dir.path()).unwrap();
         assert_eq!(store.new_issues_by_key().unwrap()[0].0, "node:I_new");
-        assert!(store.launch_report("acme/widgets#4", Some("I_new")).unwrap());
+        assert_eq!(store.launch_report_seq("acme/widgets#4", Some("I_new")).unwrap(), Some(7));
+        assert!(store.new_issue_launch_seq(7).unwrap());
         let keys: Vec<(String, String)> =
             store.launched_reports_by_key().unwrap().into_iter().map(|(k, stored, _)| (k, stored)).collect();
         let k = "acme/widgets#4".to_string();
@@ -9462,7 +9499,8 @@ mod tests {
 
         let (seq, back) = store.new_issue_restore_launched("acme/renamed#9", Some("I_new")).unwrap().unwrap();
         assert_eq!((seq, back.github.node_id.as_deref()), (7, Some("I_new")));
-        assert!(store.launch_report(&k, Some("I_new")).unwrap());
+        assert_eq!(store.launch_report_seq(&k, Some("I_new")).unwrap(), Some(7));
+        assert!(store.new_issue_launch_seq(7).unwrap());
         assert_eq!(store.new_issue_return_launched(&k, None).unwrap(), None, "two nodes share the address");
 
         let (seq, _) = store.new_issue_restore_launched(&k, Some("I_old")).unwrap().unwrap();

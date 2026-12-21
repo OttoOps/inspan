@@ -2592,6 +2592,40 @@ async fn a_launch_keeps_its_post_launch_steps_stored_until_they_finish() {
 }
 
 #[tokio::test]
+async fn replay_cannot_archive_a_report_restored_by_drop_during_the_status_move() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("setIssueStatus").call(1).gate(&gate));
+
+    let scenario = async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })"), async {
+            gate.arrived().await;
+            let (thread, queued) = h.app.store.launch_after_all().unwrap().remove(0);
+            let p = h.app.store.pending_all().unwrap().remove(0);
+            assert_eq!(queued.after.report_launch_id, p.launch_id);
+            let dropped = h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+            assert_eq!(dropped["report"], "n1");
+            let remaining = h.app.store.launch_after_get(&thread).unwrap().unwrap();
+            assert_eq!(remaining.after.new_issue_seq, None);
+            assert_eq!(remaining.after.status, queued.after.status);
+            gate.release();
+            (thread, queued)
+        })
+    };
+    let (launched, (thread, queued)) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), scenario).await.unwrap();
+    assert_eq!(result(&launched)["ok"], true);
+    h.app.store.launch_after_put(&thread, &queued).unwrap();
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.app.store.new_issue_get(1).unwrap().is_some());
+    assert!(h.app.store.launched_reports().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_resent_launch_frees_its_label_once_t3_confirms_its_thread() {
     let h = H::new();
     map_widgets(&h);
@@ -3474,14 +3508,20 @@ async fn launch_again_resend_refuses_when_the_open_issue_node_moved() {
 
 #[tokio::test]
 async fn launch_and_replay_leave_a_report_verified_as_another_node_during_dispatch() {
-    for resend in [false, true] {
+    for (resend, known) in [(false, true), (true, true), (false, false), (true, false)] {
         let h = H::new();
         map_widgets(&h);
         result(&h.exec_as(WORKER, REPORT).await);
         let mut issue = github_issue(41, "New", &[], T0);
         issue["id"] = json!("I_new");
         h.github.set_issue("Acme/widgets", issue);
-        let args = || launch_args_with_node("Acme/widgets#41", "I_new");
+        let args = || {
+            let mut args = launch_args_with_node("Acme/widgets#41", "I_new");
+            if !known {
+                args.node = None;
+            }
+            args
+        };
         if resend {
             h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 restarting")));
             assert_eq!(h.app.wf.launch_ticket(args()).await.unwrap()["pending"], true);
