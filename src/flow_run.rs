@@ -511,7 +511,16 @@ pub(crate) fn map_run_offer(label: &str, p: &MapPreview, complete: bool, project
             p.wait.len(),
             p.skipped.len()
         );
-        (body, Some(p.membership.clone()), None)
+        if card_text(&body).contains(label) {
+            (body, Some(p.membership.clone()), None)
+        } else {
+            let body = format!(
+                "**ACTION NEEDED:** Open Preview run to check the full Jira site and T3 project before starting \
+                 the run for {}, or split it into serial PRs, here: {url}",
+                p.target.key
+            );
+            (body, None, Some(vec![SPLIT_SERIALLY.to_string()]))
+        }
     } else {
         let why = map_incomplete_why(p);
         let body = if p.missing.len() == 1 && p.missing[0].contains("live board capacity") {

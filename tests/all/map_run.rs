@@ -1173,6 +1173,44 @@ async fn launch_carries_the_site_or_key_problem_into_the_ticket_without_claiming
 }
 
 #[tokio::test]
+async fn a_map_card_that_cannot_show_the_whole_destination_requires_preview() {
+    let site = format!("{SITE}/{}", "path/".repeat(65).trim_end_matches('/'));
+    let base = format!("https://{site}");
+    let cfg = Config::from_value(json!({
+        "flow": { "maxTickets": 2, "launch": "ask" },
+        "trackers": { "sites": { (site.clone()): { "cli": "jira-acme", "config": "acme.yml" } } }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    for (key, description) in [(MAP, "h2. Children\n* PROJ-2"), ("PROJ-2", "Part of PROJ-1")] {
+        let mut ticket = jira_issue(&base, key, key, "To Do", "new");
+        ticket["fields"]["description"] = json!(description);
+        h.jira.put(&site, ticket);
+    }
+    h.jira.put_backlinks(&site, MAP, Vec::new());
+    let row = result(
+        &h.exec(&format!("async () => wf.launchTicket({{ issue: '{base}/browse/{MAP}', project: 'p-widgets' }})"))
+            .await,
+    );
+    assert_eq!(keys(&row["epicRun"]["preview"]["start"]), ["PROJ-2"], "{row:#}");
+    let launches = h.fake.launched();
+    let join = launches[0]["message"].as_str().unwrap().lines().find(|l| l.starts_with("async () =>")).unwrap();
+    result(&h.exec_as(row["thread"].as_str().unwrap(), join).await);
+    let card = &h.app.wf.cards().unwrap()[0];
+    assert!(card.text.contains("Preview run"), "{}", card.text);
+    assert_eq!(card.options, ["split serially"]);
+    let run = card.run.as_ref().unwrap();
+    assert_eq!(run.project.as_deref(), Some("p-widgets"));
+    assert_eq!(run.site.as_deref(), Some(site.as_str()));
+    assert!(run.membership.is_none());
+    let err = h.app.wf.answer(&card.id, "start run").await.unwrap_err();
+    assert!(err.to_string().contains("preview"), "{err}");
+    assert!(runs(&h).is_empty());
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
 async fn launch_keeps_unrouted_children_visible_without_offering_to_start_an_empty_run() {
     let h = mapping(8, 2);
     map(&h, &["OTHER-2", "OTHER-3"]);

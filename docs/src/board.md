@@ -4531,9 +4531,12 @@ When Jira only answers in part, the preview explains what is missing and
 offers **Retry**, keeping **Start run** off until the map's membership is read
 in full. **Start run** passes that preview's `membership` fingerprint.
 
-The run card names the destination for children on the same site with the
-map's key prefix. Approve only if they all belong in that project. If Launch
-finds unrouted children on a complete map and nothing can start or wait,
+Before you start a run, check the T3 project for children on the same site
+with the map's key prefix. Approve only if they all belong in that project.
+If the full destination won't fit on the card, you must open **Preview run…**
+to see it and start the run there.
+
+If Launch finds unrouted children on a complete map and nothing can start or wait,
 it lists those children in the brief and returns the full list in
 `epicRun.preview.skipped` without offering a run card.
 
