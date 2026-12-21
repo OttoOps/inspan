@@ -893,8 +893,10 @@ fn report_back(store: &Store, dropped: &Pending) -> Result<Option<i64>> {
     let key = issue_key(&issue);
     let node = dropped.identity.issue_node.as_deref();
     let same = |raw: Option<&str>, other_node: Option<&str>| {
-        raw.and_then(parse_github_issue_only).is_some_and(|i| issue_key(&i) == key)
-            && !node.zip(other_node).is_some_and(|(a, b)| a != b)
+        node.zip(other_node).map_or_else(
+            || raw.and_then(parse_github_issue_only).is_some_and(|i| issue_key(&i) == key),
+            |(a, b)| a == b,
+        )
     };
     let pending = store.pending_all()?;
     let links = store.children(BOARD, true)?;
@@ -906,10 +908,8 @@ fn report_back(store: &Store, dropped: &Pending) -> Result<Option<i64>> {
     if held {
         return Ok(None);
     }
-    if let Some(seq) = dropped.launch.new_issue_seq
-        && let Some((restored, _)) = store.new_issue_return_launched_seq(seq)?
-    {
-        return Ok(Some(restored));
+    if let Some(seq) = dropped.launch.new_issue_seq {
+        return Ok(store.new_issue_return_launched_seq(seq)?.map(|(restored, _)| restored));
     }
     Ok(store.new_issue_return_launched(&key, dropped.identity.issue_node.as_deref())?.map(|(seq, _)| seq))
 }

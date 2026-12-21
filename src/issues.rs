@@ -17,7 +17,7 @@ use crate::github::{
 use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
 use crate::report_state::{self, ReportGithub, ReportRead, ReportState};
-use crate::store::{LinkPr, LoosePr, NewIssue};
+use crate::store::{Identity, LinkPr, LoosePr, NewIssue};
 use crate::triage::{self, Disposition, Ended, Evidence, Lead, RouteKind, Triage, TriageReason, TriageRoute};
 use crate::wf::{NO_CALLER, WATCHER, Wf};
 
@@ -792,7 +792,7 @@ impl At {
     }
 
     fn about(&self, keys: &[String], node: Option<&str>) -> bool {
-        keys.contains(&self.key) && !self.node.as_deref().zip(node).is_some_and(|(a, b)| a != b)
+        self.node.as_deref().zip(node).map_or_else(|| keys.contains(&self.key), |(a, b)| a == b)
     }
 }
 
@@ -819,8 +819,11 @@ pub fn issue_view(seq: i64, i: &NewIssue) -> Value {
     v
 }
 
-fn matches_github_ticket(ticket_issue: Option<&str>, ticket_label: &str, issue: &Issue) -> bool {
-    match ticket_issue {
+fn matches_github_ticket(identity: &Identity, ticket_label: &str, issue: &Issue, node: Option<&str>) -> bool {
+    if let Some((a, b)) = identity.issue_node.as_deref().zip(node) {
+        return a == b;
+    }
+    match identity.issue.as_deref() {
         Some(raw) => parse_github_issue_only(raw).is_some_and(|gh| gh.slug().eq_ignore_ascii_case(&issue.slug())),
         None => ticket_label.eq_ignore_ascii_case(&issue.label()),
     }
@@ -1040,12 +1043,12 @@ fn shared_lock(locks: &mut HashMap<String, IssueLock>, key: String) -> IssueLock
 }
 
 impl Wf {
-    fn ticket_for(&self, issue: &Issue) -> Result<Option<Value>> {
+    fn ticket_for(&self, issue: &Issue, node: Option<&str>) -> Result<Option<Value>> {
         if let Some(l) = self
             .store
             .children(BOARD, false)?
             .into_iter()
-            .find(|l| matches_github_ticket(l.identity.issue.as_deref(), &l.label, issue))
+            .find(|l| matches_github_ticket(&l.identity, &l.label, issue, node))
         {
             let link = l.link.clone().or_else(|| self.live_of(&l.child)?["link"].as_str().map(String::from));
             return Ok(Some(json!({"label": l.label, "thread": l.child, "link": link, "done": l.closed})));
@@ -1054,7 +1057,7 @@ impl Wf {
             .store
             .pending_all()?
             .into_iter()
-            .find(|p| p.parent == BOARD && matches_github_ticket(p.identity.issue.as_deref(), &p.label, issue))
+            .find(|p| p.parent == BOARD && matches_github_ticket(&p.identity, &p.label, issue, node))
             .map(|p| json!({"label": p.label, "thread": p.thread, "link": p.link, "done": false})))
     }
 
@@ -1077,22 +1080,11 @@ impl Wf {
 
     fn already_known(&self, issue: &Issue, node: Option<&str>) -> Result<Option<Value>> {
         let url = issue.reference();
-        if let Some(t) = self.ticket_for(issue)? {
+        if let Some(t) = self.ticket_for(issue, node)? {
             let message = format!("{url} already has a ticket on the board ({}); nothing added", t["label"]);
             return Ok(Some(json!({"added": false, "reason": "ticket", "ticket": t, "message": message})));
         }
-        let other = |i: &NewIssue| matches!((i.github.node_id.as_deref(), node), (Some(a), Some(b)) if a != b);
-        let moved_here = |i: &NewIssue| {
-            issue.github_parts().is_some_and(|(owner, repo, number)| {
-                i.github.number == Some(number)
-                    && i.github.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(&format!("{owner}/{repo}")))
-            })
-        };
-        let stored = match self.store.new_issue_by_key(&issue_key(issue))? {
-            Some(found) => Some(found),
-            None => self.store.new_issues()?.into_iter().find(|(_, i)| moved_here(i) && !other(i)),
-        };
-        if let Some((seq, i)) = stored {
+        if let Some((seq, i)) = self.store.new_issue_for(&issue_key(issue), node)? {
             let message = match i.dismissed_at {
                 Some(_) => format!("{url} was already reported as n{seq} and is dismissed; nothing added"),
                 None => format!("{url} is already on the board's new issues as n{seq}; nothing added"),
@@ -1111,14 +1103,14 @@ impl Wf {
         }
     }
 
-    async fn backfill_thread(&self, key: &str) -> Result<()> {
-        let Some((asked, i)) = self.store.new_issue_by_key(key)? else { return Ok(()) };
+    async fn backfill_thread(&self, key: &str, node: Option<&str>) -> Result<()> {
+        let Some((asked, i)) = self.store.new_issue_for(key, node)? else { return Ok(()) };
         if i.thread_link.is_some() && i.thread_title.is_some() {
             return Ok(());
         }
         let (link, title) = self.thread_meta(&i.thread).await;
         let _g = self.lock.lock().await;
-        let Some((seq, mut i)) = self.store.new_issue_by_key(key)?.filter(|(seq, _)| *seq == asked) else {
+        let Some((seq, mut i)) = self.store.new_issue_for(key, node)?.filter(|(seq, _)| *seq == asked) else {
             return Ok(());
         };
         let before = (i.thread_link.clone(), i.thread_title.clone());
@@ -1142,7 +1134,7 @@ impl Wf {
     ) -> Result<Value> {
         let (owner, repo, number) = issue.github_parts().expect("GitHub issue has owner, repo and number");
         let node = filed.map(|n| n.id.as_str());
-        self.backfill_thread(&issue_key(issue)).await?;
+        self.backfill_thread(&issue_key(issue), node).await?;
         if let Some(v) = self.already_known(issue, node)? {
             return Ok(v);
         }
@@ -3178,6 +3170,9 @@ impl Wf {
         let reported_link =
             |thread: &str| reports.iter().find(|i| i.thread == thread).and_then(|i| i.thread_link.clone());
         let reported_node = |row: &LoosePr| {
+            if row.issue_node.is_some() {
+                return row.issue_node.clone();
+            }
             let made_for = |i: &&&NewIssue| {
                 i.thread == row.thread
                     && (i.url == row.issue || format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref))
@@ -3520,8 +3515,9 @@ impl Wf {
                     changed += usize::from(c);
                     if let Some(seq) = back {
                         let body = format!(
-                            "{} reopened on GitHub after its ticket finished, so its report is back on New issues as n{seq}.",
-                            read.key
+                            "{}#{} reopened on GitHub after its ticket finished, so its report is back on New issues as n{seq}.",
+                            read.asked.to_ascii_lowercase(),
+                            read.number
                         );
                         if let Err(e) = self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now()) {
                             tracing::warn!("{body} Noting it on the board failed: {e:#}");
