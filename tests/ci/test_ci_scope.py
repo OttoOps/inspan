@@ -295,7 +295,7 @@ class TestRequiredCheck(unittest.TestCase):
 
         for native, board in [(False, False), (True, False), (True, True)]:
             env = {"CHANGES": "success", "CODE": json.dumps(native), "WEB_CHANGED": json.dumps(board)}
-            for name in ("BUNDLE", "PLATFORM", "SENTINEL"):
+            for name in ("BUNDLE", "LINT", "PLATFORM", "SENTINEL"):
                 env[name] = "success" if native else "skipped"
             for name in ("WEB", "E2E"):
                 env[name] = "success" if board else "skipped"
@@ -309,6 +309,7 @@ class TestRequiredCheck(unittest.TestCase):
                 CODE="false",
                 WEB_CHANGED="true",
                 BUNDLE="skipped",
+                LINT="skipped",
                 PLATFORM="skipped",
                 SENTINEL="skipped",
                 WEB="success",
