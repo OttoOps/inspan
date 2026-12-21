@@ -1,6 +1,6 @@
 use crate::common::*;
 use inspan::board::BOARD;
-use inspan::fake::{check_run, github_pr, pull_request, thread as thread_json};
+use inspan::fake::{Failure, Rule, check_run, github_issue, github_pr, pull_request, thread as thread_json};
 use serde_json::{Value, json};
 
 const SOLO: &str = "mcp:solo";
@@ -580,6 +580,92 @@ async fn a_launched_report_still_names_the_thread_behind_its_pr() {
 
 fn closing_reads(h: &H) -> usize {
     h.github.operations().iter().filter(|o| *o == "closingPrs").count()
+}
+
+#[tokio::test]
+async fn closing_prs_follow_distinct_nodes_before_the_board_learns_a_rename() {
+    let mut h = H::new();
+    let mut old = github_issue(41, "Original", &[], T0);
+    old["id"] = json!("I_old");
+    h.github.set_issue(REPO, old.clone());
+    report_issue(&h, SOLO).await;
+    old["number"] = json!(73);
+    h.github.set_issue("acme/renamed", old);
+    h.github.update_issue(REPO, 41, json!({"id":"I_new"}));
+    report_issue(&h, "mcp:other").await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing("acme/renamed", 73, &[(REPO, 7)]);
+    h.github.set_closing(REPO, 41, &[(REPO, 8)]);
+    h.github.fault(Rule::on("closingPrs").call(1).fail(Failure::down("offline")));
+    let err = h.app.wf.reconcile().await.unwrap_err();
+    assert!(err.to_string().contains("offline"), "{err}");
+    assert!(loose(&h).is_empty());
+    h.reopen();
+    h.app.wf.reconcile().await.unwrap();
+    for (number, reporter, node) in [(7, SOLO, "I_old"), (8, "mcp:other", "I_new")] {
+        let row = h.app.store.loose_pr_get(REPO, number).unwrap().unwrap();
+        assert_eq!(row.thread, reporter);
+        assert_eq!(row.issue_node.as_deref(), Some(node));
+        if number == 7 {
+            assert_eq!(row.issue_ref, "acme/renamed#73");
+            assert_eq!(row.issue, "https://github.com/acme/renamed/issues/73");
+        }
+        let card =
+            h.app.wf.cards().unwrap().into_iter().find(|c| c.text.contains(&format!("{REPO}#{number}"))).unwrap();
+        let body = h.app.store.msg_get(card.handle.as_deref().unwrap()).unwrap().unwrap().body;
+        assert!(body.contains(&format!("reported from https://t3/{reporter}.")), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn an_open_closing_card_and_row_follow_the_issue_when_its_address_changes() {
+    let h = H::new();
+    h.github.set_issue(REPO, github_issue(41, "Original", &[], T0));
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    let first = loose(&h).remove(0);
+    let original = h.github.issue(REPO, 41).unwrap();
+    h.github.set_issue("acme/new", original);
+    h.github.update_issue(REPO, 41, json!({"id":"I_replacement"}));
+    h.github.set_closing(REPO, 41, &[]);
+    h.github.set_closing("acme/new", 41, &[(REPO, 7)]);
+    report_issue(&h, "mcp:other").await;
+    board_pass(&h, 2).await;
+    let row = loose(&h).remove(0);
+    assert_eq!(row["thread"], SOLO);
+    assert_eq!(row["at"], first["at"]);
+    assert_eq!(row["issueRef"], "acme/new#41");
+    let card = h.app.wf.cards().unwrap().into_iter().find(|c| c.text.contains("acme/widgets#7")).unwrap();
+    let body = h.app.store.msg_get(card.handle.as_deref().unwrap()).unwrap().unwrap().body;
+    assert!(body.contains(&format!("It closes acme/new#41, reported from https://t3/{SOLO}.")), "{body}");
+}
+
+#[tokio::test]
+async fn closing_card_links_a_renamed_ticket_to_its_reporter_even_when_the_new_slug_had_another_report() {
+    let h = H::new();
+    let mut issue = github_issue(41, "Original", &[], T0);
+    issue["id"] = json!("I_original");
+    h.github.set_issue("acme/old", issue.clone());
+    report(&h, SOLO, "acme/old#41").await;
+    h.github.set_issue(REPO, github_issue(41, "Other", &[], T0));
+    report_issue(&h, "mcp:other").await;
+    h.github.update_issue("acme/old", 41, json!({"id": "I_replacement"}));
+    h.github.set_issue(REPO, issue);
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"}))
+        .await;
+    let mut ticket = h.app.store.link_get(TICKET).unwrap().unwrap();
+    ticket.identity.issue_node = Some("I_original".into());
+    h.app.store.link_save(&ticket).unwrap();
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(loose(&h)[0]["thread"], TICKET);
+    let card = h.app.wf.cards().unwrap().into_iter().find(|c| c.text.contains("acme/widgets#7")).unwrap();
+    let body = h.app.store.msg_get(card.handle.as_deref().unwrap()).unwrap().unwrap().body;
+    assert!(body.contains(&format!("reported from https://t3/{SOLO}.")), "{body}");
 }
 
 #[tokio::test]

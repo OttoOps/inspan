@@ -9,7 +9,7 @@ use crate::board::{
     BOARD, Card, CardRef, Issue, Launching, Origin, Own, ProjectMatch, PushOrigins, Tracker, bind_card_token,
     parse_github_issue_only, parse_remote, random_id, same_card, web_port,
 };
-use crate::codehost::{Change, ChangeRef, Forge, State, Viewed};
+use crate::codehost::{Change, ChangeRef, ClosingIssue, Forge, State, Viewed};
 use crate::github_app::{Level, Need, Route, route_needing};
 use crate::harness::{
     Delivery, HarnessError, Launch, LaunchStatus, ListThreads, Message, ModelSelection, Place, ReadThread,
@@ -1012,7 +1012,7 @@ impl Wf {
         &self,
         repo: &str,
         number: u64,
-        closing_issues: &[String],
+        closing_issues: &[ClosingIssue],
         closing_truncated: bool,
     ) -> Result<TargetTicket> {
         let tickets = self.store.children(BOARD, true)?;
@@ -1050,14 +1050,14 @@ impl Wf {
 
         // 3. Match ALL live closing issue references against open board tickets.
         let mut matched: Vec<Link> = Vec::new();
-        for slug in closing_issues {
+        for issue in closing_issues {
             for t in &tickets {
-                let hit = t
-                    .identity
-                    .issue
-                    .as_deref()
-                    .and_then(parse_github_issue_only)
-                    .is_some_and(|gh| gh.slug().eq_ignore_ascii_case(slug));
+                let hit = t.identity.issue.as_deref().and_then(parse_github_issue_only).is_some_and(|gh| {
+                    match t.identity.issue_node.as_ref().zip(issue.node.as_ref()) {
+                        Some((a, b)) => a == b,
+                        None => gh.slug().eq_ignore_ascii_case(&issue.slug),
+                    }
+                });
                 if hit && !matched.iter().any(|m| m.child == t.child) {
                     matched.push(t.clone());
                 }
@@ -1074,8 +1074,7 @@ impl Wf {
         if let Some(row) = self.store.loose_pr_get(repo, number)?.filter(|l| l.ended_at.is_none())
             && row.source != LooseSource::Closes
         {
-            let key = row.issue_ref.to_ascii_lowercase();
-            if !key.is_empty() && closing_issues.is_empty() {
+            if !row.issue_ref.is_empty() && closing_issues.is_empty() {
                 let by_issue: Vec<Link> = tickets
                     .iter()
                     .filter(|t| {
@@ -1083,7 +1082,7 @@ impl Wf {
                             .issue
                             .as_deref()
                             .and_then(parse_github_issue_only)
-                            .is_some_and(|gh| gh.slug().eq_ignore_ascii_case(&key))
+                            .is_some_and(|gh| row.matches_issue(&gh.slug(), t.identity.issue_node.as_deref()))
                     })
                     .cloned()
                     .collect();

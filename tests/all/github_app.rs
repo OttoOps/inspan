@@ -2371,7 +2371,8 @@ esac
             let write =
                 |op, data| std::fs::write(dir.join(format!("{repo}.{op}")), json!({"data":data}).to_string()).unwrap();
             write("issue", json!({"q0":answer, "q1":{"issue":null}}));
-            write("closing", json!({"r0":{"i0":{"closedByPullRequestsReferences":{"nodes":[pr]}}}}));
+            let closing = json!({"id":repo, "number":number, "repository":repository, "closedByPullRequestsReferences":{"nodes":[pr]}});
+            write("closing", if repo == "a" { json!({"i0":closing}) } else { json!({"r0":{"i0":closing}}) });
             write("open", json!({"r0":{"nameWithOwner":name,"pullRequests":{"nodes":[pr]}}, "n0":repository}));
             let ready = inspan::fake::github_pr(&repo.repeat(40), "CLEAN", false);
             write("ready", json!({"p0":{"id":repo, "pullRequest": ready}}));
@@ -2424,10 +2425,10 @@ esac
         if b.repo == repos[0] && a.repo == repos[1]),
         "{reads:?}"
     );
-    let closing = host.closing_prs(&issues).await.unwrap();
+    let closing = host.closing_prs(&asks[..2]).await.unwrap();
     assert_eq!(
         closing.iter().map(|c| (&c.issue, &c.pr)).collect::<Vec<_>>(),
-        [(&issues[0], &issues[0]), (&issues[1], &issues[1])]
+        [(&asks[0], &issues[0]), (&asks[1], &issues[1])]
     );
     let names = host.open_changes(&[], &repos).await.unwrap();
     assert!(names.changes.is_empty());
@@ -2491,7 +2492,7 @@ esac
         &host.issue_states(&asks).await.unwrap()[..],
         [ReadOutcome::Failed, ReadOutcome::Found(_), ReadOutcome::Failed]
     ));
-    assert_eq!(host.closing_prs(&issues).await.unwrap(), closing[1..]);
+    assert_eq!(host.closing_prs(&asks[..2]).await.unwrap(), closing[1..]);
     let partial = host.open_changes(&repos, &repos).await.unwrap();
     assert_eq!(partial.changes, open.changes[1..]);
     assert!(!partial.names.contains_key("acme/b"));
@@ -2536,7 +2537,7 @@ fn closing_page(numbers: &[u64], next: Option<&str>) -> String {
         })
         .collect();
     let info = json!({"hasNextPage": next.is_some(), "endCursor": next});
-    json!({"data": {"r0": {"i0": {"closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}}}}}).to_string()
+    json!({"data": {"r0": {"i0": {"id":"I_widgets", "number":1, "repository":{"nameWithOwner":"acme/widgets"}, "closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}}}}}).to_string()
 }
 
 #[tokio::test]
@@ -2587,7 +2588,7 @@ async fn a_stalled_app_page_does_not_hold_up_the_login_query() {
         node: None,
     });
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let found = host.closing_prs(&issues).await.unwrap();
+        let found = host.closing_prs(&asks).await.unwrap();
         assert_eq!(found.iter().map(|c| (c.issue.number, c.pr.number)).collect::<Vec<_>>(), [(2, 7), (1, 5), (1, 6)]);
         host.issue_states(&asks).await.unwrap();
         host.open_changes(&[], &repos).await.unwrap();
@@ -2599,7 +2600,7 @@ async fn a_stalled_app_page_does_not_hold_up_the_login_query() {
 }
 
 async fn closing_read_as(failing_first: bool) -> (Vec<u64>, Vec<String>, Arc<Fake>, Vec<String>) {
-    use inspan::codehost::{ChangeRef, CodeHost};
+    use inspan::codehost::CodeHost;
     let fake = Fake::new();
     *fake.lifetime_minutes.lock().unwrap() = 4;
     if failing_first {
@@ -2623,7 +2624,7 @@ async fn closing_read_as(failing_first: bool) -> (Vec<u64>, Vec<String>, Arc<Fak
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let identity = Arc::new(FlipMint { config: s.config(), cache: s.cache(), fake: s.fake.clone() });
     let host = inspan::github_host::GithubHost::new(Arc::new(inspan::github::GhCli::new(&gh, identity)));
-    let issue = [ChangeRef::github("acme/widgets", 1)];
+    let issue = [inspan::report_state::IssueAsk { repo: "acme/widgets".into(), number: 1, node: None }];
 
     let found = host.closing_prs(&issue).await.unwrap();
     let read: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();

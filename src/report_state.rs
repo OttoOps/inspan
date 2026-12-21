@@ -146,7 +146,7 @@ pub struct IssueAsk {
 }
 
 impl IssueAsk {
-    fn of(report: &NewIssue) -> Option<IssueAsk> {
+    pub(crate) fn of(report: &NewIssue) -> Option<IssueAsk> {
         let (repo, number) = report.github.ask(report);
         let (owner, name) = repo.split_once('/')?;
         let named = crate::github_app::is_owner(owner) && crate::github_app::is_repo_name(name);
@@ -158,7 +158,7 @@ impl IssueAsk {
         self.repo.split('/').next().unwrap_or_default().to_ascii_lowercase()
     }
 
-    fn identity(&self) -> String {
+    pub(crate) fn identity(&self) -> String {
         match &self.node {
             Some(node) => format!("node {node}"),
             None => format!("slug {}#{}", self.repo.to_ascii_lowercase(), self.number),

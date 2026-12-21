@@ -222,6 +222,10 @@ parent and a child, and the service keeps every link and message in its store.
   reports a GitHub issue the calling thread just filed. The board lists it under
   [new issues](board.md#new-issues) with the filing thread and the time. The call
   needs the caller's thread id but no parent link, so any thread can make it.
+  The board asks GitHub for the issue's node id before it checks for an
+  existing report. If the lookup fails, the board can still record the report
+  and check its identity later. Set `sync: false` to skip all GitHub calls
+  during reporting.
   If asked to file only, stop after reporting. If asked to file and fix,
   [follow the PR you open](#confirm-the-pr-watch) even without a worker link.
   The call returns `{ added, message, issue }`. When the issue is already on the list,

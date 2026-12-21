@@ -86,6 +86,12 @@ pub struct Rollup {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosingIssue {
+    pub slug: String,
+    pub node: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub repo_id: Option<String>,
     pub id: Option<String>,
@@ -102,8 +108,7 @@ pub struct Change {
     pub ended: Option<String>,
     pub removal: Option<(String, String)>,
     pub method: Option<String>,
-    pub closing_issue: Option<String>,
-    pub closing_issues: Vec<String>,
+    pub closing_issues: Vec<ClosingIssue>,
     pub closing_issues_truncated: bool,
     /// Unresolved review threads the base branch requires resolved before a merge: `Some(0)` when
     /// none hold the merge, `None` when the read cannot tell.
@@ -141,7 +146,8 @@ pub const REQUESTED_CHANGES_CAP: usize = 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosingPr {
     pub repo_id: String,
-    pub issue: ChangeRef,
+    pub issue: IssueAsk,
+    pub target: ClosingIssue,
     pub pr: ChangeRef,
     pub url: String,
 }
@@ -261,9 +267,8 @@ pub trait CodeHost: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// The open pull requests that say they close each of `issues`, where `ChangeRef::number` is
-    /// the issue number. A forge that cannot tell returns none.
-    fn closing_prs<'a>(&'a self, _issues: &'a [ChangeRef]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
+    /// The open pull requests that close each of one owner's GitHub issues.
+    fn closing_prs<'a>(&'a self, _issues: &'a [IssueAsk]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
@@ -343,16 +348,8 @@ impl CodeHost for Router {
         self.of(r).requested_changes(r)
     }
 
-    fn closing_prs<'a>(&'a self, issues: &'a [ChangeRef]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
-        Box::pin(async move {
-            let (hub, lab): (Vec<ChangeRef>, Vec<ChangeRef>) =
-                issues.iter().cloned().partition(|r| r.forge == Forge::Github);
-            let mut out = if hub.is_empty() { Vec::new() } else { self.github.closing_prs(&hub).await? };
-            if !lab.is_empty() {
-                out.extend(self.gitlab.closing_prs(&lab).await?);
-            }
-            Ok(out)
-        })
+    fn closing_prs<'a>(&'a self, issues: &'a [IssueAsk]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
+        self.github.closing_prs(issues)
     }
 
     fn open_changes<'a>(&'a self, repos: &'a [String], names: &'a [String]) -> BoxFut<'a, Result<OpenRead>> {

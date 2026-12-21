@@ -1786,6 +1786,30 @@ async fn loose_pr_action_routes_to_existing_open_ticket_without_spawning_duplica
 }
 
 #[tokio::test]
+async fn loose_pr_action_follows_a_closing_node_past_a_ticket_with_the_same_slug() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+    pr["closingIssuesReferences"] =
+        json!({"nodes": [{"id":"I_moved", "number": 41, "repository": {"nameWithOwner": REPO}}]});
+    h.github.set_pr(REPO, 7, pr);
+    board_pass(&h, 1).await;
+    let card = pr_cards(&h).remove(0);
+
+    for (thread, issue, node) in [(TICKET, "acme/old#9", "I_moved"), (WORKER, "acme/widgets#41", "I_other")] {
+        h.wf(thread, "join", json!({"parent": BOARD, "label": issue, "role":"ticket", "issue":issue})).await;
+        let mut ticket = h.app.store.link_get(thread).unwrap().unwrap();
+        ticket.identity.issue_node = Some(node.into());
+        h.app.store.link_save(&ticket).unwrap();
+    }
+    let out = h.app.wf.answer_at(&card.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["ticket"], TICKET, "{out}");
+    assert!(h.fake.sent().iter().any(|m| m["threadId"] == TICKET));
+    assert!(!h.fake.sent().iter().any(|m| m["threadId"] == WORKER));
+    assert!(h.fake.launched().is_empty());
+}
+
+#[tokio::test]
 async fn loose_pr_action_avoids_worktree_branch_collisions() {
     let h = H::new();
     bind_project(&h, "proj-widgets", "/repos/widgets", REPO);

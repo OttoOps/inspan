@@ -1060,23 +1060,6 @@ impl Wf {
             .map(|p| json!({"label": p.label, "thread": p.thread, "link": p.link, "done": false})))
     }
 
-    pub(crate) fn ticket_keys(&self) -> Result<HashSet<String>> {
-        let mut out: HashSet<String> = self
-            .store
-            .children(BOARD, true)?
-            .into_iter()
-            .filter_map(|l| github_ticket_key(l.identity.issue.as_deref(), &l.label))
-            .collect();
-        out.extend(
-            self.store
-                .pending_all()?
-                .into_iter()
-                .filter(|p| p.parent == BOARD)
-                .filter_map(|p| github_ticket_key(p.identity.issue.as_deref(), &p.label)),
-        );
-        Ok(out)
-    }
-
     fn already_known(&self, issue: &Issue, node: Option<&str>) -> Result<Option<Value>> {
         let url = issue.reference();
         if let Some(t) = self.ticket_for(issue, node)? {
@@ -1411,28 +1394,22 @@ impl Wf {
         }
     }
 
-    async fn wire_existing_issue(&self, repo: &str, number: u64, plan: &WiringPlan) -> WiringReport {
-        let mut caches = WireCaches::new();
-        match self.resolve_issue_cached(&mut caches, repo, number).await {
-            Ok(issue_node) => self.wire_issue_node(&issue_node, plan, &mut caches).await,
-            Err(e) => {
-                let target = ref_slug(repo, number);
-                let blocked_by =
-                    plan.blocked_by.iter().map(|(r, n)| LinkReport::err(ref_slug(r, *n), "readIssue", &e)).collect();
-                let parent = plan.parent.as_ref().map(|(r, n)| LinkReport::err(ref_slug(r, *n), "readIssue", &e));
-                let labels = plan
-                    .labels
-                    .iter()
-                    .map(|l| LabelReport { name: l.name.clone(), status: "error", error: Some(e.message.clone()) })
-                    .collect();
-                WiringReport {
-                    ok: false,
-                    blocked_by,
-                    parent,
-                    labels,
-                    errors: vec![WiringError { op: "readIssue", target, message: e.message, permission: e.permission }],
-                }
-            }
+    fn wiring_read_error(repo: &str, number: u64, plan: &WiringPlan, e: GraphQlError) -> WiringReport {
+        let target = ref_slug(repo, number);
+        let blocked_by =
+            plan.blocked_by.iter().map(|(r, n)| LinkReport::err(ref_slug(r, *n), "readIssue", &e)).collect();
+        let parent = plan.parent.as_ref().map(|(r, n)| LinkReport::err(ref_slug(r, *n), "readIssue", &e));
+        let labels = plan
+            .labels
+            .iter()
+            .map(|l| LabelReport { name: l.name.clone(), status: "error", error: Some(e.message.clone()) })
+            .collect();
+        WiringReport {
+            ok: false,
+            blocked_by,
+            parent,
+            labels,
+            errors: vec![WiringError { op: "readIssue", target, message: e.message, permission: e.permission }],
         }
     }
 
@@ -2421,8 +2398,7 @@ impl Wf {
 
         let labels = desired_labels(track.as_deref(), priority, None, &[]);
         let has_wiring = !blocked_by.is_empty() || parent.is_some() || !labels.is_empty();
-        let should_sync = a.sync.unwrap_or(has_wiring) && has_wiring;
-        let move_status = a.sync != Some(false);
+        let should_sync = a.sync != Some(false) && has_wiring;
         if should_sync && (number == 0 || number > MAX_GRAPHQL_ISSUE_NUMBER) {
             bail!("wf.issue: issue number #{number} is out of range for GitHub GraphQL");
         }
@@ -2430,10 +2406,20 @@ impl Wf {
         if let Some(t) = &title {
             self.note_issue_title(&full_repo, number, t);
         }
-        let mut out = self.record_board_issue(me, &issue, title, note, None, None).await?;
-        if should_sync {
+        if a.sync == Some(false) {
+            return self.record_board_issue(me, &issue, title, note, None, None).await;
+        }
+        let mut caches = WireCaches::new();
+        let read = self.resolve_issue_cached(&mut caches, &full_repo, number).await;
+        let filed = read.as_ref().ok();
+        let node = filed.map(|n| n.id.clone());
+        let mut out = self.record_board_issue(me, &issue, title, note, None, filed).await?;
+        if has_wiring {
             let plan = WiringPlan { blocked_by, parent, replace_parent: false, labels };
-            let report = self.wire_existing_issue(&full_repo, number, &plan).await;
+            let report = match read {
+                Ok(issue) => self.wire_issue_node(&issue, &plan, &mut caches).await,
+                Err(e) => Self::wiring_read_error(&full_repo, number, &plan, e),
+            };
             if !report.ok {
                 let summary: Vec<String> = report
                     .errors
@@ -2452,10 +2438,14 @@ impl Wf {
             }
             out["wiring"] = serde_json::to_value(&report)?;
         }
-        if move_status
-            && out["added"] == true
+        if out["added"] == true
             && let Some(v) = self
-                .move_issue_status(&format!("{full_repo}#{number}"), STATUS_BACKLOG, Some(&[STATUS_BACKLOG]), None)
+                .move_issue_status(
+                    &format!("{full_repo}#{number}"),
+                    STATUS_BACKLOG,
+                    Some(&[STATUS_BACKLOG]),
+                    node.as_deref(),
+                )
                 .await
         {
             out["issueStatus"] = v;

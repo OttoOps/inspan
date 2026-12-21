@@ -257,6 +257,45 @@ fn found_as(key: &str, asked: &str, at: &str, node: &str, repo: &str, number: u6
 }
 
 #[tokio::test]
+async fn wf_issue_resolves_each_filing_before_a_slug_can_be_reused() {
+    let mut h = H::new();
+    let mut old = github_issue(41, "Original", &[], T0);
+    old["id"] = json!("I_old");
+    h.github.set_issue("Acme/widgets", old.clone());
+    let first = result(&h.exec_as(WORKER, REPORT).await);
+    assert_eq!(first["issue"]["github"]["nodeId"], "I_old");
+    assert_eq!(first["issue"]["github"]["state"], "unknown");
+
+    h.github.set_issue("Acme/renamed", old);
+    h.github.update_issue("Acme/widgets", 41, json!({"id":"I_replacement"}));
+    let second = result(&h.exec_as(TICKET, REPORT).await);
+    assert_eq!(second["added"], true, "{second}");
+    assert_eq!(second["issue"]["github"]["nodeId"], "I_replacement");
+    h.reopen();
+    let again = result(&h.exec_as(TICKET, "async () => wf.issue({ url: 'Acme/renamed#41' })").await);
+    assert_eq!(again["issue"]["id"], "n1");
+    assert_eq!(again["issue"]["thread"], WORKER);
+    assert_eq!(h.app.store.new_issues().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn wf_issue_keeps_an_unknown_filing_on_read_failure_and_reconcile_can_verify_it() {
+    let h = H::new();
+    on_github(&h, "Acme/widgets", 41);
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("offline")));
+    let r = result(&h.exec_as(WORKER, "async () => wf.issue({url:'Acme/widgets#41', track:'auth'})").await);
+    assert_eq!(r["added"], true, "{r}");
+    assert!(r["issue"]["github"]["nodeId"].is_null());
+    assert_eq!(r["wiring"]["errors"][0]["op"], "readIssue");
+    assert_eq!(h.github.operations().iter().filter(|op| *op == "issueNode").count(), 1);
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+    let row = h.app.store.new_issue_get(1).unwrap().unwrap();
+    assert_eq!(row.github.state, ReportState::Open);
+    assert_eq!(row.github.node_id.as_deref(), h.github.issue("Acme/widgets", 41).unwrap()["id"].as_str());
+}
+
+#[tokio::test]
 async fn an_issue_wf_file_issues_files_is_reported_with_its_node() {
     let h = H::new();
     h.github.add_repo("Acme/widgets");
@@ -913,8 +952,8 @@ async fn a_mixed_batch_moves_only_the_reports_github_answered_for() {
     h.fake.set_prs(COVERING, vec![pull_request("acme/widgets", 6, "merged")]);
     h.tick(0).await;
     for n in 41..=45 {
-        on_github(&h, "Acme/widgets", n);
         report_issue(&h, "Acme/widgets", n).await;
+        on_github(&h, "Acme/widgets", n);
     }
     h.github.update_issue("Acme/widgets", 42, json!({"state": "CLOSED", "closedAt": T0}));
 
@@ -1337,6 +1376,12 @@ async fn reports_are_read_one_owner_a_pass_as_that_owner_and_each_owner_in_turn(
     }
 }
 
+async fn report_offline(h: &H, repo: &str) {
+    let r = result(&h.exec_as(WORKER, &format!("async () => wf.issue({{ url: '{repo}#41', sync: false }})")).await);
+    assert_eq!(r["added"], true, "{r}");
+    assert!(r["issue"]["github"]["nodeId"].is_null());
+}
+
 #[tokio::test]
 async fn aliases_keep_independent_read_eligibility_and_exact_launch_recovery() {
     let h = H::new();
@@ -1344,8 +1389,8 @@ async fn aliases_keep_independent_read_eligibility_and_exact_launch_recovery() {
     for name in ["Acme/first", "Acme/second", "Acme/third"] {
         h.github.alias_repo(name, "Acme/widgets");
     }
-    report_issue(&h, "Acme/first", 41).await;
-    report_issue(&h, "Acme/second", 41).await;
+    report_offline(&h, "Acme/first").await;
+    report_offline(&h, "Acme/second").await;
     h.clock.set(&at(1));
     h.app.wf.reconcile().await.unwrap();
     h.app.wf.dismiss_new_issue("n2").await.unwrap();
@@ -1360,7 +1405,7 @@ async fn aliases_keep_independent_read_eligibility_and_exact_launch_recovery() {
     assert!(h.app.store.new_issue_launch_seq(2).unwrap());
     assert_eq!(h.app.store.new_issue_return_launched_seq(2).unwrap(), Some((2, dismissed)));
     assert!(h.app.store.new_issue_launch_seq(1).unwrap());
-    report_issue(&h, "Acme/third", 41).await;
+    report_offline(&h, "Acme/third").await;
     h.clock.set(&at(41));
     h.app.wf.reconcile().await.unwrap();
     assert!(h.app.store.new_issue_get(3).unwrap().unwrap().dismissed_at.is_some());
@@ -1372,14 +1417,14 @@ async fn an_archived_dismissal_follows_an_alias_but_does_not_hide_another_filing
     on_github(&h, "Acme/widgets", 41);
     h.github.alias_repo("Acme/first", "Acme/widgets");
     h.github.alias_repo("Acme/third", "Acme/widgets");
-    report_issue(&h, "Acme/first", 41).await;
-    report_issue(&h, "Acme/widgets", 41).await;
+    report_offline(&h, "Acme/first").await;
+    report_offline(&h, "Acme/widgets").await;
     h.clock.set(&at(1));
     h.app.wf.reconcile().await.unwrap();
     h.app.wf.dismiss_new_issue("n1").await.unwrap();
     assert!(h.app.store.new_issue_launch_seq(1).unwrap());
     assert!(h.app.store.new_issue_launch_seq(2).unwrap());
-    report_issue(&h, "Acme/third", 41).await;
+    report_offline(&h, "Acme/third").await;
     h.clock.set(&at(2));
     h.app.wf.reconcile().await.unwrap();
     let alias = h.app.store.new_issue_get(3).unwrap().unwrap();
@@ -1400,8 +1445,8 @@ async fn reports_github_ties_to_one_node_share_one_read_by_that_node() {
     let h = H::new();
     on_github(&h, "Acme/widgets", 41);
     h.github.alias_repo("Acme/gizmos", "Acme/widgets");
-    report_issue(&h, "Acme/gizmos", 41).await;
-    report_issue(&h, "Acme/widgets", 41).await;
+    report_offline(&h, "Acme/gizmos").await;
+    report_offline(&h, "Acme/widgets").await;
     h.clock.set(&at(1));
     h.app.wf.reconcile().await.unwrap();
     for repo in ["Acme/gizmos", "Acme/widgets"] {
