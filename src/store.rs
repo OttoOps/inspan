@@ -9139,17 +9139,7 @@ impl Store {
                     continue;
                 }
                 let report: NewIssue = serde_json::from_str(&raw)?;
-                let contested = if report.github.node_id.is_none()
-                    && let crate::report_state::ReadOutcome::Found(facts) = &read.outcome
-                    && !crate::report_state::filed_just_before(&facts.created_at, &report.at)
-                {
-                    let node = Some(facts.node_id.as_str());
-                    matching_report(&tx, "new_issues", &key, node, ReportMatch::Rereport)?.is_some()
-                        || matching_report(&tx, "launched_reports", &key, node, ReportMatch::Rereport)?.is_some()
-                } else {
-                    false
-                };
-                let Some(github) = crate::report_state::apply_with_conflict(&report, read, contested) else { continue };
+                let Some(github) = crate::report_state::apply(&report, read) else { continue };
                 tx.execute(
                     &format!("UPDATE {table} SET data = json_set(data, '$.github', json(?2)) WHERE key = ?1"),
                     params![key, serde_json::to_string(&github)?],

@@ -26,9 +26,6 @@ pub const REPOS_PER_PASS: usize = 20;
 /// accepts only an issue GitHub created up to this long before the report.
 pub const FILED_BEFORE: SignedDuration = SignedDuration::from_hours(1);
 
-/// How far a reporting machine's clock may run behind GitHub's.
-pub const CLOCK_SKEW: SignedDuration = SignedDuration::from_mins(1);
-
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -289,15 +286,8 @@ fn named(report: &NewIssue, asked: &str) -> bool {
 }
 
 pub(crate) fn filed_just_before(created_at: &str, reported_at: &str) -> bool {
-    filed_with_skew(created_at, reported_at, SignedDuration::ZERO)
-}
-
-fn filed_with_skew(created_at: &str, reported_at: &str, skew: SignedDuration) -> bool {
     let (Some(created), Some(reported)) = (parse_ts(created_at), parse_ts(reported_at)) else { return false };
-    match (reported.checked_sub(FILED_BEFORE), reported.checked_add(skew)) {
-        (Ok(earliest), Ok(latest)) => earliest <= created && created <= latest,
-        _ => false,
-    }
+    reported.checked_sub(FILED_BEFORE).is_ok_and(|earliest| earliest <= created && created <= reported)
 }
 
 /// Whether `facts` describe the reported issue. A verified node id decides alone. Without one, the
@@ -308,9 +298,7 @@ pub fn same_issue(report: &NewIssue, asked: &str, facts: &IssueFacts) -> bool {
     match &report.github.node_id {
         Some(id) => *id == facts.node_id,
         None => {
-            named(report, asked)
-                && facts.number == report.number
-                && filed_with_skew(&facts.created_at, &report.at, CLOCK_SKEW)
+            named(report, asked) && facts.number == report.number && filed_just_before(&facts.created_at, &report.at)
         }
     }
 }
@@ -362,10 +350,6 @@ fn after_verified(stale: ReportStale, at: &str) -> Option<ReportStale> {
 /// the last known state and mark it stale; only a verified read moves the state, so nothing but
 /// GitHub's own answer about this issue proves it closed.
 pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
-    apply_with_conflict(report, read, false)
-}
-
-pub(crate) fn apply_with_conflict(report: &NewIssue, read: &ReportRead, contested: bool) -> Option<ReportGithub> {
     let (repo, number) = report.github.ask(report);
     let asked_here = read.asked.eq_ignore_ascii_case(repo) && read.number == number;
     let its_node = matches!(&read.outcome, ReadOutcome::Found(f) if report.github.node_id.as_ref() == Some(&f.node_id));
@@ -377,7 +361,7 @@ pub(crate) fn apply_with_conflict(report: &NewIssue, read: &ReportRead, conteste
         return None;
     }
     match &read.outcome {
-        ReadOutcome::Found(f) if same_issue(report, &read.asked, f) && !contested => {
+        ReadOutcome::Found(f) if same_issue(report, &read.asked, f) => {
             let state = if f.closed { ReportState::Closed } else { ReportState::Open };
             g.node_id = Some(f.node_id.clone());
             g.repo_id = Some(f.repo_id.clone());
@@ -653,7 +637,7 @@ mod tests {
         let mut legacy = report("acme/widgets", 4);
         let mut other = facts("I_new4", "acme/widgets", 4, true);
         for (created, at, why) in [
-            ("2026-11-17T12:02:00Z", "2026-11-17T14:00:00Z", "an issue created after the report is not it"),
+            ("2026-11-17T12:00:01Z", "2026-11-17T14:00:00Z", "an issue created after the report is not it"),
             (
                 "2026-11-17T10:59:00Z",
                 "2026-11-17T14:10:00Z",
@@ -666,9 +650,9 @@ mod tests {
             assert_eq!(legacy.github.node_id, None, "{why}");
         }
         let mut reported = facts("I_4", "acme/widgets", 4, true);
-        reported.created_at = "2026-11-17T12:00:40Z".into();
+        reported.created_at = legacy.at.clone();
         assert!(applied(&mut legacy, &found("acme/widgets", "2026-11-17T14:20:00Z", reported)));
-        assert_eq!(legacy.github.state, ReportState::Closed, "a clock seconds behind GitHub's still verifies");
+        assert_eq!(legacy.github.state, ReportState::Closed, "creation in the same second verifies");
         assert_eq!(legacy.github.node_id.as_deref(), Some("I_4"));
     }
 

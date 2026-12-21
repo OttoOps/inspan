@@ -272,24 +272,38 @@ async fn a_pr_goes_to_the_reported_issue_in_its_own_repo_or_the_one_named() {
 
 #[tokio::test]
 async fn a_loose_update_checks_dismissal_on_the_node_its_thread_reported() {
-    let mut h = H::new();
-    report_issue(&h, SOLO).await;
-    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
-    let mut first = h.app.store.new_issue_get(1).unwrap().unwrap();
-    first.github.node_id = Some("I_first".into());
-    h.app.store.new_issue_update(1, &first).unwrap();
+    for legacy in [false, true] {
+        let mut h = H::new();
+        report_issue(&h, SOLO).await;
+        h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+        if legacy {
+            let mut row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+            row.issue_seq = None;
+            h.app.store.loose_pr_admit(&row, true, 10, 200).unwrap();
+        }
+        let mut first = h.app.store.new_issue_get(1).unwrap().unwrap();
+        first.github.node_id = Some("I_first".into());
+        h.app.store.new_issue_update(1, &first).unwrap();
 
-    let mut second = first;
-    second.github.node_id = Some("I_second".into());
-    assert_eq!(h.app.store.new_issue_add("acme/widgets#41", &second).unwrap(), Some(2));
-    h.app.wf.dismiss_new_issue("n2").await.unwrap();
-    report(&h, SOLO, "https://github.com/Acme/widgets/issues/43").await;
-    h.reopen();
-    let update = json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED});
-    assert_eq!(h.wf(SOLO, "pr", update.clone()).await["issue"], ISSUE);
-    assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_node.as_deref(), Some("I_first"));
-    h.app.wf.dismiss_new_issue("n1").await.unwrap();
-    assert_eq!(h.wf(SOLO, "pr", update).await["issue"], "https://github.com/Acme/widgets/issues/43");
+        if legacy {
+            h.reopen();
+            h.wf(SOLO, "pr", json!({"event":"updated", "repo":REPO, "pr":7, "head":HEAD})).await;
+            let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+            assert_eq!(row.issue_seq, Some(1));
+            assert_eq!(row.issue_node.as_deref(), Some("I_first"));
+        }
+        let mut second = first;
+        second.github.node_id = Some("I_second".into());
+        assert_eq!(h.app.store.new_issue_add("acme/widgets#41", &second).unwrap(), Some(2));
+        h.app.wf.dismiss_new_issue("n2").await.unwrap();
+        report(&h, SOLO, "https://github.com/Acme/widgets/issues/43").await;
+        h.reopen();
+        let update = json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED});
+        assert_eq!(h.wf(SOLO, "pr", update.clone()).await["issue"], ISSUE);
+        assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_node.as_deref(), Some("I_first"));
+        h.app.wf.dismiss_new_issue("n1").await.unwrap();
+        assert_eq!(h.wf(SOLO, "pr", update).await["issue"], "https://github.com/Acme/widgets/issues/43");
+    }
 }
 
 #[tokio::test]
@@ -308,6 +322,9 @@ async fn an_ambiguous_legacy_pr_update_needs_an_explicit_issue() {
     let err = h.wf_err(SOLO, "pr", update.clone()).await;
     assert!(err.contains("more than one report"), "{err}");
     assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap(), Some(legacy));
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    board_pass(&h, 1).await;
+    assert!(loose(&h)[0]["issueRef"].is_null());
     update["issue"] = json!(ISSUE);
     h.wf(SOLO, "pr", update).await;
     assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().issue_seq, Some(2));

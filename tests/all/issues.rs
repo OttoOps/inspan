@@ -296,19 +296,27 @@ async fn a_retry_verifies_an_offline_filing_without_replacing_its_reporter() {
 
 #[tokio::test]
 async fn an_unverified_filing_cannot_absorb_a_later_issue_at_the_same_address() {
-    let h = H::new();
-    result(&h.exec_as(WORKER, REPORT).await);
-    h.clock.advance_minutes(1);
-    h.github.set_issue("Acme/widgets", github_issue(41, "Replacement", &[], "2026-11-17T12:00:30Z"));
-    let retry = result(&h.exec_as(TICKET, REPORT).await);
-    assert_eq!(retry["issue"]["id"], "n2", "{retry}");
-    assert_eq!(retry["issue"]["thread"], TICKET);
-    assert!(retry["issue"]["github"]["nodeId"].is_string());
-    h.clock.advance_minutes(1);
-    h.app.wf.reconcile().await.unwrap();
-    let original = h.app.store.new_issue_get(1).unwrap().unwrap();
-    assert!(original.github.node_id.is_none());
-    assert_eq!(original.thread, WORKER);
+    for reconcile_first in [false, true] {
+        let h = H::new();
+        result(&h.exec_as(WORKER, REPORT).await);
+        h.clock.advance_minutes(1);
+        h.github.set_issue("Acme/widgets", github_issue(41, "Replacement", &[], "2026-11-17T12:00:30Z"));
+        if reconcile_first {
+            h.app.wf.reconcile().await.unwrap();
+            let original = h.app.store.new_issue_get(1).unwrap().unwrap();
+            assert!(original.github.node_id.is_none());
+            assert!(original.github.stale.is_some());
+        }
+        let retry = result(&h.exec_as(TICKET, REPORT).await);
+        assert_eq!(retry["issue"]["id"], "n2", "{retry}");
+        assert_eq!(retry["issue"]["thread"], TICKET);
+        assert!(retry["issue"]["github"]["nodeId"].is_string());
+        h.clock.advance_minutes(1);
+        h.app.wf.reconcile().await.unwrap();
+        let original = h.app.store.new_issue_get(1).unwrap().unwrap();
+        assert!(original.github.node_id.is_none());
+        assert_eq!(original.thread, WORKER);
+    }
 }
 
 #[tokio::test]

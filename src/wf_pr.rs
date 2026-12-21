@@ -1308,12 +1308,9 @@ impl Wf {
         let mut dismissed = false;
         if e.issue.is_none()
             && let Some(k) = &mut kept
-            && let Some(report) = k.report(&self.store.reports_with_seq()?)?
+            && let Some(report) = k.follow_filing(&self.store.reports_with_seq()?)?
         {
             dismissed = report.dismissed_at.is_some();
-            if k.issue_seq.is_some() {
-                k.follow_report(report);
-            }
         }
         let mut row = match (e.issue.as_deref(), kept) {
             (None, Some(mut r)) if !dismissed => {
