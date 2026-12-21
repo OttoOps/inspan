@@ -518,7 +518,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
             if (view.kind === "reload") return reload();
             if (shown) return close(true);
             setOpen(true);
-            if (!inFlight && !progress) void store.settings.checkUpdate().catch(() => {});
+            if (!inFlight && phase.kind !== "sending" && found?.kind === "offer") void store.settings.checkUpdate().catch(() => {});
           }}
         >
           <Icon name="update" />

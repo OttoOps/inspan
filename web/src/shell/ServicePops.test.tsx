@@ -435,10 +435,33 @@ describe("Update now", () => {
 
   it("keeps the failure of an update another browser started", async () => {
     const user = userEvent.setup();
-    const { emit } = renderPops();
+    const checkUpdate = vi.fn(async () => ({}));
+    const { emit } = renderPops(memoryStorage(), { checkUpdate });
     await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
+    await user.click(screen.getByRole("button", { name: "Updating to 0.36.0" }));
+    expect(checkUpdate).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
     await emit({ update: { ...offer, progress: progress({ stage: "failed", error: "checksum mismatch" }) } });
     await user.click(screen.getByRole("button", { name: "Update to 0.36.0 failed" }));
+    expect(checkUpdate).toHaveBeenCalledTimes(1);
+    const pop = screen.getByRole("group", { name: "inspan update" });
+    expect(pop).toHaveTextContent("The update failed: checksum mismatch.");
+    const notes = "https://example.test/releases/tag/v0.37.0";
+    await emit({ update: { ...offer, latest: "0.37.0", notes, progress: progress({ stage: "failed", error: "checksum mismatch" }) } });
+    expect(pop).toHaveTextContent("The update failed: checksum mismatch.");
+    expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", notes);
+    await user.click(within(pop).getByRole("button", { name: "Try again from the board" }));
+    expect(pop).toHaveTextContent("0.37.0 when it last checked");
+  });
+
+  it("skips rechecking when reopening a tracked failure with no offer", async () => {
+    const user = userEvent.setup();
+    const checkUpdate = vi.fn(async () => ({}));
+    const { emit } = renderPops(memoryStorage(), { checkUpdate });
+    await emit({ update: { progress: progress({ stage: "downloading" }) } });
+    await emit({ update: { progress: progress({ stage: "failed", error: "checksum mismatch" }) } });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0 failed" }));
+    expect(checkUpdate).not.toHaveBeenCalled();
     expect(screen.getByRole("group", { name: "inspan update" })).toHaveTextContent("The update failed: checksum mismatch.");
   });
 
