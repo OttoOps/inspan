@@ -50,7 +50,8 @@ and `handoff` (step 6).
   comments and review threads and handle missed events under step 4.
   On GitHub call T3's `pull_request_read` directly in this thread with
   checks, comments and threads. Follow the cursors or use equivalent
-  forge reads. On GitLab use
+  forge reads. Before using any result, match its URL to the exact PR.
+  On mismatch discard it and read by full forge URL. On GitLab use
   `glab mr view <iid> --output json`: its `state`, `sha`,
   `detailed_merge_status` (`conflict` is a conflict) and the MR's pipeline,
   which is its `head_pipeline` unless that pipeline's `ref` is a merge
@@ -345,9 +346,9 @@ the App's PR authorship and review requirements in place.
    falling back to `pull_request_create` or a personal login. After
    `gh pr create` and the link in item 3, confirm the forge recorded the
    configured App bot as the PR's author (`gh pr view <number> --json author`).
-   If it did not, do not
-   continue toward merge - stop and report the mismatch as a `blocker`
-   below. On non-routed GitHub repositories (no `githubApp` configured or
+   On mismatch, follow item 5's `refused` blocker and item 6 without
+   reporting the PR as opened. On non-routed GitHub repositories
+   (no `githubApp` configured or
    confirmed outside the installation, where an installed `gh` shim stops
    instead of falling back to your personal login) and on other forges, keep
    the existing PR-creation path (T3's PR tool when listed, or the unshimmed
@@ -379,8 +380,10 @@ the App's PR authorship and review requirements in place.
      did not route (or that `pull_request_create` was used), and the
      remediation choices (close `#<number>` and reopen it via App-routed
      `gh pr create`, or have a maintainer review and merge `#<number>`
-     manually), with `options: ["reopen with gh", "review manually"]`, and
-     end the turn.
+     manually), with `options: ["reopen with gh", "review manually"]`.
+     Include the live URL and head. While you still own the open PR,
+     finish item 6 before yielding. Keep the blocker in place. A watch
+     never authorizes `ready`, a push or a merge past the blocker.
    - `ticket`: inspan sent it to the orchestrator, for the reason in `why`.
    - `superseded`: the worker or ticket link binding changed while the call
      was in flight (for example, a rejoin or reassignment). Stop acting on
@@ -398,14 +401,15 @@ the App's PR authorship and review requirements in place.
 6. Before waiting on this open PR, follow
    [Confirm the PR watch](../inspan-workflow/SKILL.md#confirm-the-pr-watch)
    as the worker. Finish all reports, including any `updated`, `ready` or
-   gate, first. Keep a live watch. If missing, call `watch_pull_request`
-   last with the exact URL and `until: "merged"`. Require `watching: true`
-   for that PR and end the turn. Handle two outcomes immediately:
-   - When registration reports `checksState: "passing"` or `"failing"`
-     that you haven't handled, treat the result as a step 4 wake now.
-     Follow `next`. Recheck the live head, checks and reviews before
-     sending `ready`. T3 won't wake you for checks that already passed.
-     Keep the confirmed watch.
+   gate, first. Keep a live watch. If missing, queue the one-time check
+   in this thread, then call `watch_pull_request` last with the exact URL
+   and `until: "merged"`. Require `watching: true` for that PR and end the turn.
+   - In the queued turn, verify ownership and the watch. Run the resume
+     reads and step 4 even if registration returned pending checks.
+     Follow `next` for passing checks. Handle a conflict or review that
+     arrived during registration. Keep the watch and all gates. Never
+     requeue from this turn. If the check didn't queue, send a wake-enabled
+     `event` requesting an immediate manual read of the URL and head.
    - When the watch is unavailable, refused or unconfirmed on an open PR,
      send the orchestrator
      `await wf.send({ kind: "event", wake: true, body: "Watch unconfirmed for <URL> at <sha> (<reason>). Check manually and wake me to restore the watch." })`
@@ -419,6 +423,10 @@ or the orchestrator to confirm delivery. Never merge the PR yourself,
 through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
 
 ## 4. On a wake
+
+Before any wait below, finish step 3 item 6 for an open PR you still own,
+including when a gate or blocker stops work. On the one-time registration
+check, report a missing watch instead of retrying it.
 
 - **One-time exception:** read the result in this thread with
   `wf.exception.take({request})`. For a confirmed push verify the remote
@@ -581,7 +589,8 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
     GitHub App-routed repository (`expectedAuthor` vs `actualAuthor`), do
     not retry `ready` on the misattributed PR: send a `blocker` to the
     orchestrator with the mismatch details and remediation choices
-    (`options: ["reopen with gh", "review manually"]`), and end the turn.
+    (`options: ["reopen with gh", "review manually"]`). Keep the blocker
+    and finish step 3 item 6 before yielding.
   - `ticket`: inspan sent the orchestrator your "ready to merge" as its
     `merge` gate, for the reason in `why`.
   - `superseded`: the worker or ticket link binding changed (or a newer

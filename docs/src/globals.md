@@ -982,9 +982,9 @@ without waking the thread that needs to fix it.
 
 1. On open and resume, check this thread's `list_thread_pull_requests` for
    the exact URL, following `nextCursor`. Use the list for the watch flag.
-   Its cached state can be stale. Even with a live watch, read the
-   current PR and handle failed checks, comments, reviews and conflicts
-   you missed. T3 wakes you only for new comments.
+   Even with a live watch, read the current PR. Verify its URL before
+   using its head or conversation. On mismatch, read by exact forge URL.
+   Handle failed checks, comments, reviews and conflicts you missed.
 2. For a conflict, verify the remote, branch and clean worktree at the
    full PR head. Save that SHA, fetch and rebase onto the current base,
    resolve conflicts and rerun the repo's checks. Once they pass, push
@@ -994,13 +994,14 @@ without waking the thread that needs to fix it.
    report and `updated` after each subsequent push. Keep all review and
    merge gates. Approval for an earlier head doesn't cover the new one.
 4. A live watch persists across pushes. If the PR is open and unwatched,
-   call `watch_pull_request` last with its URL and `until: "merged"`.
-   Confirm `watching: true` for that PR before saying you're monitoring
-   it, then end the turn. Treat checks that need action at registration
-   as an immediate wake. T3 won't wake you for checks that already passed.
-   If the tool is unavailable, refuses or fails to confirm, report the
-   URL, head and reason to the user or orchestrator immediately.
-   Arrange a manual check and resume at step 1 to restore the watch.
+   queue one turn in this thread with `t3_thread_send` in `queue` mode.
+   Call `watch_pull_request` last with its URL and `until: "merged"`.
+   Confirm `watching: true` for that PR and end the turn. In the queued
+   turn repeat step 1 once. T3 may miss a review or conflict that arrived
+   during registration. Never requeue from this check.
+5. If either call is unavailable, refused or unconfirmed, report which
+   step failed, the URL, head and reason to the user or orchestrator now.
+   Arrange a manual check and resume at step 1 to restore a missing watch.
 
 ### wf.reviewDuplicates
 

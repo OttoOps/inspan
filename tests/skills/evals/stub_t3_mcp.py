@@ -54,6 +54,8 @@ def tool(name):
 
 
 def pr_call(path, name, args):
+    if name == "t3_thread_send":
+        return {"threadId": args["threadId"], "delivery": "queued" if args["mode"] == "queue" else "steered"}
     with open(path) as f:
         prs = json.load(f)
     if name == "list_thread_pull_requests":
@@ -91,7 +93,7 @@ def handle(msg):
         replies = fixtures()
         path = os.environ.get("T3_STUB_PRS")
         if path and name not in replies and name in {
-            "pull_request_read", "link_pull_request", "list_thread_pull_requests", "watch_pull_request"
+            "pull_request_read", "link_pull_request", "list_thread_pull_requests", "watch_pull_request", "t3_thread_send"
         }:
             if not os.environ.get("T3CODE_THREAD_ID") and (name == "pull_request_read" or not args.get("threadId")):
                 return {"isError": True, "content": [{"type": "text", "text": "Thread context required"}]}

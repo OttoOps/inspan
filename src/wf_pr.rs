@@ -24,11 +24,13 @@ pub(crate) const WATCH_GUIDANCE: &str = "If asked to file only, stop after wf.is
     the PR URL directly. Do not link it, watch it or call wf.pr, which reserves the board entry for your thread. \
     For file and fix, own the PR you open or take over until closure or explicit handoff. \
     Linking, reading checks and wf.pr (including loose) start no watch. Owners and workers check list_thread_pull_requests \
-    for the exact URL on open and resume. Handle missed failures, comments, reviews and conflicts. For conflicts, \
+    for the exact URL on open and resume. Match the live PR URL before using its head or feedback. \
+    Handle missed failures, comments, reviews and conflicts. For conflicts, \
     rebase onto the current base, verify and push with --force-with-lease. Keep approval and merge gates. Report the \
-    current head with wf.pr (updated after a push). Only if open and unwatched, call watch_pull_request last with \
-    that URL. Require watching: true for that PR. Treat checks already passed as an immediate wake. If unavailable \
-    or unconfirmed, tell the user or orchestrator the URL, head and reason now. Arrange manual checks until restored.";
+    current head with wf.pr (updated after a push). Only if open and unwatched, queue one same-thread reread for \
+    missed events, then call watch_pull_request last with that URL. Require watching: true for that PR. Never \
+    requeue from the reread. If either step is unavailable or unconfirmed, tell the user or orchestrator the URL, \
+    head and reason now. Arrange manual checks until restored.";
 
 const PR_FORMAT: &[(&str, &[&str])] =
     &[("Summary", &["```"]), ("Evidence", &["Before:", "After:"]), ("Merge Danger", &["Door:", "Blast Radius:"])];
