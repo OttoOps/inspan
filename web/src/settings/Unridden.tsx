@@ -42,6 +42,8 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+const installedQuantRuns = (m: UnriddenModel) => m.quants.find((q) => q.id === m.quant)?.runs ?? true;
+
 const workerKey = (w: UnriddenWorker) => [w.state, w.pid, w.model, w.weights].join("|");
 
 const tone = (l: Line) => (l.tone ? `md-msg ${l.tone}` : "md-msg");
@@ -274,6 +276,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
 
   const off = busy !== "" || !!confirm;
   const deviceRefused = isDeviceRefusal(status.refused);
+  const startBlocked = deviceRefused || status.models.some((m) => m.active && !installedQuantRuns(m));
   const headline: Line = !status.supported
     ? { text: deviceRefused ? "Check the Unridden device setting." : "This machine can't run a local model.", tone: "bad" }
     : installing
@@ -344,7 +347,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
           const several = m.quants.length > 1;
           const pickName = m.quants.find((q) => q.id === pick)?.name ?? pick;
           const swap = m.installed && pick !== m.quant;
-          const runs = m.quants.find((q) => q.id === m.quant)?.runs ?? true;
+          const runs = installedQuantRuns(m);
           const repair = m.installed && !swap && status.buildsRuntime && status.supported;
           return (
             <li key={m.id} className="ud-card" aria-labelledby={`${id}-${m.id}`} data-model={m.id}>
@@ -457,7 +460,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
             {workerLine(worker, status).text}
           </p>
           <div className="md-acts">
-            <button className="pbtn go" type="button" id="unridden-start" disabled={off || installing || deviceRefused || w === "ready" || w === "starting"} onClick={() => workerAct("start")}>
+            <button className="pbtn go" type="button" id="unridden-start" disabled={off || installing || startBlocked || w === "ready" || w === "starting"} onClick={() => workerAct("start")}>
               Start
             </button>
             <button className="pbtn" type="button" id="unridden-stop" disabled={off || w === "stopped"} onClick={() => workerAct("stop")}>
@@ -470,7 +473,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               Test
             </button>
           </div>
-          {w !== "ready" && !deviceRefused ? <p className="meta">Test asks the running model a made-up question. Start the worker and wait for it to be ready first.</p> : null}
+          {w !== "ready" && !startBlocked ? <p className="meta">Test asks the running model a made-up question. Start the worker and wait for it to be ready first.</p> : null}
           {shownTest ? (
             <p className={tone(shownTest)} id="unridden-tested" aria-live="polite">
               {shownTest.text}

@@ -2007,7 +2007,7 @@ async fn a_named_gpu_needs_a_compatible_driver_on_linux_and_is_refused_on_a_mac(
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_driver_downgrade_requires_repair_before_activating_an_installed_cuda13_model() {
+async fn a_driver_downgrade_blocks_cuda13_activation_and_launch_until_repair() {
     let mut f = mixed_gpus("GPU-1").await;
     let runtime = &mut f.manifest.runtime;
     let working = runtime.worker(LINUX_X64, Flavor::Cuda12).unwrap().clone();
@@ -2028,6 +2028,11 @@ async fn a_driver_downgrade_requires_repair_before_activating_an_installed_cuda1
         let small = status.models.iter().find(|m| m.id == "small").unwrap();
         assert!(small.installed && !small.quants[0].runs && small.refused.is_none());
         assert!(matches!(f.manager.activate("small").await, Err(Refused::Unsupported(why)) if why.contains("CUDA 13")));
+        let cfg = inspan::unridden_run::UnriddenRunConfig { device: device.into(), ..Default::default() };
+        let worker = f.manager.start_worker(&cfg).await;
+        assert_eq!(worker.state, inspan::unridden_run::WorkerState::Unavailable);
+        assert!(worker.reason.unwrap().contains("Repair runtime"));
+        assert!(worker.pid.is_none());
         assert_eq!(f.record(), before);
     }
     assert_eq!(f.install("small").await.stage, JobStage::Done);
