@@ -2149,6 +2149,8 @@ async fn a_quant_swap_keeps_the_old_weights_while_a_launch_holds_the_worker_leas
     assert_eq!(std::fs::read(&old).unwrap(), f.nvfp4);
 
     drop(lease);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert!(old.exists(), "a later install cannot assume exclusive use of a linked folder");
     f.twin(f.manifest.clone()).remove_all().await.unwrap();
     assert!(!old.exists());
 }

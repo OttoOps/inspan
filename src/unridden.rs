@@ -1965,6 +1965,7 @@ impl Manager {
             self.runtime.reconcile_install(&spec).await;
         }
         if !rec.retired.is_empty()
+            && !linked(&self.root.join(MODELS))
             && let Ok(Some(_lease)) = self.take_worker_lease().await
         {
             for old in std::mem::take(&mut rec.retired) {

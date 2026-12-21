@@ -500,6 +500,7 @@ pub(crate) fn command_line(
 enum Phase {
     #[default]
     Idle,
+    Contended,
     Starting,
     Ready,
     Failed(String),
@@ -605,7 +606,7 @@ impl Runtime {
 
     pub(crate) async fn reconcile_install(&self, spec: &LaunchSpec) {
         let (phase, current) = self.snapshot();
-        if matches!(phase, Phase::Failed(_)) || current.is_some_and(|p| !runs(spec, &p)) {
+        if matches!(phase, Phase::Failed(_) | Phase::Contended) || current.is_some_and(|p| !runs(spec, &p)) {
             self.stop_current(Phase::Idle).await;
         }
     }
@@ -647,6 +648,7 @@ pub(crate) enum WorkerUse {
 
 enum Spawned {
     Started(Arc<Process>),
+    Contended,
     Missing,
     Changed,
     Refused(String),
@@ -691,6 +693,14 @@ impl Manager {
                 Some("the worker runs a model that is no longer active; the next start replaces it".into()),
             ),
             Phase::Ready => view(WorkerState::Ready, None),
+            Phase::Contended => view(
+                WorkerState::Unavailable,
+                Some(
+                    "the Unridden worker lock on this folder is held: another inspan service runs a worker from it \
+                     or is removing it, or a process from the last worker has not exited"
+                        .into(),
+                ),
+            ),
             Phase::Failed(why) => view(WorkerState::Unavailable, Some(why)),
             _ if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
             Phase::Stopped => view(WorkerState::Stopped, None),
@@ -730,7 +740,7 @@ impl Manager {
 
     pub(crate) async fn prepare_activity(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> bool {
         match self.runtime().snapshot() {
-            (Phase::Idle, _) => detach(self.clone().start_if_idle(cfg.clone())).await,
+            (Phase::Idle | Phase::Contended, _) => detach(self.clone().start_if_idle(cfg.clone())).await,
             (Phase::Ready | Phase::Starting, Some(p))
                 if self.launch_spec().is_some_and(|s| s.prepared(cfg) != p.prepared) =>
             {
@@ -754,7 +764,8 @@ impl Manager {
     async fn start_if_idle(self: Arc<Self>, cfg: UnriddenRunConfig) {
         let _ops = self.runtime().ops.lock().await;
         let (phase, current) = self.runtime().snapshot();
-        if phase == Phase::Idle && current.is_none() {
+        let retry = phase == Phase::Contended && matches!(self.worker_lease(), Ok(Some(_)));
+        if (phase == Phase::Idle || retry) && current.is_none() {
             self.launch(&cfg).await;
         }
     }
@@ -823,10 +834,14 @@ impl Manager {
                 self.runtime().set(|s| s.phase = Phase::Stopped);
                 return;
             }
-            let result = self.spawn_worker(&cfg).await;
+            let Some(spec) = self.launch_spec() else { break Spawned::Missing };
+            let result = self.spawn_worker(&cfg, &spec).await;
             let conflict = match &result {
                 Spawned::Changed => true,
-                Spawned::Refused(_) => self.live_config().is_some_and(|c| c.decisions.unridden.device != cfg.device),
+                Spawned::Refused(_) => {
+                    self.live_config().is_some_and(|c| c.decisions.unridden.device != cfg.device)
+                        || self.launch_spec().as_ref() != Some(&spec)
+                }
                 _ => false,
             };
             if !conflict {
@@ -849,6 +864,7 @@ impl Manager {
                 tokio::spawn(async move { m.boot(p, startup).await });
             }
             Spawned::Missing | Spawned::Changed => self.runtime().set(|s| s.phase = Phase::Idle),
+            Spawned::Contended => self.runtime().set(|s| s.phase = Phase::Contended),
             Spawned::Refused(why) => {
                 tracing::warn!("the Unridden worker did not start: {why}");
                 self.runtime().set(|s| s.phase = Phase::Failed(why));
@@ -856,14 +872,13 @@ impl Manager {
         }
     }
 
-    async fn spawn_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> Spawned {
-        let Some(spec) = self.launch_spec() else { return Spawned::Missing };
+    async fn spawn_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig, spec: &LaunchSpec) -> Spawned {
         if !spec.python().is_file() {
             return Spawned::Refused(
                 "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
             );
         }
-        let probe = match self.launch_probe(&spec).await {
+        let probe = match self.launch_probe(spec).await {
             Ok(probe) => probe,
             Err(why) => return Spawned::Refused(why),
         };
@@ -876,11 +891,11 @@ impl Manager {
         if let Err(why) = Self::check_worker_driver(device.capabilities(), Some(spec.installed.flavor), probe.driver) {
             return Spawned::Refused(why);
         }
-        if let Some(why) = hardware_refusal(&spec, &device) {
+        if let Some(why) = hardware_refusal(spec, &device) {
             return Spawned::Refused(why);
         }
         if let Some(why) =
-            memory_refusal(self.worker_memory_limit(), &spec, &device, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
+            memory_refusal(self.worker_memory_limit(), spec, &device, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
         {
             return Spawned::Refused(why);
         }
@@ -891,16 +906,10 @@ impl Manager {
         };
         let lease = match self.take_worker_lease().await {
             Ok(Some(lease)) => lease,
-            Ok(None) => {
-                return Spawned::Refused(
-                    "the Unridden worker lock on this folder is held: another inspan service runs a worker from it \
-                     or is removing it, or a process from the last worker has not exited"
-                        .into(),
-                );
-            }
+            Ok(None) => return Spawned::Contended,
             Err(e) => return Spawned::Refused(format!("could not lock the Unridden worker: {e:#}")),
         };
-        if self.launch_spec().as_ref() != Some(&spec) {
+        if self.launch_spec().as_ref() != Some(spec) {
             return Spawned::Changed;
         }
         let launch_id = self.runtime().launches.fetch_add(1, Ordering::Relaxed) + 1;
@@ -911,7 +920,7 @@ impl Manager {
         };
         *self.runtime().last_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
         let socket = dir.path.join(SOCKET);
-        let (argv, env) = command_line(&spec, &device, cfg, &socket, linked.as_deref());
+        let (argv, env) = command_line(spec, &device, cfg, &socket, linked.as_deref());
         let log = dir.path.join(LOG);
         let spawned = {
             let live = self.live_config();
