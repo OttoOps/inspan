@@ -8,6 +8,7 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::board::RestartView;
 use crate::release::Version;
 use crate::wf::Wf;
 
@@ -372,6 +373,14 @@ impl Wf {
 
     pub fn update_progress(&self) -> Option<UpdateProgress> {
         progress(&self.updater()?.state_dir)
+    }
+
+    pub fn restart_view(&self) -> RestartView {
+        let drain = crate::server::Grace::default().drain;
+        RestartView {
+            calls: self.drain.in_flight(),
+            drain_secs: crate::upgrade::restart_drains().then_some(drain.as_secs()),
+        }
     }
 
     fn update_running(&self) -> bool {

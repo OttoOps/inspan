@@ -191,7 +191,7 @@ pub struct App {
     pub openvsx: Arc<crate::theme::openvsx::OpenVsx>,
     pub csrf: String,
     pub stopping: tokio::sync::watch::Sender<bool>,
-    pub drain: crate::drain::Drain,
+    pub drain: Arc<crate::drain::Drain>,
     built: RwLock<Built>,
     last_refresh: Mutex<Option<Instant>>,
     warming: tokio::sync::Mutex<()>,
@@ -400,6 +400,7 @@ impl App {
         let catalog =
             Arc::new(Catalog::build_with(&cached, &upstreams.cached_tools()).with_notes(&upstreams.login_notes()));
         Arc::new(App {
+            drain: wf.drain.clone(),
             store,
             t3,
             clock,
@@ -410,7 +411,6 @@ impl App {
             openvsx: Arc::new(crate::theme::openvsx::OpenVsx::new()),
             csrf: csrf_token(),
             stopping: tokio::sync::watch::channel(false).0,
-            drain: Default::default(),
             built: RwLock::new(Built { catalog, t3_tools: Arc::new(cached), generation }),
             last_refresh: Mutex::new(None),
             warming: tokio::sync::Mutex::new(()),

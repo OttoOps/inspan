@@ -2941,13 +2941,18 @@ remembers each version it reloaded for in `sessionStorage` under
 service. When the tab cannot store it,
 the board does not reload itself and leaves the button to you.
 
-**Update now** asks first, because the update restarts the service: under
-systemd, runs in flight get until systemd's stop timeout to finish and new
-tool calls are refused with a retry message until the service is back, and on
-macOS and Windows the restart ends runs in flight. Like `inspan update`, it
-installs the latest release, which may be newer than the version the panel
-names if a release came out since the last check; the progress shows the
-version it installs. **Update and restart** sends `POST /api/update` (below),
+**Update now** asks first, because the update restarts the service. The
+question names the release and links its release notes. Agent threads keep
+running through the restart. Under systemd, tool calls in flight get up to 40
+seconds to finish, and new ones are refused with a retry message until the
+service is back. On macOS and Windows the restart ends tool calls in flight.
+While any are running, the panel adds a line with their number and what the
+restart does to them on this machine. The panel reads that number again every
+two seconds while it asks (`GET /api/update/restart`), because a tool call
+that starts or ends does not push the board state. Like `inspan update`, the
+update installs the latest release, which may be newer than the version the
+panel names if a release came out since the last check; the progress shows
+the version it installs. **Update and restart** sends `POST /api/update` (below),
 and the panel follows the update through each stage the service reports:
 start, download and check, restart, done. The header button reads **Updating
 to vX.Y.Z** meanwhile. While the service restarts, the board retries its
@@ -6644,6 +6649,7 @@ return the updated workflow view.
 | `POST /api/settings/unridden/worker/stop` | Loopback or the Tailscale owner: stop the worker and keep it stopped |
 | `PUT /api/settings/unridden/worker/model` `{model}` | Loopback or the Tailscale owner: make an installed model active and restart a running worker on it; 404 when it isn't installed |
 | `POST /api/settings/unridden/test` | Loopback or the Tailscale owner: ask the running worker a fixed made-up question set |
+| `GET /api/update/restart` | What a restart would do to the tool calls in flight now: `{calls, drainSecs}`. `calls` is how many are running, and `drainSecs` is how many seconds a restart gives them to finish, or `null` where it interrupts them. `/api/state` carries the same object as `service.restart`, as of its last push |
 | `POST /api/update/check` | Loopback or the Tailscale owner with a CSRF header. Returns 202 `{}` and queues a release check when enabled. Concurrent requests can share a check. A changed offer arrives through the board event stream. This never installs an update. |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards, report}`, or 404 when no launch with that label and `launchId` is waiting. `report` is the id of the New issues report the drop put back, such as `n3`, or `null` when it put none back (see [Where each entry belongs](#where-each-entry-belongs)). `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |

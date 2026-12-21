@@ -30,11 +30,12 @@ class FakeService {
   refusedAuth = false;
   refused = 0;
   reply: Reply = { status: 202, json: { progress: progress("started") } };
+  restart = { calls: 0, drainSecs: 40 as number | null };
   posts = 0;
   loads = 0;
 
   state() {
-    return { ...boardState(), service: { version: this.version, undoSecs: 5, update: this.update, modelsRev: 0, modelsSession: "s" } };
+    return { ...boardState(), service: { version: this.version, undoSecs: 5, update: this.update, restart: { ...this.restart }, modelsRev: 0, modelsSession: "s" } };
   }
 
   progress(stage: string, patch: Record<string, unknown> = {}) {
@@ -71,6 +72,7 @@ class FakeService {
     await page.route(/\/api\/state/, (route) => this.live(route, false));
     await page.route(/\/api\/(flow|usage-stats)/, (route) => route.fulfill({ status: 200, json: {} }));
     await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { instanceLabels: {} } }));
+    await page.route(/\/api\/update\/restart$/, (route) => route.fulfill({ status: 200, json: this.restart }));
     const layouts = new FakeLayouts();
     await page.route(/\/api\/board\/layouts/, (route) => layouts.handle(route));
     await page.route(/\/api\/update$/, (route) => {
@@ -95,7 +97,8 @@ async function confirm(page: Page) {
   await page.getByRole("button", { name: "Update to 0.36.0" }).click();
   const pop = page.getByRole("group", { name: "inspan update" });
   await pop.getByRole("button", { name: "Update now" }).click();
-  await expect(pop).toContainText("Update now? Inspan installs the latest release (0.36.0 when it last checked) and restarts.");
+  await expect(pop.getByRole("heading", { name: "Update to 0.36.0?" })).toBeVisible();
+  await expect(pop).toContainText("Inspan restarts and the board reconnects by itself. Your agent threads keep running.");
   return pop;
 }
 
@@ -130,6 +133,20 @@ test("Update now asks first, follows the update through the restart, and reloads
   await expect(page.locator('meta[name="inspan-version"]')).toHaveAttribute("content", "0.36.0", { timeout: 6_000 });
   expect(svc.loads).toBe(2);
   await expect(page.getByRole("button", { name: /Reload for|Update to|Updating to/ })).toHaveCount(0);
+});
+
+test("the confirm step counts the tool calls in flight and says what this restart does to them", async ({ page }) => {
+  const svc = await open(page);
+  const pop = await confirm(page);
+  await expect(pop.getByRole("paragraph")).toHaveCount(1);
+  await expect(pop.getByRole("link", { name: "Release notes" })).toHaveAttribute("href", OFFER.notes);
+  svc.restart = { calls: 2, drainSecs: 40 };
+  await expect(pop).toContainText("2 tool calls are running. They get up to 40 seconds to finish.");
+  svc.restart = { calls: 1, drainSecs: null };
+  await expect(pop).toContainText("1 tool call is running. The restart will interrupt it.");
+  await expect(pop).not.toContainText(/systemd|stop timeout|macOS|Windows/);
+  svc.restart = { calls: 0, drainSecs: 40 };
+  await expect(pop.getByRole("paragraph")).toHaveCount(1);
 });
 
 async function restartOnNewVersion(page: Page, svc: FakeService) {

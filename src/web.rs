@@ -2903,6 +2903,10 @@ async fn post_update_check(State(web): State<Web>) -> Response {
     json_ok(StatusCode::ACCEPTED, json!({}))
 }
 
+async fn get_update_restart(State(web): State<Web>) -> Response {
+    json_ok(StatusCode::OK, json!(web.app.wf.restart_view()))
+}
+
 async fn post_update(State(web): State<Web>) -> Response {
     use crate::board_update::{ALREADY_UPDATING, StartRefused, UpdateRefused, UpdateStarted};
     let refused = |status, error: String, progress| json_ok(status, json!(UpdateRefused { error, progress }));
@@ -2961,6 +2965,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/icon-512.png", get(icon_512))
         .route("/pcm-worklet.js", get(pcm_worklet))
         .route("/api/state", get(state))
+        .route("/api/update/restart", get(get_update_restart))
         .route("/api/events", get(events))
         .route("/api/msg/{handle}", get(message))
         .route("/api/plans/{id}", get(split_plan))
