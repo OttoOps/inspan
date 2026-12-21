@@ -54,12 +54,12 @@ const AGENT_SURFACE: &[(&str, &str, &str)] = &[
     ("src/app.rs", r#"resolved == "t3_thread_organize""#, "the sandbox defers an agent's settle of its own thread"),
     ("src/bench.rs", "await t3.t3_thread_list({ limit: 1 })", "the benchmark times a sandbox call"),
     (
-        "src/catalog.rs",
+        "crates/inspan-core/src/catalog.rs",
         "Pass modelSelection to t3_thread_launch,",
         "wf.pick's description tells agents where its selection goes",
     ),
     (
-        "src/config.rs",
+        "crates/inspan-core/src/config.rs",
         r#""deny": ["t3_project_delete", "t3_environment_unlink"]"#,
         "the default deny list filters the sandbox's tools",
     ),
@@ -104,11 +104,14 @@ fn only_the_harness_and_the_fake_name_t3_tools() {
     let tools = t3_tool_names();
     assert!(tools.iter().any(|t| t == "t3_thread_send"), "{tools:?}");
     let mut files = Vec::new();
-    source_files(&root.join("src"), &mut files);
+    for dir in ["src", "crates"] {
+        source_files(&root.join(dir), &mut files);
+    }
     let mut named = Vec::new();
     for path in files {
         let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
-        if rel.starts_with("src/harness/") || rel == "src/fake.rs" || rel.starts_with("src/fake/") {
+        let core = rel.strip_prefix("crates/inspan-core/src/").unwrap_or_default();
+        if core.starts_with("harness/") || core == "fake.rs" || core.starts_with("fake/") {
             continue;
         }
         let Ok(mut text) = std::fs::read_to_string(&path) else { continue };
@@ -118,5 +121,8 @@ fn only_the_harness_and_the_fake_name_t3_tools() {
         }
         named.extend(tools.iter().filter(|t| names_tool(&text, t)).map(|t| format!("{rel}: {t}")));
     }
-    assert!(named.is_empty(), "call T3 through the Harness in src/harness/, not by tool name: {named:#?}");
+    assert!(
+        named.is_empty(),
+        "call T3 through the Harness in crates/inspan-core/src/harness/, not by tool name: {named:#?}"
+    );
 }

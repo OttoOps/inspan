@@ -4,6 +4,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+CORE = ROOT / "crates" / "inspan-core" / "src"
 SKILLS = ROOT / "skills"
 ROLE_FILES = [SKILLS / "inspan-overseer" / "SKILL.md", SKILLS / "inspan-ticket" / "SKILL.md",
               SKILLS / "inspan-worker" / "SKILL.md", SKILLS / "inspan-worker" / "procedure.md",
@@ -151,7 +152,7 @@ def section(text, heading):
 class SplitPlanTests(unittest.TestCase):
     ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
     slots = (SKILLS / "inspan-workflow" / "slots.md").read_text()
-    catalog = (ROOT / "src" / "catalog.rs").read_text()
+    catalog = (CORE / "catalog.rs").read_text()
 
     def test_the_ticket_resolves_its_split_and_binds_it_to_the_approval_gate(self):
         split = " ".join(section(self.ticket, "## 2. Read the work and split it").split())
@@ -723,7 +724,7 @@ class GitlabForgeTests(unittest.TestCase):
         self.assertIn("from `github` or `gitlab`", wait)
         self.assertIn("GitLab records no reason when a car leaves a train", wait)
         self.assertIn("a host `forges` does not list, or one that is neither GitHub nor GitLab", wait)
-        forge = (ROOT / "src" / "codehost.rs").read_text()
+        forge = (CORE / "codehost.rs").read_text()
         self.assertIn('Forge::Gitlab { .. } => "GitLab"', forge)
         watch = self.flat(self.ticket, "#### The merge watch")
         for token in ("(GitHub, or the tracked GitLab host and the MR's full path)",
@@ -782,8 +783,8 @@ class WorkProfileTests(unittest.TestCase):
     interview = (SKILLS / "inspan-setup" / "references" / "interview.md").read_text()
     globals_md = (ROOT / "docs" / "src" / "globals.md").read_text()
     config_md = (ROOT / "docs" / "src" / "config.md").read_text()
-    slots_rs = (ROOT / "src" / "slots.rs").read_text()
-    catalog_rs = (ROOT / "src" / "catalog.rs").read_text()
+    slots_rs = (CORE / "slots.rs").read_text()
+    catalog_rs = (CORE / "catalog.rs").read_text()
 
     def flat(self, text, heading=None):
         return " ".join((section(text, heading) if heading else text).split())
@@ -929,8 +930,8 @@ class WorkProfileTests(unittest.TestCase):
         self.assertIn("## Pull request authorship", (ROOT / "docs" / "src" / "github-app.md").read_text())
         self.assertIn("pull_request_create", app_doc)
 
-        checked_src = [ROOT / "src" / name for name in
-                       ("wf_pr.rs", "github_app.rs", "github_host.rs", "codehost.rs", "catalog.rs")]
+        checked_src = [ROOT / "src" / "wf_pr.rs", ROOT / "src" / "github_host.rs",
+                       *(CORE / name for name in ("github_app.rs", "codehost.rs", "catalog.rs"))]
         for path in [*ROLE_FILES, *checked_src]:
             text = path.read_text()
             for identity in ("ottoops-agents", "potto007"):
