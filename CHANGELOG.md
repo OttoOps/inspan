@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.128.0](https://github.com/OttoOps/inspan/compare/v0.127.1...v0.128.0) - 2026-12-21
+
+### Added
+
+- *(issues)* key reports by GitHub node
+- *(catalog)* type report fields in signatures
+
+### Fixed
+
+- *(unridden)* guard replaced file removal
+- split owner-batched GitHub reads by App
+- *(unridden)* report unlisted GPU settings
+- keep target links on numbered merge gates
+- scope PR merge gates to their repository
+- *(board)* retain queued loose fix deliveries
+- bind bulk flow writes to node id
+- *(web)* give board flow reads a deadline
+- keep most recently finished flow runs
+
+### Other
+
+- *(unridden)* unlock worker leases explicitly
+
 ## [0.127.1](https://github.com/OttoOps/inspan/compare/v0.127.0...v0.127.1) - 2026-12-21
 
 ### Other
