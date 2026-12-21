@@ -11,7 +11,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
-import { GlanceContext, GlanceOverviewSlot, WorkbenchContext } from "./context";
+import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, WorkbenchContext } from "./context";
 import { WorkbenchController, type FoldState } from "./controller";
 import { dockSpan } from "./dock";
 import { EditBar } from "./EditBar";
@@ -38,6 +38,7 @@ export interface WorkbenchProps {
   onEditingChange: (editing: boolean) => void;
   storage: PrefStorage | null;
   glanceSlot?: HTMLElement | null;
+  onDashboardChange?: (visible: boolean) => void;
 }
 
 interface Squeeze {
@@ -48,7 +49,11 @@ interface Squeeze {
 export function Workbench(props: WorkbenchProps) {
   const [rail, setRail] = useState(false);
   const squeeze = useRef<Squeeze>({ squeezed: false, auto: false });
-  if (props.bucket === "phone") return <PhoneTabs panes={props.panes} storage={props.storage} />;
+  if (props.bucket === "phone") return (
+    <PhoneTabsContext.Provider value={true}>
+      <PhoneTabs panes={props.panes} storage={props.storage} />
+    </PhoneTabsContext.Provider>
+  );
   return <DockBench key={props.bucket} {...props} rail={rail} setRail={setRail} squeeze={squeeze} />;
 }
 
@@ -298,7 +303,7 @@ interface DockBenchProps extends WorkbenchProps {
   squeeze: RefObject<Squeeze>;
 }
 
-function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, glanceSlot, rail, setRail, squeeze }: DockBenchProps) {
+function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, glanceSlot, onDashboardChange, rail, setRail, squeeze }: DockBenchProps) {
   const extra = useMemo(() => docks.filter((d) => !base.some((p) => p.id === d.id)), [base, docks]);
   const panes = useMemo(() => [...base, ...extra], [base, extra]);
   const controller = useMemo(() => new WorkbenchController(panes), [panes]);
@@ -323,6 +328,11 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const glanceSelected = layout.active === GLANCE_PRESET;
   const beforeGlance = layout.beforeGlance;
   const glance = glanceSelected && !needsMaximized;
+  const hasInitiatives = useSyncExternalStore(controller.subscribe, () => controller.isShown("initiatives"));
+  useLayoutEffect(() => {
+    onDashboardChange?.(glance && hasInitiatives);
+    return () => onDashboardChange?.(false);
+  }, [glance, hasInitiatives, onDashboardChange]);
   const [target, place] = useState<HTMLDivElement | null>(null);
   const overview = useMemo(() => glance ? { target, place } : null, [glance, target]);
   const glanceButton = useRef<HTMLButtonElement>(null);

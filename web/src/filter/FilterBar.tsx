@@ -340,7 +340,7 @@ export interface BoardMiss {
   lookup: Lookup | null;
 }
 
-function useBoardMiss(view: DispatchView | null, phone: boolean): BoardMiss | null {
+function useBoardMiss(view: DispatchView | null, includeRollups: boolean): BoardMiss | null {
   const { filter } = useFilterState();
   const f = useBoardFilter();
   const flow = useBoard((s) => s.flow.data);
@@ -348,12 +348,12 @@ function useBoardMiss(view: DispatchView | null, phone: boolean): BoardMiss | nu
     const q = filter.q.trim();
     if (!f.on || !view) return null;
     const { board, d } = view;
-    if (board.cards.some(f.card) || d.open.some(f.ticket) || matchingInitiatives(d, view.fx, f, phone).size || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
+    if (board.cards.some(f.card) || d.open.some(f.ticket) || matchingInitiatives(d, view.fx, f, includeRollups).size || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
     if (board.newIssues.some(f.newIssue) || board.dismissedIssues.some(f.newIssue)) return null;
     if (flowRowsOf(board.flow ? flow : null).some((r) => f.flowIssue(r.i, r.phase))) return null;
     if (feedOf(board).some(f.feed) || settledItems(board, "").some(f.settled)) return null;
     return { q, lookup: q ? lookupOf(q, reposOf(knownPlaces(board), gitlabRepos([...board.tree, ...board.settled.tickets]))) : null };
-  }, [filter.q, f, view, flow, phone]);
+  }, [filter.q, f, view, flow, includeRollups]);
 }
 
 function SearchIcon() {
@@ -365,14 +365,14 @@ function SearchIcon() {
   );
 }
 
-export function FilterBar({ phone = false }: { phone?: boolean }) {
+export function FilterBar({ includeRollups = false }: { includeRollups?: boolean }) {
   const ctl = useFilterController();
   const s = useFilterState();
   const board = useBoard((x) => x.board);
   const view = useDispatch(0);
   const known = useMemo(() => withQueuedRepos(knownPlaces(board), view?.d.ticketless ?? []), [board, view]);
   const hidden = useHiddenCards();
-  const miss = useBoardMiss(view, phone);
+  const miss = useBoardMiss(view, includeRollups);
   const reveal = useRevealPane();
   const [open, setOpenState] = useState<Popover>(null);
   const [expanded, setExpanded] = useState(false);

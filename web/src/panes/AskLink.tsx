@@ -223,8 +223,10 @@ export function AskLink({
   text,
   className,
   jump,
+  changed = false,
 }: {
   card: PlacedCard;
+  changed?: boolean;
   target: string;
   text?: string;
   className?: string;
@@ -233,7 +235,7 @@ export function AskLink({
   const word = askWord(card);
   const click = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    jump(card, e.currentTarget);
+    if (!changed) jump(card, e.currentTarget);
   };
   return (
     <button
@@ -241,11 +243,12 @@ export function AskLink({
       className={`ask-link${className ? ` ${className}` : ""}`}
       data-ask={card.id}
       data-tone={askTone(card)}
-      aria-label={`View the ${word} for ${target} in Needs you`}
-      title="Answer it in Needs you"
+      aria-disabled={changed || undefined}
+      aria-label={changed ? undefined : `View the ${word} for ${target} in Needs you`}
+      title={changed ? undefined : "Answer it in Needs you"}
       onClick={click}
     >
-      {text ?? `View ${word}`}
+      {changed ? "Request changed" : text ?? `View ${word}`}
     </button>
   );
 }

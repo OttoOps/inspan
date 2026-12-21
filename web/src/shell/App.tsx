@@ -265,6 +265,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   const [keysOpen, setKeysOpen] = useState(false);
   const [themesOpen, setThemesOpen] = useState<boolean | "describe">(false);
   const canEdit = bucket !== "phone" && !auth && view === "dispatch";
+  const [dashboard, setDashboard] = useState(false);
   const [glanceSlot, setGlanceSlot] = useState<HTMLSpanElement | null>(null);
   const editing = editingWanted && canEdit;
   const sidebar = prefs.skin === "workspace" && !auth && bucket !== "phone";
@@ -806,7 +807,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
           {canEdit && !focusOn ? <span ref={setGlanceSlot} className="glance-slot" /> : null}
         </TopBar>
         <Telemetry onNeedsJump={onNeedsJump} onQueue={onQueue}>
-          <FilterBar phone={bucket === "phone"} />
+          <FilterBar includeRollups={bucket === "phone" || dashboard} />
         </Telemetry>
         <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={paneOffline ? "true" : undefined}>
           {solo ? (
@@ -820,6 +821,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
               <Suspense fallback={null}>
                 <Workbench
                   glanceSlot={glanceSlot}
+                  onDashboardChange={setDashboard}
                   panes={spec.panes}
                   dock={spec.dock}
                   presets={BUILTIN_ARRANGEMENTS}

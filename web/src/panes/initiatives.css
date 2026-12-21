@@ -265,3 +265,16 @@
 .phone-pane .ini-glance td:is(.ini-g-state, .ini-g-mile) { grid-column: 1 / span 3; }
 .phone-pane .ini-glance td:is(.ini-g-state, .ini-g-mile):not(:empty) { display: flex; }
 .phone-pane .ini-glance td:is(.ini-g-state, .ini-g-mile):empty, .phone-pane .ini-glance .ini-g-cap { display: none; }
+
+.ini-scope { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.ini-scope h2 { font: 700 15px/1.4 var(--sans); margin: 0; }
+.ini-work { margin: 0; padding: 0; list-style: none; }
+.ini-work li + li { border-top: 1px solid var(--border); }
+.ini-work button, .ini-scope button {
+  font: 600 13px/1.4 var(--sans); color: var(--accent); background: transparent;
+  border: 0; padding: 6px 8px; cursor: pointer; text-align: left; overflow-wrap: anywhere;
+}
+.ini-work button { width: 100%; }
+.ini-work button[aria-disabled=true] { cursor: default; color: var(--fg-2); }
+.ini-work button:not([aria-disabled=true]):hover, .ini-scope button:hover { background: var(--surface-hover); }
+.phone-pane :is(.ini-work, .ini-scope) button { min-height: 44px; }

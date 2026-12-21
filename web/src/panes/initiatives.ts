@@ -25,6 +25,7 @@ import {
   ownState,
   rowState,
   sinceMins,
+  titleOf,
   type Dispatch,
   type Health,
   type HealthContext,
@@ -107,7 +108,12 @@ export interface InitRow {
   tag: string | null;
   mark: Mark;
   word: string;
-  overview: { mark: Mark; word: string };
+  current: boolean;
+  motion: string;
+  stall: string;
+  tickets: WorkLink[];
+  workers: WorkLink[];
+  stale: boolean;
   progress: Progress;
   keys: string[];
   slots: number;
@@ -123,7 +129,6 @@ export interface InitRow {
   more: boolean;
   ready: number;
   readyIds: string[];
-  workers: number;
   launching: number;
   runId: string | null;
   phases: Phase[];
@@ -296,16 +301,13 @@ function waitOf(t: Ticket): Omit<Wait, "fact"> | null {
 function waitsOf(g: TicketGroup, health: Health, ctx: InitContext): Wait[] {
   const by = new Map<string, Wait | null>();
   const add = (fact: string, r: TicketRow) => {
-    const w = r.st === "idle" ? waitOf(r.t) : null;
+    const w = r.st === "idle" || r.st === "wait" ? waitOf(r.t) : null;
     by.set(fact, w && !by.has(fact) ? { fact, ...w } : null);
   };
-  if (health.state === "stalled") {
-    const quiet = silentRows(g);
-    const only = quiet.length === 1 ? quiet[0] : undefined;
-    if (only) add(silentFact(health, quiet), only);
-  } else {
-    for (const r of g.rows) if (quietRow(r) && r.st === "idle") add(idleFact(r, ctx.now), r);
-  }
+  const quiet = health.state === "stalled" ? silentRows(g) : [];
+  const only = quiet.length === 1 ? quiet[0] : undefined;
+  if (only) add(silentFact(health, quiet), only);
+  else for (const r of g.rows) if (quietRow(r)) add(idleFact(r, ctx.now), r);
   return [...by.values()].filter((w): w is Wait => w !== null);
 }
 
@@ -397,16 +399,48 @@ export function graphBlocked(n: GraphNode | null | undefined, fx: FlowIndex): bo
   return n.external || n.flowList === "blocked" || (n.blockedBy ?? []).some((id) => fx.nodes.get(refKey(id))?.state !== "closed");
 }
 
+function confirmedTicket(ticket: Ticket): Ticket {
+  if (!unread(ticket)) return ticket;
+  const confirmed = <T extends TreeWorker>(node: T) => node.statusStale ? { ...node, status: "unknown" } : node;
+  return { ...confirmed(ticket), workers: (ticket.workers ?? []).map(confirmed) };
+}
+
 function liveHealthGroup(g: TicketGroup): TicketGroup {
-  if (!g.rows.some((r) => r.cards.some((c) => c.escalation?.recovered))) return g;
   const rows = g.rows.map((r) => {
+    const t = confirmedTicket(r.t);
     const cards = r.cards.filter((c) => !c.escalation?.recovered);
-    return cards.length === r.cards.length ? r : { ...r, cards, st: rowState(r.t, cards) };
+    return cards.length === r.cards.length && t === r.t ? r : { ...r, t, cards, st: rowState(t, cards) };
   });
   return { ...g, rows };
 }
 
-function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts): [Mark, string] | null {
+const blind = (x: TreeWorker) => x.status === "unknown" || !!x.statusStale;
+const running = (x: TreeWorker) => !x.done && x.status === "running" && !blind(x);
+
+function busyStall(t: Ticket, asks: readonly PlacedCard[]) {
+  const busy = Date.parse(t.busySince ?? "");
+  if (!busy) return;
+  const spell = Math.max(busy, Date.parse(t.upAt ?? "") || 0);
+  return asks.find(c => !c.resolved && c.watch?.cause === "busyStall" && Date.parse(c.watch.since) >= spell);
+}
+
+function motionOf(g: TicketGroup, now: number) {
+  let stall = "";
+  const active: TicketRow[] = [];
+  for (const row of g.rows) {
+    if (row.watcher) continue;
+    const watch = busyStall(row.t, row.open)?.watch;
+    if (watch) {
+      if (!stall) stall = `${row.t.label} · Stalled ${minsText(minsSince(watch.since, now) ?? 0)}`;
+    } else if (running(row.t) || row.t.workers?.some(running)) active.push(row);
+  }
+  const first = active[0];
+  const task = first && (titleOf(first.t) || first.n?.title || first.t.label);
+  const motion = [task, active.length > 1 && `+${active.length - 1} more`].filter(Boolean).join(" · ");
+  return { motion, stall };
+}
+
+function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts, health: Health): [Mark, string] | null {
   const blocked = c.blocked || c.failed || g.rows.some((r) =>
     r.t.status === "blocked" || failureOf(r.t) || graphBlocked(r.n, fx) ||
     r.open.some((card) => !card.resolved && !card.escalation?.recovered && FAIL_KINDS.has(card.kind)),
@@ -419,13 +453,29 @@ function rollupStatus(g: TicketGroup, fx: FlowIndex, c: Counts): [Mark, string] 
   if (refs.some((id) => id && graphBlocked(fx.nodes.get(refKey(id)), fx))) return ["fail", "Blocked"];
   if (g.rows.length) return null;
   if (i.completed === true && c.total && c.done === c.total && !p.moreSubIssues) return ["idle", "Completed"];
+  if (health.state === "snoozed" || health.state === "needs_you") return null;
   if (!i.ticketThreads?.length && i.health.state === "needs_you") return ["need", "Needs you"];
   if (c.ready) return ["idle", "Ready"];
   if (c.waiting) return ["idle", "Waiting"];
   return null;
 }
 
-function healthLabel(health: Health): InitRow["overview"] {
+interface WorkLink {
+  key: string;
+  label: string;
+  target: InspectTarget;
+}
+
+function workLink(t: Ticket, w?: TreeWorker): WorkLink {
+  const worker = w?.thread || w?.label || null;
+  return {
+    key: JSON.stringify([t.thread ?? t.launchId ?? t.label, worker]),
+    label: w ? `${t.label} · ${w.label || worker || "Worker"}` : t.label,
+    target: t.thread ? { kind: "ticket", key: t.thread, worker } : { kind: "issue", key: `pending:${t.label}` },
+  };
+}
+
+function healthLabel(health: Health) {
   const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
   return { mark, word: health.state === "stalled" ? `${word} ${minsText(health.mins ?? 0)}` : word };
 }
@@ -433,16 +483,20 @@ function healthLabel(health: Health): InitRow["overview"] {
 export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false): InitRow[] {
   const clash = clashes(d.open);
   const rowOf = (source: TicketGroup): InitRow => {
-    const live = liveHealthGroup(source);
-    const g = includeRollups ? live : source;
+    const g = includeRollups ? liveHealthGroup(source) : source;
     const tag = trackerOf(g);
     const health = healthOf(g, ctx);
     const adHoc = g.kind === AD_HOC;
     const asks = asksOf(source);
     const counts = countsOf(g, tag, d.held);
-    const label = healthLabel(health);
-    const status = rollupStatus(live, ctx.fx, live === g ? counts : countsOf(live, tag, d.held));
-    const overview = status ? { mark: status[0], word: status[1] } : live === g ? label : healthLabel(healthOf(live, ctx));
+    const status = includeRollups && health.state !== "blocked_on_operator" ? rollupStatus(g, ctx.fx, counts, health) : null;
+    const uncertain = g.rows.some(({ t }) => unread(t));
+    const { motion, stall } = motionOf(g, ctx.now);
+    let label = status ? { mark: status[0], word: status[1] } : healthLabel(health);
+    if (includeRollups && !motion && (label.mark === "pause" || label.mark === "adv") &&
+        g.rows.every(r => unread(r.t) || expectedWait(r.t) || !quietRow(r))) {
+      label = { mark: "idle", word: uncertain ? "Status unconfirmed" : "Waiting" };
+    }
     const progress = progressOf(g, counts, false);
     const n = g.rows.length;
     const work = g.rows.filter((r) => !r.watcher);
@@ -451,8 +505,13 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       name: adHoc ? "Standalone" : g.name,
       meta: adHoc ? `non-initiative${progress.lead.endsWith(" open") ? "" : ` · ${n} ${n === 1 ? "ticket" : "tickets"}`}` : g.kind === "milestone" ? "milestone" : g.sub,
       tag,
-      ...(includeRollups ? overview : label),
-      overview,
+      ...label,
+      current: !adHoc && (n > 0 || !!source.queued),
+      motion,
+      stall,
+      tickets: g.rows.map(({ t }) => workLink(t)),
+      workers: g.rows.flatMap(({ t }) => (t.workers ?? []).filter(running).map((w) => workLink(t, w))),
+      stale: uncertain,
       progress,
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
@@ -468,7 +527,6 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       more: counts.total !== null && g.init?.progress.moreSubIssues === true,
       ready: counts.ready,
       readyIds: counts.readyIds,
-      workers: g.rows.reduce((s, r) => s + (r.t.workers ?? []).filter((w) => w.status === "running").length, 0),
       launching: work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length,
       runId: g.init?.runId ?? null,
       phases: phasesOf(g),
@@ -552,7 +610,6 @@ function expectedWait(t: Ticket): boolean {
 }
 
 function unread(t: Ticket): boolean {
-  const blind = (x: TreeWorker) => x.status === "unknown" || !!x.statusStale;
   return blind(t) || (t.workers ?? []).some((w) => !w.done && blind(w));
 }
 
@@ -623,7 +680,7 @@ interface Signal {
 function signalOf(r: TicketRow, down: () => number, ctx: InvContext, open: readonly PlacedCard[]): Signal | null {
   const own = [...r.cards, ...r.pending, ...r.snoozed];
   const asks = (own.length ? own : looseReports(r.t, open)).filter((c) => !c.resolved && !c.escalation?.recovered);
-  const f = failureOf(r.t);
+  const f = failureOf(confirmedTicket(r.t));
   if (f) {
     const mine = asks.filter((c) => (f.w ? c.worker?.thread === f.w.thread : true));
     const ask = mine.find((c) => FAIL_KINDS.has(c.kind) || c.kind === "report") ?? mine[0] ?? null;
@@ -636,9 +693,7 @@ function signalOf(r: TicketRow, down: () => number, ctx: InvContext, open: reado
   }
   const blocker = asks.find((c) => FAIL_KINDS.has(c.kind));
   if (blocker && down() > 0) return { kind: "blocker", reason: "Blocker", mins: minsSince(blocker.at, ctx.now), ask: blocker, w: null };
-  const busy = Date.parse(r.t.busySince ?? "");
-  const spell = busy ? Math.max(busy, Date.parse(r.t.upAt ?? "") || 0) : null;
-  const stall = spell === null ? undefined : asks.find((c) => c.watch?.cause === "busyStall" && Date.parse(c.watch.since) >= spell);
+  const stall = busyStall(r.t, asks);
   if (stall?.watch) return { kind: "stalled", reason: "Stalled", mins: minsSince(stall.watch.since, ctx.now), ask: stall, w: null };
   return null;
 }
@@ -833,8 +888,8 @@ export function doneOf(x: InitRow): DoneView {
 }
 
 export function capacityOf(x: InitRow): { text: string; label: string } {
-  const text = [x.workers ? plural(x.workers, "worker") : "", x.slots ? plural(x.slots, "slot") : ""].filter(Boolean).join(" · ");
-  return { text, label: `${plural(x.workers, "worker")} running · ${plural(x.slots, "execution slot")} in use` };
+  const text = [x.workers.length ? plural(x.workers.length, "worker") : "", x.slots ? plural(x.slots, "slot") : ""].filter(Boolean).join(" · ");
+  return { text, label: `${plural(x.workers.length, "worker")} running · ${plural(x.slots, "execution slot")} in use` };
 }
 
 const KIND_WORD: Record<InvKind, string> = { failed: "failed", stuck: "stuck", gone: "gone", escalated: "escalated", blocker: "blocker", stalled: "stalled", silent: "silent" };
