@@ -40,6 +40,8 @@ fn assert_watch_guidance(text: &Value) {
         "reporting only",
         "Do not link it, watch it or call wf.pr",
         "list_thread_pull_requests",
+        "--force-with-lease=refs/heads/<branch>:<old sha>",
+        "issue URL",
         "watch_pull_request",
         "watching: true",
     ] {
@@ -85,13 +87,18 @@ async fn mentioning_another_owners_pr_in_an_issue_report_leaves_the_row_free() {
 async fn watch_guidance_on_loose_reports_never_registers_a_watch_or_claims_confirmation() {
     let h = H::new();
     report_issue(&h, SOLO).await;
+    report(&h, SOLO, "https://github.com/Acme/widgets/issues/43").await;
     for (event, head) in [("opened", HEAD), ("updated", MERGED)] {
-        let r = h.wf(SOLO, "pr", json!({"event": event, "repo": REPO, "pr": 7, "head": head})).await;
+        let args = json!({"event": event, "repo": REPO, "pr": 7, "head": head, "issue": ISSUE});
+        let r = h.wf(SOLO, "pr", args).await;
         assert_eq!(r["status"], "loose");
         assert_eq!(r["pr"], URL);
+        assert_eq!(r["issue"], ISSUE);
         assert_watch_guidance(&r["watchGuidance"]);
         assert!(r.get("watching").is_none());
-        assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().head.as_deref(), Some(head));
+        let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+        assert_eq!(row.issue, ISSUE);
+        assert_eq!(row.head.as_deref(), Some(head));
     }
     assert!(h.app.store.link_get(SOLO).unwrap().is_none());
     assert!(!h.fake.calls().iter().any(|call| call == "watch_pull_request" || call == "link_pull_request"));

@@ -92,11 +92,14 @@ and reporting it on the board start no watch, even with `status: "loose"`.
    On resume, after a push, or if T3 returns a different URL, a conversation
    cursor or incomplete data, read the forge by exact URL without caching
    and follow every page. Handle failed checks, comments, reviews and conflicts.
-2. Without an inspan link, report the PR for the issue you filed with
-   `wf.pr({ event: "opened", repo: "OWNER/REPO", pr: N, head: "<sha>" })`.
-   Workers follow their procedure. Report the current head after each push
-   with `event: "updated"`. For a conflict, verify a clean checkout of the
-   owned branch at the old PR head, fetch and rebase onto the current base,
+2. Without an inspan link, name the issue you filed on both reports.
+   Otherwise the board can select a newer issue. On open, call
+   `wf.pr({ event: "opened", repo: "OWNER/REPO", pr: N, head: "<sha>", issue: "<issue URL>" })`.
+   After each push, use the new head and the same issue URL in
+   `wf.pr({ event: "updated", repo: "OWNER/REPO", pr: N, head: "<sha>", issue: "<issue URL>" })`.
+   Linked workers omit `issue` and follow their procedure.
+   For a conflict, verify a clean checkout of the owned branch at the
+   full PR head. Save that SHA, fetch and rebase onto the current base,
    resolve, rerun the repo checks, then push with
    `--force-with-lease=refs/heads/<branch>:<old sha>`. Stop on a mismatch
    or rejected lease. Keep review, approval and merge gates for the new head.

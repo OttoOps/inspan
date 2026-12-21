@@ -314,9 +314,11 @@ Link the PR after pushing, verify the forge head and report it with `wf.pr`
 updated if you already reported the old head.
 An old approval never covers a new head. Keep every review and merge gate.
 
-Report the current head with `wf.pr` opened on the first report, including
-when you have no link and filed the issue with `wf.issue`. If Inspan
-can't accept the report, tell the requester the URL and head directly.
+Report the current head with `wf.pr` opened on the first report. Without
+an inspan link, pass the issue URL you reported with `wf.issue` as
+`issue` on both `opened` and `updated` so the board selects the right
+issue. Linked workers omit `issue`. If Inspan can't accept the report,
+tell the requester the URL and head directly.
 Send any gate or blocker before you wait. Keep a live watch across wakes
 and pushes. Only for an unwatched open PR, queue one follow-up turn in
 this same thread with `t3_thread_send` in `queue` mode. Then call

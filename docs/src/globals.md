@@ -994,8 +994,11 @@ without waking the thread that needs to fix it.
    with `--force-with-lease=refs/heads/<branch>:<old sha>`. Stop on a
    mismatch or rejected lease and reconcile the other changes.
 3. Report the current forge head with `wf.pr` using `opened` for the first
-   report and `updated` after each subsequent push. Keep all review and
-   merge gates. Approval for an earlier head doesn't cover the new one.
+   report and `updated` after each subsequent push. Without an inspan
+   link, pass the same reported issue URL as `issue` on both calls so
+   a newer issue can't take its place. Linked workers omit `issue`.
+   Keep all review and merge gates. Approval for an earlier head doesn't
+   cover the new one.
 4. A live watch persists across pushes. If the PR is open and unwatched,
    queue one turn in this thread with `t3_thread_send` in `queue` mode.
    Call `watch_pull_request` last with its URL and `until: "merged"`.
