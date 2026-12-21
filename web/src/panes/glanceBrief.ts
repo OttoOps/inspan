@@ -1,4 +1,4 @@
-import { glanceState, workReason, type GlanceState } from "./glance";
+import { activityLabel, glanceState, workReason, type GlanceState } from "./glance";
 import type { DependencyBlock, GlanceRow, Kept } from "./initiatives";
 import { plain, refKey, shortRef, type FlowIndex } from "./needs";
 import { minsText } from "./tickets";
@@ -70,7 +70,8 @@ export function workBrief(row: GlanceRow, name?: string) {
   }
   if (state === "blocked") return workReason({ ...row, motion: "" });
   if (state === "moving" || (state === "needs" && motion && !row.stall)) {
-    return [row.phase?.label, motion || row.launch, row.delay].filter(Boolean).join(" · ");
+    const ticket = state === "moving" && row.motionSource === "ticket" && activityLabel(row);
+    return [ticket, row.phase?.label, motion || row.launch, row.delay].filter(Boolean).join(" · ");
   }
   if (state === "done") return "";
   if (state === "needs" && row.delay && !row.stall) return row.delay;
@@ -95,7 +96,7 @@ export function workEvidence(row: GlanceRow) {
   return [
     `${dependency.issue.id} needs ${requirements.join(", ")}${dependency.issue.moreBlockers ? " and more" : ""}`,
     row.stall,
-    row.motion && `Running · ${row.motion}`,
+    row.motion && `${activityLabel(row)} · ${row.motion}`,
     row.delay,
   ].filter(Boolean).join(" · ");
 }

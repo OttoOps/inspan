@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from "react";
 import { Icon } from "../layout/icons";
-import { glanceState, type glancePortfolio, type GlanceState } from "./glance";
+import { activityLabel, glanceState, type glancePortfolio, type GlanceState } from "./glance";
 import { taskTitle, workBrief, workEvidence } from "./glanceBrief";
 import { GlanceStream } from "./GlanceStream";
 import { doneOf, type GlanceRow, type Kept } from "./initiatives";
@@ -50,12 +50,12 @@ function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "n
       onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
     >
       <span className="pg-name">{name}</span>
-      {state === "needs" && x.motion && !gone ? <span className="pg-running">Running</span> : null}
+      {state === "needs" && x.motion && !gone ? <span className="pg-running">{activityLabel(x)}</span> : null}
       {gone ? null : <Progress row={x} />}
       <span className="pg-why">
         <span className="sr">{x.word} · </span>
         {gone ? "No longer listed" : why}
-        {!gone && concurrent ? <span className="pg-running">Running · {taskTitle(x.motion)}</span> : null}
+        {!gone && concurrent ? <span className="pg-running">{activityLabel(x)} · {taskTitle(x.motion)}</span> : null}
       </span>
       <Icon name="chevron" small />
     </button>

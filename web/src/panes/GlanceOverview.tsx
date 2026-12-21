@@ -6,7 +6,7 @@ import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
 import { Icon } from "../layout/icons";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
-import { glanceState, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
+import { activityLabel, glanceState, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
 import { GlanceChanges } from "./GlanceChanges";
 import { arrivedSince, useGlanceVisit } from "./glanceVisit";
 import { GlanceProjects, Progress } from "./GlanceProjects";
@@ -198,7 +198,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
       {!uncertain && !changes && !selected && clearance ? <p className="pg-clear">{clearance}</p> : null}
       {other ? (
         <button type="button" className="pg-elsewhere" onClick={e => onInspect(other.id, e.currentTarget)}>
-          <span><b>{workName(other)}</b> · Running · {taskTitle(other.motion)}</span>
+          <span><b>{workName(other)}</b> · {activityLabel(other)} · {taskTitle(other.motion)}</span>
           <Icon name="chevron" small />
         </button>
       ) : null}

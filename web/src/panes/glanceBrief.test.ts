@@ -32,6 +32,27 @@ describe("project summaries", () => {
     expect(workEvidence(row)).toContain("Running · fix(docs): update release notes");
   });
 
+  it("distinguishes a running ticket from a worker and leads with a worker when both exist", () => {
+    const base = rollup("dispatch", { ticketThreads: ["th-10", "th-11"] });
+    const flow = flowWith([base], [node(10, base.id), node(11, base.id)]);
+    const fx = new FlowIndex(flow);
+    const active = ticket(10, { title: "Index uploads", status: "running", workers: [worker("a", { status: "waiting" })] });
+    const sibling = ticket(11, { workers: [worker("b", { status: "running", title: "Rebuild search" })] });
+    const summary = (tickets: typeof active[]) => {
+      const d = dispatchOf(tickets, [], fx, { now: NOW, stallThresholdMins: 120 });
+      return glanceRows(initRows(d, healthCtx(d, fx, 120, NOW), true), [], flow)[0]!;
+    };
+    const solo = summary([active]);
+    expect(solo.workers).toHaveLength(0);
+    expect(workBrief(solo)).toMatch(/Ticket active.*Index uploads/);
+    for (const tickets of [[active, sibling], [sibling, active]]) {
+      const row = summary(tickets);
+      expect(row.workers).toHaveLength(1);
+      expect(row.motionSource).toBe("worker");
+      expect(workBrief(row)).toContain("Rebuild search");
+    }
+  });
+
   it("preserves unknowns, conditions, negative statements and incomplete counts", () => {
     const reason = "Enable receipt signing only after rollback tests";
     expect(workBrief(group([reason, null], true))).toBe("Waiting on " + reason + " and widgets#81 + more");
