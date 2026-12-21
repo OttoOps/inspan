@@ -429,11 +429,10 @@ function motionOf(g: TicketGroup, now: number) {
   let stall = "";
   const active: TicketRow[] = [];
   for (const row of g.rows) {
-    if (row.watcher) continue;
     const watch = busyStall(row.t, row.open)?.watch;
     if (watch) {
       if (!stall) stall = `${row.t.label} · Stalled ${minsText(minsSince(watch.since, now) ?? 0)}`;
-    } else if (running(row.t) || row.t.workers?.some(running)) active.push(row);
+    } else if (!row.watcher && (running(row.t) || row.t.workers?.some(running))) active.push(row);
   }
   const first = active[0];
   const task = first && (titleOf(first.t) || first.n?.title || first.t.label);

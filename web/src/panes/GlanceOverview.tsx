@@ -81,7 +81,7 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
     const button = buttons.current.get(id);
     if (button) onInspect(id, button);
   };
-  const rows = (status?.items ?? lists.included.items).map(entry);
+  const rows = status?.items ?? lists.included.items;
   const partial = uncertain || lists.stale;
   const total = lists.all.count;
   const blocked = lists.statuses.some(({ state, count }) => state === "blocked" && count > 0);
@@ -92,9 +92,10 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
     "aria-disabled": !lists[list].count || undefined,
     onClick: () => { if (lists[list].count) onShow(list); },
   });
-  const entries = rows.slice(0, COLORS.length);
-  const firstBlock = rows.find((e) => e.blocked);
-  if (firstBlock && !entries.some((e) => e.blocked)) entries[entries.length - 1] = firstBlock;
+  const slots = rows.slice(0, COLORS.length);
+  const firstBlock = rows.find(({ x }) => x.mark === "fail");
+  if (firstBlock && !slots.includes(firstBlock)) slots[slots.length - 1] = firstBlock;
+  const entries = slots.map(entry);
   return (
     <section className="pg-hero" aria-label="Initiative progress" tabIndex={-1}>
       <div className="pg-summary">
@@ -145,28 +146,23 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
             <Rings entries={entries} onPick={inspectRing} />
           </div>
           <div className="pg-legend">
-            {entries.map((e) => {
-              const label = (
-                <>
-                  <b>{e.name.replace(/^Epic: +/i, "")}</b>
-                  <span><strong aria-label={e.label}>{e.progress}</strong> <span data-blocked={e.blocked ? "" : undefined}>{e.status}</span></span>
-                </>
-              );
-              return e.inspect ? (
-                <button
-                  key={e.id}
-                  ref={(node) => {
-                    if (node) buttons.current.set(e.id, node);
-                    else buttons.current.delete(e.id);
-                  }}
-                  type="button"
-                  title={e.name}
-                  onClick={(event) => onInspect(e.id, event.currentTarget)}
-                >
-                  {label}<Icon name="chevron" small />
-                </button>
-              ) : <div key={e.id}>{label}</div>;
-            })}
+            {entries.map((e) => (
+              <button
+                key={e.id}
+                ref={(node) => {
+                  if (node) buttons.current.set(e.id, node);
+                  else buttons.current.delete(e.id);
+                }}
+                type="button"
+                title={e.name}
+                aria-disabled={!e.inspect || undefined}
+                onClick={(event) => e.inspect && onInspect(e.id, event.currentTarget)}
+              >
+                <b>{e.name.replace(/^Epic: +/i, "")}</b>
+                <span><strong aria-label={e.label}>{e.progress}</strong> <span data-blocked={e.blocked ? "" : undefined}>{e.status}</span></span>
+                {e.inspect ? <Icon name="chevron" small /> : null}
+              </button>
+            ))}
           </div>
         </div>
       ) : <p>{filtered ? "No matching initiatives" : partial ? "No progress available" : "No initiatives"}</p>}

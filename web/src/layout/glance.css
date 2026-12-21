@@ -65,6 +65,7 @@
   background: radial-gradient(ellipse at bottom left, color-mix(in srgb, var(--s1) 12%, var(--header-bg)), transparent 70%), linear-gradient(120deg, color-mix(in srgb, var(--s4) 8%, var(--header-bg)), var(--header-bg) 95%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--header-veil) 9%, transparent); font-variant-numeric: tabular-nums;
   & button { background: none; color: inherit; border: 0; padding: 0; cursor: pointer; }
+  & button:is(:disabled, [aria-disabled=true]) { cursor: default; }
   & button:focus-visible { outline: 2px solid var(--header-focus); outline-offset: 2px; border-radius: 8px; }
   & button:active { opacity: .8; }
   & p { color: var(--header-muted); margin: 8px 0 0; font-size: 13px; }
@@ -79,8 +80,7 @@
   & button[aria-pressed=true] { color: var(--pg-mint); text-decoration-thickness: 2px; }
   & .pg-status span { color: var(--pg-muted); }
   & button { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font: 650 13px/1.3 var(--sans); }
-  & button:enabled { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--pg-muted); }
-  & button:disabled { cursor: default; }
+  & button:enabled:not([aria-disabled=true]) { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--pg-muted); }
   & .pg-work { display: flex; flex-wrap: wrap; width: 100%; align-items: center; justify-content: space-between; gap: 0 8px; color: var(--pg-muted); }
 }
 .pg-chart { display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 1fr); align-items: center; gap: var(--pg-pad); padding-top: 8px; }
@@ -97,7 +97,7 @@
   }
   & > :nth-child(2) { --ring: var(--pg-sky); }
   & > :nth-child(3) { --ring: var(--pg-violet); }
-  & > * + :is(button, div) { border-top: 1px solid var(--pg-rule); }
+  & > button + button { border-top: 1px solid var(--pg-rule); }
   & > *::before { content: ""; background: var(--ring); width: 9px; height: 9px; border-radius: 50%; }
   & b { font: 650 clamp(14px, 4.2vw, 17px)/1.3 var(--sans); letter-spacing: -.015em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   & strong { color: var(--ring); font-weight: 750; margin-right: 3px; }

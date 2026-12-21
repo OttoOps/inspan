@@ -641,7 +641,9 @@ export function Initiatives() {
     select(next);
     if (!phone) revealPane("initiatives");
     if (stay && !phone) return;
+    const origin = document.activeElement;
     requestAnimationFrame(() => {
+      if (document.activeElement !== origin && document.activeElement !== document.body) return;
       const el = pane.current?.querySelector<HTMLElement>(next !== "all" ? ".ini-scope h2" : phone ? ".phone-heading" : "tr[data-init]");
       if (el) focusStop(el);
     });

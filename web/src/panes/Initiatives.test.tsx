@@ -1519,10 +1519,13 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(document.querySelector(".ini-g-state")).toHaveTextContent(/Worker failed.*Stalled 3h/);
   });
 
-  it.each([false, true])("keeps a watcher stall beside a running sibling with a due decision: %s", async (due) => {
+  it.each([
+    { epic: false, due: false }, { epic: false, due: true },
+    { epic: true, due: false }, { epic: true, due: true },
+  ])("keeps a watcher stall beside a running sibling (epic watcher $epic, decision due $due)", async ({ epic, due }) => {
     const report = card({ kind: "report", ticket: "th-10", watch: { cause: "busyStall", since: minsAgo(180) } });
-    const stuck = ticket(10, { status: "running", busySince: minsAgo(180), upAt: minsAgo(400) });
-    const sibling = ticket(11, { workers: [worker("busy", { status: "running" })] });
+    const stuck = ticket(10, { isEpicWatcher: epic, status: "running", busySince: minsAgo(180), upAt: minsAgo(400) });
+    const sibling = ticket(11, { parentIssue: epic ? "acme/widgets#10" : null, workers: [worker("busy", { status: "running" })] });
     const cards = due ? [report, card({ id: "gate", ticket: "th-11" })] : [report];
     await mountPane(
       <GlanceContext.Provider value={true}>
