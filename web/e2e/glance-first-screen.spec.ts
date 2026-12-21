@@ -58,7 +58,7 @@ function snapshot(s: Scene, incomplete = false) {
   const b = boardState(cards);
   const n = running(s);
   const state = {
-    ...b, tree, flow: true, history, counts: { ...b.counts, running: n, tickets: tree.length }, maxActiveWork: 12,
+    ...b, cards, tree, flow: true, history, counts: { ...b.counts, running: n, tickets: tree.length }, maxActiveWork: 12,
     capacity: { ...b.capacity, slotsUsed: n, slotsCap: 12, slotsFree: 12 - n, activeWorkUsed: n, activeWorkCap: 12, activeWorkFree: 12 - n, activeRunningWorkers: n },
   };
   const flow = {
@@ -295,6 +295,20 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(hero.locator(".pg-summary button")).toHaveText(["1 needs you", "2 waiting"]);
     await expect(hero.locator(".pg-question")).toContainText("Publish the signed builds?");
     await expect(hero.locator(".pg-work").filter({ hasText: "Signed builds" })).toContainText("widgets#14 · Waiting for CI");
+  });
+
+  test("phone Back avoids a replacement request with the same ID", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "Phone remounts the overview on Back");
+    const { state, emit } = await openBoard(page, { ...scenes[1]!, asks: [scenes[1]!.asks[0]!] });
+    const hero = page.locator(".pg-hero");
+    const request = hero.locator(".pg-question");
+    await request.tap();
+    await expect(page.locator('article[data-card="c0"]')).toBeFocused();
+    const replacement = { ...state.cards[0]!, handle: "replacement", text: "Rebuild the search index?" };
+    await emit({ ...state, cards: [replacement] });
+    await page.goBack();
+    await expect(request).toContainText(replacement.text);
+    await expect(hero).toBeFocused();
   });
 
   test("Back returns to a request beyond the first three in the chosen scope", async ({ page }) => {

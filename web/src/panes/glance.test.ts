@@ -72,6 +72,27 @@ describe("Glance work summaries", () => {
     expect(row!.waits[0]?.label).toBe("Merge queue");
   });
 
+  it.each([true, false])("keeps the explicit CI wait ahead of a different queued PR (primary %s)", primary => {
+    const checks = pr(55, { readiness: { checks: "pending" } });
+    const queued = pr(55, { url: "https://github.com/acme/tools/pull/55", state: "queued" });
+    const build = worker("build", {
+      status: "waiting", readyWait: { pr: "acme/widgets#55", head: "a", since: null },
+      pr: primary ? checks : queued, otherPrs: [primary ? queued : checks],
+    });
+    const [row] = snapshot([ticket(10, { workers: [build] })]);
+    expect(row!.waits[0]?.code).toBe("ci");
+    expect(workReason(row!)).toMatch(/build label.*acme\/widgets#55.*Waiting for CI.*acme\/tools#55.*In the merge queue/);
+  });
+
+  it("does not attribute a different PR's checks to a readiness wait", () => {
+    const [row] = snapshot([ticket(10, {
+      readyWait: { pr: "acme/widgets#55", head: "a", since: null },
+      pr: pr(56, { readiness: { checks: "pending" } }),
+    })]);
+    expect(workReason(row!)).toMatch(/widgets#55.*Waiting for PR readiness.*widgets#56.*Checks pending/);
+    expect(workReason(row!)).not.toContain("Waiting for CI");
+  });
+
   it("keeps a snoozed blocker and its wake condition out of the reply queue", () => {
     const deferred = card({ kind: "blocker", ticket: "th-10", readyWhen: "Staging is back", snoozedUntil: minsAgo(-60) });
     const [row] = snapshot([ticket(10)], undefined, [deferred]);
@@ -131,6 +152,19 @@ describe("Glance work summaries", () => {
     expect(glanceState(row!)).toBe("stalled");
     expect(workReason(row!)).toMatch(/Stalled 3h.*widgets#10.*Running checks/);
     expect(workReason(row!)).not.toContain("Old job");
+  });
+
+  it("names both confirmed stalls when the reports in one initiative are snoozed", () => {
+    const flow = flowWith([{ ...base, ticketThreads: ["th-10", "th-11"] }], [node(10, base.id), node(11, base.id)]);
+    const stuck = [480, 180].map((m, i) => ticket(10 + i, { status: "running", busySince: minsAgo(m), upAt: minsAgo(600) }));
+    const reports = [480, 180].map((m, i) => card({
+      id: "report-" + i, kind: "report", ticket: "th-" + (10 + i), label: "widgets#" + (10 + i), snoozedUntil: minsAgo(-30),
+      watch: { cause: "busyStall", since: minsAgo(m) },
+    }));
+    const rows = snapshot(stuck, flow, reports);
+    expect(rows.map(glanceState)).toEqual(["stalled"]);
+    expect(workReason(rows[0]!)).toContain("Stalled 8h · widgets#10");
+    expect(workReason(rows[0]!)).toContain("Stalled 3h · widgets#11");
   });
 
   it("explains queue blocks using the wait for the same issue", () => {

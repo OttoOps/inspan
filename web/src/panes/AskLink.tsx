@@ -81,7 +81,7 @@ function returnTo(o: Origin): void {
   const land = () => {
     const pane = document.querySelector<HTMLElement>(o.scope);
     const row = pane && o.row ? [...pane.querySelectorAll<HTMLElement>("[data-key]")].find((x) => x.dataset.key === o.row) : undefined;
-    const same = pane ? [...(row ?? pane).querySelectorAll<HTMLElement>("[data-ask]")].find((x) => x.dataset.ask === o.ask) : undefined;
+    const same = pane ? [...(row ?? pane).querySelectorAll<HTMLElement>("[data-ask]")].find((x) => (x.dataset.requestKey ?? x.dataset.ask) === o.ask) : undefined;
     const to = [o.el, same].find(shown);
     if (to && focusFirst(to)) {
       to.scrollIntoView?.({ block: "nearest" });
@@ -155,7 +155,7 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
         document.querySelector<HTMLElement>(".fbar .fb-clear")?.focus();
         return;
       }
-      const o = originOf(from, card.id, reveal, host, wb);
+      const o = originOf(from, from?.dataset.requestKey ?? card.id, reveal, host, wb);
       if (o && o.pane !== "needs") remember(o);
       const key = cardKey(card);
       reveal("needs");
