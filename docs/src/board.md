@@ -1629,25 +1629,31 @@ If you hid it, choose **Menu** > **Edit layout**, turn on **Initiatives**
 and press **Done**. Finish editing and restore any maximized pane to
 see the overview.
 
-- The heading counts workers running across the board. A ticket can hold
-  an execution slot while it waits, even with **No workers running**.
-  **Last hour** counts merges and ticket starts and names the latest
-  recorded change and its age. Select it to reach the timeline.
-- **Current work** counts initiatives with open tickets or queued work.
+- Read the headline for the state of the work in view. The worker
+  count just below it covers the whole board. A project can have a
+  blocked task and a worker running on something else. A waiting ticket
+  can still hold an execution slot.
+- **Last hour** counts recorded merges and ticket starts. It shows the
+  most recent change and its age. Open it for the timeline and source
+  links. A merge can have a title, a linked ticket or just a pull request
+  reference. A merge alone never means that dependent work has resumed.
+- **Current work** includes initiatives with open tickets or queued work.
   **All groups** adds unstarted and completed initiatives and one group
-  for standalone work. Glance starts on All groups when only those groups
-  remain.
-- Each group counts once in the status bar. Select **blocked**, for
-  example, to see every blocked group in the chosen scope. Select it
-  again or choose **Clear status filter** to return to that scope.
-  **See all** expands a short list. Scroll to reach the remaining rows.
-- **What’s moving** names active tasks. A group can still have a worker
-  running while it needs a reply or has a blocker. The bar counts it
-  under **needs you** or, if blocked, **blocked**. **What’s stuck**
-  shows blockers and stalls. When the only evidence is time without
-  progress, the row gives the duration and says the cause is unknown.
-  **Waiting** shows known waits, including PR checks and snoozes with
-  their wake times and any conditions you recorded.
+  for standalone work. Glance starts on All groups if only those groups
+  remain. Look above the chart for running standalone work and below it
+  for a count of blockers outside Current work.
+- Each project counts once. Follow the lines to the status labels. An
+  arrow means moving, a stop means blocked, an exclamation mark means
+  stalled, a circle means a request, two bars mean waiting and a check
+  means done. Lines share a stroke when space is tight or more than 16
+  groups are in view. The labels always give the counts. Select a status
+  to see its projects. Select it again or use **Clear status filter** to
+  return. **See all** expands a short list.
+- A line pulses briefly when the board reports running work. **Running**
+  on a blocked project names the work that can still proceed. The text
+  stays visible with reduced motion. If all Glance knows is how long a
+  ticket has gone without progress, it says the cause is unknown.
+  Known waits include PR checks and snoozes with wake times.
 - Select a work row to inspect the group. **Initiative details** takes
   you to the list below. Progress counts issues done, such as `3/8`.
   A **+** marks a lower bound, as in `3/8+`. With no known total the
@@ -1661,6 +1667,20 @@ see the overview.
   Select a request to review the options in **Needs you**. Use **Full
   message** there to check the original wording. Opening a request sends
   nothing. Back returns to the same request if it's still available.
+  When nothing is due, snoozed requests stay separate.
+- **Since your last visit** or **Since** followed by a time highlights
+  changes to projects the browser saw on both visits. Expand it to see
+  the previous and current states. Select a change to inspect the project.
+  **Review** jumps to requests created since the last observation that
+  are still due. Counts for starts and merges require a complete history
+  for that interval. Visits can miss intermediate changes.
+- Glance remembers a visit after the heading stays in view for 1.5 seconds
+  on a live, unfiltered board with no updates on hold. This browser keeps
+  one local record of times, hashed identifiers and states for up to 256
+  initiatives. It stores no request text or project names in that record.
+  A different browser, a restart of the board service, a record older
+  than seven days, blocked storage or unavailable browser digest support
+  gives you a fresh view.
 - Search and board filters narrow the work and the changes in Last hour.
   A matching initiative keeps its tickets, workers and blockers even
   when the filter hides a request. Glance says how many requests are
