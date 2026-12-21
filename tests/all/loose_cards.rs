@@ -1283,6 +1283,144 @@ async fn a_worktree_ready_late_in_the_follow_up_is_still_linked_by_it() {
     assert!(pr_cards(&h).is_empty());
 }
 
+const PENDING_FIX: &str = "loose_fix:acme/widgets#7";
+
+async fn queued_checks(h: &H) -> Card {
+    let (conflict, checks) = conflict_and_checks_cards(h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap();
+    h.fake.update("launch:1", json!({"status": "running"}));
+    conflict
+}
+
+fn pending_fix(h: &H) -> Value {
+    serde_json::from_str(&h.app.store.meta_get(PENDING_FIX).unwrap().unwrap()).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_survive_a_late_ack_then_a_failed_thread() {
+    let h = H::new();
+    let conflict = queued_checks(&h).await;
+    let slow = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").call(1).gate_after_effect(&slow));
+    tokio::time::timeout(std::time::Duration::from_secs(10), slow.arrived()).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(31)).await;
+    slow.release();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(pending_fix(&h)["pendingExtraSends"][0]["delivered"], true);
+    assert!(sent_checks_task(&h, "launch:1"));
+    h.fake.update("launch:1", json!({"status": "failed"}));
+    board_pass(&h, 2).await;
+
+    h.fake.set_launch_initial_status(None);
+    h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert!(sent_checks_task(&h, "launch:2"), "{:?}", h.fake.sent());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_are_rechecked_when_the_send_task_runs() {
+    for removed in [false, true] {
+        let h = H::new();
+        queued_checks(&h).await;
+        let link = Gate::new();
+        h.fake.fault(Rule::on("link_pull_request").call(1).gate_after_effect(&link));
+        let pass = board_pass(&h, 2);
+        tokio::pin!(pass);
+        tokio::select! {
+            _ = &mut pass => panic!("expected the link to wait"),
+            _ = link.arrived() => {}
+        }
+        link.release();
+        tokio::select! {
+            biased;
+            _ = &mut pass => panic!("expected the spawned send to wait"),
+            _ = std::future::ready(()) => {}
+        }
+        let mut rec = pending_fix(&h);
+        if removed {
+            rec["pendingExtraSends"] = json!([]);
+        } else {
+            rec["pendingExtraSends"][0]["delivered"] = json!(true);
+        }
+        h.app.store.meta_set(PENDING_FIX, &rec.to_string()).unwrap();
+        pass.await;
+        assert!(!sent_checks_task(&h, "launch:1"), "{:?}", h.fake.sent());
+        assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_retry_only_the_delivery_write() {
+    let h = H::new();
+    queued_checks(&h).await;
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_delivery BEFORE UPDATE ON meta
+         WHEN NEW.key = 'loose_fix:acme/widgets#7' AND
+           (json_extract(NEW.value, '$.pendingExtraSends[0].delivered') = 1
+            OR json_extract(NEW.value, '$.pendingExtraSends[0]') IS NULL)
+         BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+    )
+    .unwrap();
+    h.fake.fault(
+        Rule::on("t3_thread_send").nth(inspan::fake::Nth::From(2)).fail(Failure::down("unexpected second send")),
+    );
+    board_pass(&h, 2).await;
+    board_pass(&h, 3).await;
+    assert!(sent_checks_task(&h, "launch:1"));
+    assert!(h.app.store.link_get("launch:1").unwrap().is_none());
+    db.execute_batch("DROP TRIGGER no_delivery").unwrap();
+    board_pass(&h, 4).await;
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_send").count(), 1);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_pause_and_report_a_late_refusal_once() {
+    let h = H::new();
+    let conflict = queued_checks(&h).await;
+    let slow = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").call(1).gate(&slow));
+    h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::refused("cannot queue checks")));
+    tokio::time::timeout(std::time::Duration::from_secs(10), slow.arrived()).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(31)).await;
+    slow.release();
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    board_pass(&h, 2).await;
+    let stopped = error_cards(&h);
+    assert_eq!(stopped.len(), 1, "{stopped:?}");
+    assert!(stopped[0].text.contains("cannot queue checks"));
+    assert_eq!(pending_fix(&h)["backgroundPaused"], true);
+    assert_eq!(pending_fix(&h)["slotHeld"], false);
+    assert!(!sent_checks_task(&h, "launch:1"));
+    h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert!(sent_checks_task(&h, "launch:1"));
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_checks_refused_after_replacement_leave_the_new_launch_alone() {
+    let h = H::new();
+    let conflict = queued_checks(&h).await;
+    let slow = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").call(1).gate(&slow));
+    h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::refused("old thread refused")));
+    tokio::time::timeout(std::time::Duration::from_secs(10), slow.arrived()).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(31)).await;
+    h.fake.update("launch:1", json!({"status": "failed"}));
+    board_pass(&h, 2).await;
+    let retry = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(retry["threadId"], "launch:2");
+    slow.release();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(pending_fix(&h)["backgroundPaused"], false);
+    assert!(error_cards(&h).iter().all(|c| !c.text.contains("old thread refused")));
+    h.fake.update("launch:2", json!({"status": "running"}));
+    board_pass(&h, 3).await;
+    assert!(sent_checks_task(&h, "launch:2"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_queued_instruction_whose_send_is_slow_to_answer_is_sent_once() {
     let h = H::new();

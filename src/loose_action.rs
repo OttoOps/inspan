@@ -204,6 +204,8 @@ struct PendingExtraSend {
     head: String,
     prompt: String,
     client_request_id: String,
+    #[serde(default)]
+    delivered: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -457,15 +459,25 @@ impl Wf {
         launch_accepted: bool,
     ) {
         let failed_key = self.failed_loose_branches_key(repo, number);
+        let mut abandoned = Vec::new();
         let moved = self.store.meta_update_pair(key, &failed_key, |pending, failed| {
             let owned = pending
                 .and_then(|raw| serde_json::from_str::<PendingLooseFix>(raw).ok())
                 .filter(|r| r.client_request_id == req_id);
             let causes = owned.as_ref().map(|r| CarriedCause::of(r, launch_accepted)).unwrap_or_default();
-            (owned.map(|_| None), merge_failed_loose(failed, head, branch, &causes))
+            let remove = owned.map(|rec| {
+                abandoned = rec.pending_extra_sends;
+                None
+            });
+            (remove, merge_failed_loose(failed, head, branch, &causes))
         });
         if let Err(e) = moved {
             tracing::warn!("recording a failed loose PR fix failed: {e:#}");
+        } else {
+            let mut unrecorded = self.store.unrecorded_loose_sends();
+            for extra in abandoned {
+                unrecorded.remove(&extra.client_request_id);
+            }
         }
     }
 
@@ -520,6 +532,7 @@ impl Wf {
                     head: live.head.clone(),
                     prompt: build_fix_prompt(&other, live, pr_url, head_branch, local_branch, failing_summary),
                     client_request_id: format!("inspan-loose-add-{}", random_id()),
+                    delivered: false,
                 }
             })
             .collect()
@@ -637,6 +650,9 @@ impl Wf {
             if rec.client_request_id != req_id {
                 bail!("another fix thread launch owns this PR now; retry");
             }
+            if rec.background_paused && !clear_pause {
+                bail!("background delivery of fix instructions is paused; retry");
+            }
             rec.slot_held = true;
             if clear_pause {
                 rec.background_paused = false;
@@ -646,77 +662,83 @@ impl Wf {
         Ok(())
     }
 
-    /// Drain every queued extra-cause instruction persisted on `pending_key` (for `req_id`),
-    /// removing each entry atomically only once `send` succeeds. Releases the slot and pauses
-    /// background retries on a permanent `Tool`/`Unsupported` refusal so capacity is never wedged.
-    async fn drain_pending_extra_sends(
-        &self,
-        repo: &str,
-        number: u64,
-        pending_key: &str,
-        req_id: &str,
-        thread_id: &str,
-    ) -> Result<()> {
-        loop {
-            let next = self
-                .store
-                .meta_get(pending_key)?
-                .and_then(|raw| serde_json::from_str::<PendingLooseFix>(&raw).ok())
-                .filter(|r| r.client_request_id == req_id)
-                .and_then(|r| r.pending_extra_sends.into_iter().next());
-            let Some(extra) = next else {
-                return Ok(());
-            };
+    fn pending_instruction(&self, key: &str, req_id: &str, thread_id: &str) -> Result<Option<PendingExtraSend>> {
+        let Some(raw) = self.store.meta_get(key)? else { return Ok(None) };
+        let rec: PendingLooseFix = serde_json::from_str(&raw)?;
+        if rec.client_request_id != req_id || rec.thread_id.as_deref().is_some_and(|id| id != thread_id) {
+            bail!("another fix thread launch owns this PR now; retry");
+        }
+        if rec.background_paused {
+            bail!("background delivery of fix instructions is paused; retry");
+        }
+        Ok(rec.pending_extra_sends.into_iter().find(|extra| !extra.delivered))
+    }
+
+    async fn drain_pending_extra_sends(&self, key: &str, req_id: &str, thread_id: &str) -> Result<()> {
+        while let Some(extra) = self.pending_instruction(key, req_id, thread_id)? {
+            let wf = self.me.upgrade().ok_or_else(|| anyhow!("fix instruction delivery stopped"))?;
+            let key = key.to_owned();
+            let req_id = req_id.to_owned();
+            let thread_id = thread_id.to_owned();
+            tokio::spawn(async move {
+                wf.send_loose_instruction(&key, &req_id, &thread_id, &extra.client_request_id).await
+            })
+            .await??;
+        }
+        Ok(())
+    }
+
+    async fn send_loose_instruction(&self, key: &str, req_id: &str, thread_id: &str, send_id: &str) -> Result<()> {
+        let Some(_sending) = Launching::claim(self, format!("loose-send:{send_id}")) else {
+            bail!("an earlier delivery of this instruction has not answered yet");
+        };
+        let Some(extra) = self.pending_instruction(key, req_id, thread_id)?.filter(|e| e.client_request_id == send_id)
+        else {
+            return Ok(());
+        };
+        if !self.store.unrecorded_loose_sends().contains(send_id) {
             let send = Message {
-                thread_id: thread_id.to_string(),
+                thread_id: thread_id.to_owned(),
                 message: extra.prompt,
                 delivery: Delivery::Queue,
-                client_request_id: Some(extra.client_request_id.clone()),
+                client_request_id: Some(extra.client_request_id),
             };
-            if let Err(e) = self.send_loose_instruction(pending_key, req_id, send, extra.client_request_id).await {
+            if let Err(e) = self.harness().send(&send).await {
                 if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
-                    let _ = self.release_loose_fix_slot_and_pause(repo, number);
+                    self.pause_refused_instruction(key, req_id, send_id, &e)?;
                 }
                 return Err(e.into());
             }
         }
-    }
-
-    async fn send_loose_instruction(
-        &self,
-        pending_key: &str,
-        req_id: &str,
-        send: Message,
-        send_id: String,
-    ) -> std::result::Result<(), HarnessError> {
-        let Some(wf) = self.me.upgrade() else {
-            self.harness().send(&send).await?;
-            self.forget_queued(pending_key, req_id, &send_id);
-            return Ok(());
-        };
-        let key = pending_key.to_string();
-        let req = req_id.to_string();
-        tokio::spawn(async move {
-            let Some(_sending) = Launching::claim(&wf, format!("loose-send:{send_id}")) else {
-                return Err(HarnessError::Unavailable(
-                    "an earlier delivery of this instruction has not answered yet".into(),
-                ));
-            };
-            wf.harness().send(&send).await?;
-            wf.forget_queued(&key, &req, &send_id);
-            Ok(())
-        })
-        .await
-        .unwrap_or_else(|e| Err(HarnessError::Unavailable(format!("delivering the instruction stopped ({e})"))))
-    }
-
-    fn forget_queued(&self, pending_key: &str, req_id: &str, send_id: &str) {
-        let forgotten = self.mutate_pending_loose(pending_key, req_id, |r| {
-            r.pending_extra_sends.retain(|e| e.client_request_id != send_id);
+        let recorded = self.mutate_pending_loose(key, req_id, |rec| {
+            if let Some(extra) = rec.pending_extra_sends.iter_mut().find(|e| e.client_request_id == send_id) {
+                extra.delivered = true;
+            }
         });
-        if let Err(e) = forgotten {
+        if let Err(e) = recorded {
+            self.store.unrecorded_loose_sends().insert(send_id.to_owned());
             tracing::warn!("recording a delivered loose PR fix instruction failed: {e:#}");
+            return Err(e);
         }
+        self.store.unrecorded_loose_sends().remove(send_id);
+        Ok(())
+    }
+
+    fn pause_refused_instruction(&self, key: &str, req_id: &str, send_id: &str, error: &HarnessError) -> Result<()> {
+        let mut stopped = None;
+        self.mutate_pending_loose(key, req_id, |rec| {
+            if !rec.background_paused
+                && rec.pending_extra_sends.iter().any(|e| e.client_request_id == send_id && !e.delivered)
+            {
+                rec.slot_held = false;
+                rec.background_paused = true;
+                stopped = Some(rec.clone());
+            }
+        })?;
+        if let Some(rec) = stopped {
+            self.loose_fix_stopped(&rec, &format!("sending it the next instruction failed ({error})"));
+        }
+        Ok(())
     }
 
     fn link_tracks_pr(&self, ln: &Link, canon_repo: &str, number: u64) -> bool {
@@ -1268,6 +1290,7 @@ impl Wf {
                     head: head_str,
                     prompt: extra_prompt,
                     client_request_id: format!("inspan-loose-add-{}", random_id()),
+                    delivered: false,
                 });
             }
         })?;
@@ -1675,14 +1698,8 @@ impl Wf {
                     }
                     return Ok(());
                 }
-                let drain = self.drain_pending_extra_sends(&saved.repo, saved.number, key, &req_id, &tid);
-                let Ok(drained) = tokio::time::timeout(BACKGROUND_BUDGET, drain).await else {
-                    return Ok(());
-                };
-                if let Err(e) = drained {
-                    if !self.pending_loose_waits(key, &req_id) {
-                        self.loose_fix_stopped(&saved, &format!("sending it the next instruction failed ({e})"));
-                    }
+                let drain = self.drain_pending_extra_sends(key, &req_id, &tid);
+                if !matches!(tokio::time::timeout(BACKGROUND_BUDGET, drain).await, Ok(Ok(()))) {
                     return Ok(());
                 }
                 let action_label = LooseCause::parse(&saved.cause).map(|c| c.action_label()).unwrap_or("fix");
@@ -2593,7 +2610,7 @@ impl Wf {
             recovered_cause.as_deref(),
             recovered_head.as_deref(),
         )?;
-        self.drain_pending_extra_sends(&loose.repo, loose.number, &pending_key, &req_id, &thread_id)
+        self.drain_pending_extra_sends(&pending_key, &req_id, &thread_id)
             .await
             .map_err(|e| {
                 anyhow!(

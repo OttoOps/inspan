@@ -1611,6 +1611,7 @@ pub struct Store {
     reach: std::sync::OnceLock<std::sync::Arc<crate::reach::Reach>>,
     flow_rev_lost: std::sync::atomic::AtomicBool,
     flow_rev_retry: Mutex<FlowRevRetry>,
+    unrecorded_loose_sends: Mutex<HashSet<String>>,
     #[cfg(feature = "test-faults")]
     writes: std::sync::Arc<Writes>,
 }
@@ -2057,6 +2058,7 @@ impl Store {
             reach: std::sync::OnceLock::new(),
             flow_rev_lost: Default::default(),
             flow_rev_retry: Default::default(),
+            unrecorded_loose_sends: Default::default(),
             #[cfg(feature = "test-faults")]
             writes,
         })
@@ -2287,6 +2289,10 @@ impl Store {
                 true
             }
         })
+    }
+
+    pub(crate) fn unrecorded_loose_sends(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.unrecorded_loose_sends.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Atomically check board open links, pending launches, and `loose_fix:` meta rows inside one
