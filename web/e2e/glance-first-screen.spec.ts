@@ -113,13 +113,13 @@ test("Glance leads with the whole request and target before a long ticket title 
   const title = "Restore offline access to saved searches and reconcile edits made on other devices during the staged rollout";
   const status = "The compatibility checks passed on both mobile platforms. The release candidate is ready for the next group of testers.";
   const request = 'Reply "publish" to release the offline search changes in PR #81 to the pilot group, or "hold" to wait for the next window.';
-  const card = { ...gateCards(1)[0]!, text: `${status} ${request}`, options: ["publish", "hold"], prUrl: "https://github.com/acme/widgets/pull/81" };
+  const card = { ...gateCards(1)[0]!, text: status, glanceText: `${status}\n\n${request}`, options: ["publish", "hold"], prUrl: "https://github.com/acme/widgets/pull/81" };
   const state = { ...boardState([card]), tree: [{ thread: card.ticket, label: card.label, issue: "acme/widgets#10", title, status: "idle", done: false }] };
   const layouts = new FakeLayouts();
   layouts.buckets.set("desktop", { bucket: "desktop", active: "glance", layout: null, updatedAt: card.at });
   await serveBoard(page, state, layouts);
   await liveStream(page, state);
-  await page.route("**/api/msg/m0", route => route.fulfill({ json: { body: card.text, from: card.ticket } }));
+  await page.route("**/api/msg/m0", route => route.fulfill({ json: { body: card.glanceText, from: card.ticket } }));
   await page.route("**/api/cards/c0/context", route => route.fulfill({ json: { thread: card.ticket, message: "" } }));
   const replies: string[] = [];
   await page.route("**/api/cards/c0/answer", route => {
@@ -773,8 +773,10 @@ test.describe("phone dashboard", () => {
     await liveStream(page, board);
     await page.goto("./");
     await page.getByRole("tab", { name: "Glance", exact: true }).tap();
-    await expect(page.locator("[data-jump-card] strong")).toHaveText(/Merge PR acme\/widgets#8[12]\?/);
-    await expect(page.locator(".pg-next")).toHaveText(/Next · Merge PR acme\/widgets#8[12]\?/);
+    await expect(page.locator("[data-jump-card] strong")).toHaveText(/Reply "merge" to merge PR #8[12] at d4db97c\./);
+    await expect(page.locator(".pg-target")).toContainText(/PR acme\/widgets#8[12]/);
+    await expect(page.locator(".pg-next")).toHaveText(/Next · Reply "merge" to merge PR #8[12] at d4db97c\./);
+    await expect(page.locator(".pg-next")).toContainText(/PR acme\/widgets#8[12]/);
   });
 
   test("holds new interval evidence and keeps focus on an expired link", async ({ page }) => {

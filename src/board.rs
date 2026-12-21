@@ -2354,6 +2354,8 @@ pub struct PlacedCard {
     pub card: Card,
     pub repo: Value,
     pub project: Value,
+    #[serde(rename = "glanceText", default, skip_serializing_if = "Option::is_none")]
+    pub glance_text: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -3381,7 +3383,7 @@ impl Wf {
                     c.text = redact(c.text);
                 }
                 bind_card_token(&mut c, &redact);
-                json!(PlacedCard { card: c, repo, project })
+                json!(PlacedCard { card: c, repo, project, glance_text: None })
             })
             .collect();
         Ok(kept(cards, filter))
@@ -10068,13 +10070,26 @@ impl Wf {
             .map(|c| {
                 let (repo, project) = self.card_place(c);
                 let mut card = c.clone();
+                let mut glance_text = None;
                 if let Some(h) = card.handle.as_deref()
                     && let Ok(Some(m)) = self.store.msg_get(h)
                 {
-                    card.text = card_text(&redact(m.body));
+                    let body = redact(m.body);
+                    card.text = card_text(&body);
+                    if card.ask.is_none() && matches!(card.kind.as_str(), "gate" | "blocker" | "error") {
+                        let source = body
+                            .lines()
+                            .find(|line| line.contains(ACTION_MARK))
+                            .and_then(|line| line.trim_start().strip_prefix(ACTION_MARK))
+                            .unwrap_or(&body)
+                            .trim();
+                        if source != card.text {
+                            glance_text = Some(truncate_chars(source, 2000));
+                        }
+                    }
                 }
                 card.plan = card.plan_id.as_deref().and_then(|id| self.split_plan_view(id));
-                PlacedCard { card, repo, project }
+                PlacedCard { card, repo, project, glance_text }
             })
             .collect();
         let mut tree = self.tree_raw()?;
@@ -11430,6 +11445,7 @@ fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String)
     let rv = |v: &mut Value| *v = crate::wf::redact_board_json(std::mem::take(v), redact);
     for placed in &mut state.cards {
         redact_card(&mut placed.card, redact);
+        redact_opt(&mut placed.glance_text, redact);
         rv(&mut placed.repo);
         rv(&mut placed.project);
     }

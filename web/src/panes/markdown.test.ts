@@ -186,6 +186,11 @@ describe("Glance request text", () => {
   });
 
   it.each([
+    ["Checks passed.\n\nPlease confirm the rollout.", "Please confirm the rollout."],
+    ["Earlier “**ACTION NEEDED:** reply ‘hold’.” Action: publish the pilot.", "publish the pilot."],
+    ["We're ready. Action: don't deploy until backup.", "don't deploy until backup."],
+    ["Checks passed. Please approve PR #81. Do not merge until the second region is healthy.", "Please approve PR #81. Do not merge until the second region is healthy."],
+    ["Checks passed. Please approve PR #81. The prior review asked: why ship now?", "Please approve PR #81."],
     ["Build v1.2 passed. Check logs at https://example.org/run?q=ok. Approve the staging rollout.", "Approve the staging rollout."],
     ["**ACTION NEEDED:** Checks passed. Hold the release or publish it? The pilot is waiting.", "Hold the release or publish it?"],
     ["Tests passed. Your call: ship the pilot, or wait.", "Ship the pilot, or wait?"],
