@@ -1784,7 +1784,10 @@ pick and a launch card take the same path, because both launch through
 - If Launch cannot read Jira, the ticket brief and `epicRun.unread`
   explain why. A standalone Jira ticket keeps its usual brief and has no
   `epicRun`.
-- When a fresh preview has nothing to start or wait on (every open sub-issue
+- A preview alone leaves the card open. For a Jira map with every child
+  finished or already covered, the board offers **Close empty offer**.
+  It rechecks the map and notifies the watcher when the offer closes.
+- For a GitHub epic with nothing to start or wait on (every open sub-issue
   has its own ticket or has closed), the card is closed: by the next flow
   pick, or by "start run", which then throws `nothing to run: ...` with the
   reason per sub-issue. The ticket gets `No flow run for epic ...`. The

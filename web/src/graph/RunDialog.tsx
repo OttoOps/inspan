@@ -243,9 +243,10 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const [raw, setRaw] = useState(() => String(Math.max(1, Math.min(v?.maxTickets || 1, cap || Infinity))));
   const [preview, setPreview] = useState<{ p: FlowRunPreview; slots: number } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<"start" | "close" | null>(null);
+  const busy = action !== null;
   const [err, setErr] = useState("");
-  const [startErr, setStartErr] = useState("");
+  const [actionErr, setActionErr] = useState("");
   const [done, setDone] = useState<{ o: Outcome; said: string } | null>(null);
   const seq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -321,7 +322,10 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const missing = mapPreview && partialRead ? (mapPreview.missing?.length ? mapPreview.missing : missingFrom(mapPreview)) : [];
   const cardGone = !!ask.card && !!board && !board.cards.some((c) => c.id === ask.card!.id && (!ask.card!.at || c.at === ask.card!.at));
   const empty = !!p && !p.start.length && !p.wait.length;
-  const ready = !!p && !loading && !busy && !done && preview?.slots === slots && !off && !empty && !blockedByPartial && !cardGone;
+  const current = !!p && !loading && !busy && !done && preview?.slots === slots && !cardGone;
+  const ready = current && !off && !empty && !blockedByPartial;
+  const spent = !!ask.card?.at && !!ask.card.token && empty && mapPreview && !partialRead &&
+    mapPreview.skipped.every((entry) => ["closed", "dropped", "running", "inRun"].includes(entry.reason ?? ""));
   const msg = done
     ? stuck === done.o.id
       ? `${done.said} Flow runs does not show it yet. This preview moves to the run as soon as it appears. Show run ${done.o.id} replaces any pending flow read with a new one.`
@@ -329,12 +333,12 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
         ? done.said
         : `${done.said} Opening it in Flow runs...`
     : [
-        startErr,
+        actionErr,
         err ||
           (cardGone
             ? "This run offer card is no longer open, so no run can start from it."
             : busy
-              ? "Starting the run..."
+              ? action === "close" ? "Rechecking the empty offer..." : "Starting the run..."
               : loading
                 ? "Previewing..."
                 : !p
@@ -344,25 +348,45 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
                     : blockedByPartial
                       ? "Partial Jira read: retry once Jira answers in full before starting."
                       : empty
-                        ? isMap
+                        ? spent
+                          ? "Every child is finished or already covered. Close the offer to notify the watcher."
+                          : isMap
                           ? "Nothing here can run: every child is skipped."
                           : "Nothing here can run: every issue is skipped."
                         : runSum(p)),
       ]
         .filter(Boolean)
         .join(" ");
-  const bad = !done && (!!err || !!startErr || off || empty || blockedByPartial || cardGone);
+  const bad = !done && (!!err || !!actionErr || off || (empty && !spent) || blockedByPartial || cardGone);
   const repos = lane ? laneRepos(v, t.lane) : [];
   const mapHref = t.kind === "map" ? safeUrl(mapPreview?.target.url ?? mapBrowseUrl(t.site, t.key)) : null;
   const childCount = mapPreview ? mapPreview.children : null;
-  const destination = mapPreview && ask.project && !done
+  const destination = mapPreview && ask.project && !done && !spent
     ? `Start only if every ${mapPreview.target.key.split("-")[0]} child on ${mapPreview.target.site} belongs in T3 project ${ask.project}.`
     : null;
 
+  const closeOffer = async () => {
+    if (!current || !spent || !mapPreview || !ask.card?.at || !ask.card.token) return;
+    setAction("close");
+    setActionErr("");
+    try {
+      const { id, at, token } = ask.card;
+      await store.closeEmptyOffer({ id, at, token }, mapPreview.membership);
+      onSaid(`Closed the empty run offer for ${name}.`);
+      if (live.current) onClose();
+    } catch (e) {
+      const message = `Could not confirm closure of the run offer for ${name}: ${errText(e)}`;
+      if (!live.current) return onSaid(message);
+      setAction(null);
+      setActionErr(message);
+      run(raw);
+    }
+  };
+
   const start = () => {
     if (!ready || !preview) return;
-    setBusy(true);
-    setStartErr("");
+    setAction("start");
+    setActionErr("");
     const membership = isMapPreview(preview.p) ? preview.p.membership : undefined;
     store
       .runStart(
@@ -384,16 +408,16 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
             onClose();
             return;
           }
-          setBusy(false);
+          setAction(null);
           setDone({ o, said });
           if (!ask.land) onSaid(said);
           else if (!partial(o)) onLand(o.id, said);
         },
       (e: unknown) => {
         if (!live.current) return onSaid(`Could not start the flow run for ${name}: ${errText(e)}`);
-        setBusy(false);
+        setAction(null);
         const told = e instanceof ApiError && e.kind === "http";
-        setStartErr(`Could not start the run: ${errText(e).replace(/\.+$/, "")}${told ? "" : ". It may have started anyway, so check Flow runs before you start it again"}. The preview runs again first.`);
+        setActionErr(`Could not start the run: ${errText(e).replace(/\.+$/, "")}${told ? "" : ". It may have started anyway, so check Flow runs before you start it again"}. The preview runs again first.`);
         run(raw);
       },
     );
@@ -529,6 +553,10 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
               {`Show run ${done.o.id}`}
             </button>
           ) : null
+        ) : spent ? (
+          <button key="close-offer" type="button" className="ni-btn" data-go="" disabled={!current} onClick={closeOffer}>
+            Close empty offer
+          </button>
         ) : (
           <button type="button" className="ni-btn" data-go="" aria-disabled={!ready || undefined} aria-describedby={destination ? routing : undefined} onClick={start}>
             Start run

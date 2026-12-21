@@ -1202,6 +1202,26 @@ async fn snooze(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> R
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloseEmptyOffer {
+    at: String,
+    token: String,
+    membership: String,
+}
+
+async fn close_empty_offer(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    let b: CloseEmptyOffer = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let want = CardRef { at: Some(&b.at), token: Some(&b.token) };
+    match web.app.wf.close_empty_map_offer(&id, &want, &b.membership).await {
+        Ok(()) => json_ok(StatusCode::OK, json!({"closed": true})),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
 async fn wake(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
     let b: WakeBody = match body(&raw) {
         Ok(b) => b,
@@ -2950,6 +2970,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/cards/{id}/dismiss", post(dismiss))
         .route("/api/cards/{id}/snooze", post(snooze))
         .route("/api/cards/{id}/wake", post(wake))
+        .route("/api/cards/{id}/close-empty-offer", post(close_empty_offer))
         .route("/api/launch", post(launch))
         .route("/api/launch/{id}", get(launch_status))
         .route("/api/ask", post(ask))

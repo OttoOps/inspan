@@ -387,6 +387,7 @@ export interface BoardApi {
   bulkFlow(args: BulkFlowArgs): Promise<BulkFlowResponse>;
   runPreview(ask: RunAsk): Promise<FlowRunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
+  closeEmptyOffer(card: Pick<PlacedCard, "id" | "at" | "token">, membership: string): Promise<unknown>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   decideException(card: PlacedCard, decision: ExceptionChoice): Promise<ExceptionResult>;
   discussCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
@@ -449,7 +450,7 @@ export interface BoardApi {
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
-  const cardPath = (id: string, action: "answer" | "discuss" | "dismiss" | "snooze" | "wake" | "exception") => `/api/cards/${encodeURIComponent(id)}/${action}`;
+  const cardPath = (id: string, action: "answer" | "discuss" | "dismiss" | "snooze" | "wake" | "exception" | "close-empty-offer") => `/api/cards/${encodeURIComponent(id)}/${action}`;
   const contextPath = (id: string) => `/api/contexts/${encodeURIComponent(id)}`;
   return {
     state: (options) => http.get<BoardState>("/api/state", options),
@@ -467,6 +468,8 @@ export function createBoardApi(http: HttpClient): BoardApi {
     optIn: (issue, on) => http.request<OptInReply>("POST", "/api/flow/opt-in", { body: { issue, on } }),
     bulkFlow: (args) => http.request<BulkFlowResponse>("POST", "/api/flow/bulk", { body: args }),
     runPreview: (ask) => http.request<FlowRunPreview>("POST", "/api/flow/runs/preview", { body: ask }),
+    closeEmptyOffer: (card, membership) =>
+      http.request("POST", cardPath(card.id, "close-empty-offer"), { body: { at: card.at, token: card.token, membership } }),
     runStart: (ask) => http.request<RunStartReply>("POST", "/api/flow/runs", { body: ask }),
     decideException: (card, decision) =>
       http.request("POST", cardPath(card.id, "exception"), { body: { at: card.at, token: card.token, request: card.exception?.request, decision } }),

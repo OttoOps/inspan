@@ -1341,6 +1341,50 @@ async fn launch_handles_partial_map_reads_plain_tickets_and_unreadable_jira_tick
 }
 
 #[tokio::test]
+async fn closing_an_empty_map_offer_rechecks_the_card_and_children_without_starting() {
+    let h = mapping(8, 2);
+    map(&h, &["PROJ-2"]);
+    child(&h, "PROJ-2", &[]);
+    let row = result(&h.exec("async () => wf.launchTicket({ issue: 'PROJ-1' })").await);
+    let watcher = row["thread"].as_str().unwrap();
+    let launches = h.fake.launched();
+    let join = launches[0]["message"].as_str().unwrap().lines().find(|l| l.starts_with("async () =>")).unwrap();
+    result(&h.exec_as(watcher, join).await);
+    let card = h.app.wf.cards().unwrap().remove(0);
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let path = format!("/api/cards/{}/close-empty-offer", card.id);
+    let close = |body| s.post(&path, body, Some(&csrf), Some(&s.base));
+    put(&s.h, "PROJ-2", "Part of PROJ-1", true);
+    let p = preview(&s.h, MAP).await;
+    assert_eq!(p["skipped"][0]["reason"], "closed");
+    assert_eq!(s.h.app.wf.cards().unwrap().len(), 1);
+    let body = json!({ "at": card.at, "token": card.token, "membership": p["membership"] });
+    let mut stale = body.clone();
+    stale["token"] = json!("old");
+    assert_eq!(close(stale).await.status(), 404);
+
+    child(&s.h, "PROJ-2", &[]);
+    assert_eq!(close(body.clone()).await.status(), 400);
+    put(&s.h, "PROJ-2", "Part of PROJ-1\nBlocked by: OPS-9", false);
+    assert_eq!(close(body.clone()).await.status(), 400);
+    put(&s.h, "PROJ-2", "Part of PROJ-1", true);
+    map(&s.h, &["PROJ-2", "PROJ-3"]);
+    put(&s.h, "PROJ-3", "Part of PROJ-1", true);
+    assert_eq!(close(body.clone()).await.status(), 400);
+    assert_eq!(s.h.app.wf.cards().unwrap().len(), 1);
+    assert!(watcher_msgs(&s.h, watcher).iter().all(|m| !m.contains("No flow run")));
+
+    map(&s.h, &["PROJ-2"]);
+    assert_eq!(close(body.clone()).await.status(), 200);
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
+    assert_eq!(close(body).await.status(), 404);
+    assert_eq!(watcher_msgs(&s.h, watcher).iter().filter(|m| m.contains("No flow run for Jira map PROJ-1")).count(), 1);
+    assert!(runs(&s.h).is_empty());
+    assert_eq!(s.h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
 async fn card_start_run_passes_previewed_membership_and_rejects_drift() {
     let h = mapping(8, 2);
     map(&h, &["PROJ-2", "PROJ-3"]);

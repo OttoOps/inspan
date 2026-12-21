@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{
-    BOARD, CONFIG_MOVED, EPIC_PREVIEW, LaunchArgs, LaunchSteps, Own, Prelaunch, ProjectMatch, ProjectPick, RunCap,
-    ambiguous_project_error, chip, parse_issue, pick_project_id, pick_project_strict, random_id,
+    BOARD, CONFIG_MOVED, CardRef, EPIC_PREVIEW, LaunchArgs, LaunchSteps, Own, Prelaunch, ProjectMatch, ProjectPick,
+    RunCap, ambiguous_project_error, bind_card_token, chip, parse_issue, pick_project_id, pick_project_strict,
+    random_id, same_card,
 };
 use crate::clock::{parse_ts, plus_minutes};
 use crate::config::{FlowConfig, Launch, Outcome, TrackersConfig};
@@ -2790,6 +2791,51 @@ impl Wf {
             out["reused"] = json!(true);
         }
         Ok(out)
+    }
+
+    pub(crate) async fn close_empty_map_offer(&self, id: &str, want: &CardRef<'_>, seen: &str) -> Result<()> {
+        let current = || {
+            let mut card = self
+                .cards()?
+                .into_iter()
+                .find(|c| c.id == id)
+                .ok_or_else(|| anyhow::anyhow!("no open board card {id:?}"))?;
+            bind_card_token(&mut card, &self.redactor());
+            same_card(&card, id, want)?;
+            Ok::<_, anyhow::Error>(card)
+        };
+        let cfg = self.run_config()?;
+        let card = current()?;
+        let Some(rc) = card.run.filter(|r| r.site.is_some() && r.key.is_some()) else {
+            bail!("board card {id:?} is not a Jira map offer");
+        };
+        let (graph, map) = self.read_map(&rc.epic).await?;
+        if !self.run_card_is_map(&rc, &map) || membership(&map, &graph.children) != seen {
+            bail!("Jira map membership changed. Preview the offer again.");
+        }
+        let projects = self.projects().await?;
+        let _pick = self.flow_lock.lock().await;
+        let _guard = self.lock.lock().await;
+        let live = current()?;
+        if live.seq != card.seq {
+            bail!("no open board card {id:?} as you saw it");
+        }
+        let runs = self.flow_runs()?;
+        if runs.iter().any(|r| r.holds() && r.map().as_ref() == Some(&map)) {
+            bail!("a run already holds this Jira map");
+        }
+        let (open_links, pending) = self.store.open_links_and_pending()?;
+        let unrouted = self.map_unrouted_in(&graph, &map, rc.project.as_deref(), &projects);
+        let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
+        let slots = self.run_slots(&cfg, None)?;
+        let (plan, _) = self.plan_map_in(&graph, None, slots, slots, &snapshot, cfg.serialize_file_conflicts);
+        let Some(why) = map_spent(&graph, &plan) else {
+            bail!("Jira could not confirm that every child is finished or already covered. Preview the offer again.");
+        };
+        if !self.close_spent_run_card(card.seq, Some(&card.at), &why).await? {
+            bail!("no open board card {id:?} as you saw it");
+        }
+        Ok(())
     }
 
     pub(crate) async fn read_map_offers(&self) -> MapReads {
