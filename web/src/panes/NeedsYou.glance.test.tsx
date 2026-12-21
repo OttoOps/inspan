@@ -104,6 +104,17 @@ describe("Needs you in Glance", () => {
     expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("can fold two asks after Show all moves focus to the second one", async () => {
+    const { user } = await mount(boardState({ cards: [due(1), due(2)] }));
+    await user.click(within(line()).getByRole("button", { name: "Show all 2" }));
+    expect(screen.getAllByRole("article")[1]).toHaveFocus();
+    const fewer = within(line()).getByRole("button", { name: "Show fewer" });
+    expect(fewer).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(fewer);
+    expect(tiles()).toEqual(["c1"]);
+    expect(within(line()).getByRole("button", { name: "Show all 2" })).toHaveFocus();
+  });
+
   it("moves the top ask past a reply waiting to send and keeps its undo in view", async () => {
     const { user } = await mount(boardState({ cards: [due(1), due(2), due(3)] }));
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#21" }));

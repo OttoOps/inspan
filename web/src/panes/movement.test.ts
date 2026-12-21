@@ -5,13 +5,13 @@ import { hmAt } from "../shell/time";
 import { boardState } from "../test/fixtures";
 import { at, history, merge, MIN, start, tix } from "../test/history";
 import { NOW, ticket } from "../test/tickets";
-import { periodsOf } from "./PhoneTimeline";
+import { periodsOf } from "./GlanceTimeline";
 import { gapText, moveNotes, moveSay } from "./GlanceMovement";
 import { evidenceOf, fresher, heldMile, milestones, moveKey, movementOf, nextChange, threadLinks, type Movement, type Placer, type Scope } from "./movement";
 
 const ids = (h: DispatchHistory, now = NOW) => movementOf(h, now).events.map((e) => e.id);
 
-describe("phone timeline", () => {
+describe("Glance timeline", () => {
   it("bins observed changes, including both ends, once in the filtered hour", () => {
     const h = history([merge(1, 60), start("a", 58), start("b", 2.1), merge(2, 1), merge(2, 0), start("c", 0)]);
     const chart = (m: Movement) => periodsOf(m.from, m.events.map((x) => ({ key: moveKey(x), x, gone: false })));

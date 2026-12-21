@@ -8,7 +8,7 @@ import { useBoardFilter } from "../filter/FilterProvider";
 import { GlanceContext } from "../layout/context";
 import { Icon } from "../layout/icons";
 import { age } from "./needs";
-import { periodsOf, PhoneTimeline } from "./PhoneTimeline";
+import { periodsOf, GlanceTimeline } from "./GlanceTimeline";
 import { hm, hmAt, stamp } from "../shell/time";
 import { useBoardStore } from "../store/react";
 import { keepSlots } from "./initiatives";
@@ -154,6 +154,8 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
   const { sig } = useBoardFilter();
   const phone = useContext(GlanceContext) === "phone";
   const [open, setOpen] = useState(false);
+  const [wide, setWide] = useState(false);
+  const ready = !!m;
   const [selected, setSelected] = useState<number | null>(null);
   const seenSig = useRef(sig);
   const id = useId();
@@ -174,13 +176,28 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
     const row = [...(section.current?.querySelectorAll<HTMLElement>("[data-move]") ?? [])].find((el) => el.dataset.move === to);
     (row?.querySelector<HTMLElement>("a") ?? row)?.focus();
   });
+  useLayoutEffect(() => {
+    const root = section.current;
+    const pane = root?.closest(".pane");
+    if (!root || !pane || phone || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([size]) => {
+      if (!size) return;
+      const fits = size.contentRect.width > 760;
+      if (!fits && root.querySelector(".pg-timeline:focus, .mv-period ~ .mv-list:focus-within")) {
+        root.querySelector<HTMLButtonElement>(".mv-head")?.focus({ preventScroll: true });
+      }
+      setWide(fits);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [phone, ready]);
   if (!m) return null;
   const filterChanged = seenSig.current !== sig;
   if (filterChanged) {
     seenSig.current = sig;
     frame.current = null;
   }
-  const showList = open || phone;
+  const showList = open || phone || selected !== null;
   const was = showList && held && m.state !== "unknown" ? frame.current : null;
   if (was) for (const e of m.events) if (last.current.has(moveKey(e))) last.current.set(moveKey(e), e);
   const slots = keepSlots(m.events, was?.keys ?? null, moveKey, last.current);
@@ -188,14 +205,15 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
   const arrived = m.events.map(moveKey).filter((k) => !placed.has(k));
   const windowFrom = was?.from ?? m.from;
   const heldFrom = windowFrom !== m.from ? windowFrom : null;
-  const periods = phone && slots.length ? periodsOf(windowFrom, slots, heldFrom !== null) : null;
+  const timeline = phone ? slots.length > 0 : wide && m.state !== "unknown";
+  const periods = timeline ? periodsOf(windowFrom, slots, heldFrom !== null) : null;
   if ((!periods || filterChanged) && selected !== null) setSelected(null);
   const period = selected !== null ? periods?.[selected] : undefined;
   frame.current = showList ? { keys: slots.map((x) => x.key), from: windowFrom } : null;
   if (!was) last.current = new Map(m.events.map((e) => [moveKey(e), e]));
   const goneOf = (e: HistoryEvent): Gone => (Date.parse(e.observedAt) < m.from ? "hour" : "listed");
-  const partial = m.gaps.length > 0 || m.offline !== null ||
-    (phone && m.state !== "unknown" && (!checked(m) || m.events.length < m.merges.count + m.starts.count));
+  const partial = m.gaps.length > 0 || m.offline !== null;
+  const capped = m.state !== "unknown" && (!checked(m) || m.events.length < m.merges.count + m.starts.count);
   const say = moveSay(m);
   const notes = showList ? moveNotes(m) : [];
   const toggle = () => {
@@ -210,7 +228,7 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
       ? "Inspan could not read its record of the last hour."
       : `Merges inspan saw and tickets that started since ${from}. Each time is when inspan saw the change${asOf ? `, read at ${asOf}` : ""}.`;
   const showNew = () => {
-    if (phone) {
+    if (phone || period) {
       setOpen(true);
       setSelected(null);
     }
@@ -218,6 +236,54 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
     frame.current = null;
     bump();
   };
+  const chart = periods ? (
+    <GlanceTimeline key={sig} periods={periods} heldFrom={heldFrom} selected={selected} choose={(i) => {
+      setSelected(i);
+      if (i !== null) setOpen(false);
+    }} />
+  ) : null;
+  const details = showList ? (
+    <div id={id} className="mv-body">
+      {!phone && period ? <strong className="mv-period">{period.label}</strong> : null}
+      {phone && slots.length ? (
+        <div className="pg-latest">
+          <div className={period ? "pg-interval" : undefined}>
+            {period && selected !== null ? (
+              <button type="button" aria-label="Previous interval" aria-disabled={selected === 0} onClick={() => setSelected(Math.max(0, selected - 1))}>‹</button>
+            ) : null}
+            <div aria-live="polite" aria-atomic="true">
+              <h3>{period?.label ?? (open ? "All changes" : "Latest")}</h3>
+              {period ? <span>{period.merge} merged · {period.start} started</span> : null}
+            </div>
+            {period && selected !== null && periods ? (
+              <button type="button" aria-label="Next interval" aria-disabled={selected === periods.length - 1} onClick={() => setSelected(Math.min(periods.length - 1, selected + 1))}>›</button>
+            ) : null}
+          </div>
+          <button type="button" onClick={toggle}>{open ? "Show less" : "See all"}</button>
+        </div>
+      ) : null}
+      {period && !visible.length ? <p className="mv-note">No listed changes in this interval.</p> : null}
+      {visible.length ? (
+        <ol
+          className="mv-list"
+          aria-label="Changes in the last hour"
+          onFocus={(e) => { focusedRow.current = e.target.closest("a")?.closest("[data-move]") ?? null; }}
+          onBlur={(e) => { if (e.target.isConnected) focusedRow.current = null; }}
+        >
+          {visible.map(({ key, x, gone }) => phone && !open ? (
+            <Recent key={key} e={x} links={links} now={m.from + 60 * 60_000} gone={gone ? goneOf(x) : null} />
+          ) : (
+            <Row key={key} e={x} links={links} gone={gone ? goneOf(x) : null} />
+          ))}
+        </ol>
+      ) : null}
+      {notes.map((n) => (
+        <p key={n} className="mv-note">
+          {n}
+        </p>
+      ))}
+    </div>
+  ) : null;
   return (
     <section ref={section} className="mv" aria-label="Last hour" data-state={m.state} data-partial={partial ? "" : undefined}>
       <div className="mv-line">
@@ -240,6 +306,7 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
             </>
           )}
           {partial ? <span className="mv-part">{"\u00a0· partial"}</span> : null}
+          {capped ? <span className="mv-part">{"\u00a0· list capped"}</span> : null}
           {asOf ? <span className="mv-at num">{`\u00a0· as of ${asOf}`}</span> : null}
         </button>
         {arrived.length ? (
@@ -248,53 +315,9 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
           </button>
         ) : null}
       </div>
-      {periods ? (
-        <PhoneTimeline key={sig} periods={periods} heldFrom={heldFrom} selected={selected} choose={(i) => {
-          setSelected(i);
-          setOpen(false);
-        }} />
-      ) : null}
-      {showList ? (
-        <div id={id} className="mv-body">
-          {phone && slots.length ? (
-            <div className="pg-latest">
-              <div className={period ? "pg-interval" : undefined}>
-                {period && selected !== null ? (
-                  <button type="button" aria-label="Previous interval" aria-disabled={selected === 0} onClick={() => setSelected(Math.max(0, selected - 1))}>‹</button>
-                ) : null}
-                <div aria-live="polite" aria-atomic="true">
-                  <h3>{period?.label ?? (open ? "All changes" : "Latest")}</h3>
-                  {period ? <span>{period.merge} merged · {period.start} started</span> : null}
-                </div>
-                {period && selected !== null && periods ? (
-                  <button type="button" aria-label="Next interval" aria-disabled={selected === periods.length - 1} onClick={() => setSelected(Math.min(periods.length - 1, selected + 1))}>›</button>
-                ) : null}
-              </div>
-              <button type="button" onClick={toggle}>{open ? "Show less" : "See all"}</button>
-            </div>
-          ) : null}
-          {period && !visible.length ? <p className="mv-note">No listed changes in this interval.</p> : null}
-          {visible.length ? (
-            <ol
-              className="mv-list"
-              aria-label="Changes in the last hour"
-              onFocus={(e) => { focusedRow.current = e.target.closest("a")?.closest("[data-move]") ?? null; }}
-              onBlur={(e) => { if (e.target.isConnected) focusedRow.current = null; }}
-            >
-              {visible.map(({ key, x, gone }) => phone && !open ? (
-                <Recent key={key} e={x} links={links} now={m.from + 60 * 60_000} gone={gone ? goneOf(x) : null} />
-              ) : (
-                <Row key={key} e={x} links={links} gone={gone ? goneOf(x) : null} />
-              ))}
-            </ol>
-          ) : null}
-          {notes.map((n) => (
-            <p key={n} className="mv-note">
-              {n}
-            </p>
-          ))}
-        </div>
-      ) : null}
+      {!phone && open ? details : null}
+      {chart}
+      {phone || !open ? details : null}
     </section>
   );
 }

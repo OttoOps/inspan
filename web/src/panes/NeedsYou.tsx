@@ -36,7 +36,7 @@ import { focusStop, startsInView } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
-import { GlanceContext, PhoneOverviewSlot, useGlance } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot, useGlance } from "../layout/context";
 import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
@@ -1812,7 +1812,7 @@ export function glanceSay(t: Tally | null, o: { offline: boolean; stale: boolean
   return { icon, text: parts.filter(Boolean).join(" · "), clear };
 }
 
-function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed, lead }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode; lead: ReactNode }) {
+function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed, lead, fold }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode; lead: ReactNode; fold: ReactNode }) {
   const say = glanceSay(tally, { offline, stale, shown, hiddenAll, refused });
   return (
     <div className="nc-glance" data-simple={say.icon === "gate" && !tally?.pending ? "" : undefined} data-clear={say.clear ? "" : undefined}>
@@ -1820,6 +1820,7 @@ function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, sn
         <Icon name={say.icon} small />
         <span className="all-clear-text">{say.text}</span>
       </p>
+      {fold}
       {lead}
       {snoozed}
     </div>
@@ -1855,6 +1856,23 @@ function useCutOff(pane: { current: HTMLElement | null }, key: string | null): b
   return cut;
 }
 
+function OverviewSlot({ eligible }: { eligible: boolean }) {
+  const place = useContext(GlanceOverviewSlot)?.place;
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    const body = el?.closest<HTMLElement>(".pane-body");
+    if (!eligible || !place || !body || !el) return;
+    const observer = new ResizeObserver(([size]) => {
+      if (size) place(size.contentRect.width >= 720 && size.contentRect.height >= 150 ? el : null);
+    });
+    observer.observe(body);
+    return () => {
+      observer.disconnect();
+      place(null);
+    };
+  }, [eligible, place]);
+  return <div className="nc-overview" ref={ref} />;
+}
+
 export function NeedsYou() {
   const board = useBoard((s) => s.board);
   const flow = useBoard((s) => s.flow.data);
@@ -1866,7 +1884,7 @@ export function NeedsYou() {
   const notices = useBoard((s) => s.notices);
   const store = useBoardStore();
   const glance = useContext(GlanceContext);
-  const overview = useContext(PhoneOverviewSlot);
+  const overview = useContext(GlanceOverviewSlot)?.target;
   const revealPane = useRevealPane();
   const tally = useNeedsTally();
   const limit = glance ? 1 : TILE_LIMIT;
@@ -2071,7 +2089,7 @@ export function NeedsYou() {
   const short = slots.length > limit ? slots.filter((x, i) => (top ? x === top || x.key === focused.current?.key : i < limit) || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
   const listed = whole ? slots : short;
   const hidden = slots.filter((x) => !listed.includes(x)).flatMap((x) => ("card" in x ? [x.key] : x.changed ? shown.filter((y) => y.card.id === x.id && !keyed.has(cardKey(y.card))).map((y) => cardKey(y.card)) : []));
-  const canFold = short.length < slots.length || (glance === "phone" && whole && slots.some((x) => "card" in x && !pinned(x)));
+  const canFold = short.length < slots.length || (glance && whole && slots.some((x) => "card" in x && (glance === "phone" || x !== top) && !pinned(x)));
   allOn.current = canFold || (held && allOn.current);
   const allLeaves = !allOn.current && !!allBtn.current && allBtn.current === document.activeElement;
   listedKeys.current = new Set(listed.map((x) => x.key));
@@ -2171,7 +2189,7 @@ export function NeedsYou() {
     return () => setPaneNews("needs", null);
   }, [newsLabel, newsUrgent]);
   const toggleAll = () => {
-    if (whole && glance === "phone") allBtn.current?.focus({ preventScroll: true });
+    if (whole && glance) allBtn.current?.focus({ preventScroll: true });
     const next = whole ? undefined : slots.find((x) => "card" in x && unlistedKey(x.key));
     if (next) land.current = { key: next.key };
     fewer.current = whole;
@@ -2414,8 +2432,24 @@ export function NeedsYou() {
   const goneOnly = !kept.length && slots.every((x) => "gone" in x && !x.changed && !store.draft(x.key));
   const freeMark = { [HOLD_FREE]: "" };
   const nextAsk = glance === "phone" && !whole ? askable.find((x) => unlistedKey(x.key)) : null;
+  const fold = allOn.current && slots.length ? (
+    <button
+      ref={allBtn}
+      type="button"
+      className="nc-btn nc-quiet nc-all"
+      aria-label={whole ? undefined : `Show all ${slots.length}`}
+      aria-expanded={whole}
+      aria-controls={listId}
+      aria-disabled={canFold ? undefined : true}
+      data-hidden={JSON.stringify(hidden)}
+      onClick={canFold ? toggleAll : undefined}
+    >
+      {nextAsk && "card" in nextAsk ? <NextQuestion card={nextAsk.card} /> : null}
+      {whole ? "Show fewer" : "Show all"}
+    </button>
+  ) : null;
   const rows: (Slot | "fold")[] = [...listed];
-  if (allOn.current) rows.splice(whole || glance ? rows.length : columns, 0, "fold");
+  if (allOn.current && glance !== true) rows.splice(whole || glance ? rows.length : columns, 0, "fold");
   const jump = (key: string) => {
     if (!backTo(key)) return;
     if (unlistedKey(key)) setWhole(true);
@@ -2461,7 +2495,7 @@ export function NeedsYou() {
             </p>
           );
         })}
-        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} held={held} inline />} lead={showLead && leadSlot ? (
+        {glance ? <GlanceLine fold={glance === true ? fold : null} tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} held={held} inline />} lead={showLead && leadSlot ? (
               <button
                 type="button"
                 className="nc-jump nc-glance-jump"
@@ -2489,20 +2523,7 @@ export function NeedsYou() {
                       <div className="nc-next" role="group" aria-label={whole ? undefined : "Up next"}>
                         {preview ? <span className="nc-next-head">Up next</span> : null}
                         {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} jump={jump} />)}
-                        <button
-                          ref={allBtn}
-                          type="button"
-                          className="nc-btn nc-quiet nc-all"
-                          aria-label={whole ? undefined : `Show all ${slots.length}`}
-                          aria-expanded={whole}
-                          aria-controls={listId}
-                          aria-disabled={canFold ? undefined : true}
-                          data-hidden={JSON.stringify(hidden)}
-                          onClick={canFold ? toggleAll : undefined}
-                        >
-                          {nextAsk && "card" in nextAsk ? <NextQuestion card={nextAsk.card} /> : null}
-                          {whole ? "Show fewer" : "Show all"}
-                        </button>
+                        {fold}
                       </div>
                     </li>
                   );
@@ -2591,6 +2612,7 @@ export function NeedsYou() {
         ) : null}
         {menu}
       </div>
+      {glance === true ? <OverviewSlot eligible={listed.length > 0} /> : null}
     </div>
   );
 }

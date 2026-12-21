@@ -1660,8 +1660,16 @@ straight to the full panes, choose **Menu** > **Edit layout**, pick
 **Stacked Dispatch** under **Presets**, and press **Done** or `Esc`.
 The board remembers the selected preset for this width class across browsers,
 reloads and upgrades. **Reset** restores the current preset's arrangement.
-To read every ask in full without leaving Glance, press **Show all**, or
-use Focus or Maximize on Needs you.
+To read every ask in full without leaving Glance, press **Show all** beside
+the due count, or use Focus or Maximize on Needs you.
+
+The progress rings stay beside the decisions as you scroll through **Show
+all**. With nothing due or too little room, look at the top of
+**Initiatives**. Read the names in order, from the outer ring to the inner
+one. A dotted ring means the total is unknown or incomplete. Select an
+active initiative's name to inspect it or the rings to jump to the full
+list. When desktop Glance shows only completed initiatives, the names
+and rings are read-only.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
@@ -1714,6 +1722,16 @@ use Focus or Maximize on Needs you.
   at least that many: inspan sends the newest 50 events of each kind, so the
   filter cannot check older ones, and once the hour moves on the board cannot
   tell which of them have left it.
+- When the Initiatives pane is wider than 760 px, the chart beside **Last
+  hour** groups the listed merges and ticket starts into two-minute intervals.
+  The "list capped" label means the chart can show only the newest 50
+  events of each kind. It can appear alongside "partial". Hover over a bar
+  for counts or select it to see the events and their links. The chosen
+  interval holds its events while you read them. If the hour advances,
+  the chart shows the original intervals in local clock time.
+  With the chart focused, use the arrow keys, Home or End, then Enter.
+  Press Escape to clear the selection. The chart stays blank if no changes
+  were recorded and disappears if the history is unavailable.
 - Click the line, or press Enter or Space on it, to list each event, newest
   first: when inspan saw it, with the forge's merge time in its tooltip;
   Merged or Started; and the work item, linked to its evidence. A merge links

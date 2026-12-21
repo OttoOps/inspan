@@ -7,9 +7,10 @@ import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { matchingInitiatives } from "../filter/initiatives";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
-import { PhoneOverviewSlot, useGlance } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
 import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
+import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import { measureFit } from "../layout/stackedDispatch";
 import { hm, stamp } from "../shell/time";
@@ -20,7 +21,7 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
-import { PhoneOverview } from "./PhoneOverview";
+import { GlanceOverview } from "./GlanceOverview";
 import { Mark, type MarkState } from "./Mark";
 import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
 import { age, FlowIndex, shortRef } from "./needs";
@@ -432,6 +433,7 @@ const NEWS_ROOM = 88;
 const invKey = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key);
 
 interface Frame {
+  target: HTMLDivElement | null;
   inv: string[];
   body: string[];
   foot: string[];
@@ -461,10 +463,12 @@ export function Initiatives() {
   const now = useNow(AGE_TICK_MS);
   const store = useBoardStore();
   useEffect(() => store.watchFlow(), [store]);
-  const overview = useContext(PhoneOverviewSlot);
-  const shown = useInitRows(now, !!overview);
   const moved = useMovement();
-  const glance = useGlance();
+  const glance = useContext(GlanceContext);
+  const phone = glance === "phone";
+  const shown = useInitRows(now, phone);
+  const overview = useContext(GlanceOverviewSlot);
+  const revealPane = useRevealPane();
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
@@ -562,12 +566,13 @@ export function Initiatives() {
   const [fresh, asOfText, t3Text] = was?.notes ?? [freshNow, asOfNow, t3Now];
   const placed = new Set([...invSlots, ...bodySlots, ...footSlots].map((x) => x.key));
   const arrived = [...inv.map(invKey), ...rows.map((x) => x.id)].filter((k) => !placed.has(k));
-  frame.current = { inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
+  const target = was && glance === true && (!was.target || was.target.isConnected) ? was.target : overview?.target ?? null;
+  frame.current = { target, inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
   if (!was) {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
   }
-  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...(overview && { includeRollup: true }) }, from);
+  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...(phone && { includeRollup: true }) }, from);
   const leaving = (key: string) => {
     const el = [...(pane.current?.querySelectorAll<HTMLElement>("tr[data-init]") ?? [])].find((r) => r.dataset.init === key);
     if (el) sizes.current.set(key, el.getBoundingClientRect().height);
@@ -598,6 +603,25 @@ export function Initiatives() {
     </button>
   ) : null;
   const total = bodySlots.length + footSlots.length;
+  const rollups = v?.initiatives ?? [];
+  const progress = overview ? (
+    <GlanceOverview
+      slots={phone ? [...bodySlots, ...footSlots] : bodySlots}
+      completed={phone || bodySlots.length ? [] : rollups.filter((r) => r.completed)}
+      filtered={shown.filter.on}
+      uncertain={!!(asOfNow || freshNow || t3Now || flow?.error || (flow && !flow.data) || arrived.length)}
+      onInspect={onInspect}
+      onAll={() => {
+        if (!pane.current) return;
+        if (phone) return pane.current.querySelector<HTMLElement>(".phone-heading")?.focus();
+        revealPane("initiatives");
+        requestAnimationFrame(() => {
+          const first = pane.current?.querySelector<HTMLElement>("tbody tr[data-init]");
+          if (first) focusStop(first);
+        });
+      }}
+    />
+  ) : null;
   return (
     <div
       ref={paneRef}
@@ -610,26 +634,15 @@ export function Initiatives() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {overview ? createPortal(
-        <div {...hold.also}>
-          <PhoneOverview
-            slots={[...bodySlots, ...footSlots]}
-            filtered={shown.filter.on}
-            uncertain={!!(asOfNow || freshNow || t3Now || flow?.error || (flow && !flow.data) || arrived.length)}
-            onInspect={onInspect}
-            onAll={() => pane.current?.querySelector<HTMLElement>(".phone-heading")?.focus()}
-          />
-        </div>,
-        overview,
-      ) : null}
+      {target ? createPortal(<div {...hold.also}>{progress}</div>, target) : progress}
       {glance ? <GlanceMovement held={hold.held} moved={moved} /> : null}
-      {overview ? <h2 className="phone-heading" tabIndex={-1}>All initiatives</h2> : null}
+      {phone ? <h2 className="phone-heading" tabIndex={-1}>All initiatives</h2> : null}
       {fresh ? (
         <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}
         </p>
       ) : null}
-      <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={glance} />
+      <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={!!glance} />
       {total === 0 ? (
         <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
       ) : glance ? (

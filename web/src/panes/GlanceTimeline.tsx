@@ -30,15 +30,16 @@ interface TimelineProps {
   choose: (i: number | null) => void;
 }
 
-export function PhoneTimeline({ periods, heldFrom, selected, choose }: TimelineProps) {
+export function GlanceTimeline({ periods, heldFrom, selected, choose }: TimelineProps) {
   const [hover, setHover] = useState<number | null>(null);
+  const bars = useRef<HTMLSpanElement>(null);
   const origin = useRef(0);
   const dragged = useRef(false);
   const current = hover ?? selected;
   const inspect = current === null ? null : periods[current];
   const max = Math.max(1, ...periods.map((p) => p.merge + p.start));
   const index = (e: PointerEvent<HTMLButtonElement>) => {
-    const box = e.currentTarget.getBoundingClientRect();
+    const box = (bars.current ?? e.currentTarget).getBoundingClientRect();
     return Math.min(COUNT - 1, Math.max(0, Math.floor(COUNT * (e.clientX - box.left) / box.width)));
   };
   return (
@@ -61,6 +62,7 @@ export function PhoneTimeline({ periods, heldFrom, selected, choose }: TimelineP
       onBlur={() => setHover(null)}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
+          if (current !== null) e.preventDefault();
           setHover(null);
           choose(null);
           return;
@@ -78,7 +80,7 @@ export function PhoneTimeline({ periods, heldFrom, selected, choose }: TimelineP
         setHover(null);
       }}
     >
-      <span className="pg-bars" aria-hidden="true">
+      <span ref={bars} className="pg-bars" aria-hidden="true">
         {periods.map((p, i) => (
           <span key={i} data-dim={current !== null && current !== i ? "" : undefined}>
             {p.merge ? <i style={{ height: `${p.merge * 100 / max}%` }} /> : null}
