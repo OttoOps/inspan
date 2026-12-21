@@ -16,6 +16,7 @@ use crate::harness::{
     WorkspaceStrategy,
 };
 use crate::merge::checks;
+use crate::report_state::{IssueAsk, ReadOutcome};
 use crate::store::{Identity, LaunchModel, Link, LinkPr, LooseSource, WaitingItem};
 use crate::wf::{Wf, capped, header};
 
@@ -141,6 +142,7 @@ enum TargetTicket {
     One(Box<Link>),
     Ambiguous,
     AmbiguousFiling,
+    VerifyIssue(IssueAsk),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1015,6 +1017,7 @@ impl Wf {
         number: u64,
         closing_issues: &[ClosingIssue],
         closing_truncated: bool,
+        verified: Option<&ClosingIssue>,
     ) -> Result<TargetTicket> {
         let tickets = self.store.children(BOARD, true)?;
         let canon_repo = self.canonical_github_repo(repo).to_ascii_lowercase();
@@ -1074,7 +1077,26 @@ impl Wf {
             }
             let row = route.row;
             if !row.issue_ref.is_empty() && closing_issues.is_empty() {
-                let by_issue = crate::loose::issue_tickets(&tickets, &row.issue_ref, row.issue_node.as_deref());
+                let mut by_issue = crate::loose::issue_tickets(&tickets, &row.issue_ref, row.issue_node.as_deref());
+                if let Some(node) = &row.issue_node
+                    && !by_issue.iter().any(|t| t.identity.issue_node.is_some())
+                    && tickets.iter().any(|t| {
+                        t.identity.issue_node.is_none()
+                            && t.identity.issue.as_deref().and_then(crate::board::parse_github_issue_only).is_some()
+                    })
+                {
+                    let Some(current) = verified.filter(|v| v.node.as_ref() == Some(node)) else {
+                        let issue = crate::board::parse_github_issue_only(&row.issue_ref)
+                            .ok_or_else(|| anyhow!("invalid reported issue address"))?;
+                        let (owner, repo, number) = issue.github_parts().expect("GitHub issue");
+                        return Ok(TargetTicket::VerifyIssue(IssueAsk {
+                            repo: format!("{owner}/{repo}"),
+                            number,
+                            node: Some(node.clone()),
+                        }));
+                    };
+                    by_issue = crate::loose::issue_tickets(&tickets, &current.slug, Some(node));
+                }
                 if by_issue.len() > 1 {
                     return Ok(TargetTicket::Ambiguous);
                 }
@@ -1089,6 +1111,21 @@ impl Wf {
             }
         }
         Ok(TargetTicket::None)
+    }
+
+    async fn verify_loose_issue(&self, ask: IssueAsk) -> Result<ClosingIssue> {
+        let reads = crate::github::owner_read_for(
+            crate::wf::issue_verify_budget(),
+            self.host.issue_states(std::slice::from_ref(&ask)),
+        )
+        .await?;
+        let [ReadOutcome::Found(facts)] = reads.as_slice() else {
+            bail!("could not verify the reported issue on GitHub. Retry before routing this fix");
+        };
+        if Some(&facts.node_id) != ask.node.as_ref() {
+            bail!("GitHub returned a different issue. Retry before routing this fix");
+        }
+        Ok(ClosingIssue { slug: format!("{}#{}", facts.repo, facts.number), node: ask.node })
     }
 
     async fn verify_project_push_target(
@@ -1222,7 +1259,7 @@ impl Wf {
         } else {
             return LooseEligibility::Ineligible(format!("Could not verify {noun} author; act on {forge} or dismiss."));
         }
-        match self.loose_target_ticket(repo, number, &o.closing_issues, o.closing_issues_truncated) {
+        match self.loose_target_ticket(repo, number, &o.closing_issues, o.closing_issues_truncated, None) {
             Ok(TargetTicket::One(_)) => return LooseEligibility::Eligible,
             Ok(TargetTicket::Ambiguous) => {
                 return LooseEligibility::Ineligible(format!(
@@ -1234,7 +1271,7 @@ impl Wf {
                     "Multiple issue reports match this {noun}. Name the issue in wf.pr or act on {forge}."
                 ));
             }
-            Ok(TargetTicket::None) | Err(_) => {}
+            Ok(TargetTicket::None | TargetTicket::VerifyIssue(_)) | Err(_) => {}
         }
         let Some(head_branch) = o.head_branch.as_deref().filter(|b| !b.trim().is_empty()) else {
             return LooseEligibility::Ineligible(format!("{noun} branch unavailable; act on {forge} or dismiss."));
@@ -2093,16 +2130,25 @@ impl Wf {
 
         // Route to an existing open board ticket when present (including one that directly owns the PR),
         // refuse ambiguous multi-ticket matches, and refuse PRs owned by a child worker.
-        let target_ticket = {
-            let _g = self.lock.lock().await;
+        let mut verified = None;
+        let target_ticket = loop {
+            let guard = self.lock.lock().await;
             self.check_card_still_open(card, want)?;
             match self.loose_target_ticket(
                 &loose.repo,
                 loose.number,
                 &live.closing_issues,
                 live.closing_issues_truncated,
+                verified.as_ref(),
             )? {
-                TargetTicket::One(ln) => Some(*ln),
+                TargetTicket::One(ln) => break Some(*ln),
+                TargetTicket::VerifyIssue(ask) => {
+                    drop(guard);
+                    if verified.is_some() {
+                        bail!("the reported issue changed during verification. Retry this fix");
+                    }
+                    verified = Some(self.verify_loose_issue(ask).await?);
+                }
                 TargetTicket::AmbiguousFiling => {
                     bail!(
                         "multiple issue reports match {}#{}. Name the issue in wf.pr before retrying",
@@ -2127,7 +2173,7 @@ impl Wf {
                             card.id
                         );
                     }
-                    None
+                    break None;
                 }
             }
         };
@@ -2549,7 +2595,9 @@ impl Wf {
                             loose.number,
                             &cur_live.closing_issues,
                             cur_live.closing_issues_truncated,
+                            verified.as_ref(),
                         )? {
+                            TargetTicket::VerifyIssue(_) => bail!("the issue needs verification. Retry this fix"),
                             TargetTicket::One(ln) => {
                                 bail!(
                                     "an open ticket ({}) now covers {}#{}; retry to route to it",

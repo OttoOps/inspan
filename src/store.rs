@@ -1535,6 +1535,12 @@ pub struct LoosePr {
     pub checked_at: Option<String>,
 }
 
+#[derive(Default)]
+pub(crate) struct ReportTargets {
+    pub active: HashSet<i64>,
+    pub covered: HashSet<String>,
+}
+
 pub(crate) struct ClosingClaim {
     pub seq: i64,
     pub row: LoosePr,
@@ -9109,7 +9115,7 @@ impl Store {
         &self,
         read: &ReportRead,
         returning: &HashSet<String>,
-        active: Option<&HashSet<i64>>,
+        targets: Option<&ReportTargets>,
     ) -> Result<(bool, Option<i64>)> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -9132,9 +9138,9 @@ impl Store {
                 .collect::<rusqlite::Result<Vec<_>>>()?
             };
             for (row, key, raw, seq) in rows {
-                if let Some(active) = active
-                    && !seq.is_some_and(|id| active.contains(&id))
-                    && !(table == "launched_reports" && returning.contains(&key))
+                if let Some(targets) = targets
+                    && !seq.is_some_and(|id| targets.active.contains(&id))
+                    && !(table == "launched_reports" && (returning.contains(&key) || targets.covered.contains(&key)))
                 {
                     continue;
                 }

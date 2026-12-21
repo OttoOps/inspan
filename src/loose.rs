@@ -168,7 +168,20 @@ impl LoosePr {
     }
 
     pub(crate) fn route(mut self, reports: &[(Option<i64>, NewIssue)]) -> LooseRoute {
-        let ambiguous_filing = !self.source.yields() && self.follow_filing(reports).is_err();
+        let ambiguous_filing = if self.source.yields() {
+            false
+        } else if self.issue_seq.is_none() && self.issue_node.is_some() {
+            if let Some((_, report)) = reports
+                .iter()
+                .filter(|(_, i)| i.thread == self.thread && i.github.node_id == self.issue_node)
+                .max_by_key(|(_, i)| i.github.checked_at.as_deref().and_then(crate::clock::parse_ts))
+            {
+                self.follow_report(report);
+            }
+            false
+        } else {
+            self.follow_filing(reports).is_err()
+        };
         if ambiguous_filing {
             self.issue_ref.clear();
             self.issue.clear();

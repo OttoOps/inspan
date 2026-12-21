@@ -670,10 +670,15 @@ records these layouts at each reference size.
   and its actions follow the original report to its current address.
   For PR rows without a filing number, the board checks the reporting
   thread and issue node id. If it lacks the node id too, it checks the
-  original issue address. When several reports match, the board leaves
-  the issue link blank. If no ticket already owns the PR or matches a live
-  closing reference, the board also refuses to launch a fix. The reporting
-  thread can name the issue in `wf.pr` to resolve the ambiguity.
+  original issue address. A PR with a verified node can follow that node
+  across several filings. When the board can't tell which issue a PR
+  belongs to, it leaves the issue link blank. If no ticket already owns
+  the PR or matches a live closing reference, the board also refuses to
+  launch a fix. The reporting thread can name the issue in `wf.pr` to
+  resolve the ambiguity.
+  Before routing a fix by a ticket's address alone, the board asks GitHub
+  for the current address of the PR's verified issue. If GitHub can't
+  confirm the node, the action stops and you can retry it.
   The row goes to the ticket, including a ticket
   joined with no `issue` whose label matches the report, or else to the
   thread that reported the issue, and counts toward that thread's 10. A
@@ -4050,8 +4055,11 @@ on GitHub reads `open` again. The last read is the newer of `checkedAt` and
 has given an entry its node id, later reads ask GitHub by that id, and
 entries with the same node id share one read. A closed entry stays on the
 list, and a merged pull request in `coveredBy` doesn't change `state`.
-inspan doesn't read a dismissed entry or one whose ticket is open or still
-launching, so it keeps the `github` it had. An entry launched as a ticket
+inspan skips dismissed entries and usually skips entries whose ticket is
+open or still launching. If a loose PR depends on a verified issue and the
+ticket matches only by address, inspan still checks the node when due.
+That check can find a transfer without returning a covered report to the
+list. An entry launched as a ticket
 leaves the list, and once that ticket has finished, inspan reads it every 6
 hours until GitHub has shown its issue closed for 30 days, by `closedAt` or
 else by when inspan saw the close. When such a read finds the issue open
