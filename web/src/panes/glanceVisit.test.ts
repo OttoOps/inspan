@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from "vitest";
+import { history, merge, MIN, start } from "../test/history";
+import { NOW } from "../test/tickets";
+import type { PrefStorage } from "../theme/prefs";
+import { changedGroups, readVisit, recentActivity, saveVisit, VISIT_KEY, type Visit } from "./glanceVisit";
+import { movementOf } from "./movement";
+
+const id = "initiative 71";
+const key = "b".repeat(32);
+const session = "a".repeat(32);
+const previous: Visit = { session, at: NOW - 5 * MIN, through: NOW - 5 * MIN, groups: { [key]: { state: "blocked", running: false } } };
+
+describe("visits to Glance", () => {
+  it("distinguishes the merge, an end to the block and confirmed activity", () => {
+    const m = movementOf(history([merge(12, 1), start("t1", 8)]), NOW);
+    expect(recentActivity(previous, m)).toEqual({ merges: 1, starts: 0 });
+    const change = (current: Visit) => changedGroups(previous, current, [id], [key]);
+    expect(change({ ...previous, at: NOW })).toEqual([]);
+    const ready = { state: "waiting" as const, running: false };
+    expect(change({ ...previous, groups: { [key]: ready } })).toEqual([{ id, before: previous.groups[key], now: ready }]);
+    const running = { state: "moving" as const, running: true };
+    expect(change({ ...previous, groups: { [key]: running } })[0]?.now).toEqual(running);
+    const sibling = { state: "blocked" as const, running: true };
+    expect(change({ ...previous, groups: { [key]: sibling } })[0]?.now).toEqual(sibling);
+  });
+
+  it("never infers completion for a vanished project or compares unrelated sessions", () => {
+    const other: Visit = { ...previous, at: NOW, groups: { [key]: { state: "done", running: false } } };
+    expect(changedGroups(previous, other, [id], [key])).toHaveLength(1);
+    expect(changedGroups(previous, { ...other, groups: {} }, [id], [key])).toEqual([]);
+    expect(changedGroups(previous, { ...other, session: "c".repeat(32) }, [id], [key])).toEqual([]);
+    expect(changedGroups(previous, { ...other, at: previous.at - 1 }, [id], [key])).toEqual([]);
+  });
+
+  it("counts observed changes once and only from fully covered intervals", () => {
+    const m = movementOf(history([merge(1, 4), start("t3", 0), start("t3", 1), start("t2", 5)]), NOW);
+    expect(recentActivity(previous, m)).toEqual({ merges: 1, starts: 1 });
+    expect(recentActivity({ ...previous, through: NOW - 61 * MIN }, m)).toBeNull();
+    expect(recentActivity({ ...previous, through: null }, m)).toBeNull();
+    for (const variant of [
+      { asOf: previous.through! - 1 }, { filtered: true }, { offline: NOW }, { state: "unknown" as const },
+      { gaps: [{ kind: "watcher" as const, since: null }] }, { starts: { count: 3, exact: true } },
+      { merges: { count: 1, exact: false } },
+    ]) expect(recentActivity(previous, { ...m, ...variant })).toBeNull();
+  });
+
+  it("ignores invalid, expired, unavailable and newer stored observations", () => {
+    const data = new Map<string, string>();
+    const store: PrefStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    for (const raw of ["", "null", "{", "[]", JSON.stringify({ ...previous, groups: { bad: {} } }), JSON.stringify({ ...previous, groups: { [key]: null } })]) {
+      data.set(VISIT_KEY, raw);
+      expect(readVisit(store, NOW)).toBeNull();
+    }
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(NOW);
+      saveVisit(store, previous);
+      saveVisit(store, { ...previous, at: NOW, through: NOW - 20 * MIN });
+      saveVisit(store, { ...previous, at: NOW - 15 * MIN });
+      expect(readVisit(store, NOW)).toEqual(previous);
+      expect(readVisit(store, NOW - 10 * MIN)).toBeNull();
+      expect(readVisit(store, NOW + 8 * 86400_000)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    const denied = () => { throw new Error("Storage blocked"); };
+    expect(readVisit({ ...store, getItem: denied }, NOW)).toBeNull();
+    expect(() => saveVisit({ ...store, setItem: denied }, previous)).not.toThrow();
+  });
+});
