@@ -1198,9 +1198,13 @@ impl Manager {
             (None, Some(cuda @ (Flavor::Cuda12 | Flavor::Cuda13)))
                 if Flavor::for_driver(probe.driver) == Flavor::Cpu =>
             {
-                let current = self.capabilities(cuda, &device).await;
-                device_error = current.as_ref().err().cloned().or(device_error);
-                current.ok()
+                device_error = Some(match self.capabilities(cuda, &device).await {
+                    Err(why) => why,
+                    Ok(_) => format!(
+                        "decisions.unridden.device is {device:?}, but inspan could not confirm a compatible NVIDIA driver"
+                    ),
+                });
+                None
             }
             _ => caps,
         };

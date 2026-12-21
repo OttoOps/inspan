@@ -273,8 +273,9 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
   if (!local && !any && !installing) return null;
 
   const off = busy !== "" || !!confirm;
+  const deviceRefused = isDeviceRefusal(status.refused);
   const headline: Line = !status.supported
-    ? { text: isDeviceRefusal(status.refused) ? "Check the Unridden device setting." : "This machine can't run a local model.", tone: "bad" }
+    ? { text: deviceRefused ? "Check the Unridden device setting." : "This machine can't run a local model.", tone: "bad" }
     : installing
       ? { text: `Installing ${modelName(status, job.model)}.`, tone: "" }
       : !status.models.some((m) => m.installed)
@@ -456,7 +457,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
             {workerLine(worker, status).text}
           </p>
           <div className="md-acts">
-            <button className="pbtn go" type="button" id="unridden-start" disabled={off || installing || w === "ready" || w === "starting"} onClick={() => workerAct("start")}>
+            <button className="pbtn go" type="button" id="unridden-start" disabled={off || installing || deviceRefused || w === "ready" || w === "starting"} onClick={() => workerAct("start")}>
               Start
             </button>
             <button className="pbtn" type="button" id="unridden-stop" disabled={off || w === "stopped"} onClick={() => workerAct("stop")}>
@@ -469,7 +470,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               Test
             </button>
           </div>
-          {w !== "ready" ? <p className="meta">Test asks the running model a made-up question. Start the worker and wait for it to be ready first.</p> : null}
+          {w !== "ready" && !deviceRefused ? <p className="meta">Test asks the running model a made-up question. Start the worker and wait for it to be ready first.</p> : null}
           {shownTest ? (
             <p className={tone(shownTest)} id="unridden-tested" aria-live="polite">
               {shownTest.text}

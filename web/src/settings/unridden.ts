@@ -151,6 +151,7 @@ export function workerLine(w: UnriddenWorker, s: UnriddenStatus | null): Line {
   const name = modelName(s, w.model);
   switch (w.state) {
     case "installed":
+      if (s && isDeviceRefusal(s.refused)) return { text: "Installed, not running.", tone: "" };
       return { text: `Installed, not running. Start loads ${name}; so does the first board question.`, tone: "" };
     case "starting":
       return { text: `Starting: loading ${name}. This can take minutes.`, tone: "" };
