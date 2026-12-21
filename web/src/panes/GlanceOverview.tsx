@@ -11,6 +11,7 @@ import { activityLabel, glanceState, type GlanceScope, type GlanceState, type gl
 import { GlanceChanges } from "./GlanceChanges";
 import { useGlanceVisit } from "./glanceVisit";
 import { GlanceProjects, Progress } from "./GlanceProjects";
+import { ProjectButton } from "./GlanceProjectDetails";
 import { downstream, headline, projectNames, taskTitle } from "./glanceBrief";
 import { LastHour } from "./GlanceMovement";
 import { type GlanceRow, unread } from "./initiatives";
@@ -190,16 +191,16 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   ) : null;
   const deferOther = brief && other && (!other.workers.length || named.includes(other));
   const extraWork = other ? (
-    <button type="button" className="pg-elsewhere" onClick={e => onInspect(other.id, e.currentTarget)}>
+    <ProjectButton className="pg-elsewhere" row={other} label={workName(other)} onInspect={onInspect}>
       <span><b>{workName(other)}</b> · {activityLabel(other)} · {taskTitle(other.motion)}</span>
       <Icon name="chevron" small />
-    </button>
+    </ProjectButton>
   ) : null;
   const context = (row: GlanceRow, fresh: boolean) => (
-    <button type="button" className="pg-parent" title={row.name} aria-disabled={!fresh || undefined} onClick={fresh ? e => onInspect(row.id, e.currentTarget) : undefined}>
+    <ProjectButton className="pg-parent" row={row} label={workName(row)} title={row.name} gone={!fresh} onInspect={onInspect}>
       <span>{workName(row)}</span>
       <Progress row={row} />
-    </button>
+    </ProjectButton>
   );
   const preview = (more || selected || revealRestored ? cards : cards.slice(0, 3)).map((c, i) => {
     const key = cardKey(c);
@@ -255,7 +256,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
               )}
             </div> : update}
           </div>
-          <GlanceChanges key={board.service?.modelsSession} held={holdComparison} since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} onInspect={onInspect} onHistory={() => onDetails("history")} />
+          <GlanceChanges key={board.service?.modelsSession} held={holdComparison} since={since} arrivals={arrivals} onArrivals={showArrivals} names={names} projects={lists.all.items} onInspect={onInspect} onHistory={() => onDetails("history")} />
           <LastHour movement={moved.movement} view={view} brief={briefLayout && !waitingOnYou} onOpen={() => onDetails("history")} />
         </div>
         {uncertain || hidden || d.attention.pending.length ? (

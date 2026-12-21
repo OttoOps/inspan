@@ -23,6 +23,7 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { glancePortfolio, type GlanceList, type GlanceScope } from "./glance";
 import { GlanceOverview } from "./GlanceOverview";
+import { ProjectDisclosure, useProjectDetails } from "./GlanceProjectDetails";
 import { Mark, type MarkState } from "./Mark";
 import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
 import { age, FlowIndex, shortRef } from "./needs";
@@ -189,18 +190,18 @@ type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
 type OnInspect = (id: string, from: HTMLElement) => void;
 
-const rowClick = (id: string, onInspect: OnInspect) => (e: MouseEvent<HTMLTableRowElement>) => {
+const rowClick = (e: MouseEvent<HTMLTableRowElement>) => {
   const t = e.target as HTMLElement;
   if (e.defaultPrevented || e.button !== 0 || t.closest("a, button")) return;
-  const go = e.currentTarget.querySelector<HTMLElement>(".ini-go");
+  const go = e.currentTarget.querySelector<HTMLButtonElement>(".ini-summary, .ini-go");
   if (!go) return;
   go.focus({ preventScroll: true });
-  onInspect(id, go);
+  go.click();
 };
 
 function GoButton({ x, inspected, onInspect }: { x: InitRow; inspected: boolean; onInspect: OnInspect }) {
   return (
-    <button type="button" className="ini-go" aria-label={`Inspect ${x.name}`} title={`Inspect ${x.name}`} aria-pressed={inspected} onClick={(e) => onInspect(x.id, e.currentTarget)}>
+    <button type="button" className="ini-go" aria-haspopup="dialog" aria-label={`Inspect ${x.name}`} title={`Inspect ${x.name}`} aria-pressed={inspected} onClick={(e) => onInspect(x.id, e.currentTarget)}>
       ›
     </button>
   );
@@ -268,6 +269,7 @@ function MileCell({ mile, links }: { mile: Milestone | null; links: Links }) {
 }
 
 function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: GlanceRow; removed: ReadonlySet<string>; inspected: boolean; onInspect: OnInspect; jump: Jump; links: Links }) {
+  const details = useProjectDetails(x, onInspect);
   const done = doneOf(x);
   const cap = capacityOf(x);
   const p = x.progress;
@@ -287,10 +289,12 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
     x.launch,
     aside,
   ].filter(Boolean);
-  return (
-    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick(x.id, onInspect)}>
+  const line = (
+    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
       <td className="ini-g-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
-        <span className="ini-name">{x.name}</span>
+        {details.inline ? (
+          <button type="button" className="ini-summary ini-name" {...details.trigger}>{x.name}</button>
+        ) : <span className="ini-name">{x.name}</span>}
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
       </td>
@@ -361,6 +365,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
       </td>
     </tr>
   );
+  return <>{line}{details.panel ? <tr className="ini-details" data-key={x.id}><td colSpan={7}>{details.panel}</td></tr> : null}</>;
 }
 
 function Row({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
@@ -368,7 +373,7 @@ function Row({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boole
   const asks = x.asks;
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
   return (
-    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick(x.id, onInspect)}>
+    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
         <span className="ini-name">{x.name}</span>
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
@@ -475,6 +480,12 @@ function useTightBody(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
   }, [pane, ready]);
 }
 
+function rowHeight(el: HTMLElement) {
+  const next = el.nextElementSibling;
+  const end = next?.matches(".ini-details") ? next : el;
+  return end.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
+}
+
 export function Initiatives() {
   const now = useNow(AGE_TICK_MS);
   const store = useBoardStore();
@@ -486,6 +497,7 @@ export function Initiatives() {
   const shown = useInitRows(now, portfolio);
   const [chosen, choose] = useState<GlanceScope | null>(null);
   const [pick, select] = useState<GlanceList>("all");
+  const [project, setProject] = useState<string | null>(null);
   const overview = useContext(GlanceOverviewSlot);
   const revealPane = useRevealPane();
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
@@ -542,7 +554,7 @@ export function Initiatives() {
     const root = pane.current;
     if (!root) return;
     for (const el of root.querySelectorAll<HTMLElement>("tr[data-init]")) {
-      sizes.current.set(el.dataset.init ?? "", el.getBoundingClientRect().height);
+      sizes.current.set(el.dataset.init ?? "", rowHeight(el));
     }
     const a = document.activeElement;
     const k = focusKey.current;
@@ -562,6 +574,7 @@ export function Initiatives() {
     const previous = overview?.selection?.current;
     const saved = glance && previous?.filter === shown.filter.sig ? previous : null;
     select(saved?.status ?? saved?.scope ?? "all");
+    setProject(null);
     choose(saved?.scope ?? null);
     frame.current = null;
   }
@@ -600,7 +613,7 @@ export function Initiatives() {
   const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...(portfolio && { includeRollup: true }) }, from);
   const leaving = (key: string) => {
     const el = [...(pane.current?.querySelectorAll<HTMLElement>("tr[data-init]") ?? [])].find((r) => r.dataset.init === key);
-    if (el) sizes.current.set(key, el.getBoundingClientRect().height);
+    if (el) sizes.current.set(key, rowHeight(el));
     return sizes.current.get(key);
   };
   const row = ({ key, x, gone }: Kept<GlanceRow>) => {
@@ -609,6 +622,7 @@ export function Initiatives() {
     return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
   };
   const showHeld = () => {
+    setProject(null);
     select("all");
     choose("all");
     land.current = arrived[0] ?? null;
@@ -637,6 +651,7 @@ export function Initiatives() {
   const work = scope === "workers" || scope === "tickets" ? lists[scope] : null;
   const selected = status ?? (scope === "current" ? lists.current : lists.all);
   const show = (next: GlanceList, stay = false) => {
+    setProject(null);
     if (next === "all" || next === "current") choose(next);
     select(next);
     if (stay) return overview?.revealInitiatives?.();
@@ -683,7 +698,7 @@ export function Initiatives() {
       jump={jump}
     />
   ) : null;
-  return (
+  const content = (
     <div
       ref={paneRef}
       className="ini-pane"
@@ -776,6 +791,7 @@ export function Initiatives() {
       {news && newsAt.current ? createPortal(news, newsAt.current) : news}
     </div>
   );
+  return <ProjectDisclosure.Provider value={target && !phone ? { open: project, select: setProject } : null}>{content}</ProjectDisclosure.Provider>;
 }
 
 export function useInitiativesSummary(): PaneSummary {

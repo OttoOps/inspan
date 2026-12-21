@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef } from "react";
 import { hmAt, stamp } from "../shell/time";
 import { Icon } from "../layout/icons";
 import type { GlanceState } from "./glance";
+import { ProjectButton } from "./GlanceProjectDetails";
+import type { GlanceRow, Kept } from "./initiatives";
 import { prerequisiteDelta, workerCountChanged, type Transition, type useGlanceVisit } from "./glanceVisit";
 
 const label: Record<GlanceState, string> = {
@@ -51,6 +53,7 @@ interface ChangesProps {
   held: boolean;
   since: ReturnType<typeof useGlanceVisit>["since"];
   names: Map<string, string>;
+  projects: Kept<GlanceRow>[];
   arrivals: number;
   onArrivals: () => void;
   onInspect: (id: string, from: HTMLElement) => void;
@@ -58,14 +61,15 @@ interface ChangesProps {
 }
 
 export function GlanceChanges(props: ChangesProps) {
-  const saved = useRef<Pick<ChangesProps, "since" | "names" | "arrivals"> | null>(null);
+  const saved = useRef<Pick<ChangesProps, "since" | "names" | "arrivals" | "projects"> | null>(null);
   const { held, onArrivals, onInspect, onHistory } = props;
-  const { since, names, arrivals } = held && saved.current ? saved.current : props;
+  const { since, names, arrivals, projects } = held && saved.current ? saved.current : props;
   useLayoutEffect(() => {
-    if (!held) saved.current = { since, names, arrivals };
+    if (!held) saved.current = { since, names, arrivals, projects };
   });
   if (!since) return null;
-  const changes = since.changes.filter(change => names.has(change.id))
+  const byId = new Map(projects.map(p => [p.x.id, p]));
+  const changes = since.changes.filter(change => names.has(change.id) && byId.has(change.id))
     .sort((a, b) => priority[a.now.state] - priority[b.now.state]);
   const { activity, at } = since;
   const lead = changes[0];
@@ -90,13 +94,13 @@ export function GlanceChanges(props: ChangesProps) {
         <span>Compared with your last visit at {title ?? hmAt(at)} on this device</span>
         {incoming ? <button type="button" aria-disabled={held || undefined} onClick={held ? undefined : onArrivals}>Review {incoming}<Icon name="chevron" small /></button> : null}
         {changes.map(({ id, before, now }) => (
-          <button key={id} type="button" aria-disabled={held || undefined} onClick={held ? undefined : e => onInspect(id, e.currentTarget)}>
+          <ProjectButton key={id} row={byId.get(id)!.x} label={names.get(id)} gone={held || byId.get(id)!.gone} onInspect={onInspect}>
             <b>{names.get(id)}</b>
             {status(before) !== status(now) ? <span>{status(before)} → <strong data-state={now.state}>{status(now)}</strong></span> : null}
             {workerCountChanged(before, now) ? <span>{count(before.workers!, "worker")} → <strong>{count(now.workers!, "worker")}</strong></span> : null}
             {prerequisiteDelta(before, now) ? <span>{count(before.prerequisites!, "prerequisite")} → <strong>{count(now.prerequisites!, "prerequisite")}</strong></span> : null}
             <Icon name="chevron" small />
-          </button>
+          </ProjectButton>
         ))}
         {recent ? <button type="button" aria-disabled={held || undefined} onClick={held ? undefined : onHistory}>{unavailable ? recent : `Recorded since then · ${recent}`}<Icon name="chevron" small /></button> : null}
       </div>

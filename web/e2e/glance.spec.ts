@@ -794,12 +794,18 @@ test("a burst of asks leaves Initiatives in reach, and the keyboard walks its ro
   await expect(first).toBeFocused();
   const name = await first.locator(".ini-name").innerText();
   await page.keyboard.press("Enter");
+  const facts = page.getByRole("region", { name: name + " details" });
+  await expect(facts).toBeVisible();
+  await expect(first.locator(".ini-summary")).toBeFocused();
+  await facts.getByRole("button", { name: "Open full inspector" }).click();
   const drawer = page.getByRole("dialog");
   await expect(drawer.getByRole("heading", { level: 2 })).toContainText(name);
   await expect(first).toHaveAttribute("data-inspected", "true");
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
-  await expect(first.locator(".ini-go")).toBeFocused();
+  await expect(facts.getByRole("button", { name: "Open full inspector" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(first.locator(".ini-summary")).toBeFocused();
 });
 
 test("a live refresh updates a row in place, and holds the rows while the pointer is on them", async ({ page }) => {
@@ -852,7 +858,7 @@ test("an initiative with queued work and no ticket gets one row in Glance and th
   await away(page);
   await expect(effort(page, "track:refunds").locator(".ini-g-state")).toContainText("2 ready · execution slots full");
 
-  await row.locator(".ini-g-name").click();
+  await row.locator(".ini-go").click();
   const drawer = page.getByRole("dialog");
   await expect(drawer.getByRole("heading", { level: 2 })).toHaveText("Payouts");
   await page.keyboard.press("Escape");
@@ -1211,10 +1217,7 @@ test.describe("initiative details from a Glance row", () => {
     await row.scrollIntoViewIfNeeded();
     const top = await body.evaluate((el) => el.scrollTop);
     expect(top).toBeGreaterThan(0);
-    await row.evaluate((el) => {
-      el.tabIndex = -1;
-      el.focus({ preventScroll: true });
-    });
+    await row.locator(".ini-go").focus();
     await page.keyboard.press("Enter");
 
     const d = drawer(page);
@@ -1263,7 +1266,7 @@ test.describe("initiative details from a Glance row", () => {
       await expect(ini(page).locator("tbody tr[data-init]")).toHaveCount(1);
       await away(page);
       const row = effort(page, "run-2");
-      await row.locator(".ini-g-name").tap();
+      await row.locator(".ini-go").tap();
       const d = drawer(page);
       await expect(d.getByRole("heading", { level: 2 })).toHaveText("Search reindex");
       await expect(d.locator('[data-needs="quiet"]')).toHaveText("Nothing due");
@@ -1284,7 +1287,7 @@ test.describe("initiative details from a Glance row", () => {
     await box.fill("Sync engine v2");
     await expect(ini(page).locator("tbody tr[data-init]")).toHaveCount(1);
     await away(page);
-    await effort(page, "run-1").locator(".ini-g-name").click();
+    await effort(page, "run-1").locator(".ini-go").click();
     const d = drawer(page);
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
     const go = d.getByRole("region", { name: /^Needs you/ }).getByRole("button", { name: "Go to card c0 widgets#12 in Needs you" });
@@ -1316,7 +1319,7 @@ test.describe("initiative details from a Glance row", () => {
     const state = effortBoard(cards, [widget, gadget, ...tree.slice(1)]);
     await openEfforts(page, cards, { state, flow: effortFlow(both) });
     const row = effort(page, "run-1");
-    await row.locator(".ini-g-name").click();
+    await row.locator(".ini-go").click();
     const d = drawer(page);
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
     const asks = d.getByRole("region", { name: /^Needs you/ });
@@ -1344,7 +1347,7 @@ test.describe("initiative details from a Glance row", () => {
     const next = order[order.indexOf("run-1") + 1] ?? "";
     expect(next).not.toBe("");
     const row = effort(page, "run-1");
-    await row.locator(".ini-g-name").click();
+    await row.locator(".ini-go").click();
     await page.mouse.move(2, 2);
     const d = drawer(page);
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
@@ -1384,7 +1387,7 @@ test.describe("initiative details from a Glance row", () => {
     const pr95 = { url: "https://github.com/acme/widgets/pull/95", number: 95, state: "open", verdict: "open" };
     const with50 = (t50: unknown) => tree.map((t) => ((t as { thread: string }).thread === "th-50" ? t50 : t));
     const { emit } = await openEfforts(page, [snoozed(0)], { state: effortBoard([snoozed(0)], with50(work(50, { workers: [failing], pr: pr95 }))) });
-    await effort(page, "run-2").locator(".ini-g-name").click();
+    await effort(page, "run-2").locator(".ini-go").click();
     await page.mouse.move(2, 2);
     const d = drawer(page);
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Search reindex");
@@ -1466,7 +1469,7 @@ test.describe("every issue and pull request from Glance", () => {
 
     const solo = effort(page, "ad_hoc");
     await expect(solo).toContainText("Standalone");
-    await solo.locator(".ini-g-name").click();
+    await solo.locator(".ini-go").click();
     const d = page.getByRole("dialog");
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Standalone");
     await d.getByRole("region", { name: /Open tickets/ }).getByRole("button", { name: /^chore/ }).click();
@@ -1912,6 +1915,7 @@ test("desktop Glance shows live progress beside the decision and drills into the
   await expect(progress.locator(".pg-question").last()).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath("desktop.png") });
   await progress.getByRole("button", { name: /^Sync engine v2/ }).click();
+  await page.getByRole("button", { name: "Open full inspector" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toContainText("Sync engine v2");
   await page.keyboard.press("Escape");
   await progress.locator(".pg-hour").click();
@@ -2007,8 +2011,10 @@ test("status filters lead to every matching initiative and return focus to the w
     await button.hover();
     await expect(button).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await button.click();
+    await page.getByRole("button", { name: "Open full inspector" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { level: 2 })).toHaveText(name);
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(button).toBeFocused();
   }
@@ -2119,8 +2125,10 @@ test("desktop Glance opens completed progress when there are no active initiativ
   await expect(complete.locator(".pg-progress")).toContainText("5/5");
   await expect(progress.getByRole("button", { name: "Current work 0" })).toBeDisabled();
   await complete.click();
+  await page.getByRole("button", { name: "Open full inspector" }).click();
   await expect(page.getByRole("dialog")).toContainText("Export formats");
   await expect(page.getByRole("dialog").locator(".insp-zhead")).toContainText("Completed");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(complete).toBeFocused();
   await progress.getByRole("button", { name: "Initiative details" }).click();
