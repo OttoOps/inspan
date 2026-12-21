@@ -1519,18 +1519,21 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(document.querySelector(".ini-g-state")).toHaveTextContent(/Worker failed.*Stalled 3h/);
   });
 
-  it("counts a watcher-confirmed busy stall once even with a running sibling", async () => {
+  it.each([false, true])("keeps a watcher stall beside a running sibling with a due decision: %s", async (due) => {
     const report = card({ kind: "report", ticket: "th-10", watch: { cause: "busyStall", since: minsAgo(180) } });
     const stuck = ticket(10, { status: "running", busySince: minsAgo(180), upAt: minsAgo(400) });
     const sibling = ticket(11, { workers: [worker("busy", { status: "running" })] });
+    const cards = due ? [report, card({ id: "gate", ticket: "th-11" })] : [report];
     await mountPane(
       <GlanceContext.Provider value={true}>
         <GlanceOverviewSlot.Provider value={{ target: null }}><Initiatives /></GlanceOverviewSlot.Provider>
       </GlanceContext.Provider>,
-      boardState({ tree: [stuck, sibling], cards: [report] }),
+      boardState({ tree: [stuck, sibling], cards }),
     );
     const hero = within(screen.getByRole("region", { name: "Initiative progress" }));
-    expect(hero.getByRole("button", { name: "1 stalled" })).toBeInTheDocument();
+    expect(hero.getByRole("button", { name: due ? "1 needs you" : "1 stalled" })).toBeInTheDocument();
+    expect(document.querySelector(".ini-g-health")).toHaveTextContent(due ? "Needs you" : "Stalled");
+    expect(document.querySelector(".ini-g-state")).toHaveTextContent("Stalled 3h");
     expect(hero.queryByRole("button", { name: /moving/ })).toBeNull();
     expect(hero.getByRole("button", { name: "1 worker running" })).toBeInTheDocument();
   });
@@ -1554,7 +1557,7 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(button).toHaveFocus();
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveTextContent("No longer listed");
-    expect(screen.getByRole("button", { name: "0 workers running" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "0 workers running" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("keeps stalled queue members out of the phone's ready results", async () => {

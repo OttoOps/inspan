@@ -231,6 +231,57 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
   }
 });
 
+test("a held group leaves Current work but stays in All groups when its last ticket closes", async ({ page, isMobile }) => {
+  const { flow, recovered, closed } = mixedGlance();
+  await serveBoard(page, recovered, new FakeLayouts("glance"));
+  const emit = await liveStream(page, recovered);
+  await page.route(/\/api\/flow$/, route => route.fulfill({ json: flow }));
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const hero = page.locator(".pg-hero");
+  const blocked = hero.locator('[data-state="blocked"]');
+  await expect(blocked).toHaveText("1 blocked");
+  await blocked.click();
+  const heading = page.locator(".ini-scope h2");
+  await expect(heading).toBeFocused();
+  await expect(page.locator('tr[data-init="run-Delivery"]')).toBeVisible();
+  await emit(closed);
+  await expect(hero.locator(".pg-scopes button")).toHaveText(["Current work 4", "All groups 8"]);
+  await expect(blocked).toHaveText("0 blocked");
+  await expect(heading).toHaveText("Blocked groups · 0");
+  await expect(heading).toBeFocused();
+  await expect(page.locator(".ini-glance .ini-gone")).toContainText("Delivery");
+  await hero.getByRole("button", { name: "All groups 8" }).click();
+  await expect(page.locator('tr[data-init="run-Delivery"]')).toBeVisible();
+  await expect(blocked).toHaveText("2 blocked");
+});
+
+test("count controls retain focus when their last item leaves", async ({ page, isMobile }) => {
+  const worker = { thread: "worker", label: "Checks", status: "running", done: false };
+  const work = { thread: "t", label: "tools#1", repo: "acme/tools", issue: "acme/tools#1", status: "running", done: false, workers: [worker] };
+  const state = { ...boardState(), tree: [work] };
+  await serveBoard(page, state, new FakeLayouts("glance"));
+  const emit = await liveStream(page, state);
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  const hero = page.locator(".pg-hero");
+  let rev = 1;
+  for (const name of [/Current work/, /workers? running/, /open tickets?/]) {
+    const control = hero.getByRole("button", { name });
+    await expect(control).toContainText("1");
+    await control.focus();
+    await emit({ ...state, tree: [], rev: ++rev });
+    await expect(control).toContainText("0");
+    await expect(control).toBeFocused();
+    await expect(control).toBeDisabled();
+    await control.press("Enter");
+    await expect(control).toBeFocused();
+    await expect(page.locator(".ini-scope")).toHaveCount(0);
+    await emit({ ...state, rev: ++rev });
+    await expect(control).toBeEnabled();
+  }
+});
+
 test("an arriving request on a held blocked group is available through Show updates", async ({ page, isMobile }) => {
   const { board, flow } = mixedGlance();
   await serveBoard(page, board, new FakeLayouts("glance"));

@@ -250,7 +250,7 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await effort(page, SNOOZED_ON).locator(".ini-g-name").click();
     const asks = drawer(page).getByRole("region", { name: /^Needs you/ }).locator("[data-ask-item]");
     await expect(asks).toHaveCount(2);
-    await expect(asks.nth(0)).toContainText(/Snoozed, wakes in 4\dm, at \S+ · ready when after the release branch is cut/);
+    await expect(asks.nth(0)).toContainText(/Snoozed, wakes in 4\dm, at (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2} · ready when after the release branch is cut/);
     await expect(asks.nth(1)).toContainText(/Snoozed, wakes in (2h 5\dm|3h 0m)/);
     await page.keyboard.press("Escape");
     await tiles(page).first().getByRole("button", { name: "Open full message" }).click();
