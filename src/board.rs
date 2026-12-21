@@ -5459,7 +5459,7 @@ impl Wf {
             let mut a = a;
             if a.node.is_none()
                 && let Some(issue) = parse_github_issue_only(&a.issue)
-                && me.store.ambiguous_report_slug(&issue_key(&issue))?
+                && me.store.has_verified_report_at(&issue_key(&issue))?
             {
                 match me.check_launch_target(&issue.slug(), None, false, false).await {
                     Ok(Some((_, node))) => a.node = Some(node),

@@ -358,6 +358,26 @@ async fn a_report_without_a_node_never_guesses_between_two_verified_issues() {
 }
 
 #[tokio::test]
+async fn launching_a_reused_slug_leaves_the_only_verified_report_in_place_even_on_legacy_replay() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+    let mut current = github_issue(41, "Current", &[], T0);
+    current["id"] = json!("I_replacement");
+    h.github.set_issue("Acme/widgets", current);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await);
+    let pending = h.app.store.pending_all().unwrap().remove(0);
+    assert_eq!(pending.identity.issue_node.as_deref(), Some("I_replacement"));
+    assert_eq!(pending.launch.new_issue_seq, None);
+    assert!(h.app.store.new_issue_get(1).unwrap().is_some());
+    queue_status_move(&h);
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.app.store.new_issue_get(1).unwrap().is_some());
+    assert!(h.app.store.launched_reports().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_slug_launch_and_drop_follow_the_current_node_past_an_unverified_report() {
     let h = H::new();
     map_widgets(&h);
@@ -419,9 +439,7 @@ async fn a_filed_issue_is_not_given_a_report_an_older_release_left_launched_of_a
     result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#1', title: 'Before the rename' })").await);
     let verified = found_as("acme/widgets#1", "Acme/widgets", &at(30), "I_old", "Acme/widgets", 1);
     h.app.wf.apply_report_reads(&[verified]).await.unwrap();
-    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await);
-    let p = h.app.store.pending_all().unwrap().remove(0);
-    h.app.store.pending_remove(BOARD, &p.label).unwrap();
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
 
     let r = result(
         &h.exec_as(TICKET, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "Filed" }] })"#)
@@ -510,6 +528,9 @@ async fn a_report_an_older_release_left_launched_comes_back_as_first_reported() 
     map_widgets(&h);
     result(&h.exec_as(WORKER, REPORT).await);
     h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+    let mut current = github_issue(41, "Current", &[], T0);
+    current["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", current);
     result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
     assert!(h.app.store.new_issues().unwrap().is_empty());
     h.app.wf.apply_report_reads(&[read_of("node:I_Acme/widgets#41", "Acme/widgets", &at(40), true)]).await.unwrap();
@@ -1285,6 +1306,35 @@ async fn reports_are_read_one_owner_a_pass_as_that_owner_and_each_owner_in_turn(
     for (repo, n, read) in [("Acme/widgets", 41, 1), ("Other/widgets", 42, 2), ("acme/gadgets", 43, 1)] {
         assert_eq!(entry(&h, repo, n)["github"]["checkedAt"], at(read), "{repo}#{n}");
     }
+}
+
+#[tokio::test]
+async fn aliases_keep_independent_read_eligibility_and_exact_launch_recovery() {
+    let h = H::new();
+    on_github(&h, "Acme/widgets", 41);
+    for name in ["Acme/first", "Acme/second", "Acme/third"] {
+        h.github.alias_repo(name, "Acme/widgets");
+    }
+    report_issue(&h, "Acme/first", 41).await;
+    report_issue(&h, "Acme/second", 41).await;
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+    h.app.wf.dismiss_new_issue("n2").await.unwrap();
+    let dismissed = h.app.store.new_issue_get(2).unwrap().unwrap();
+    h.clock.set(&at(40));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.app.store.new_issue_get(2).unwrap().unwrap(), dismissed);
+    let first = h.app.store.new_issue_get(1).unwrap().unwrap();
+    assert_eq!(first.github.checked_at, Some(at(40)));
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
+    assert_eq!(h.app.store.new_issue_return_launched_seq(1).unwrap(), Some((1, first)));
+    assert!(h.app.store.new_issue_launch_seq(2).unwrap());
+    assert_eq!(h.app.store.new_issue_return_launched_seq(2).unwrap(), Some((2, dismissed)));
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
+    report_issue(&h, "Acme/third", 41).await;
+    h.clock.set(&at(41));
+    h.app.wf.reconcile().await.unwrap();
+    assert!(h.app.store.new_issue_get(3).unwrap().unwrap().dismissed_at.is_some());
 }
 
 #[tokio::test]
