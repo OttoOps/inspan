@@ -246,6 +246,33 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     expect(dlg.querySelector('[data-part="outcome"]')).toHaveTextContent("PROJ-2 could not launch: T3 refused the thread.");
   });
 
+  it("closes a finished map offer only on request and refreshes if work reopens", async () => {
+    const gate = card({
+      label: "PROJ-1",
+      options: ["start run", "split serially"],
+      run: { epic: `${BASE}/PROJ-1`, site: SITE, key: "PROJ-1", membership: SHA, project: "p-widgets" },
+    });
+    const spent = mapPreview({ start: [], wait: [], children: 1, membership: "sha256:fresh" });
+    const runPreview = vi.fn<BoardApi["runPreview"]>().mockResolvedValueOnce(spent).mockResolvedValueOnce(mapPreview()).mockResolvedValue(spent);
+    const closeEmptyOffer = vi.fn().mockRejectedValueOnce(new Error("Child reopened")).mockResolvedValue({ closed: true });
+    const { user, api } = await mountNeeds([gate], { runPreview, closeEmptyOffer });
+    const open = screen.getByRole("button", { name: /start run, reply to/i });
+    await user.click(open);
+    const close = await screen.findByRole("button", { name: "Close empty offer" });
+    expect(closeEmptyOffer).not.toHaveBeenCalled();
+    await user.click(close);
+    expect(closeEmptyOffer).toHaveBeenCalledWith({ id: gate.id, at: gate.at, token: gate.token }, spent.membership);
+    await screen.findByText(/Child reopened/);
+    expect(screen.queryByRole("button", { name: "Close empty offer" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(open);
+    await user.click(await screen.findByRole("button", { name: "Close empty offer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(closeEmptyOffer).toHaveBeenCalledTimes(2);
+    expect(api.runStart).not.toHaveBeenCalled();
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
   it("starts no children when the user closes the preview or declines the Jira map card", async () => {
     const runPreview = vi.fn(async () => mapPreview());
     const runStart = vi.fn(async () => ({}));

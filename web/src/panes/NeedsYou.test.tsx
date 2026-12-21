@@ -107,6 +107,7 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
     bulkFlow: vi.fn(async () => ({ ok: true, action: "addToFlow", results: [], flow: null })),
     runPreview: vi.fn(async () => ({ slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] })),
     runStart: vi.fn(async () => ({})),
+    closeEmptyOffer: vi.fn(async () => ({ closed: true })),
     answerCard: vi.fn(async () => ({ ok: true })),
     discussCard: vi.fn(async () => ({ ok: true, asked: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),

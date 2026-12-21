@@ -4549,12 +4549,19 @@ problem and retry `wf.flow.preview` with the original browse URL, including
 the site's context path. Preview writes nothing to Jira, starts no children
 and gives no approval to start a run.
 
-The card's counts date from when it was raised. Once every open sub-issue
-has its own ticket or has closed, a run has nothing left to start: the next
-flow pick closes the card, and **start run** on it closes it too and shows
-why ("nothing to run: ... (widgets#11: A ticket is running for this issue)").
-Either way the ticket hears "No flow run for epic ..." and asks you whether
-to split serially or stop.
+The counts on a card can go stale. If every child has finished or already
+has a ticket or run, the next flow pick closes the offer. You can also close
+it from the board.
+
+- For a Jira map, open **Preview run…** and choose **Close empty offer**.
+  Inspan checks the card and reads the map again before closing the offer
+  and notifying the watcher. If a child reopens or membership changes,
+  the dialog refreshes the preview. Closing an offer never starts a run.
+  **Close** alone leaves the offer open.
+- For a GitHub epic, **start run** closes an empty offer and explains why
+  there is nothing to run.
+
+The watcher gets the reason and asks whether to split serially or stop.
 
 The **Flow runs** panel sits below the Flow queue and lists every active or
 paused run, plus the 10 most recent finished GitHub runs and the 10 most
@@ -6525,6 +6532,7 @@ return the updated workflow view.
 | `GET /pair-approvals`, `POST /api/pair-approvals` `{token, label?}` | [Pair for approvals](#pair-for-approvals) from loopback or an authorized Tailscale owner session. |
 | `POST /api/cards/{id}/dismiss` | Resolve without messaging. Use **Deny** for a one-time exception. |
 | `POST /api/cards/{id}/snooze` `{token, until, readyWhen?}` | Snooze the open card with that `token` until `until`, an ISO 8601 time still ahead, with an optional `readyWhen` of up to 500 characters; a second snooze replaces the first. Answers `{card, snoozedUntil, readyWhen}`; 400 for a missing `token`, a time that is not ahead or a field it does not know, and 404 when no open card has that id and `token` ([Snoozing a card](#snoozing-a-card)) |
+| `POST /api/cards/{id}/close-empty-offer` `{at, token, membership}` | Close a Jira map offer and notify the watcher if the card and preview membership still match and a complete read confirms every child has finished or is already covered. Returns `{closed: true}`. A stale card returns 404. A changed map or unresolved work returns 400. |
 | `POST /api/cards/{id}/wake` `{token}` | Wake the snoozed card with that `token` now. Answers `{card, woke}`, with `woke: false` when the card was not snoozed |
 | `POST /api/launch` `{issues: [...], modelOverrides?}` | `wf.launchTicket` for each (at most 20 nonblank entries); each entry is an issue reference string or `{issue, project?, answer?, modelOverrides?}` with an explicit T3 project id or title, or `answer`, your reply to a question about that line. `modelOverrides` is `{ticket?, worker?}`, the [This launch only](#this-launch-only) choices, and each role is `{mode: "inherit"}` (the same as leaving it out), `{mode: "pool", pool}` or `{mode: "model", provider, model, effort?}`, with `provider` the exact provider instance id. The body's `modelOverrides` applies to every entry, and an entry's own replaces it whole, so `{}` on an entry inherits both roles. A blank `pool`, `provider`, `model` or `effort` in a choice an entry launches with, or an unknown field in an entry or in `modelOverrides`, is 400. Nothing is written to any config. A line launched with an explicit Ticket choice reports `modelSource: "launch"`, plus `pool` for a pool pick, and fails with `ok: false` and an `error` when that choice is unavailable, never falling back. A Jira key in any case, bare or after a host, is an issue reference here and launches under its upper-case key. A string that is not an issue reference is read as [project shorthand](#what-the-page-shows) (`widgets issue 380`), and the rest go to the board's model. Each result echoes the entry as `issue` and adds `resolution`: `ref` for a reference, `shorthand` with the reference it became under `resolved`, `clarify` with `ok: false`, a `question` and `options` (`{project, title, issue}`, each launchable as `{issue, project}`), `model` with `pending: true`, `resolve` and `slot` while the model works, or `unresolved` with `ok: false` and a short `error` when nothing was launched. A `model` line is also pending while T3 has not confirmed the model's thread, which inspan resends. Lines sent again, with the same answers and the same effective `modelOverrides`, while the same lines are still with the model get that model's `resolve` back, and no second model starts. When T3 has not confirmed that model's thread yet, sending them again also resends it. An entry refused at the [ticket cap](config.md#the-ticket-cap) comes back with `ok: false`, `atCap: true` and the error card |
 | `GET /api/launch/{id}` | The lines that `POST /api/launch` gave the board's model under `resolve` `id` (404 for no such id): `{id, done, results}`, one result per line in `slot` order. Each result keeps its `resolve` and `slot` once it settles, here and when `POST /api/launch` follows the same model. The id is `l<n>`, or the launch's request id when T3 had not confirmed the model's thread, and that request id keeps answering after T3 confirms it. A line still waiting keeps `pending: true`, and its `resolve` becomes `l<n>` once T3 confirms the thread. If T3 has not confirmed the model's brief, because inspan stopped before sending it or T3 did not answer, inspan sends it again on its next pass under the same request id, which lets T3 recognize a repeat, and the lines stay pending until T3 confirms it. When T3 refuses to launch the model's thread, each line carries an `error`. A launched line has `resolution: "model"` and `launches`, one launch result per issue the model named, each with `resolved`. A line the model could not place is `clarify` or carries an `error` |

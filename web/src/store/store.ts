@@ -316,6 +316,7 @@ export interface BoardStore {
   bulkFlow(args: BulkFlowArgs): Promise<BulkFlowResponse | null>;
   runPreview(ask: RunAsk): Promise<FlowRunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
+  closeEmptyOffer: BoardApi["closeEmptyOffer"];
   refreshLayouts(): Promise<void>;
   decideException(card: PlacedCard, decision: ExceptionChoice): Promise<string>;
   answerCard(card: PlacedCard, text: string, confirm?: string): Promise<UndoOutcome> | null;
@@ -1189,6 +1190,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     optIn: (issue, on) => flowWrite(() => options.api.optIn(issue, on)),
     bulkFlow: (args) => flowWrite(() => options.api.bulkFlow(args)),
     runPreview: (ask) => read(() => options.api.runPreview(ask)),
+    closeEmptyOffer: (card, membership) => read(() => options.api.closeEmptyOffer(card, membership)),
     async runStart(ask) {
       try {
         return await read(() => options.api.runStart(ask));

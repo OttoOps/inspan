@@ -30,6 +30,7 @@ export function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     bulkFlow: vi.fn(async () => ({ ok: true, action: "addToFlow", results: [], flow: null })),
     runPreview: vi.fn(async () => ({ slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] })),
     runStart: vi.fn(async () => ({})),
+    closeEmptyOffer: vi.fn(async () => ({ closed: true })),
     answerCard: vi.fn(),
     discussCard: vi.fn(),
     dismissCard: vi.fn(),

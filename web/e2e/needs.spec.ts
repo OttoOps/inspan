@@ -1520,6 +1520,26 @@ test.describe("answers that overflow the row", () => {
     await expect(dialog.getByRole("button", { name: "Start run" })).toHaveAccessibleDescription(scope);
     await dialog.getByRole("button", { name: "Close" }).click();
     expect(writes).toEqual([]);
+
+    await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ json: {
+      target: { kind: "jiraMap", site, key: "PROJ-1", url },
+      children: 1, membership: "sha256:finished", membershipConfirmed: true, verdict: "complete",
+      read: { verdict: "complete" }, slots: 2, free: 2, start: [], wait: [], problems: [],
+      skipped: [{ site, key: "PROJ-2", url: `https://${site}/browse/PROJ-2`, status: "skipped", reason: "closed", why: "Done" }],
+    } }));
+    const closures: unknown[] = [];
+    await page.route("**/api/cards/c0/close-empty-offer", (route) => {
+      closures.push(route.request().postDataJSON());
+      return route.fulfill({ json: { closed: true } });
+    });
+    await answer(page, 1).click();
+    const closeOffer = dialog.getByRole("button", { name: "Close empty offer" });
+    await expect(closeOffer).toBeVisible();
+    expect(closures).toEqual([]);
+    await closeOffer.click();
+    await expect(dialog).toBeHidden();
+    expect(closures).toEqual([{ at: gate.at, token: gate.token, membership: "sha256:finished" }]);
+    expect(writes).toEqual([]);
   });
 
   test("moves Preview run into More when the labelled row has no room for it", async ({ page }) => {
