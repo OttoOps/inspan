@@ -73,6 +73,7 @@ function Drawing({ bands, selected, layout, prefix }: StreamProps & { layout: La
         return (
           <g key={key} data-state={state} data-dim={selected && selected !== state ? "" : undefined}>
             <path className="pg-route" d={d} strokeWidth={weight} stroke={`url(#${prefix}-${state})`} />
+            {active && state !== "moving" ? <path d={d} pathLength="100" className="pg-current" /> : null}
             {active ? <path d={d} pathLength="100" className="pg-pulse" /> : null}
             {marker ? endpoint(state, x, center, radius) : null}
           </g>
@@ -127,8 +128,8 @@ export function GlanceStream(props: StreamProps) {
         <button key={state} type="button" data-state={state} aria-pressed={state === selected} aria-disabled={!count || undefined}
           style={{ gridRow: i * 2 + 1 }} onClick={e => { if (count) onSelect(state, e); }}>
           <span className="pg-hit" aria-hidden="true" style={{ height: layout?.bands[i]?.height, width: layout ? layout.width + 10 : 0 }} />
-          <span>{count} {state === "needs" && count === 1 ? "needs you" : STATUS_LABEL[state]}</span>
           <Icon name="chevron" small />
+          <span>{count} {state === "needs" && count === 1 ? "needs you" : STATUS_LABEL[state]}</span>
         </button>
       ))}
     </div>

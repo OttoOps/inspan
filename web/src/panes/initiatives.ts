@@ -152,6 +152,7 @@ export interface InitRow extends GroupStatus {
   tag: string | null;
   current: boolean;
   motion: string;
+  idleTask?: { title: string; minutes: number | null };
   delay?: string;
   progress: Progress;
   keys: string[];
@@ -600,6 +601,8 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       else if (waits.length) label = { mark: "idle", word: "Snoozed" };
     }
     const motion = motionOf(g);
+    const alone = work.length === 1 ? work[0] : null;
+    const idleTitle = alone && quietRow(alone) && !motion && !delay && alone.st === "idle" && (titleOf(alone.t) || alone.n?.title);
     if (includeRollups && !motion && (label.mark === "adv" ||
         (label.mark === "pause" && work.every(r => unread(r.t) || expectedWait(r.t) || !quietRow(r))))) {
       label = { mark: "idle", word: uncertain ? "Status unconfirmed" : "Waiting" };
@@ -616,6 +619,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       ...label,
       current: !adHoc && (n > 0 || !!source.queued),
       motion,
+      idleTask: idleTitle && alone ? { title: idleTitle, minutes: sinceMins(alone.t, ctx.now) } : undefined,
       delay,
       progress,
       keys: keysOf(g, clash),

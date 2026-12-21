@@ -93,6 +93,15 @@ describe("liveHistory", () => {
 });
 
 describe("historyMatches", () => {
+  it("finds a standalone merge by the title recorded at the forge", () => {
+    const ctx = filterCtx(boardState(), new Set());
+    const entry = merge(9, RUST.events[2]!.observedAt);
+    const named = { ...entry, pr: { ...entry.pr!, title: "Fix missing receipts" } };
+    const filter = { ...NO_FILTER, q: "receipts" };
+    expect(historyMatches(named, filter, ctx)).toBe(true);
+    expect(historyMatches(entry, filter, ctx)).toBe(false);
+  });
+
   it("applies the board's project and text filters", () => {
     const ctx = filterCtx(boardState(), new Set());
     const e = RUST.events[2]!;

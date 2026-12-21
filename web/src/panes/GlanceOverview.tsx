@@ -130,7 +130,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     },
   });
   const requests = cards.length ? (
-    <section className="pg-requests" ref={requestsList} data-blocker={isFail(cards[0]!) ? "" : undefined}>
+    <section className="pg-requests" ref={requestsList}>
       <h3>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></h3>
       {(more || selected || revealRestored ? cards : cards.slice(0, 3)).map(c => {
         const key = cardKey(c);
@@ -138,7 +138,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
         const row = cardRows.get(key);
         const linkParent = row && ((glanceState(row) === "needs" && !row.motion && !row.stall) || !visibleIds.has(row.id));
         return (
-          <div className="pg-request" key={key}>
+          <div className="pg-request" key={key} data-blocker={isFail(c) ? "" : undefined}>
             <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} data-new={fresh && arrivedSince(fresh.at, since) ? "" : undefined} aria-disabled={!fresh || undefined} onClick={fresh ? e => {
               onPreview?.(key);
               jump(fresh, e.currentTarget);
