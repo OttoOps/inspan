@@ -10,11 +10,11 @@ import { glanceState, type GlanceScope, type GlanceState, type glancePortfolio, 
 import { GlanceChanges } from "./GlanceChanges";
 import { arrivedSince, useGlanceVisit } from "./glanceVisit";
 import { GlanceProjects, Progress } from "./GlanceProjects";
-import { headline, projectNames } from "./glanceBrief";
+import { downstream, headline, projectNames } from "./glanceBrief";
 import { LastHour } from "./GlanceMovement";
 import { type GlanceRow, unread } from "./initiatives";
 import type { Moved } from "./movement";
-import { isFail, keepCausesTogether, sortCards } from "./needs";
+import { isFail, keepCausesTogether, refKey, sortCards } from "./needs";
 import { RequestPreview } from "./NeedsYou";
 import type { DispatchView } from "./useDispatch";
 
@@ -92,6 +92,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const uncertain = offline || stale || syncing || down || unconfirmed;
   const hidden = d.attention.due.length - asks.length;
   const names = projectNames(lists.all.items);
+  const last = moved.movement?.events[0];
+  const related = last?.kind === "merge" && !uncertain
+    ? last.tickets.filter((t, i) => !t.missing && t.issue && filter.historyTicket(last, i)).map(t => refKey(t.issue))
+    : [];
+  const affected = downstream(all, fx, new Set(related));
   const lead = headline(all, scope === "current", uncertain, asks.length);
   const running = all.filter(s => !s.gone && s.x.workers.length);
   const only = running.length === 1 && running[0]!.x.workers.length === active ? names.get(running[0]!.key) : null;
@@ -186,6 +191,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
             key={scope}
             names={names}
             bands={counts}
+            affected={affected}
             selected={selected}
             phone={phone}
             hasRequests={!!cards.length}

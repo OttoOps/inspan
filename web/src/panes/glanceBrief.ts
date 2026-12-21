@@ -1,6 +1,6 @@
 import { glanceState, workReason, type GlanceState } from "./glance";
 import type { DependencyBlock, GlanceRow, Kept } from "./initiatives";
-import { plain, shortRef } from "./needs";
+import { plain, refKey, shortRef, type FlowIndex } from "./needs";
 
 const compact = (text: string) => plain(text).replace(/\s+/g, " ").trim();
 
@@ -46,6 +46,18 @@ function dependencyReason({ issue, requirements }: DependencyBlock) {
   return `Waiting on ${labels.join(" and ")}${suffix}`;
 }
 
+export function downstream(items: readonly Kept<GlanceRow>[], fx: FlowIndex, merged: ReadonlySet<string>) {
+  const affected = new Set<string>();
+  if (!merged.size) return affected;
+  for (const { x, gone } of items) {
+    if (gone || x.stale) continue;
+    const requires = (id: string) => merged.has(refKey(id));
+    if (x.dependency?.requirements.some(r => requires(r.id)) ||
+      x.readyIds.some(id => fx.nodes.get(id)?.blockedBy?.some(requires))) affected.add(x.id);
+  }
+  return affected;
+}
+
 export function workBrief(row: GlanceRow, name?: string) {
   const state = glanceState(row);
   const title = taskTitle(row.motion);
@@ -64,7 +76,9 @@ export function workBrief(row: GlanceRow, name?: string) {
   if (state === "stalled" && !row.stall && row.sig?.kind === "silent" && row.sig.mins !== null) {
     return workReason(row).replace(`${row.sig.work} · `, "");
   }
-  if (state === "waiting" && row.ready > 0 && !row.delay && !row.sig && !row.launch) return "Ready to start";
+  if (state === "waiting" && row.ready > 0 && !row.delay && !row.sig) {
+    return row.launch && row.launch !== `${row.ready} ready` ? row.launch : `${row.ready} ready · not running`;
+  }
   return workReason(row);
 }
 
