@@ -131,6 +131,7 @@ async fn glance_keeps_context_missing_from_the_first_line_or_a_quoted_marker() {
     for body in [
         "Checks passed.\n\nPlease confirm the pilot rollout.",
         "Earlier “**ACTION NEEDED:** reply ‘hold’.” Action: publish the pilot.",
+        "The old note read “\n\n**ACTION NEEDED:** reply ‘hold’.\n\nEnd.”\nPlease publish the pilot.",
         &long,
         GATE,
     ] {
@@ -145,7 +146,7 @@ async fn glance_keeps_context_missing_from_the_first_line_or_a_quoted_marker() {
             assert!(preview.contains("Please confirm the pilot rollout."));
             assert_eq!(preview.chars().count(), 2003);
         } else {
-            assert_eq!(card["glanceText"].as_str(), (body != GATE).then_some(body));
+            assert_eq!(card["glanceText"].as_str(), Some(body));
         }
     }
 }

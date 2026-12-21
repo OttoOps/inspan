@@ -10077,14 +10077,12 @@ impl Wf {
                     let body = redact(m.body);
                     card.text = card_text(&body);
                     if card.ask.is_none() && matches!(card.kind.as_str(), "gate" | "blocker" | "error") {
-                        let source = body
-                            .lines()
-                            .find(|line| line.contains(ACTION_MARK))
-                            .and_then(|line| line.trim_start().strip_prefix(ACTION_MARK))
-                            .unwrap_or(&body)
-                            .trim();
-                        if source != card.text {
-                            glance_text = Some(truncate_chars(source, 2000));
+                        let source = body.trim();
+                        if source != card.text && source.strip_prefix(ACTION_MARK).map(str::trim) != Some(&card.text) {
+                            let context = truncate_chars(source, 2000);
+                            if !source.contains(ACTION_MARK) || context.contains(ACTION_MARK) {
+                                glance_text = Some(context);
+                            }
                         }
                     }
                 }

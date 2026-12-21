@@ -235,7 +235,6 @@ export function mdBlocks(src: string, cut = false): Block[] {
 const MARK = "**ACTION NEEDED:**";
 export const ACT_MAX = 2000;
 const QUOTED = String.raw`"[^"]*"|“[^”]*”`;
-export const PROSE_QUOTES = String.raw`${QUOTED}|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
 const HERE_AT = /,? here:\s*`?https?:\/\//;
 const unquoted = (t: string) => t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
 const unmarked = (t: string) =>
@@ -376,46 +375,87 @@ const REQUEST = /^(?:please|choose|decide|confirm|approve|pick|authorize|select|
 const REPLY = /^(?:then )?(?:reply|answer|say)(?:…|\s+(?:with\b|["“'‘`]))/i;
 const COMMAND = /^(?:review|merge|retry|rerun|deploy|publish|ship|allow|start|release|open|run|hold|accept)\s+(?:(?:the|this|it|PR|MR)\b|#\d)/i;
 const CONDITION = /^(?:do not|don['’]t|only|until|unless|if|before|after|wait|otherwise|never|but|except|provided|once)\b/i;
-const quotedProse = new RegExp(PROSE_QUOTES, "gu");
-const requestMask = (s: string) => masked(s.replace(/\\[\\"'“”‘’`]/g, "xx").replace(quotedProse, (q) => "x".repeat(q.length)));
+const QUESTION = /^(?:should|shall|can|could|would|will|do|which|what|when|how|may|are|is)\b/i;
+const ACTION = /(?:^\s*|[.!?"]\s+|\n\s*)(?:\*\*)?Action:(?:\*\*)?\s+(?=\S)/i;
+
+function requestMask(text: string, spans = paragraphs(text)): string {
+  let quote: { close: string; escaped: boolean } | null = null;
+  let prose = "";
+  let from = 0;
+  let span = 0;
+  for (const match of text.matchAll(/["“”‘’']|`+/gu)) {
+    const ch = match[0];
+    const at = match.index;
+    while (at >= (spans[span]?.to ?? Infinity)) span++;
+    if (at < (spans[span]?.from ?? Infinity)) continue;
+    let start = at;
+    while (text[start - 1] === "\\") start--;
+    const escaped = (at - start) % 2 === 1;
+    if (!quote) {
+      if (ch === "”" || ch === "’" || ((ch === "'" || ch === "‘") && /[\p{L}\p{N}]/u.test(text[start - 1] ?? ""))) continue;
+      quote = { close: ch === "“" ? "”" : ch === "‘" ? "’" : ch, escaped };
+      prose += text.slice(from, start);
+    } else if (ch === quote.close && escaped === quote.escaped) {
+      if ((ch === "'" || ch === "’") && /[\p{L}\p{N}]/u.test(text[at + 1] ?? "")) continue;
+      from = at + ch.length;
+      prose += '"' + "x".repeat(from - prose.length - 2) + '"';
+      quote = null;
+    }
+  }
+  return masked(quote ? prose : prose + text.slice(from));
+}
 
 export function trimCutQuote(text: string): string {
-  const at = requestMask(text).search(/["“`]|(?<![\p{L}\p{N}])['‘]/u);
-  return at < 0 ? text : text.slice(0, at).trimEnd() + "…";
+  const end = requestMask(text).length;
+  return end === text.length ? text : text.slice(0, end).trimEnd().replace(/\s+or$/i, "") + "…";
 }
+
+const followsRequest = (s: string) => CONDITION.test(s) || REPLY.test(s) || REQUEST.test(s);
+const startsRequest = (s: string) => REQUEST.test(s) || REPLY.test(s) || COMMAND.test(s) || QUESTION.test(s);
 
 export function requestText(body: string): string | null {
   const text = body.replace(/\r\n?/g, "\n");
+  const spans = paragraphs(text);
+  const mask = requestMask(text, spans);
+  const blocks: { from: number; to: number }[] = [];
+  for (const p of spans) {
+    const prev = blocks.at(-1);
+    if (prev && !text.slice(prev.to, p.from).trim() && CONDITION.test(flat(mask.slice(p.from, p.to)))) prev.to = p.to;
+    else blocks.push(p);
+  }
+  const mark = markAt(blocks.map((p) => mask.slice(p.from, p.to)));
   let question: string | null = null;
   let command: string | null = null;
   let marked: string | null = null;
-  for (const p of paragraphs(text)) {
-    let prose = text.slice(p.from, p.to);
-    let m = requestMask(prose);
-    const mark = markAt([m]);
-    if (mark) {
-      const after = mark.at + mark.len;
-      prose = prose.slice(after);
-      m = m.slice(after);
-      marked = flat(prose);
-      question = command = null;
-    }
-    const action = /(?:^|\s)(?:\*\*)?Action:(?:\*\*)?\s+(?=\S)/i.exec(m) ?? DECIDE.exec(m);
+  for (const [i, p] of blocks.entries()) {
+    if (mark && i < mark.i) continue;
+    const at = p.from + (mark?.i === i ? mark.at + mark.len : 0);
+    const prose = text.slice(at, p.to);
+    const m = mask.slice(at, p.to);
+    if (mark?.i === i) marked = flat(prose);
+    const action = ACTION.exec(m) ?? DECIDE.exec(m);
     if (action) return flat(prose.slice(action.index + action[0].length).replace(/^\s*:\s*/, ""));
     const call = CALL.exec(m);
     if (call) {
       const from = call.index + call[0].length;
-      return closer(prose.slice(from, sentenceEnd(m, from)));
+      const end = sentenceEnd(m, from);
+      return closer(prose.slice(from, followsRequest(flat(m.slice(end))) ? undefined : end));
     }
     let start = 0;
-    for (const end of [...ends(m).map((e) => e.index + 1), m.length]) {
-      const sentence = flat(prose.slice(start, end));
-      if (REPLY.test(sentence)) return flat(prose.slice(start));
-      const tail = prose.slice(end).trimStart();
-      const instruction = CONDITION.test(tail) || REPLY.test(tail) || REQUEST.test(tail) ? flat(prose.slice(start)) : sentence;
-      if (REQUEST.test(sentence)) return instruction;
-      if (m[end - 1] === "?" && /\p{L}{2}/u.test(sentence)) question = instruction;
-      else if (COMMAND.test(sentence)) command = instruction;
+    const boundaries = [...m.matchAll(new RegExp(`${SENT_END}|\\n|"(?=\\s)`, "g"))];
+    for (const end of [...boundaries.map((e) => e.index + 1), m.length]) {
+      const tail = flat(m.slice(end));
+      const lead = flat(m.slice(start, end));
+      if (end < m.length && (m[end - 1] === "\n" || m[end - 1] === '"') && (startsRequest(lead) || !startsRequest(tail))) continue;
+      const instruction = flat(prose.slice(start, followsRequest(tail) ? undefined : end));
+      if (REPLY.test(lead)) return flat(prose.slice(start));
+      if (REQUEST.test(lead)) return instruction;
+      if (m[end - 1] === "?" && /\p{L}{2}/u.test(lead)) {
+        if (!command || QUESTION.test(lead)) question = instruction;
+      } else if (COMMAND.test(lead)) {
+        command = instruction;
+        question = null;
+      }
       start = end;
     }
   }

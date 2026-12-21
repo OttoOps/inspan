@@ -581,11 +581,13 @@ function useLevelTargets(pane: { current: HTMLElement | null }) {
   );
 }
 
-function useDecision(card: PlacedCard, request: string | null = null) {
-  const pill = tilePr(card) ?? (request ? tilePr({ ...card, text: request }) : null);
+function useDecision(card: PlacedCard, glance = false) {
+  const preview = glance ? glanceRequest(card) : null;
+  const context = preview?.context ?? card;
+  const pill = tilePr(context) ?? (preview ? tilePr({ ...card, text: preview.raw }) : null);
   const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
   const tree = useBoard((s) => s.board?.tree);
-  return decisionOf(card, pill, tree ?? [], pillUrl, request);
+  return { ...decisionOf(context, pill, tree ?? [], pillUrl, preview?.raw), request: preview?.text ?? null };
 }
 
 function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
@@ -608,29 +610,27 @@ function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
   );
 }
 
-function phoneQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>, request: string | null) {
-  if (request) return plain(request);
+function phoneQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>) {
+  if (decision.request) return plain(decision.request);
   const text = tileText(card, parseAsk(card, true), "");
   return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
 }
 
 function NextQuestion({ card }: { card: PlacedCard }) {
-  const request = glanceRequest(card);
-  const decision = useDecision(card, request);
-  return <span className="pg-next">Next · {phoneQuestion(card, decision, request)}{request ? ` · ${decision.target ?? decision.text}` : null}</span>;
+  const decision = useDecision(card, true);
+  return <span className="pg-next">Next · {phoneQuestion(card, decision)}{decision.request ? ` · ${decision.target ?? decision.text}` : null}</span>;
 }
 
 function PhoneQuestion({ card, now }: { card: PlacedCard; now: number }) {
-  const request = glanceRequest(card);
-  const decision = useDecision(card, request);
-  const target = decision.target?.replace(/^issue /, "") ?? (request ? decision.text : `Check target · ${card.label || card.id}`);
+  const decision = useDecision(card, true);
+  const target = decision.target?.replace(/^issue /, "") ?? (decision.request ? decision.text : `Check target · ${card.label || card.id}`);
   const elapsed = age(card.at, now);
   return (
     <>
       <span className="pg-target" data-long={target.length + elapsed.length > 20 ? "" : undefined}>
         <span>{target}</span> · {elapsed}
       </span>
-      <strong>{phoneQuestion(card, decision, request)}</strong>
+      <strong>{phoneQuestion(card, decision)}</strong>
       <span className="pg-arrow" aria-hidden="true">→</span>
     </>
   );
@@ -820,8 +820,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const showDismiss = !!card.loosePr && dismissable(card);
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
-  const request = useGlance() ? glanceRequest(card) : null;
-  const decision = useDecision(card, request);
+  const decision = useDecision(card, useGlance());
+  const { request } = decision;
   const { heading, lead, rest } = tileText(card, ask, title);
   const evidence = request ? evidenceRefs(card, request) : rest;
   const actHeight = useRef(0);

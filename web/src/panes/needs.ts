@@ -7,7 +7,7 @@ import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
-import { ACT_MAX, askAt, gateBody, type Inline, mdInline, PROSE_QUOTES as QUOTED, requestText, trimCutQuote } from "./markdown";
+import { ACT_MAX, askAt, gateBody, type Inline, mdInline, requestText, trimCutQuote } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, exception: 1, report: 2 };
@@ -72,6 +72,7 @@ export function cardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "opti
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 
 const TOK_ANY = /\[\[[a-z]+:[^[\]\n]+\]\]|\[\[[a-z]*(?::[^[\]\n]*?)?\]?(?:\.\.\.|…)(?=[*_`~]*$)/g;
+const QUOTED = String.raw`"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
 
 export function tidy(raw: string): string {
   const toks: string[] = [];
@@ -787,13 +788,18 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
   return /[.?!…:]$/.test(s) ? s : s + ".";
 }
 
-export function glanceRequest(card: PlacedCard): string | null {
+export function glanceRequest(card: PlacedCard) {
   if (card.exception || card.loosePr || card.escalation || card.kind === "report") return null;
   const source = card.ask || card.glanceText || card.text;
   const preview = clippedPreview(source, card.glanceText ? ACT_MAX : CARD_CHARS) ? trimCutQuote(source) : source;
-  const text = requestText(preview) ?? card.ask;
-  if (!text) return preview !== card.text ? tidy(preview.split("\n")[0] ?? "") : null;
-  return parseAsk({ ...card, text }, true, false).ask || null;
+  const selected = requestText(preview) ?? card.ask;
+  const raw = selected || (preview !== card.text ? preview.split("\n")[0] : null);
+  if (!raw) return null;
+  const parsed = selected ? parseAsk({ ...card, text: raw }, true, false) : null;
+  const text = parsed ? [parsed.ask, parsed.detail].filter(Boolean).join(" ") : tidy(raw);
+  const context = card.glanceText && clippedPreview(card.text) && card.glanceText.includes(card.text.slice(0, -3))
+    ? { ...card, text: card.glanceText } : card;
+  return text ? { raw, text, context } : null;
 }
 
 export function evidenceRefs(card: PlacedCard, request: string): string {
@@ -973,7 +979,7 @@ export function decisionOf(
     (request && card.glanceText ? clipOf(card.glanceText, own, card.kind === "gate", ACT_MAX) : null);
   if (clip) return unclear(`Which ${clip.kind}? Its ${clip.part} may be cut short.`);
   const at = pill?.url ? urlChange(pill.url) : null;
-  if (at) return merge && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
+  if (at) return (request || merge) && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
   const board = boardUrl ? urlChange(boardUrl) : null;
   const linkOf = (exact: Change) => (board && same(board, exact) ? (board.url ?? null) : null);
   if (pill) {
@@ -981,7 +987,7 @@ export function decisionOf(
     const f = mr ? GITLAB : GITHUB;
     const named = pill.refs.find((r) => r.tok && r.repo);
     const bare: Change = named ?? { n: pill.n, mr };
-    if (own && !same(own, bare) && (merge || !named)) return either([changeName(bare, full), changeName(own, full)]);
+    if (own && !same(own, bare) && (request || merge || !named)) return either([changeName(bare, full), changeName(own, full)]);
     const held = ticketPrs(card, tree).filter((c) => same(c, bare) && !!c.mr === mr);
     if (held.length > 1) return either(held.map((c) => changeName(c, full)));
     if (held[0]) return pick(held[0], changeName(held[0], full), held[0].url ?? null);
