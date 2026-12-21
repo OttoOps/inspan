@@ -41,6 +41,8 @@ async fn graph_only_issues_expose_the_node_and_opened_date() {
     let h = capped(8, 4, "ask");
     issue(&h, REPO, 1, &[], 1);
     issue(&h, "acme/other", 2, &[], 2);
+    issue(&h, "acme/other", 3, &[], 3);
+    h.github.set_body(REPO, 1, "## Flow\n- Blocked by: acme/other#3\n");
     let mut first = h.github.issue(REPO, 1).unwrap();
     first["blockers"] = json!([["acme/other", 2]]);
     h.github.set_issue(REPO, first);
@@ -48,7 +50,7 @@ async fn graph_only_issues_expose_the_node_and_opened_date() {
     let view = s.get("/api/flow").await;
     assert_eq!(view["queue"], json!([]));
     let nodes = view["graph"]["nodes"].as_array().unwrap();
-    for (repo, number) in [(REPO, 1), ("acme/other", 2)] {
+    for (repo, number) in [(REPO, 1), ("acme/other", 2), ("acme/other", 3)] {
         let pick = nodes.iter().find(|n| n["repo"] == repo && n["number"] == number).unwrap();
         let source = s.h.github.issue(repo, number).unwrap();
         assert_eq!(pick["node"], source["id"]);
@@ -110,26 +112,45 @@ async fn bulk_launch_rejects_a_replaced_issue_before_project_routing() {
 
 #[tokio::test]
 async fn bulk_launch_rechecks_the_node_after_project_routing() {
+    for repo in [REPO, "acme/tools"] {
+        let h = capped(8, 4, "ask");
+        issue(&h, repo, 1, &[], 1);
+        let mut replacement = h.github.issue(repo, 1).unwrap();
+        let body = json!({"action": "launch", "issues": [{"issue": format!("{repo}#1"), "node": replacement["id"]}]});
+        replacement["id"] = json!("I_replacement");
+        let gate = Gate::new();
+        h.github.fault(Rule::on("issueNode").call(1).gate_after_effect(&gate));
+        let s = crate::board::start(h).await;
+        let ((st, res), ()) = within("the gated bulk launch", async {
+            tokio::join!(bulk(&s, body), async {
+                gate.arrived().await;
+                s.h.github.set_issue(repo, replacement);
+                gate.release();
+            })
+        })
+        .await;
+        assert_eq!(st, 200, "{res}");
+        assert_eq!(res["results"][0]["ok"], false);
+        assert!(res["results"][0]["error"].as_str().unwrap().contains("another issue"), "{res}");
+        assert!(s.h.fake.launched().is_empty());
+        assert!(s.h.app.wf.cards().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn bulk_opt_in_checks_replacements_missing_from_the_open_issues() {
     let h = capped(8, 4, "ask");
     issue(&h, REPO, 1, &[], 1);
-    let mut replacement = h.github.issue(REPO, 1).unwrap();
-    let body = json!({"action": "launch", "issues": [{"issue": "acme/widgets#1", "node": replacement["id"]}]});
-    replacement["id"] = json!("I_replacement");
-    let gate = Gate::new();
-    h.github.fault(Rule::on("issueNode").target("acme/widgets#1").call(1).gate_after_effect(&gate));
+    h.github.close_issue(REPO, 1);
     let s = crate::board::start(h).await;
-    let ((st, res), ()) = within("the gated bulk launch", async {
-        tokio::join!(bulk(&s, body), async {
-            gate.arrived().await;
-            s.h.github.set_issue(REPO, replacement);
-            gate.release();
-        })
-    })
-    .await;
-    assert_eq!(st, 200, "{res}");
-    assert_eq!(res["results"][0]["ok"], false);
-    assert!(res["results"][0]["error"].as_str().unwrap().contains("another issue"), "{res}");
-    assert!(s.h.fake.launched().is_empty());
+    for action in ["addToFlow", "removeFromFlow"] {
+        let body = json!({"action": action, "issues": [{"issue": "acme/widgets#1", "node": "I_original"}]});
+        let (st, res) = bulk(&s, body).await;
+        assert_eq!(st, 200, "{res}");
+        assert_eq!(res["results"][0]["ok"], false);
+        assert!(res["results"][0]["error"].as_str().unwrap().contains("another issue"), "{res}");
+    }
+    assert!(gh_labels(&s.h, 1).is_empty());
 }
 
 #[tokio::test]
@@ -258,7 +279,9 @@ async fn a_bulk_launch_stops_launching_once_the_ticket_cap_is_full() {
         issue(&h, REPO, n, &[FLOW], n as u32);
     }
     let s = crate::board::start(h).await;
-    let (st, res) = bulk(&s, json!({"action": "launch", "issues": refs(1..=5)})).await;
+    let mut issues = json!(refs(1..=5));
+    issues[4] = json!({"issue": "acme/widgets#5", "node": "I_original"});
+    let (st, res) = bulk(&s, json!({"action": "launch", "issues": issues})).await;
     assert_eq!(st, 200, "{res}");
     let statuses: Vec<&str> =
         res["results"].as_array().unwrap().iter().map(|r| r["status"].as_str().unwrap()).collect();
@@ -266,8 +289,9 @@ async fn a_bulk_launch_stops_launching_once_the_ticket_cap_is_full() {
     assert_eq!(res["results"][2]["launch"]["atCap"], true, "the third reaches the launch path: {res}");
     for r in &res["results"].as_array().unwrap()[3..] {
         assert!(r.get("launch").is_none(), "{r}");
-        assert!(r["error"].as_str().unwrap().contains("maxTicketsTotal cap"), "{r}");
     }
+    assert!(res["results"][3]["error"].as_str().unwrap().contains("maxTicketsTotal cap"), "{res}");
+    assert!(res["results"][4]["error"].as_str().unwrap().contains("another issue"), "{res}");
     assert_eq!(s.h.fake.launched().len(), 2);
 }
 

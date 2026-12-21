@@ -213,6 +213,9 @@ impl Wf {
                     })
                     .and_then(|n| n.node.as_deref())
                 else {
+                    if let Err(why) = self.verify_picked_issue(&slug, node.as_deref()).await {
+                        return BulkFlowResult::failed(&issue, "refused", why);
+                    }
                     return BulkFlowResult::failed(&issue, "refused", OPT_IN_UNCOVERED.into());
                 };
                 if node.as_deref().is_some_and(|id| id != expect) {
@@ -268,6 +271,11 @@ impl Wf {
                     continue;
                 }
             };
+            let slug = format!("{repo}#{number}");
+            if let Err(why) = self.verify_picked_issue(&slug, node.as_deref()).await {
+                out.push(BulkFlowResult::failed(&issue, "error", why));
+                continue;
+            }
             let still_full = full
                 && if rechecked {
                     self.ticket_cap_full(Own::default()).ok().flatten().is_some()
@@ -277,13 +285,6 @@ impl Wf {
                 };
             if still_full {
                 out.push(BulkFlowResult::failed(&issue, "error", AT_CAP.into()));
-                continue;
-            }
-            let slug = format!("{repo}#{number}");
-            if node.is_some()
-                && let Err((why, _)) = self.check_launch_target(&slug, node.as_deref(), false, false).await
-            {
-                out.push(BulkFlowResult::failed(&issue, "error", why));
                 continue;
             }
             let args = LaunchArgs {

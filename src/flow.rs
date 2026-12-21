@@ -101,8 +101,8 @@ macro_rules! closed_issues {
         "issues(states: CLOSED, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title url body state
-        parent { number title url state repository { nameWithOwner } }
+        id number title url body createdAt state
+        parent { id number title url createdAt state repository { nameWithOwner } }
       }
     }"
     };
@@ -695,7 +695,7 @@ struct SourceControlEdges {
     code_deps: Vec<CodeDepEdge>,
     conflict_index: BTreeMap<String, Vec<(String, usize, bool)>>,
     open_pr_candidates: BTreeMap<String, Vec<CandidateOpenPr>>,
-    known_refs: BTreeMap<String, (IssueRef, Option<&'static str>)>,
+    known_refs: BTreeMap<String, Target>,
     static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
     parent_of: BTreeMap<String, Vec<String>>,
@@ -707,7 +707,7 @@ struct SourceControlEdgesParts {
     file_conflicts: Vec<FileConflictEdge>,
     code_deps: Vec<CodeDepEdge>,
     open_pr_candidates: BTreeMap<String, Vec<CandidateOpenPr>>,
-    known_refs: BTreeMap<String, (IssueRef, Option<&'static str>)>,
+    known_refs: BTreeMap<String, Target>,
     static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
     parent_of: BTreeMap<String, Vec<String>>,
@@ -770,7 +770,7 @@ impl SourceControlEdges {
             }
             let c = &self.file_conflicts[*idx];
             let (repo, number) = if *peer_is_to { &c.to } else { &c.from };
-            let iref = self.known_refs.get(peer_key).map(|(r, _)| r);
+            let iref = self.known_refs.get(peer_key).map(|t| &t.to);
             out.push(FileConflictBlock {
                 repo: iref.map_or_else(|| repo.clone(), |r| r.repo.clone()),
                 number: *number,
@@ -861,15 +861,17 @@ pub(crate) fn label_of(repo: &str, number: u64) -> String {
 }
 
 fn issue_ref(v: &Value) -> Option<IssueRef> {
-    let repo = v["repository"]["nameWithOwner"].as_str()?.to_string();
-    let number = v["number"].as_u64()?;
-    Some(IssueRef {
-        label: label_of(&repo, number),
+    Some(issue_ref_at(v["repository"]["nameWithOwner"].as_str()?, v["number"].as_u64()?, v))
+}
+
+fn issue_ref_at(repo: &str, number: u64, v: &Value) -> IssueRef {
+    IssueRef {
+        label: label_of(repo, number),
         url: v["url"].as_str().map_or_else(|| format!("https://github.com/{repo}/issues/{number}"), String::from),
         title: v["title"].as_str().map(String::from),
-        repo,
+        repo: repo.to_string(),
         number,
-    })
+    }
 }
 
 fn priority(labels: &[String]) -> Option<&'static str> {
@@ -925,13 +927,17 @@ fn state_of(v: &Value) -> Option<&'static str> {
 }
 
 fn target(v: &Value) -> Option<Target> {
-    Some(Target {
-        to: issue_ref(v)?,
+    Some(referenced_issue(v["repository"]["nameWithOwner"].as_str()?, v["number"].as_u64()?, v))
+}
+
+fn referenced_issue(repo: &str, number: u64, v: &Value) -> Target {
+    Target {
+        to: issue_ref_at(repo, number, v),
         state: state_of(v),
         source: SOURCE_GITHUB,
         node: node_id(v),
         created_at: v["createdAt"].as_str().map(String::from),
-    })
+    }
 }
 
 fn node_id(v: &Value) -> Option<String> {
@@ -1542,18 +1548,13 @@ impl GraphBuild {
         key
     }
 
-    fn ref_node(
-        &mut self,
-        repo: &str,
-        number: u64,
-        known: &BTreeMap<String, (IssueRef, Option<&'static str>)>,
-    ) -> String {
+    fn ref_node(&mut self, repo: &str, number: u64, known: &BTreeMap<String, Target>) -> String {
         let key = node_key(repo, number);
         if self.nodes.contains_key(&key) {
             return key;
         }
-        if let Some((iref, st)) = known.get(&key) {
-            self.node(iref, *st)
+        if let Some(t) = known.get(&key) {
+            self.target(t)
         } else {
             let iref = IssueRef {
                 repo: repo.to_string(),
@@ -1566,7 +1567,7 @@ impl GraphBuild {
         }
     }
 
-    fn add_pr_stack(&mut self, e: &PrStackEdge, known: &BTreeMap<String, (IssueRef, Option<&'static str>)>) {
+    fn add_pr_stack(&mut self, e: &PrStackEdge, known: &BTreeMap<String, Target>) {
         let from = self.ref_node(&e.from.0, e.from.1, known);
         let to = self.ref_node(&e.to.0, e.to.1, known);
         self.add_edge_data(
@@ -1585,7 +1586,7 @@ impl GraphBuild {
         );
     }
 
-    fn add_file_conflict(&mut self, e: &FileConflictEdge, known: &BTreeMap<String, (IssueRef, Option<&'static str>)>) {
+    fn add_file_conflict(&mut self, e: &FileConflictEdge, known: &BTreeMap<String, Target>) {
         let from = self.ref_node(&e.from.0, e.from.1, known);
         let to = self.ref_node(&e.to.0, e.to.1, known);
         self.add_edge_data(
@@ -1596,7 +1597,7 @@ impl GraphBuild {
         );
     }
 
-    fn add_code_dep(&mut self, e: &CodeDepEdge, known: &BTreeMap<String, (IssueRef, Option<&'static str>)>) {
+    fn add_code_dep(&mut self, e: &CodeDepEdge, known: &BTreeMap<String, Target>) {
         let from = self.ref_node(&e.from.0, e.from.1, known);
         let to = self.ref_node(&e.to.0, e.to.1, known);
         self.add_edge_data(
@@ -2102,7 +2103,7 @@ fn refs_query(asks: &[(String, u64)]) -> (String, Value) {
         let (owner, name) = repo.split_once('/').unwrap_or_default();
         params.push(format!("$o{i}: String!, $r{i}: String!, $n{i}: Int!"));
         fields.push(format!(
-            "t{i}: repository(owner: $o{i}, name: $r{i}) {{ nameWithOwner issue(number: $n{i}) {{ number title url state }} }}"
+            "t{i}: repository(owner: $o{i}, name: $r{i}) {{ nameWithOwner issue(number: $n{i}) {{ id number title url createdAt state }} }}"
         ));
         vars.insert(format!("o{i}"), json!(owner));
         vars.insert(format!("r{i}"), json!(name));
@@ -2154,7 +2155,7 @@ fn tickets_query(asks: &[(String, u64)], full: bool) -> (String, Value) {
             )
         } else {
             format!(
-                "t{i}: repository(owner: $o{i}, name: $r{i}) {{ nameWithOwner issue(number: $n{i}) {{ number title url body state }} }}"
+                "t{i}: repository(owner: $o{i}, name: $r{i}) {{ nameWithOwner issue(number: $n{i}) {{ id number title url body createdAt state }} }}"
             )
         });
         vars.insert(format!("o{i}"), json!(owner));
@@ -2442,7 +2443,7 @@ fn plan_flow(
                 let stk = node_key(&st.repo, st.number);
                 if !blockers.iter().any(|b| node_key(&b.repo, b.number) == stk) {
                     stacked.push(stk.clone());
-                    let title = sc.known_refs.get(&stk).and_then(|(ir, _)| ir.title.clone());
+                    let title = sc.known_refs.get(&stk).and_then(|t| t.to.title.clone());
                     blockers.push(IssueRef {
                         repo: st.repo.clone(),
                         number: st.number,
@@ -2665,8 +2666,7 @@ fn push_unresolved_blocker(unresolved: &mut Vec<String>, raw: String) {
     }
 }
 
-fn seed_known_issue(known: &mut BTreeMap<String, (IssueRef, Option<&'static str>)>, r: &Read) {
-    let key = node_key(&r.issue.repo, r.issue.number);
+fn read_target(r: &Read) -> Target {
     let iref = IssueRef {
         repo: r.issue.repo.clone(),
         number: r.issue.number,
@@ -2674,20 +2674,33 @@ fn seed_known_issue(known: &mut BTreeMap<String, (IssueRef, Option<&'static str>
         url: r.issue.url.clone(),
         title: Some(r.issue.title.clone()),
     };
-    known.insert(key, (iref, r.state));
+    Target {
+        to: iref,
+        state: r.state,
+        source: SOURCE_GITHUB,
+        node: r.issue.node.clone(),
+        created_at: (!r.issue.created_at.is_empty()).then(|| r.issue.created_at.clone()),
+    }
+}
+
+fn seed_known_issue(known: &mut BTreeMap<String, Target>, r: &Read) {
+    let key = node_key(&r.issue.repo, r.issue.number);
+    known.insert(key, read_target(r));
     for t in r.blockers.iter().chain(r.parent.iter()).chain(r.subs.iter()) {
         let tk = node_key(&t.to.repo, t.to.number);
         known
             .entry(tk)
             .and_modify(|cur| {
-                if cur.1.is_none() && t.state.is_some() {
-                    cur.1 = t.state;
+                cur.state = cur.state.or(t.state);
+                if cur.to.title.is_none() {
+                    cur.to.title.clone_from(&t.to.title);
                 }
-                if cur.0.title.is_none() && t.to.title.is_some() {
-                    cur.0.title = t.to.title.clone();
+                if cur.node.is_none() {
+                    cur.node.clone_from(&t.node);
+                    cur.created_at.clone_from(&t.created_at);
                 }
             })
-            .or_insert_with(|| (t.to.clone(), t.state));
+            .or_insert_with(|| t.clone());
     }
 }
 
@@ -2941,7 +2954,7 @@ impl Wf {
         let dismissed = dismissed_edge_set_from(dismissed_rows, &aliases);
         let failed_open_repos: HashSet<String> =
             failed_open_repos.into_iter().map(|r| canonicalize_repo(&aliases, &r).to_ascii_lowercase()).collect();
-        let mut known: BTreeMap<String, (IssueRef, Option<&'static str>)> = BTreeMap::new();
+        let mut known = BTreeMap::new();
         for r in reads.reads.iter().chain(extra.iter()).chain(symbolic_pool.iter()) {
             seed_known_issue(&mut known, r);
         }
@@ -3125,7 +3138,7 @@ impl Wf {
                             ResolveOutcome::Resolved(repo, number) => {
                                 let canon = canonicalize_repo(&aliases, &repo);
                                 let k = node_key(&canon, number);
-                                if open_failed && known.get(&k).is_some_and(|(_, st)| *st == Some("closed")) {
+                                if open_failed && known.get(&k).is_some_and(|t| t.state == Some("closed")) {
                                     let msg = format!(
                                         "Could not verify blocker reference \"{raw}\" (reading open siblings in {me_repo} failed)"
                                     );
@@ -3175,7 +3188,7 @@ impl Wf {
                             ResolveOutcome::Resolved(repo, number) => {
                                 let canon = canonicalize_repo(&aliases, &repo);
                                 let k = node_key(&canon, number);
-                                if open_failed && known.get(&k).is_some_and(|(_, st)| *st == Some("closed")) {
+                                if open_failed && known.get(&k).is_some_and(|t| t.state == Some("closed")) {
                                     let msg = format!(
                                         "Could not verify blocker reference \"{raw}\" (reading open siblings in {me_repo} failed)"
                                     );
@@ -3239,7 +3252,7 @@ impl Wf {
                     missing_refs.insert(k);
                     continue;
                 }
-                if known.get(&k).is_none_or(|(_, st)| st.is_none()) {
+                if known.get(&k).is_none_or(|t| t.state.is_none()) {
                     asks_map.entry(k).or_insert_with(|| (repo.clone(), *number));
                 }
             }
@@ -3263,19 +3276,10 @@ impl Wf {
                 let final_repo = actual.unwrap_or(query_repo);
                 let issue = &t["issue"];
                 if issue.is_object() {
-                    let iref = IssueRef {
-                        repo: final_repo.to_string(),
-                        number: *number,
-                        label: label_of(final_repo, *number),
-                        url: issue["url"]
-                            .as_str()
-                            .map_or_else(|| format!("https://github.com/{final_repo}/issues/{number}"), String::from),
-                        title: issue["title"].as_str().map(String::from),
-                    };
-                    let st = state_of(issue);
-                    known.insert(node_key(final_repo, *number), (iref.clone(), st));
+                    let target = referenced_issue(final_repo, *number, issue);
+                    known.insert(node_key(final_repo, *number), target.clone());
                     if !final_repo.eq_ignore_ascii_case(query_repo) {
-                        known.insert(node_key(query_repo, *number), (iref, st));
+                        known.insert(node_key(query_repo, *number), target);
                     }
                 } else {
                     missing_refs.insert(node_key(query_repo, *number));
@@ -3303,8 +3307,8 @@ impl Wf {
             let lookup_target = |repo: &str, number: u64| -> Target {
                 let canon = canonicalize_repo(&aliases, repo);
                 let k = node_key(&canon, number);
-                if let Some((iref, st)) = known.get(&k) {
-                    Target { to: iref.clone(), state: *st, source: SOURCE_BODY, node: None, created_at: None }
+                if let Some(t) = known.get(&k) {
+                    Target { source: SOURCE_BODY, ..t.clone() }
                 } else {
                     Target {
                         to: IssueRef {
@@ -3649,7 +3653,7 @@ impl Wf {
             }
         };
         let mut closed_issues: HashSet<String> = closed.clone();
-        let mut known_refs: BTreeMap<String, (IssueRef, Option<&'static str>)> = BTreeMap::new();
+        let mut known_refs = BTreeMap::new();
         for r in reads.reads.iter().chain(extra.iter()) {
             seed_known_issue(&mut known_refs, r);
             let me_key = node_key(&r.issue.repo, r.issue.number);
@@ -3758,19 +3762,10 @@ impl Wf {
                 let final_repo = actual.unwrap_or(query_repo);
                 let issue = &t["issue"];
                 if issue.is_object() {
-                    let iref = IssueRef {
-                        repo: final_repo.to_string(),
-                        number: *number,
-                        label: label_of(final_repo, *number),
-                        url: issue["url"]
-                            .as_str()
-                            .map_or_else(|| format!("https://github.com/{final_repo}/issues/{number}"), String::from),
-                        title: issue["title"].as_str().map(String::from),
-                    };
-                    let st = state_of(issue);
-                    known_refs.insert(node_key(final_repo, *number), (iref.clone(), st));
+                    let target = referenced_issue(final_repo, *number, issue);
+                    known_refs.insert(node_key(final_repo, *number), target.clone());
                     if !final_repo.eq_ignore_ascii_case(query_repo) {
-                        known_refs.insert(node_key(query_repo, *number), (iref, st));
+                        known_refs.insert(node_key(query_repo, *number), target);
                     }
                 } else {
                     missing_refs.insert(node_key(query_repo, *number));
@@ -3792,7 +3787,7 @@ impl Wf {
             let kt = node_key(&to_repo, e.to.1);
             if missing_refs.contains(&kt)
                 || closed_issues.contains(&kt)
-                || known_refs.get(&kt).is_some_and(|(_, st)| *st == Some("closed"))
+                || known_refs.get(&kt).is_some_and(|t| t.state == Some("closed"))
             {
                 continue;
             }
@@ -3838,7 +3833,7 @@ impl Wf {
             }
             // Local-only worktree or part: n/N bases stop holding once the base issue closes or a same-repo merged PR covers the local base commit.
             if e.base_pr.is_none() {
-                if closed_issues.contains(&kt) || known_refs.get(&kt).is_some_and(|(_, st)| *st == Some("closed")) {
+                if closed_issues.contains(&kt) || known_refs.get(&kt).is_some_and(|t| t.state == Some("closed")) {
                     continue;
                 }
                 if let Some(branch) = e.base_branch.as_deref() {
@@ -3873,7 +3868,7 @@ impl Wf {
         for e in &pr_stacks {
             let kf = node_key(&e.from.0, e.from.1);
             let kt = node_key(&e.to.0, e.to.1);
-            let iref = known_refs.get(&kt).map(|(r, _)| r);
+            let iref = known_refs.get(&kt).map(|t| &t.to);
             let block = PrStackBlock {
                 repo: iref.map_or_else(|| e.to.0.clone(), |r| r.repo.clone()),
                 number: e.to.1,
@@ -5564,14 +5559,7 @@ impl Wf {
                 } else {
                     sc.static_issue_paths.insert(tk.clone(), paths);
                 }
-                let iref = IssueRef {
-                    repo: parsed.issue.repo,
-                    number: parsed.issue.number,
-                    label: parsed.issue.label,
-                    url: parsed.issue.url,
-                    title: Some(parsed.issue.title),
-                };
-                sc.known_refs.insert(tk, (iref, parsed.state));
+                sc.known_refs.insert(tk, read_target(&parsed));
             }
         }
         if closed.contains(&node_key(&cand_repo, candidate.number)) {
@@ -5604,7 +5592,7 @@ impl Wf {
                 continue;
             }
             let tk = node_key(&repo, number);
-            let label = sc.known_refs.get(&tk).map_or_else(|| label_of(&repo, number), |(r, _)| r.label.clone());
+            let label = sc.known_refs.get(&tk).map_or_else(|| label_of(&repo, number), |t| t.to.label.clone());
             return Ok(Some(LaunchBlock::held(format!(
                 "conflicts with running ticket {label} on {}",
                 files.join(", ")
