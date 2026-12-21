@@ -918,6 +918,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const start = (kind: TileSend, text: string, confirm?: string) => {
     if (blocked) return;
+    if (kind === "answer" && card.run?.site && card.run.key && card.run.project && text.trim().toLowerCase() === "start run") {
+      openRun(runTarget(card.run), null, runOpts(card));
+      return;
+    }
     actHeight.current = root.current?.querySelector<HTMLElement>(".nc-act")?.getBoundingClientRect().height ?? 0;
     setWhole(false);
     const pending = kind === "answer" ? store.answerCard(card, text, confirm) : kind === "discuss" ? store.discussCard(card, text, confirm) : store.dismissCard(card);

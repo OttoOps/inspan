@@ -1760,11 +1760,13 @@ pick and a launch card take the same path, because both launch through
   run may have started while Launch was registering the offer. In that
   case the ticket gets a start notice. Check `wf.flow.runs()` for the map
   and `wf.cards()` for an offer before waiting.
-- "start run" starts the run as `wf.flow.start({ epic, membership?, project? })`
-  does, with the default slots. The card's **Preview run…** button opens the
-  board's preview instead, passing the card identity so a start cannot proceed
-  after the card is declined elsewhere, where the slots can change and a
-  partial Jira read can be retried. "split serially" declines the run, starts
+- Answering "start run" through `wf.answer` starts the run as
+  `wf.flow.start({ epic, membership?, project? })` does, with the default slots.
+  On the board, **start run** for a Jira map with a selected project opens
+  the same dialog as **Preview run…**. Check the destination before starting.
+  The dialog passes the card identity so a start cannot proceed after someone
+  declines the card elsewhere. You can adjust slots and retry a partial
+  Jira read there. "split serially" declines the run, starts
   no children, and goes to the ticket like any other answer.
 - When a complete Jira map has unrouted children and none can start or
   wait, Launch returns `epicRun: { preview }`. The missing `card` field

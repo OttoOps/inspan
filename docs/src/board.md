@@ -4515,10 +4515,11 @@ the board raises a card for it once the ticket joins, in place of a serial
 split: "start a flow run over the 2 open sub-issues of widgets#10 (1 start
 now, 1 wait, 0 skipped), or split it into serial PRs" (or "over the 2 children
 of PROJ-1" for a Jira map). **Preview run…** opens the preview above,
-**start run** starts the run with the default slots (using the previewed
-membership for a Jira map), and **split serially** declines the run and goes
-to the ticket without starting any children. Either way of starting the run
-answers the card, and the ticket then watches the epic or map while the run
+and **split serially** declines the run and goes to the ticket without
+starting any children. For a GitHub epic, **start run** starts the run with
+the default slots. For a Jira map with a selected project, **start run**
+opens the preview so you can confirm the destination even in a narrow pane.
+Starting the run answers the card. The ticket watches the epic or map while the run
 launches its children, as
 [An epic's own ticket](globals.md#an-epics-own-ticket) describes.
 
@@ -4757,7 +4758,7 @@ slots, a `sha256:` `membership` fingerprint, no skipped entries and no problems:
   `PROJ-5`, `PROJ-6` and `PROJ-7` each wait on `PROJ-3`; `PROJ-8` waits on
   `PROJ-5, PROJ-6, PROJ-7`; `PROJ-9` waits on `PROJ-8`.
 
-Approving `start run` (or **Start run** in the preview dialog) launches only
+Approving **Start run** in the preview dialog launches only
 `PROJ-2` and `PROJ-3` while the map's own ticket stays open as the watcher and
 takes no run slot. When `PROJ-3` delivers in Jira and its board ticket closes
 while `PROJ-2` is still running, `PROJ-5`, `PROJ-6` and `PROJ-7` fill free
