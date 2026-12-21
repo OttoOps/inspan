@@ -42,8 +42,6 @@ pub const TARGET: Option<&str> = Some("x86_64-unknown-linux-gnu");
 pub const TARGET: Option<&str> = Some("aarch64-unknown-linux-gnu");
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const TARGET: Option<&str> = Some("aarch64-apple-darwin");
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-pub const TARGET: Option<&str> = Some("x86_64-apple-darwin");
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub const TARGET: Option<&str> = Some("x86_64-pc-windows-msvc");
 #[cfg(not(any(
@@ -52,7 +50,7 @@ pub const TARGET: Option<&str> = Some("x86_64-pc-windows-msvc");
         any(target_arch = "x86_64", target_arch = "aarch64"),
         any(target_env = "musl", target_env = "gnu")
     ),
-    all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64"),
 )))]
 pub const TARGET: Option<&str> = None;

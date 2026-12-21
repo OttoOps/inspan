@@ -45,7 +45,7 @@ replaced (inspan skills install --take-over) unless you say no. A rerun brings
 skills inspan installed to the new release without asking.
 
   --version vX.Y.Z   install that release instead of the latest
-  --target TRIPLE    release build to fetch (default: musl on Linux, the Mac's own arch)
+  --target TRIPLE    release build to fetch (default: musl on Linux, Apple silicon on a Mac)
   --archive, --sums  install a release archive already on disk, checked against SHA256SUMS
   --from-source      build this checkout with cargo instead
   --files-only       install or remove the files without touching systemd or launchd
@@ -109,10 +109,10 @@ detect_target() {
   case "$OS" in
     linux) echo "$arch-unknown-linux-musl" ;;
     macos)
-      if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
-        arch=aarch64
+      if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" != 1 ]; then
+        die "no release build for Intel Macs; use --from-source"
       fi
-      echo "$arch-apple-darwin"
+      echo aarch64-apple-darwin
       ;;
   esac
 }
@@ -873,9 +873,10 @@ install_release() {
     if [[ ! "$RELEASES" =~ ^(https://|http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$)) ]]; then
       die "INSPAN_RELEASES_URL must be https (plain http only on 127.0.0.1 or localhost): $RELEASES"
     fi
+    TARGET="${TARGET:-$(detect_target)}"
     tag="${VERSION:-$(latest_tag)}"
     case "$tag" in v*) ;; *) tag="v$tag" ;; esac
-    name="inspan-${tag#v}-${TARGET:-$(detect_target)}.tar.gz"
+    name="inspan-${tag#v}-$TARGET.tar.gz"
     fetch "$RELEASES/download/$tag/$name" "$WORK/$name"
     fetch "$RELEASES/download/$tag/SHA256SUMS" "$WORK/SHA256SUMS"
     archive="$WORK/$name" sums="$WORK/SHA256SUMS"
