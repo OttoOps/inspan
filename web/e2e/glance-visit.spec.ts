@@ -458,7 +458,7 @@ test("the cause stands apart from the projects running workers and both lead to 
   };
   await open(page, { state: live, graph: updated });
   const front = page.locator(".pg-front");
-  const project = front.getByRole("button", { name: /Diagram editor.*Waiting on image uploads and export support/ });
+  const project = front.getByRole("button", { name: /Diagram editor.*is blocked by image uploads and export support/ });
   await expect(project.locator("strong")).toHaveText(["image uploads", "export support"]);
   const activity = front.getByRole("button", { name: /^Running.*2 workers/ });
   await expect(activity).toContainText("Diagram editor");

@@ -20,11 +20,12 @@ function ProjectFacts({ row, summary }: { row: GlanceRow; summary: Summary }) {
   const dep = row.dependency;
   const name = row.name.replace(/^Epic:\s+/i, "") || row.name;
   const work = row.idleTask && taskTitle(row.idleTask.title);
-  const reason = workReason(row);
-  const tickets = row.tickets.map(t => t.label).filter(t => !reason.includes(t));
+  const visible = new Set(summary.reason?.split(" · "));
+  const facts = workReason(row).split(" · ").filter(part => part && !visible.has(part));
+  const tickets = row.tickets.map(t => t.label).filter(t => !visible.has(t) && !facts.includes(t));
   return (
     <>
-      {name !== summary.label ? <p className="pg-full-name">{name}</p> : null}
+      {name !== summary.label && row.name !== summary.label ? <p className="pg-full-name">{name}</p> : null}
       {row.stale ? <strong>Last known progress</strong> : null}
       {dep ? (
         <>
@@ -40,12 +41,14 @@ function ProjectFacts({ row, summary }: { row: GlanceRow; summary: Summary }) {
           </ul>
           {dep.requirements.length > 3 ? <p>{dep.requirements.length - 3} more in the full inspector</p> : null}
           {dep.unlisted ? <p>Some dependencies are not listed.</p> : null}
+          {row.stall ? <p>{row.stall}</p> : null}
           {row.motion ? <p>{activityLabel(row)} · {row.motion}</p> : null}
+          {row.delay ? <p>{row.delay}</p> : null}
         </>
       ) : (
         <>
-          {work && work !== summary.label && !summary.reason?.includes(work) && !reason.includes(work) ? <p>{work}</p> : null}
-          {reason && reason !== summary.reason ? <p>{reason}</p> : null}
+          {work && work !== summary.label && !visible.has(work) && !facts.includes(work) ? <p>{work}</p> : null}
+          {facts.length ? <p>{facts.join(" · ")}</p> : null}
           {tickets.length ? <p className="pg-ref">{tickets.slice(0, 3).join(" · ")}{tickets.length > 3 ? ` +${tickets.length - 3} more` : null}</p> : null}
         </>
       )}

@@ -49,7 +49,7 @@ export function BackToOverview() {
       home.focus({ preventScroll: true });
       home.scrollIntoView({ block: "start" });
     }}>
-      <Icon name="collapse" small /><span>Back to overview</span>
+      <Icon name="overview" small /><span>Back to overview</span>
     </button>
   );
 }
