@@ -629,6 +629,9 @@ test.describe("phone", () => {
       await glance.tap();
       const panel = page.getByRole("tabpanel", { name: "Glance" });
       await expect(panel.locator(".nc-glance")).toContainText("2 due");
+      const running = panel.locator('.pg-work[data-work="epic:acme/widgets#12"]');
+      await expect(running).toContainText("acme/widgets#12");
+      await expect(running).toContainText("Port the panes");
       const lead = panel.locator(".pg-question").first();
       await expect(lead).toHaveAttribute("data-ask", "c2");
       const request = lead.locator("strong");
@@ -646,6 +649,10 @@ test.describe("phone", () => {
       await noSideScroll(page);
       expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await page.screenshot({ scale: "css", path: info.outputPath("phone-glance.png") });
+      await running.tap();
+      await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("widgets ticket 12 with a title long enough to wrap in a narrow slot");
+      await page.goBack();
+      await expect(running).toBeFocused();
       await row.locator(".ini-go").tap();
       await expect(page.getByRole("dialog")).toBeVisible();
       await page.goBack();

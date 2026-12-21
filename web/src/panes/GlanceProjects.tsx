@@ -58,9 +58,11 @@ function reason(row: GlanceRow, name: string, state: GlanceState) {
   return { detail: state === "blocked" || state === "stalled" ? <strong>{why}</strong> : why };
 }
 
-function WorkRow({ slot: { x, gone }, names, onInspect, named }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow>; named?: GlanceRow[] }) {
+function WorkRow({ slot: { x, gone }, names, onInspect, named, compact }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow>; named?: GlanceRow[]; compact?: boolean }) {
   const state = glanceState(x);
   const name = names.get(x.id) ?? x.name;
+  const ref = compact && name.length > 32 && /^epic:([^/\s]+\/[^#\s]+#\d+)$/.exec(x.id)?.[1];
+  const label = ref && ref.length < name.length ? ref : name;
   const { join, detail } = reason(x, name, state);
   const concurrent = state === "blocked" && x.motion && !named?.includes(x);
   return (
@@ -73,7 +75,7 @@ function WorkRow({ slot: { x, gone }, names, onInspect, named }: Pick<ProjectsPr
       title={gone ? undefined : `${x.name} · ${workEvidence(x)}`}
       onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
     >
-      <span className="pg-subject"><span className="pg-name">{name}</span>{!gone && join ? <span className="pg-join" aria-hidden="true"> {join}</span> : null}</span>
+      <span className="pg-subject"><span className="pg-name">{label}</span>{!gone && join ? <span className="pg-join" aria-hidden="true"> {join}</span> : null}</span>
       {state === "needs" && x.motion && !gone ? <span className="pg-running">{activityLabel(x)}</span> : null}
       {gone ? null : <Progress row={x} />}
       <span className="pg-why">
@@ -144,7 +146,7 @@ export function GlanceProjects(props: ProjectsProps) {
       <div className="pg-panel">
         {parallel && !selected ? (
           <div className="pg-parallel">
-            <WorkRow slot={parallel} names={names} onInspect={onInspect} />
+            <WorkRow slot={parallel} names={names} onInspect={onInspect} compact={phone && hasRequests} />
           </div>
         ) : null}
         {dense ? (
