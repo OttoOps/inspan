@@ -131,6 +131,7 @@
 .ini-glance tfoot tr { background: var(--surface-receded); border-bottom: 0; }
 .ini-glance tfoot .ini-name { font-weight: 600; }
 .ini-glance tr[data-init] { cursor: pointer; }
+.ini-glance tr[data-init]:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ini-glance tr[data-init]:hover, .ini-glance tr[data-inspected] { background: var(--surface-hover); }
 .ini-glance td { position: relative; display: block; min-width: 0; padding: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ini-glance .ini-g-name .ini-meta { color: var(--fg-2); }

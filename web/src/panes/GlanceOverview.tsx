@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import { Icon } from "../layout/icons";
 import { useBoard } from "../store/react";
@@ -36,7 +36,7 @@ function completedEntry(r: InitiativeRollup): Entry[] {
 
 const COLORS = [["var(--pg-mint)", "var(--s3)"], ["var(--pg-sky)", "var(--blue)"], ["var(--pg-violet)", "var(--s4)"]] as const;
 
-function Rings({ entries }: { entries: Entry[] }) {
+function Rings({ entries, onPick }: { entries: Entry[]; onPick: (id: string) => void }) {
   const id = useId();
   const sized = entries.every((e) => e.total !== null);
   const value = sized ? entries.reduce((n, e) => n + e.done, 0) : entries.length;
@@ -60,6 +60,11 @@ function Rings({ entries }: { entries: Entry[] }) {
                 <circle cx={100 + r * Math.sin(angle)} cy={100 - r * Math.cos(angle)} r="5" fill="var(--header-fg)" />
               </>
             ) : null}
+            {e.inspect ? (
+              <circle className="pg-ring-hit" cx="100" cy="100" r={r} strokeWidth="22" onClick={() => onPick(e.id)}>
+                <title>{`Inspect ${e.name}`}</title>
+              </circle>
+            ) : null}
           </g>
         );
       })}
@@ -80,6 +85,11 @@ interface OverviewProps {
 
 export function GlanceOverview({ slots, completed, filtered, uncertain, onInspect, onAll }: OverviewProps) {
   const running = useBoard((s) => s.board?.capacity?.activeRunningWorkers);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const inspectRing = (id: string) => {
+    const button = buttons.current.get(id);
+    if (button) onInspect(id, button);
+  };
   const rows = slots.map(entry);
   const partial = uncertain || slots.some((s) => s.gone);
   const blocked = rows.filter((x) => x.blocked);
@@ -101,12 +111,14 @@ export function GlanceOverview({ slots, completed, filtered, uncertain, onInspec
       {partial || filtered ? <p>{[partial && "Last known", filtered && "Filtered initiatives · running is board-wide"].filter(Boolean).join(" · ")}</p> : null}
       {entries.length ? (
         <div className="pg-chart">
-          {rows.length ? (
-            <button type="button" className="pg-dial" onClick={onAll} aria-label={`View all ${rows.length} initiatives`}>
-              <Rings entries={entries} />
-              {rows.length > entries.length ? <span>All {rows.length} ›</span> : null}
-            </button>
-          ) : <Rings entries={entries} />}
+          <div className="pg-dial">
+            {rows.length ? (
+              <button type="button" onClick={onAll} aria-label={`View all ${rows.length} initiatives`}>
+                {rows.length > entries.length ? <span>All {rows.length} ›</span> : null}
+              </button>
+            ) : null}
+            <Rings entries={entries} onPick={inspectRing} />
+          </div>
           <div className="pg-legend">
             {entries.map((e) => {
               const label = (
@@ -116,7 +128,16 @@ export function GlanceOverview({ slots, completed, filtered, uncertain, onInspec
                 </>
               );
               return e.inspect ? (
-                <button key={e.id} type="button" title={e.name} onClick={(event) => onInspect(e.id, event.currentTarget)}>
+                <button
+                  key={e.id}
+                  ref={(node) => {
+                    if (node) buttons.current.set(e.id, node);
+                    else buttons.current.delete(e.id);
+                  }}
+                  type="button"
+                  title={e.name}
+                  onClick={(event) => onInspect(e.id, event.currentTarget)}
+                >
                   {label}<Icon name="chevron" small />
                 </button>
               ) : <div key={e.id}>{label}</div>;
