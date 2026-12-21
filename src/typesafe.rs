@@ -681,6 +681,73 @@ fn problem(item: &Value, names: &[&str]) -> String {
     if loc.is_empty() { code.to_string() } else { format!("{}: {code}", loc.join(".")) }
 }
 
+impl Wf {
+    pub(crate) fn typesafe_client(&self) -> Arc<Client> {
+        let mut client = self.typesafe.lock().unwrap_or_else(|e| e.into_inner());
+        client.get_or_insert_with(|| Arc::new(Client::new())).clone()
+    }
+
+    #[cfg(any(test, feature = "test-faults"))]
+    pub fn set_typesafe_client(&self, client: Client) -> Arc<Client> {
+        let client = Arc::new(client);
+        *self.typesafe.lock().unwrap_or_else(|e| e.into_inner()) = Some(client.clone());
+        client
+    }
+
+    /// Asks TypeSafe in-process. It makes no T3 call, and the deadline bounds every attempt, wait and usage write.
+    pub async fn typesafe_ask(&self, ask: Ask) -> Result<SystemOneResponse, TypesafeError> {
+        self.typesafe_ask_with(self.config().typesafe.clone(), ask).await
+    }
+
+    pub(crate) async fn typesafe_ask_with(
+        &self,
+        config: TypesafeConfig,
+        ask: Ask,
+    ) -> Result<SystemOneResponse, TypesafeError> {
+        self.typesafe_call(config, ask, None, false).await
+    }
+
+    pub(crate) async fn typesafe_call(
+        &self,
+        config: TypesafeConfig,
+        ask: Ask,
+        rubric: Option<&str>,
+        activity: bool,
+    ) -> Result<SystemOneResponse, TypesafeError> {
+        self.typesafe_call_gated(config, ask, rubric, activity, None).await
+    }
+
+    /// `gate` runs before every attempt, retries included, so a caller can stop a send its opt-in no longer allows.
+    pub(crate) async fn typesafe_call_gated(
+        &self,
+        config: TypesafeConfig,
+        ask: Ask,
+        rubric: Option<&str>,
+        activity: bool,
+        gate: Option<Gate<'_>>,
+    ) -> Result<SystemOneResponse, TypesafeError> {
+        let deadline = Instant::now() + budget(&config, &ask);
+        let call = self.typesafe_client().ask_with(&config, &ask, activity.then_some(self), gate).await;
+        if call.sent() {
+            let usage = call.usage.unwrap_or_default();
+            let record = ApiCall {
+                service: SERVICE.into(),
+                at: iso(self.clock.now()),
+                model: call.model.clone(),
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                latency_ms: call.latency.as_millis() as u64,
+                outcome: call.outcome().into(),
+                weights: None,
+                rubric: rubric.map(str::to_string),
+            };
+            let write = self.record_api_call(record);
+            let _ = tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), write).await;
+        }
+        call.result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1168,72 +1235,5 @@ mod tests {
         let asset = Asset { format: ImageFormat::Jpeg, data_base64: MARKER.into() };
         let shown = format!("{asset:?}");
         assert!(!shown.contains(MARKER) && shown.contains("bytes: 25"), "the output shows the key");
-    }
-}
-
-impl Wf {
-    pub(crate) fn typesafe_client(&self) -> Arc<Client> {
-        let mut client = self.typesafe.lock().unwrap_or_else(|e| e.into_inner());
-        client.get_or_insert_with(|| Arc::new(Client::new())).clone()
-    }
-
-    #[cfg(any(test, feature = "test-faults"))]
-    pub fn set_typesafe_client(&self, client: Client) -> Arc<Client> {
-        let client = Arc::new(client);
-        *self.typesafe.lock().unwrap_or_else(|e| e.into_inner()) = Some(client.clone());
-        client
-    }
-
-    /// Asks TypeSafe in-process. It makes no T3 call, and the deadline bounds every attempt, wait and usage write.
-    pub async fn typesafe_ask(&self, ask: Ask) -> Result<SystemOneResponse, TypesafeError> {
-        self.typesafe_ask_with(self.config().typesafe.clone(), ask).await
-    }
-
-    pub(crate) async fn typesafe_ask_with(
-        &self,
-        config: TypesafeConfig,
-        ask: Ask,
-    ) -> Result<SystemOneResponse, TypesafeError> {
-        self.typesafe_call(config, ask, None, false).await
-    }
-
-    pub(crate) async fn typesafe_call(
-        &self,
-        config: TypesafeConfig,
-        ask: Ask,
-        rubric: Option<&str>,
-        activity: bool,
-    ) -> Result<SystemOneResponse, TypesafeError> {
-        self.typesafe_call_gated(config, ask, rubric, activity, None).await
-    }
-
-    /// `gate` runs before every attempt, retries included, so a caller can stop a send its opt-in no longer allows.
-    pub(crate) async fn typesafe_call_gated(
-        &self,
-        config: TypesafeConfig,
-        ask: Ask,
-        rubric: Option<&str>,
-        activity: bool,
-        gate: Option<Gate<'_>>,
-    ) -> Result<SystemOneResponse, TypesafeError> {
-        let deadline = Instant::now() + budget(&config, &ask);
-        let call = self.typesafe_client().ask_with(&config, &ask, activity.then_some(self), gate).await;
-        if call.sent() {
-            let usage = call.usage.unwrap_or_default();
-            let record = ApiCall {
-                service: SERVICE.into(),
-                at: iso(self.clock.now()),
-                model: call.model.clone(),
-                input_tokens: usage.input_tokens,
-                output_tokens: usage.output_tokens,
-                latency_ms: call.latency.as_millis() as u64,
-                outcome: call.outcome().into(),
-                weights: None,
-                rubric: rubric.map(str::to_string),
-            };
-            let write = self.record_api_call(record);
-            let _ = tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), write).await;
-        }
-        call.result
     }
 }

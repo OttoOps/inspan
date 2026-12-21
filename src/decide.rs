@@ -147,63 +147,6 @@ fn check_rubric(rubric: &str) -> Result<(), DecideError> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-    use crate::typesafe::Answer;
-
-    #[test]
-    fn an_unset_provider_follows_the_typesafe_switch() {
-        let unset = DecisionsConfig::default();
-        let on = TypesafeConfig { enabled: true, ..TypesafeConfig::default() };
-        assert_eq!(unset.resolved(&TypesafeConfig::default()), DecisionProvider::Off);
-        assert_eq!(unset.resolved(&on), DecisionProvider::Typesafe);
-        for provider in [DecisionProvider::Off, DecisionProvider::Typesafe, DecisionProvider::Unridden] {
-            let set = DecisionsConfig { provider: Some(provider), ..DecisionsConfig::default() };
-            assert_eq!(set.resolved(&on), provider);
-            assert_eq!(set.resolved(&TypesafeConfig::default()), provider);
-        }
-    }
-
-    #[test]
-    fn a_noul_query_keeps_its_criteria_on_the_wire() {
-        let query: Query =
-            serde_json::from_value(json!({ "type": "noul", "instructions": "i", "true": "yes", "false": "no" }))
-                .unwrap();
-        let question = serde_json::to_value(Question::from(query)).unwrap();
-        assert_eq!(
-            question,
-            json!({ "type": "noul", "instructions": "i", "criteria": { "true": "yes", "false": "no" } })
-        );
-        let bare = serde_json::to_value(Question::from(Query::Noul { instructions: None, yes: None, no: None }));
-        assert_eq!(bare.unwrap(), json!({ "type": "noul" }));
-    }
-
-    #[test]
-    fn a_box_query_is_not_a_decision() {
-        let refused = serde_json::from_value::<Query>(json!({ "type": "box" }));
-        assert!(refused.is_err());
-        let boxed = Answer::Box {
-            bounds: crate::typesafe::BoxCoordinates { top: 0.0, bottom: 1.0, left: 0.0, right: 1.0 },
-            confidence: None,
-        };
-        assert_eq!(Verdict::try_from(boxed).unwrap_err().code(), "bad_response");
-    }
-
-    #[test]
-    fn the_rubric_is_a_short_version_name() {
-        for ok in ["activity-1", "launch.2", "ask_v3"] {
-            check_rubric(ok).unwrap();
-        }
-        let long = "a".repeat(MAX_RUBRIC_CHARS + 1);
-        for bad in ["", "Has Spaces", "private question text?", long.as_str()] {
-            assert_eq!(check_rubric(bad).unwrap_err().code(), "invalid", "{bad}");
-        }
-    }
-}
-
 impl Wf {
     fn decider_for<'a>(
         &'a self,
@@ -265,5 +208,62 @@ impl Wf {
         self.decider_for(config, true, model, gate)
             .decide_fixed(FixedRubric::Wait, excerpt, crate::wait_label::RUBRIC.into(), deadline)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::typesafe::Answer;
+
+    #[test]
+    fn an_unset_provider_follows_the_typesafe_switch() {
+        let unset = DecisionsConfig::default();
+        let on = TypesafeConfig { enabled: true, ..TypesafeConfig::default() };
+        assert_eq!(unset.resolved(&TypesafeConfig::default()), DecisionProvider::Off);
+        assert_eq!(unset.resolved(&on), DecisionProvider::Typesafe);
+        for provider in [DecisionProvider::Off, DecisionProvider::Typesafe, DecisionProvider::Unridden] {
+            let set = DecisionsConfig { provider: Some(provider), ..DecisionsConfig::default() };
+            assert_eq!(set.resolved(&on), provider);
+            assert_eq!(set.resolved(&TypesafeConfig::default()), provider);
+        }
+    }
+
+    #[test]
+    fn a_noul_query_keeps_its_criteria_on_the_wire() {
+        let query: Query =
+            serde_json::from_value(json!({ "type": "noul", "instructions": "i", "true": "yes", "false": "no" }))
+                .unwrap();
+        let question = serde_json::to_value(Question::from(query)).unwrap();
+        assert_eq!(
+            question,
+            json!({ "type": "noul", "instructions": "i", "criteria": { "true": "yes", "false": "no" } })
+        );
+        let bare = serde_json::to_value(Question::from(Query::Noul { instructions: None, yes: None, no: None }));
+        assert_eq!(bare.unwrap(), json!({ "type": "noul" }));
+    }
+
+    #[test]
+    fn a_box_query_is_not_a_decision() {
+        let refused = serde_json::from_value::<Query>(json!({ "type": "box" }));
+        assert!(refused.is_err());
+        let boxed = Answer::Box {
+            bounds: crate::typesafe::BoxCoordinates { top: 0.0, bottom: 1.0, left: 0.0, right: 1.0 },
+            confidence: None,
+        };
+        assert_eq!(Verdict::try_from(boxed).unwrap_err().code(), "bad_response");
+    }
+
+    #[test]
+    fn the_rubric_is_a_short_version_name() {
+        for ok in ["activity-1", "launch.2", "ask_v3"] {
+            check_rubric(ok).unwrap();
+        }
+        let long = "a".repeat(MAX_RUBRIC_CHARS + 1);
+        for bad in ["", "Has Spaces", "private question text?", long.as_str()] {
+            assert_eq!(check_rubric(bad).unwrap_err().code(), "invalid", "{bad}");
+        }
     }
 }
