@@ -95,8 +95,14 @@ class PrWatch(unittest.TestCase):
 
     def read(self) -> dict[str, Any]:
         return self.execute(f'''async () => {{
-            const url = "{URL}", pr = direct("pull_request_read", {READ});
-            return ({COMPLETE})(pr, url) ? pr : {{error: "Read by exact URL"}};
+            const args = {READ}, first = direct("pull_request_read", args);
+            let page = first;
+            while (true) {{
+                if (!({COMPLETE})(page, "{URL}", first.headSha)) return {{error: "Read by exact URL"}};
+                const cursor = page.conversation.nextCursor;
+                if (!cursor) return first;
+                page = direct("pull_request_read", {{...args, cursor}});
+            }}
         }}''')
 
     def forge_read(self, **fields: Any) -> dict[str, Any]:
@@ -211,6 +217,15 @@ class PrWatch(unittest.TestCase):
         self.assertEqual(self.read(), {"error": "Read by exact URL"})
         self.assertEqual(self.tools(), ["pull_request_read"])
 
+    def test_a_push_between_conversation_pages_discards_the_first_head(self) -> None:
+        first = dict(self.pr, conversation=dict(self.pr["conversation"], nextCursor="more"))
+        updated = dict(self.pr, headSha="a" * 40)
+        (self.box.root / "t3.json").write_text(json.dumps({"pull_request_read": [first, updated]}))
+        self.assertEqual(self.read(), {"error": "Read by exact URL"})
+        self.assertEqual(self.calls()[-1]["input"]["cursor"], "more")
+        self.assertEqual(self.tools(), ["pull_request_read", "pull_request_read"])
+        self.assertEqual(self.forge_read(headRefOid=updated["headSha"])["headRefOid"], updated["headSha"])
+
     def test_exhausted_cursor_does_not_make_truncated_data_complete(self) -> None:
         for fields in ({"conversation": {"truncated": True, "nextCursor": None}},
                        {"conversation": {"reviewThreads": [{"moreComments": True}], "nextCursor": None}},
@@ -252,6 +267,23 @@ class PrWatch(unittest.TestCase):
                 self.assertIn(expected, result["error"])
                 self.assertNotIn("watching", result)
                 self.assertEqual(self.tools()[-2:], ["t3_thread_send", "watch_pull_request"])
+
+    def test_initial_conflict_after_clean_queued_read_has_independent_coverage(self) -> None:
+        self.seed(linked=True)
+        self.assertTrue(self.confirm("worker")["watching"])
+        checked = self.confirm("watch check")
+        self.assertTrue(checked["watching"])
+        self.assertEqual(self.forge_read(mergeable="MERGEABLE")["mergeable"], "MERGEABLE")
+        self.assertIn("independent", checked["next"])
+        event = re.search(r'(wf\.send\(\{ kind: "event", wake: true, body: "Watch registered.*?\}\))', WORKER).group(1)
+        self.execute("async () => " + event.replace("<URL>", URL).replace("<sha>", self.head))
+        sent = self.calls()[-1]["input"]["code"]
+        for value in (URL, self.head, "conflict", "relay"):
+            self.assertIn(value, sent)
+        self.assertEqual(self.forge_read(mergeable="CONFLICTING")["mergeable"], "CONFLICTING")
+        self.assertEqual(self.tools(), ["list_thread_pull_requests", "t3_thread_send", "watch_pull_request",
+                                        "list_thread_pull_requests", "execute"])
+        self.assertTrue(json.loads(self.state.read_text())[1]["watching"])
 
     def test_queue_failure_is_visible_even_if_registration_succeeds(self) -> None:
         (self.box.root / "t3.json").write_text(json.dumps({"t3_thread_send": None}))

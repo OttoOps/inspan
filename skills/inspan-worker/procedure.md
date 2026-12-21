@@ -50,8 +50,9 @@ and `handoff` (step 6).
   comments and review threads and handle missed events under step 4.
   On GitHub call T3's `pull_request_read` directly in this thread with
   checks, comments and threads. Follow the cursors or use equivalent
-  forge reads. Before using any result, match its URL to the exact PR.
-  On mismatch discard it. Use the uncached, paginated forge read in
+  forge reads. Match every page to the exact PR URL and the first
+  page's head. On mismatch discard the entire read. Use the uncached,
+  paginated forge read in
   [Confirm the PR watch](../inspan-workflow/SKILL.md#confirm-the-pr-watch)
   by exact URL on any mismatch, truncation, remaining thread comments
   or incomplete checks, and always on resume or after a push. On GitLab use
@@ -412,8 +413,14 @@ the App's PR authorship and review requirements in place.
      and run step 4 even if registration returned pending checks.
      Follow `next` for passing checks. Handle a conflict or review that
      arrived during registration. Keep the watch and all gates. Never
-     requeue from this turn. If the check didn't queue, send a wake-enabled
-     `event` requesting an immediate manual read of the URL and head.
+     requeue from this turn.
+   - T3 can take its first snapshot after the queued read and miss a
+     conflict. Only for a confirmed live watch on an open PR, if that
+     watch hasn't produced a wake, send the orchestrator
+     `await wf.send({ kind: "event", wake: true, body: "Watch registered for <URL> at <sha>. T3 may miss an initial conflict. Check the forge independently until the first watch wake or closure and relay conflicts to me." })`
+     once from the queued turn. If the watch started but the check
+     didn't queue, send this event immediately with the queue error
+     and request a manual read now.
    - When the watch is unavailable, refused or unconfirmed on an open PR,
      send the orchestrator
      `await wf.send({ kind: "event", wake: true, body: "Watch unconfirmed for <URL> at <sha> (<reason>). Check manually and wake me to restore the watch." })`
@@ -529,8 +536,10 @@ check, report a missing watch instead of retrying it.
   `git push --force-with-lease=refs/heads/<branch>:<old sha> origin HEAD:refs/heads/<branch>`.
   Stop on a mismatch or rejected lease and reconcile the other changes
   before retrying. Never force past them. Follow **After any push** below.
-- **The required checks passed:** call ready only once every check the
-  base branch requires has passed on the head, CodeRabbit's check and any
+- **The required checks passed:** recheck the head and mergeability on
+  the forge immediately before ready. Handle a conflict as above. Call
+  ready only once every check the base branch requires has passed on
+  the head, CodeRabbit's check and any
   other bot reviewer's has finished, and you have read any review a bot
   posted of that head. Where the base requires no checks, every check on
   the head has to pass. Other checks, such as a `mutants` job, need not
