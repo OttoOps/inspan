@@ -307,7 +307,8 @@ either `ottoops-agents[bot]` or a human with write, maintain or admin access.
 Otherwise the status stays pending. Forks never qualify. The `ai-review relay`
 workflow handles pull request and review events from forks.
 
-Release pull requests from `ottoops-release-bot[bot]` pass automatically.
+Release pull requests from `ottoops-release-bot[bot]` and pull requests opened
+by `dependabot[bot]` pass automatically.
 A human with write, maintain or admin permission can override the gate by
 adding the `ai-review-skip` label or commenting `/ai-review skip`. The label
 applies while present and the gate verifies who last added it. The command
