@@ -16,12 +16,14 @@ interface Summary {
   gone?: boolean;
 }
 
+const parts = (text = "") => text.replace(/\s+/g, " ").trim().split(" · ").filter(Boolean);
+
 function ProjectFacts({ row, summary }: { row: GlanceRow; summary: Summary }) {
   const dep = row.dependency;
   const name = row.name.replace(/^Epic:\s+/i, "") || row.name;
   const work = row.idleTask && taskTitle(row.idleTask.title);
-  const visible = new Set(summary.reason?.split(" · "));
-  const facts = workReason(row).split(" · ").filter(part => part && !visible.has(part));
+  const visible = new Set(parts(summary.reason));
+  const facts = parts(workReason(row)).filter(part => !visible.has(part));
   const tickets = row.tickets.map(t => t.label).filter(t => !visible.has(t) && !facts.includes(t));
   return (
     <>
@@ -41,7 +43,7 @@ function ProjectFacts({ row, summary }: { row: GlanceRow; summary: Summary }) {
           </ul>
           {dep.requirements.length > 3 ? <p>{dep.requirements.length - 3} more in the full inspector</p> : null}
           {dep.unlisted ? <p>Some dependencies are not listed.</p> : null}
-          {row.stall ? <p>{row.stall}</p> : null}
+          {row.stall && row.stall !== summary.reason ? <p>{row.stall}</p> : null}
           {row.motion ? <p>{activityLabel(row)} · {row.motion}</p> : null}
           {row.delay ? <p>{row.delay}</p> : null}
         </>

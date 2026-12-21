@@ -46,6 +46,7 @@ function reason(row: GlanceRow, name: string, state: GlanceState) {
     const { prefix, labels, suffix } = dependencyReason(row.dependency);
     const pair = labels.length > 1;
     return {
+      why: row.stall,
       join: pair ? "is blocked by" : null,
       detail: (
         <>
@@ -104,7 +105,7 @@ export function GlanceProjects(props: ProjectsProps) {
   const shortBlocks = !hasRequests && bands.every(b => b.state !== "blocked" || b.items.every(s =>
     !s.x.motion && !s.x.stall && !s.x.dependency && workBrief(s.x).length <= 40));
   const showTogether = stuck <= 4 && (shortBlocks || count("stalled") > 0);
-  const stuckLimit = !phone && (!brief || showTogether || (!hasRequests && stuck <= 3)) ? 4 : both ? 2 : 1;
+  const stuckLimit = !phone && (!brief || showTogether || stuck <= 3) ? 4 : both ? 2 : 1;
   const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
   const size = bands.reduce((sum, b) => sum + b.count, 0);
   const dense = size > 16;

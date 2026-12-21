@@ -1421,11 +1421,12 @@ test.describe("phone dashboard", () => {
   });
 });
 
-async function openBlockedBoard(page: Page) {
+async function openBlockedBoard(page: Page, withRequest = false) {
   await page.setViewportSize({ width: 1660, height: 1220 });
   const scene = scenes.find(s => s.name === "Blocked")!;
   const first = scene.projects[0]!;
-  await openBoard(page, { ...scene, projects: [
+  const asks = withRequest ? [{ project: 1, age: 15, text: "Release the receipts?", action: "Release" }] : scene.asks;
+  await openBoard(page, { ...scene, asks, projects: [
     ...scene.projects, { ...first, name: "Refunds", blocked: "Tax approval" },
     { ...first, name: "History", blocked: "Payout service" },
   ] });
@@ -1467,6 +1468,23 @@ test("Glance keeps its headline and status buttons in sight and restores the ove
   await expect(names).toHaveText(original);
 });
 
+test("a request leaves all three blockers in view and the count stays put when selected", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  await pinFonts(page);
+  const hero = await openBlockedBoard(page, true);
+  const blocked = hero.getByRole("button", { name: "3 blocked" });
+  for (const [width, height] of [[1660, 1220], [1024, 768], [740, 800]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(hero.locator('.pg-lane[data-state="blocked"] .pg-name')).toHaveText(["History", "Payments", "Refunds"]);
+    await expect(hero.locator(".pg-question")).toBeInViewport({ ratio: 1 });
+    const before = (await blocked.boundingBox())!;
+    await blocked.click();
+    await expect(blocked).toHaveAttribute("aria-pressed", "true");
+    expect(await blocked.boundingBox()).toMatchObject({ x: before.x, y: before.y });
+    await blocked.click();
+  }
+});
+
 test("returning to the overview keeps automatic scope when the last project completes", async ({ page, isMobile }) => {
   test.skip(isMobile);
   await page.clock.install();
@@ -1491,6 +1509,7 @@ test("blocked and stalled projects add the ticket without repeating the reason",
   test.skip(isMobile);
   const scene = scenes.find(s => s.name === "Blocked")!;
   const { state, flow } = snapshot({ ...scene, asks: [{ project: 0, age: 15, text: "Approve the sandbox", action: "Approve" }] });
+  state.cards[0]!.cause = "Test bank  unavailable";
   state.tree[1]!.lastProgressAt = new Date(Date.now() - 8 * 3600000).toISOString();
   await show(page, state, flow);
   const hero = page.locator(".pg-hero");
