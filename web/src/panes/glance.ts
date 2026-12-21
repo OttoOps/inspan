@@ -7,8 +7,8 @@ export type GlanceState = typeof STATES[number];
 export function glanceState(row: GlanceRow): GlanceState {
   const { mark, word } = row;
   if (mark === "fail") return "blocked";
-  if (row.stall || row.sig?.kind === "stalled") return "stalled";
   if (mark === "need") return "needs";
+  if (row.stall || row.sig?.kind === "stalled") return "stalled";
   if (row.motion || row.launching) return "moving";
   if (mark === "pause" || row.sig?.kind === "silent") return "stalled";
   return word === "Completed" ? "done" : "waiting";
@@ -39,12 +39,14 @@ export function glancePortfolio(body: Kept<GlanceRow>[], foot: Kept<GlanceRow>[]
   };
   const tickets = work("tickets");
   const workers = work("workers");
-  const current = counted(slots.filter(({ x }) => x.current));
+  const changed = live && new Map(live.map(row => [row.id, row]));
+  const current = counted(slots.filter(({ x }) => x.current).map(slot =>
+    changed && !changed.get(slot.key)?.current ? { ...slot, gone: true } : slot
+  ));
   const all = counted(slots);
   const scope = chosen ?? (current.items.length || !slots.length ? "current" : "all");
   const included = scope === "current" ? current : all;
   const statuses = STATES.map(state => ({ state, ...counted(included.items.filter(({ x }) => glanceState(x) === state)) })).filter(list => list.items.length);
-  const changed = live && new Map(live.map(row => [row.id, row]));
   const requests = (row: GlanceRow) => [...row.asks, ...row.offers].map(a => cardKey(a.card));
   const due = live && new Set(live.flatMap(requests));
   const removed = new Set(due ? slots.flatMap(({ x }) => requests(x)).filter(key => !due.has(key)) : []);

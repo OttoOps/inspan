@@ -87,6 +87,11 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
   const blocked = lists.statuses.some(({ state, count }) => state === "blocked" && count > 0);
   const workers = lists.workers.count;
   const tickets = lists.tickets.count;
+  const control = (list: "current" | "tickets" | "workers") => ({
+    disabled: !lists[list].items.length,
+    "aria-disabled": !lists[list].count || undefined,
+    onClick: () => { if (lists[list].count) onShow(list); },
+  });
   const entries = rows.slice(0, COLORS.length);
   const firstBlock = rows.find((e) => e.blocked);
   if (firstBlock && !entries.some((e) => e.blocked)) entries[entries.length - 1] = firstBlock;
@@ -94,7 +99,7 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
     <section className="pg-hero" aria-label="Initiative progress" tabIndex={-1}>
       <div className="pg-summary">
         <div className="pg-scopes" role="group" aria-label="Work included">
-          <button type="button" title="Initiatives with open tickets or queued work" aria-pressed={lists.scope === "current"} disabled={!lists.current.count} onClick={() => onShow("current")}>
+          <button type="button" title="Initiatives with open tickets or queued work" aria-pressed={lists.scope === "current"} {...control("current")}>
             Current work {lists.current.count}
           </button>
           <button type="button" title="Include standalone, unstarted and completed work" aria-pressed={lists.scope === "all"} onClick={() => onShow("all")}>
@@ -111,10 +116,10 @@ export function GlanceOverview({ lists, status, refresh, filtered, uncertain, on
           {!blocked ? <span>{partial ? "Unconfirmed" : lists.updates ? "On hold" : "No blocks"}</span> : null}
         </div>
         <div className="pg-work" role="group" aria-label="Across all matching groups">
-          <button type="button" disabled={!workers} onClick={() => onShow("workers")}>
+          <button type="button" {...control("workers")}>
             <Icon name="activity" />{workers} {workers === 1 ? "worker" : "workers"} running
           </button>
-          <button type="button" disabled={!tickets} onClick={() => onShow("tickets")}>
+          <button type="button" {...control("tickets")}>
             {tickets} open {tickets === 1 ? "ticket" : "tickets"}
           </button>
         </div>

@@ -491,6 +491,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     const health = healthOf(g, ctx);
     const adHoc = g.kind === AD_HOC;
     const asks = asksOf(source);
+    const offers = offersOf(g, ctx);
     const counts = countsOf(g, tag, d.held);
     const status = includeRollups && health.state !== "blocked_on_operator" ? rollupStatus(g, ctx.fx, counts, health, d.held) : null;
     const uncertain = g.rows.some(({ t }) => unread(t));
@@ -499,6 +500,10 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     if (includeRollups && !motion && (label.mark === "pause" || label.mark === "adv") &&
         g.rows.every(r => unread(r.t) || expectedWait(r.t) || !quietRow(r))) {
       label = { mark: "idle", word: uncertain ? "Status unconfirmed" : "Waiting" };
+    }
+    if (includeRollups && stall && label.mark !== "fail" && !offers.length &&
+        g.rows.every(r => r.cards.every(card => card.watch?.cause === "busyStall"))) {
+      label = { mark: "pause", word: "Stalled" };
     }
     const progress = progressOf(g, counts, false);
     const n = g.rows.length;
@@ -522,7 +527,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       attention: attentionOf(g, health, ctx),
       aside: attentionOf(g, health, ctx, asks),
       asks,
-      offers: offersOf(g, ctx).map((card) => ({ card, target: card.flow ? shortRef(`${card.flow.repo}#${card.flow.number}`) : card.label || card.id, nth: 0 })),
+      offers: offers.map((card) => ({ card, target: card.flow ? shortRef(`${card.flow.repo}#${card.flow.number}`) : card.label || card.id, nth: 0 })),
       foot: adHoc,
       open: work.length,
       done: counts.done,
