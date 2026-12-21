@@ -337,7 +337,9 @@ actions through GitHub Apps, bots and people without write access.
   posts its review as `copilot-pull-request-reviewer[bot]`. A completed comment
   review counts even when it discusses rate limits. A notice that Copilot
   could not review supplies no verdict and leaves an earlier pass or rejection
-  on that head in place. Dismissal clears the earlier verdict.
+  on that head in place. Dismissal clears the earlier verdict. An explicit
+  quota or rate limit can count toward fallback. Temporary errors and file
+  count limits cannot.
 
 Configure automatic reviews separately in `.coderabbit.yaml` or the review
 provider's settings. Resolve every inline review conversation before merge.
