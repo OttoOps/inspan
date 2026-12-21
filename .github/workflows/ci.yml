@@ -193,14 +193,14 @@ jobs:
       - run: npm test
 
   e2e:
-    name: e2e (${{ matrix.shard }}/4)
+    name: e2e (${{ matrix.shard }}/6)
     needs: [changes, bundle]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         working-directory: web
@@ -230,7 +230,7 @@ jobs:
         run: npx playwright install --with-deps chromium-headless-shell
       - if: steps.browsers.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium-headless-shell
-      - run: npm run e2e -- --shard=${{ matrix.shard }}/4
+      - run: npm run e2e -- --shard=${{ matrix.shard }}/6
         env:
           E2E_PREBUILT: "1"
       - if: failure()
