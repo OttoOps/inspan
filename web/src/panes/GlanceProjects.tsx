@@ -40,7 +40,7 @@ export function Progress({ row }: { row: GlanceRow }) {
 function WorkRow({ slot: { x, gone }, names, onInspect, named }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow>; named?: GlanceRow[] }) {
   const state = glanceState(x);
   const name = names.get(x.id) ?? x.name;
-  const why = workBrief(x, name);
+  const why = state === "needs" && !x.stall && !x.motion && !x.delay && (x.asks.length || x.offers.length) ? "" : workBrief(x, name);
   const concurrent = state === "blocked" && x.motion && !named?.includes(x);
   return (
     <button
@@ -76,7 +76,7 @@ export function GlanceProjects(props: ProjectsProps) {
   const both = count("stalled") || changedBlock || (!hasRequests && !brief);
   const shortBlocks = !hasRequests && bands.every(b => b.state !== "blocked" || b.items.every(s =>
     !s.x.motion && !s.x.stall && !s.x.dependency && workBrief(s.x).length <= 40));
-  const stuckLimit = !phone && (!brief || shortBlocks) ? 4 : both ? 2 : 1;
+  const stuckLimit = !phone && (!brief || shortBlocks || count("stalled")) ? 4 : both ? 2 : 1;
   const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
   const size = bands.reduce((sum, b) => sum + b.count, 0);
   const dense = size > 16;
@@ -87,7 +87,8 @@ export function GlanceProjects(props: ProjectsProps) {
     const key: GlanceState = issue ? "blocked" : state;
     const candidates = items.filter(s => {
       if (s === parallel) return false;
-      if (brief && state === "waiting" && !affected.has(s.x.id) && !s.x.stall && !s.x.motion && !s.x.ready) return false;
+      if (brief && bands.length === 1 && state === "needs") return true;
+      if (brief && bands.length > 1 && state === "waiting" && !affected.has(s.x.id) && !s.x.stall && !s.x.motion && !s.x.ready) return false;
       if (!hasRequests || s.x.motion || s.x.stall || affected.has(s.x.id)) return true;
       if (state === "waiting" && bands.length === 1) return true;
       if ((state === "needs" || state === "waiting") && s.x.delay) {
@@ -99,7 +100,7 @@ export function GlanceProjects(props: ProjectsProps) {
     });
     const total = issue ? stuck : candidates.length;
     const simple = brief || hasRequests || (phone && size > 5 && stuck > 0);
-    const limit = issue ? stuckLimit : state === "moving" ? (dense ? 1 : 3) : simple ? 1 : 3;
+    const limit = issue ? stuckLimit : state === "moving" ? (dense ? 1 : 3) : simple && bands.length > 1 ? 1 : 3;
     const open = expanded === key;
     const combined = issue && count("blocked") && count("stalled");
     const control = !selected && total > limit && (!brief || combined) && (state !== "stalled" || !count("blocked"));
