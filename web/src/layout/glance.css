@@ -44,7 +44,7 @@
     & .nc-jump { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 12px; border: 0; padding: 0; color: var(--fg); background: none; }
     & .nc-jump strong {
       font: 700 clamp(18px, 5.4vw, 22px)/1.34 var(--sans); letter-spacing: -.025em; text-wrap: balance; overflow-wrap: anywhere;
-      @media (max-height: 500px) { font-size: 16px; line-height: 1.25; }
+      @media (max-height: 500px), (max-width: 359px) { font-size: 16px; line-height: 1.25; }
     }
     & .pg-target { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--fg-2); font: 500 13px/18px var(--sans); }
     & .pg-target > span { white-space: normal; overflow-wrap: anywhere; }
