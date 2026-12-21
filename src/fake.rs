@@ -2148,6 +2148,7 @@ fn issue_node(st: &GhState, r: &Value) -> Value {
     let repo = found.and_then(|i| i["nameWithOwner"].as_str()).unwrap_or(repo);
     json!({"id": id, "number": number, "title": found.map_or(json!(format!("Issue {number}")), |i| i["title"].clone()),
            "url": format!("https://github.com/{repo}/issues/{number}"),
+           "createdAt": found.map(|i| &i["createdAt"]),
            "state": found.map_or(json!("OPEN"), |i| i["state"].clone()),
            "repository": {"nameWithOwner": repo}})
 }

@@ -62,8 +62,8 @@ export function rangeSel(sel: readonly string[], lay: Layout, nodes: Nodes, anch
   return addSel(sel, a < 0 ? [id] : ids.slice(Math.min(a, b), Math.max(a, b) + 1));
 }
 
-export function bulkArgs(ask: BulkAsk, issues: string[]): BulkFlowArgs {
-  return { ...ask, issues };
+export function bulkArgs(ask: BulkAsk, picks: readonly { ref: string; node?: string | null }[]): BulkFlowArgs {
+  return { ...ask, issues: picks.map(({ ref, node }) => (node ? { issue: ref, node } : ref)) };
 }
 
 const issues = (n: number) => `${n} ${n === 1 ? "issue" : "issues"}`;

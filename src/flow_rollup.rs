@@ -1255,6 +1255,7 @@ mod tests {
             warnings: Vec::new(),
             opt_in: None,
             reach: NodeReach::default(),
+            created_at: None,
             node: None,
         }
     }

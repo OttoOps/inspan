@@ -229,7 +229,7 @@ export function GraphPane() {
   const bulk = useMemo(() => {
     const ns = picked.flatMap((id) => nodes.get(id) ?? []);
     const go = live ? ns.filter(launchable) : [];
-    return { canOptIn: ns.some((n) => !!n.optIn && !n.optIn.locked), canEdit: data.mode === "flow", launch: go.length, launchKey: go.map((n) => n.id).join(" "), launchNames: go.map((n) => n.label || n.id) };
+    return { canOptIn: ns.some((n) => !!n.optIn && !n.optIn.locked), canEdit: data.mode === "flow", launch: go.length, launchKey: JSON.stringify(go.map((n) => [n.id, n.node])), launchNames: go.map((n) => n.label || n.id) };
   }, [picked, nodes, data.mode, live]);
   useEffect(() => {
     if (!live) return;
@@ -389,16 +389,16 @@ export function GraphPane() {
         setSeen({ sel, key: bulk.launchKey });
         return notice(bulk.launch ? `A refresh changed the issues to launch: ${bulk.launchNames.join(", ")}. Press Launch again to start them.` : "None of the selected issues can be launched now.");
       }
-      const sent = new Map<string, { id: string; name: string }>();
+      const sent = new Map<string, { id: string; name: string; ref: string; node: GNode["node"] }>();
       for (const id of picked) {
         const n = nodes.get(id);
         const ref = n ? refOf(n) : null;
-        if (n && ref && (ask.action !== "launch" || (live && launchable(n)))) sent.set(ref, { id, name: n.label || id });
+        if (n && ref && (ask.action !== "launch" || (live && launchable(n)))) sent.set(ref, { id, name: n.label || id, ref, node: n.node });
       }
       if (!sent.size) return;
       setBulkShown(null);
       setSaid(bulkPending(ask, sent.size));
-      store.bulkFlow(bulkArgs(ask, [...sent.keys()])).then(
+      store.bulkFlow(bulkArgs(ask, [...sent.values()])).then(
         (res) => {
           const shownNow: BulkShown = res ? bulkSummary(ask, res, sent) : { err: "Another graph change is still saving." };
           setBulkShown(shownNow);

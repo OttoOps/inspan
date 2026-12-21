@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BulkFlowArgs } from "../api/generated/BulkFlowArgs";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
@@ -759,7 +760,7 @@ describe("Dependency graph pane", () => {
     const ten = (inFlow: boolean) =>
       graphView({
         queue: inFlow ? ids.map((n) => ({ repo: "acme/widgets", number: n, label: `widgets#${n}`, url: `https://github.com/acme/widgets/issues/${n}`, title: `Issue ${n}`, priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] })) : [],
-        graph: { nodes: ids.map((n) => free(n, { track: n > 6 ? "ops" : "core", trackBy: "label", ready: inFlow, flowList: inFlow ? "queue" : null, optIn: { on: inFlow, inFlow } })), edges: [], warnings: [] },
+        graph: { nodes: ids.map((n) => free(n, { node: `I_${n}`, track: n > 6 ? "ops" : "core", trackBy: "label", ready: inFlow, flowList: inFlow ? "queue" : null, optIn: { on: inFlow, inFlow } })), edges: [], warnings: [] },
       });
     const bar = () => screen.getByRole("group", { name: "Selected issues" });
     const lane = (name: string) => [...document.querySelectorAll<SVGTextElement>(".glt")].find((t) => t.getAttribute("aria-label")?.startsWith(`Lane ${name},`))!;
@@ -804,7 +805,7 @@ describe("Dependency graph pane", () => {
     });
 
     it("adds ten issues to the flow in one request and draws the reply without another read", async () => {
-      const bulkFlow = vi.fn(async () => ({ ok: true, action: "addToFlow", results: ids.map((n) => res(n)), flow: ten(true) }));
+      const bulkFlow = vi.fn(async (args: BulkFlowArgs) => ({ ok: true, action: args.action, results: ids.map((n) => res(n)), flow: ten(true) }));
       const flow = vi.fn(async () => ten(false));
       const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: ten(false), api: { bulkFlow, flow } });
       await settle();
@@ -818,8 +819,8 @@ describe("Dependency graph pane", () => {
       await user.click(within(bar()).getByRole("button", { name: "Add 10 selected issues to the flow" }));
       await settle();
       expect(bulkFlow).toHaveBeenCalledTimes(1);
-      expect(bulkFlow.mock.calls[0]).toEqual([{ action: "addToFlow", issues: expect.arrayContaining(ids.map((n) => `acme/widgets#${n}`)) }]);
-      expect((bulkFlow.mock.calls[0] as unknown as [{ issues: string[] }])[0].issues).toHaveLength(10);
+      expect(bulkFlow.mock.calls[0]).toEqual([{ action: "addToFlow", issues: expect.arrayContaining(ids.map((n) => ({ issue: `acme/widgets#${n}`, node: `I_${n}` }))) }]);
+      expect(bulkFlow.mock.calls[0]![0].issues).toHaveLength(10);
       expect(flow.mock.calls.length).toBe(reads);
       expect(store.getState().flow.data?.queue).toHaveLength(10);
       expect(document.querySelectorAll(".gnode .go")).toHaveLength(0);
@@ -902,7 +903,7 @@ describe("Dependency graph pane", () => {
       await user.selectOptions(pick, "high");
       await user.click(within(bar()).getByRole("button", { name: "Set priority" }));
       await settle();
-      expect(bulkFlow).toHaveBeenCalledWith({ action: "setPriority", priority: "high", issues: ["acme/widgets#4", "acme/widgets#5"] });
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "setPriority", priority: "high", issues: [{ issue: "acme/widgets#4", node: "I_4" }, { issue: "acme/widgets#5", node: "I_5" }] });
       expect(document.querySelector(".gbulk-res")).toHaveTextContent("Set priority high on 2 issues.");
       expect(document.activeElement).toBe(within(bar()).getByRole("button", { name: "Set the priority on 2 selected issues" }));
     });
@@ -917,7 +918,7 @@ describe("Dependency graph pane", () => {
       fireEvent.click(btn(2), { ctrlKey: true });
       await user.click(within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" }));
       await settle();
-      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_2" }] });
     });
 
     it("launches nothing in bulk from a stale graph", async () => {
@@ -931,6 +932,23 @@ describe("Dependency graph pane", () => {
       fireEvent.click(launch);
       await settle();
       expect(bulkFlow).not.toHaveBeenCalled();
+    });
+
+    it("asks again when the same reference now points at a different GitHub node", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(2)], flow: null }));
+      const v = ten(false);
+      let read = v;
+      const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: v, api: { bulkFlow, flow: async () => read } });
+      await settle();
+      fireEvent.click(btn(2), { ctrlKey: true });
+      read = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((n) => (n.number === 2 ? { ...n, node: "I_new" } : n)) } };
+      await act(() => store.refreshFlow({ force: true }));
+      await settle();
+      const launch = within(bar()).getByRole("button", { name: /Launch 1 of/ });
+      await user.click(launch);
+      expect(bulkFlow).not.toHaveBeenCalled();
+      await user.click(launch);
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_new" }] });
     });
 
     it("asks again when a refresh changes which selected issues Launch now starts", async () => {
@@ -953,7 +971,7 @@ describe("Dependency graph pane", () => {
       expect(document.querySelector(".gbulk-res")).toHaveTextContent("A refresh changed the issues to launch: widgets#2. Press Launch again to start them.");
       await user.keyboard("{Enter}");
       await settle();
-      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_2" }] });
     });
 
     it("asks again when a refresh drops the issue Launch now would start and frees another", async () => {
@@ -976,7 +994,7 @@ describe("Dependency graph pane", () => {
       expect(document.querySelector(".gbulk-res")).toHaveTextContent("A refresh changed the issues to launch: widgets#2.");
       await user.click(within(bar()).getByRole("button", { name: /^Launch 1 of the 1 selected issue now$/ }));
       await settle();
-      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_2" }] });
     });
 
     it("asks again when a refresh changes which issues Launch now starts while the graph is closed", async () => {
@@ -1017,7 +1035,7 @@ describe("Dependency graph pane", () => {
       expect(document.querySelector(".gbulk-res")).toHaveTextContent("A refresh changed the issues to launch: widgets#2. Press Launch again to start them.");
       await user.click(within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" }));
       await settle();
-      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_2" }] });
     });
 
     it("asks again from the issue menu when a refresh changes which issues it launches", async () => {
@@ -1040,7 +1058,7 @@ describe("Dependency graph pane", () => {
       fireEvent.contextMenu(btn(2));
       await user.click(within(screen.getByRole("menu", { name: "Actions for 2 selected issues" })).getByRole("menuitem", { name: "Launch 1 of the 2 selected issues now" }));
       await settle();
-      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: [{ issue: "acme/widgets#2", node: "I_2" }] });
     });
 
     it("toggles issues with a plain tap in select mode", async () => {

@@ -49,7 +49,7 @@ function node(n: number, extra: Record<string, unknown> = {}) {
 
 function graph(extraBlocker = false) {
   const nodes = [
-    node(1, { unlocks: [id(2)], ready: true, flowList: "queue" }),
+    node(1, { node: "I_one", unlocks: [id(2)], ready: true, flowList: "queue" }),
     node(2, { blockedBy: extraBlocker ? [id(1), id(3)] : [id(1)], flowList: "blocked", optIn: { on: true, inFlow: true } }),
     node(3, { track: "epic-a", trackBy: "epic", subIssues: [id(4)] }),
     node(4, { track: "epic-a", trackBy: "epic", parent: id(3) }),
@@ -186,7 +186,7 @@ test("selects issues and lists a bulk change's failures by number", async ({ pag
   const strip = pane(page, "graph").locator(".gbulk-res");
   await expect(strip).toContainText("Added 1 of 2 issues to the flow; 1 failed: widgets#2.");
   await expect(strip.getByRole("listitem")).toHaveText(["widgets#2: Resource not accessible by integration"]);
-  expect(posts.map((r) => r.postDataJSON())).toEqual([{ action: "addToFlow", issues: [id(1), id(2)] }]);
+  expect(posts.map((r) => r.postDataJSON())).toEqual([{ action: "addToFlow", issues: [{ issue: id(1), node: "I_one" }, id(2)] }]);
   await expect(node$(page, 1)).toHaveClass(/\bsel\b/);
   await page.keyboard.press("Escape");
   await expect(bar).toBeHidden();

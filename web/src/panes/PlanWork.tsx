@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 import type { GraphRunTarget } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { useOpenRun, useShowRun } from "../graph/RunDialog";
-import { bulkSummary } from "../graph/select";
+import { bulkArgs, bulkSummary } from "../graph/select";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { PartGuard } from "../shell/lazy";
@@ -386,7 +386,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
     if (!go.length) return;
     setBusy(true);
     setSaid({ text: action === "launch" ? `Launching ${issues(go.length)}...` : `Adding ${issues(go.length)} to the queue...`, bad: false });
-    store.bulkFlow({ action, issues: go.map((i) => i.ref) }).then(
+    store.bulkFlow(bulkArgs({ action }, go)).then(
       (res) => {
         setBusy(false);
         if (!res) {

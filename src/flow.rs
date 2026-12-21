@@ -48,9 +48,9 @@ macro_rules! issue_fields {
             "id number title url body createdAt state
         labels(first: 100) { nodes { name } }
         milestone { title dueOn }
-        parent { id number title url state repository { nameWithOwner } }
-        blockedBy(first: 100) { totalCount nodes { id number title url state repository { nameWithOwner } } }
-        subIssues(first: 100) { totalCount nodes { id number title url state repository { nameWithOwner } } }
+        parent { id number title url createdAt state repository { nameWithOwner } }
+        blockedBy(first: 100) { totalCount nodes { id number title url createdAt state repository { nameWithOwner } } }
+        subIssues(first: 100) { totalCount nodes { id number title url createdAt state repository { nameWithOwner } } }
         ",
             issue_pr_ref_fields!()
         )
@@ -487,8 +487,10 @@ pub struct GraphNode {
     pub opt_in: Option<NodeOptIn>,
     #[serde(flatten)]
     pub reach: crate::flow_rollup::NodeReach,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -828,6 +830,7 @@ struct Target {
     state: Option<&'static str>,
     source: &'static str,
     node: Option<String>,
+    created_at: Option<String>,
 }
 
 #[derive(Clone)]
@@ -922,7 +925,13 @@ fn state_of(v: &Value) -> Option<&'static str> {
 }
 
 fn target(v: &Value) -> Option<Target> {
-    Some(Target { to: issue_ref(v)?, state: state_of(v), source: SOURCE_GITHUB, node: node_id(v) })
+    Some(Target {
+        to: issue_ref(v)?,
+        state: state_of(v),
+        source: SOURCE_GITHUB,
+        node: node_id(v),
+        created_at: v["createdAt"].as_str().map(String::from),
+    })
 }
 
 fn node_id(v: &Value) -> Option<String> {
@@ -1516,6 +1525,7 @@ impl GraphBuild {
             opt_in: None,
             reach: Default::default(),
             node: None,
+            created_at: None,
         });
         n.title = n.title.take().or_else(|| r.title.clone());
         n.state = n.state.or(state);
@@ -1524,14 +1534,12 @@ impl GraphBuild {
 
     fn target(&mut self, t: &Target) -> String {
         let key = self.node(&t.to, t.state);
-        self.node_id(&key, t.node.as_deref());
-        key
-    }
-
-    fn node_id(&mut self, key: &str, node: Option<&str>) {
-        if let (Some(n), Some(id)) = (self.nodes.get_mut(key), node) {
-            n.node = Some(id.to_string());
+        let n = self.nodes.get_mut(&key).expect("node just added");
+        if !n.tracked && n.node.is_none() {
+            n.node.clone_from(&t.node);
+            n.created_at.clone_from(&t.created_at);
         }
+        key
     }
 
     fn ref_node(
@@ -1614,7 +1622,6 @@ impl GraphBuild {
             title: None,
         };
         let key = self.node(&me, r.state);
-        self.node_id(&key, r.issue.node.as_deref());
         for b in &r.blockers {
             let to = self.target(b);
             self.add_edge(key.clone(), BLOCKED_BY, to, b.source);
@@ -1681,6 +1688,8 @@ impl GraphBuild {
             }
         }
         n.title = Some(i.title.clone());
+        n.node.clone_from(&i.node);
+        n.created_at = (!i.created_at.is_empty()).then(|| i.created_at.clone());
         n.state = r.state.or(n.state);
         n.tracked = true;
         n.priority = i.priority;
@@ -3295,7 +3304,7 @@ impl Wf {
                 let canon = canonicalize_repo(&aliases, repo);
                 let k = node_key(&canon, number);
                 if let Some((iref, st)) = known.get(&k) {
-                    Target { to: iref.clone(), state: *st, source: SOURCE_BODY, node: None }
+                    Target { to: iref.clone(), state: *st, source: SOURCE_BODY, node: None, created_at: None }
                 } else {
                     Target {
                         to: IssueRef {
@@ -3308,6 +3317,7 @@ impl Wf {
                         state: None,
                         source: SOURCE_BODY,
                         node: None,
+                        created_at: None,
                     }
                 }
             };
@@ -6905,13 +6915,25 @@ mod prop_tests {
                 let bnum = u.int_in_range(100..=120u64)?;
                 let br = issue_ref_for(brepo, bnum);
                 open_blockers.push(br.clone());
-                blockers.push(Target { to: br, state: Some("open"), source: SOURCE_GITHUB, node: None });
+                blockers.push(Target {
+                    to: br,
+                    state: Some("open"),
+                    source: SOURCE_GITHUB,
+                    node: None,
+                    created_at: None,
+                });
             }
             let mut unblocked_by = Vec::new();
             if u.int_in_range(0..=3u8)? == 0 {
                 let cr = issue_ref_for(repo, u.int_in_range(200..=210u64)?);
                 unblocked_by.push(cr.clone());
-                blockers.push(Target { to: cr, state: Some("closed"), source: SOURCE_GITHUB, node: None });
+                blockers.push(Target {
+                    to: cr,
+                    state: Some("closed"),
+                    source: SOURCE_GITHUB,
+                    node: None,
+                    created_at: None,
+                });
             }
             let more_blockers = u.int_in_range(0..=9u8)? == 0;
             let unresolved_blockers = if u.int_in_range(0..=9u8)? == 0 { vec!["Phase 9".into()] } else { Vec::new() };
@@ -6977,7 +6999,13 @@ mod prop_tests {
                 open_blockers,
                 more_blockers,
                 blockers,
-                parent: parent_ref.map(|to| Target { to, state: Some("open"), source: SOURCE_GITHUB, node: None }),
+                parent: parent_ref.map(|to| Target {
+                    to,
+                    state: Some("open"),
+                    source: SOURCE_GITHUB,
+                    node: None,
+                    created_at: None,
+                }),
                 extra_parents: Vec::new(),
                 subs: Vec::new(),
                 more_subs: false,
@@ -7396,6 +7424,7 @@ mod prop_tests {
                 state: Some("open"),
                 source: SOURCE_GITHUB,
                 node: None,
+                created_at: None,
             }),
             extra_parents: Vec::new(),
             subs: Vec::new(),
@@ -7424,6 +7453,7 @@ mod prop_tests {
             state: Some("open"),
             source: SOURCE_GITHUB,
             node: None,
+            created_at: None,
         };
         Read {
             issue: FlowIssue {
