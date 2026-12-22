@@ -19,7 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
-      os: ${{ steps.diff.outputs.os }}
+      macos: ${{ steps.diff.outputs.macos }}
+      macos_build: ${{ steps.diff.outputs.macos_build }}
       web: ${{ steps.diff.outputs.web }}
     steps:
       - uses: actions/checkout@v7
@@ -47,9 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.os) }}
-        exclude:
-          - os: macos-15
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -77,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.os) }}
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -90,31 +89,111 @@ jobs:
           name: web-dist
           path: web/dist
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - name: Install mold
-        if: runner.os == 'Linux'
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
         with:
           make-default: false
       - name: Link with mold
-        if: runner.os == 'Linux'
         run: |
           mold --version
           echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || runner.os == 'macOS' }}
-      - name: Lint in the same macOS job, because macOS runners are scarce
-        if: runner.os == 'macOS'
-        run: cargo clippy --all-targets -- -D warnings
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
       - name: Verify mold linked the binary
-        if: runner.os == 'Linux'
         run: |
           comment=$(readelf -p .comment target/debug/inspan)
           printf '%s\n' "$comment"
           grep -q 'mold ' <<< "$comment"
+
+  macos-lint:
+    name: lint (macos)
+    needs: [changes, bundle]
+    if: needs.changes.outputs.macos_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      INSPAN_REQUIRE_WEB: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+          components: clippy
+      - uses: ./.github/actions/macos-cross
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo-zigbuild clippy --all-targets --target aarch64-apple-darwin -- -D warnings
+
+  macos-build:
+    name: compile tests (macos)
+    needs: [changes, bundle]
+    if: needs.changes.outputs.macos_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      INSPAN_REQUIRE_WEB: "1"
+      MAC_WORKSPACE: /Users/runner/work/${{ github.event.repository.name }}/${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: ./.github/actions/macos-cross
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Mount the checkout where the Mac has it, because tests compile absolute paths in
+        run: |
+          sudo mkdir -p "$MAC_WORKSPACE"
+          sudo mount --bind "$GITHUB_WORKSPACE" "$MAC_WORKSPACE"
+      - name: Compile the tests
+        run: |
+          cd "$MAC_WORKSPACE"
+          cargo-zigbuild test --no-run --locked --target aarch64-apple-darwin \
+            --message-format json-render-diagnostics > "$RUNNER_TEMP/build.json"
+          python3 .github/scripts/built_tests.py list < "$RUNNER_TEMP/build.json" > "$RUNNER_TEMP/files.txt"
+          cat "$RUNNER_TEMP/files.txt"
+      - run: python3 .github/scripts/check_macho.py objects target/aarch64-apple-darwin
+      - run: python3 .github/scripts/check_macho.py binary target/aarch64-apple-darwin/debug/inspan
+      - name: Pack the tests
+        run: tar -cf - -T "$RUNNER_TEMP/files.txt" | zstd -T0 -3 -o macos-tests.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-tests
+          path: macos-tests.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  macos:
+    name: check (macos-15)
+    needs: [changes, macos-build]
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-tests
+      - run: zstd -dc macos-tests.tar.zst | tar -xf -
+      - run: python3 .github/scripts/built_tests.py run
 
   sentinel:
     name: sentinel
@@ -249,7 +328,7 @@ jobs:
           retention-days: 14
 
   check:
-    needs: [changes, bundle, lint, platform, sentinel, web, e2e]
+    needs: [changes, bundle, lint, platform, macos-lint, macos-build, macos, sentinel, web, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -260,6 +339,11 @@ jobs:
           BUNDLE: ${{ needs.bundle.result }}
           LINT: ${{ needs.lint.result }}
           PLATFORM: ${{ needs.platform.result }}
+          MACOS_BUILD_NEEDED: ${{ needs.changes.outputs.macos_build }}
+          MACOS_LINT: ${{ needs.macos-lint.result }}
+          MACOS_BUILD: ${{ needs.macos-build.result }}
+          MACOS_NEEDED: ${{ needs.changes.outputs.macos }}
+          MACOS: ${{ needs.macos.result }}
           SENTINEL: ${{ needs.sentinel.result }}
           WEB_CHANGED: ${{ needs.changes.outputs.web }}
           WEB: ${{ needs.web.result }}
@@ -268,6 +352,10 @@ jobs:
           test "$CHANGES" = success
           case "$CODE/$WEB_CHANGED" in
             true/true|true/false|false/false) ;;
+            *) exit 1 ;;
+          esac
+          case "$CODE/$MACOS_BUILD_NEEDED/$MACOS_NEEDED" in
+            true/true/true|true/true/false|true/false/false|false/false/false) ;;
             *) exit 1 ;;
           esac
           require() {
@@ -279,6 +367,9 @@ jobs:
           require "$CODE" "$BUNDLE" bundle
           require "$CODE" "$LINT" lint
           require "$CODE" "$PLATFORM" platform
+          require "$MACOS_BUILD_NEEDED" "$MACOS_LINT" macos-lint
+          require "$MACOS_BUILD_NEEDED" "$MACOS_BUILD" macos-build
+          require "$MACOS_NEEDED" "$MACOS" macos
           require "$CODE" "$SENTINEL" sentinel
           require "$WEB_CHANGED" "$WEB" web
           require "$WEB_CHANGED" "$E2E" e2e

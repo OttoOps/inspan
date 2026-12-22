@@ -1,7 +1,8 @@
 """Print what a release run builds and installs, as GitHub job outputs.
 
 A tag builds every target. A pull request builds the one the Linux install
-test needs, and adds the rest only when its diff can change them.
+test needs, and adds the rest only when its diff can change them. Linux compiles
+the macOS build, and a Mac installs it.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ OTHER_LINUX = [
     {"target": "aarch64-unknown-linux-gnu", "os": "ubuntu-24.04-arm"},
     {"target": "aarch64-unknown-linux-musl", "os": "ubuntu-24.04-arm"},
 ]
-MAC = {"target": "aarch64-apple-darwin", "os": "macos-15"}
+MAC = {"target": "aarch64-apple-darwin", "os": "ubuntu-24.04-arm"}
 RELEASED = [INSTALLED, *OTHER_LINUX, MAC]
+INSTALLED_ON = {INSTALLED["target"]: INSTALLED["os"], MAC["target"]: "macos-15"}
 
 BUILD_PATHS = {
     ".github/workflows/release-build.yml",
@@ -76,7 +78,11 @@ def scope(event: str) -> tuple[bool, list[dict[str, str]]]:
 
 if __name__ == "__main__":
     build, targets = scope(os.environ["GITHUB_EVENT_NAME"])
-    installs = [{**t, "ext": "tar.gz"} for t in targets if t in (INSTALLED, MAC)]
+    installs = [
+        {"target": t["target"], "os": INSTALLED_ON[t["target"]], "ext": "tar.gz"}
+        for t in targets
+        if t["target"] in INSTALLED_ON
+    ]
     print(f"build={json.dumps(build)}")
     print(f"targets={json.dumps(targets)}")
     print(f"installs={json.dumps(installs)}")

@@ -50,6 +50,7 @@ jobs:
           path: web/dist
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
 
   build:
     name: build (${{ matrix.target }})
@@ -70,6 +71,7 @@ jobs:
       ARCHIVE: inspan-${{ inputs.version }}-${{ matrix.target }}
       LEGACY: t3cm-${{ inputs.version }}-${{ matrix.target }}
       INSPAN_REQUIRE_WEB: "1"
+      CROSS: ${{ endsWith(matrix.target, '-apple-darwin') && !startsWith(matrix.os, 'macos-') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -83,7 +85,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - name: Install Linux build tools
-        if: runner.os == 'Linux'
+        if: contains(matrix.target, '-linux-')
         run: |
           pkgs=(mold)
           if [[ "$TARGET" == *-musl ]]; then
@@ -92,11 +94,16 @@ jobs:
           sudo apt-get update && sudo apt-get install -y "${pkgs[@]}"
           mold --version
           echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/macos-cross
+        if: env.CROSS == 'true'
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dist-${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --profile dist --locked --target "$TARGET" --bin inspan
+      - if: env.CROSS == 'false'
+        run: cargo build --profile dist --locked --target "$TARGET" --bin inspan
+      - if: env.CROSS == 'true'
+        run: cargo-zigbuild zigbuild --profile dist --locked --target "$TARGET" --bin inspan
       - name: Locate the binary
         run: |
           case "$TARGET" in
@@ -104,14 +111,21 @@ jobs:
             *) echo "BIN=target/$TARGET/dist/inspan" >> "$GITHUB_ENV"; echo "EXE=" >> "$GITHUB_ENV" ;;
           esac
       - name: Verify mold linked the binary
-        if: runner.os == 'Linux'
+        if: contains(matrix.target, '-linux-')
         run: |
           comment=$(readelf -p .comment "$BIN")
           printf '%s\n' "$comment"
           grep -q 'mold ' <<< "$comment"
+      - name: The C libraries kept their protections and the binary fits every supported Mac
+        if: env.CROSS == 'true'
+        run: |
+          python3 .github/scripts/check_macho.py objects "target/$TARGET"
+          python3 .github/scripts/check_macho.py binary "$BIN"
       - name: The binary runs and reports the version
+        if: env.CROSS == 'false'
         run: test "$("$BIN" --version)" = "inspan $VERSION"
       - name: Under the t3cm name it prints the notice and runs
+        if: env.CROSS == 'false'
         run: |
           shim="$RUNNER_TEMP/t3cm$EXE"
           cp "$BIN" "$shim"
@@ -119,7 +133,7 @@ jobs:
           cat "$RUNNER_TEMP/notice.txt"
           grep -q 't3cm is now inspan' "$RUNNER_TEMP/notice.txt"
       - name: macOS signing happens on tags
-        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        if: endsWith(matrix.target, '-apple-darwin') && github.event_name == 'pull_request'
         run: echo "::notice title=macOS signing skipped::$ARCHIVE holds an unsigned binary. The sign-macos job signs and notarizes the macOS build on v* tags only, in the release environment."
       - name: Package
         env:
@@ -149,3 +163,4 @@ jobs:
             dist/${{ env.LEGACY }}.*
           if-no-files-found: error
           retention-days: ${{ inputs.retention-days }}
+          overwrite: true
