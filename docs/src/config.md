@@ -2091,9 +2091,11 @@ than these figures, and inspan doesn't check it on a Mac.
   and Sidepull's `uv.lock` pin, and nothing is compiled. Inspan deletes a file
   that fails its check.
 - **Reuse and retry.** A repeated install fetches nothing. An interrupted
-  download keeps what arrived, and a retry resumes it. A repair whose pinned
-  archives are already cached needs no network. A cancelled or failed install
-  leaves the last working runtime and models in place.
+  download keeps what arrived, and a retry resumes it. A successful install
+  deletes the archives it used, so a repair works offline only when the
+  verified archives are already in `unridden/downloads`, left by a failed or
+  cancelled job or copied there under their SHA-256 names. A cancelled or
+  failed install leaves the last working runtime and models in place.
 - **Upgrades.** This release moves Sidepull from 0.5.0 to 0.6.1. A runtime
   built from older pins no longer counts as installed, so Local answers `unavailable` until **Repair runtime** in
   Settings, or any install, builds the new one. The model files stay when

@@ -72,7 +72,8 @@ CPython and Python packages.
 
 - Linked Unix builds install, repair and start Sidepull with no Python, `uv`,
   CPython, source archive or venv, including with `PATH` empty of Python and
-  `uv`, and offline repairs from the download cache need no network.
+  `uv`. A repair needs no network when the verified archives are already in
+  the download cache. A successful install deletes the archives it used.
 - Existing venv installs keep working across upgrades without reinstalling.
   Failed installs or repairs still leave the previous verified runtime intact.
 - The source and `uv` pins remain in `src/unridden_pins.rs` to keep the legacy
