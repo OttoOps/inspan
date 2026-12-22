@@ -385,7 +385,7 @@ pub(crate) fn current(usage: BTreeMap<String, Usage>, now: Timestamp) -> BTreeMa
     usage.into_iter().filter(|(_, u)| u.resets_at.as_deref().and_then(parse_ts).is_none_or(|r| r > now)).collect()
 }
 
-fn active_limit<'a>(limits: &'a BTreeMap<String, Limit>, id: &str, now: Timestamp) -> Option<&'a Limit> {
+pub(crate) fn active_limit<'a>(limits: &'a BTreeMap<String, Limit>, id: &str, now: Timestamp) -> Option<&'a Limit> {
     limits.get(id).filter(|l| parse_ts(&l.until).is_some_and(|u| u > now))
 }
 
