@@ -376,18 +376,19 @@ test("leads with cross-project failures and ready decisions and holds their targ
   await expect(page.locator(".pr-list .pr-row")).toHaveCount(17);
   const links = urgent.locator(".pr-ask");
   await expect(links).toHaveText(["Merge?", "Merge?", "Merge early?"]);
+  await settled(page);
   const coords: number[] = [];
   for (const link of await links.all()) {
     await expect(link).toBeInViewport({ ratio: 1 });
-    const { x, height } = (await link.boundingBox())!;
+    const { x, width, height } = (await link.boundingBox())!;
     expect(height).toBeGreaterThanOrEqual(isMobile ? 44 : 24);
-    coords.push(x);
+    coords.push(x + width);
   }
   expect(Math.max(...coords) - Math.min(...coords)).toBeLessThan(1);
   const check = urgent.filter({ hasText: "PR #621" });
   const link = check.locator(".pr-ask");
   await link.focus();
-  const before = await link.boundingBox();
+  const before = (await link.boundingBox())!;
   const tree = loadTree();
   const worker = tree.find((t) => t.thread === "th-atlas-601")!.workers[0]!;
   const failing = tree.find((t) => t.thread === "th-atlas-400")!.workers[0]!.pr!;
@@ -396,7 +397,11 @@ test("leads with cross-project failures and ready decisions and holds their targ
   await expect(check).toContainText(/CI failing/i);
   await expect(link).toBeFocused();
   await expect(ids).toHaveText(["PR #410", "PR #811", "PR #152", "PR #621"]);
-  expect(await link.boundingBox()).toEqual(before);
+  await expect(link).toHaveText("Merge anyway?");
+  const after = (await link.boundingBox())!;
+  expect(after.x).toBeLessThanOrEqual(before.x);
+  expect(after.x + after.width).toBeCloseTo(before.x + before.width, 0);
+  expect({ y: after.y, height: after.height }).toEqual({ y: before.y, height: before.height });
   await link.click();
   await expect(page.locator('.nc[data-card="c6"]')).toBeFocused();
   if (isMobile) await phoneSection(page, /^PRs/);
