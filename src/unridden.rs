@@ -748,6 +748,7 @@ pub struct Manager {
     record_lock: tokio::sync::Mutex<()>,
     runtime: Runtime,
     config: Option<watch::Receiver<Arc<Config>>>,
+    pub(crate) drain: Option<Arc<crate::drain::Drain>>,
 }
 
 impl Manager {
@@ -766,6 +767,7 @@ impl Manager {
             record_lock: Default::default(),
             runtime: Runtime::default(),
             config: None,
+            drain: None,
         }
     }
 
@@ -2408,8 +2410,13 @@ impl Manager {
 }
 
 impl crate::wf::Wf {
+    fn managed_local(&self, mut manager: Manager) -> Arc<Manager> {
+        manager.drain = Some(self.drain.clone());
+        Arc::new(manager.bound(self.config_changes()))
+    }
+
     pub fn set_unridden(&self, manager: Manager) {
-        *self.unridden.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(manager.bound(self.config_changes())));
+        *self.unridden.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.managed_local(manager));
     }
 
     pub fn unridden(&self) -> Option<Arc<Manager>> {
@@ -2420,7 +2427,7 @@ impl crate::wf::Wf {
                 return None;
             }
             let dir = store.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            *slot = Some(Arc::new(Manager::new(dir.join(FOLDER)).bound(self.config_changes())));
+            *slot = Some(self.managed_local(Manager::new(dir.join(FOLDER))));
         }
         slot.clone()
     }
