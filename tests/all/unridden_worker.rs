@@ -1189,8 +1189,6 @@ mod linked {
         advertise_prepared: bool,
         sharded: bool,
     ) -> (Local, PathBuf) {
-        use sha2::{Digest, Sha256};
-
         let keys = tempfile::tempdir().unwrap();
         let run = UnriddenRunConfig {
             prepared_activity,
@@ -1211,6 +1209,14 @@ mod linked {
         assert_eq!(f.install(target).await.stage, JobStage::Done);
         let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
         assert!(!runtime.join("venv").exists() && !runtime.join("source").exists() && !runtime.join("uv").exists());
+        let dir = native_fake(&runtime, advertise_prepared);
+        crate::board::join_board(&f.h, "t1", "widgets#12").await;
+        (Local { f, mock, client, _keys: keys }, dir)
+    }
+
+    fn native_fake(runtime: &std::path::Path, advertise_prepared: bool) -> PathBuf {
+        use sha2::{Digest, Sha256};
+
         let dir = runtime.join("worker");
         let exe = dir.join("build/unridden-worker");
         std::fs::copy(env!("CARGO_BIN_EXE_inspan-fake-unridden"), &exe).unwrap();
@@ -1226,8 +1232,7 @@ mod linked {
             manifest["prepared_capability"] = json!("rubric-prefix-v1");
         }
         std::fs::write(dir.join("build.json"), manifest.to_string()).unwrap();
-        crate::board::join_board(&f.h, "t1", "widgets#12").await;
-        (Local { f, mock, client, _keys: keys }, dir)
+        dir
     }
 
     async fn prepared_local() -> (Local, PathBuf) {
@@ -1740,6 +1745,54 @@ mod linked {
         let path = format!("{}?day={}", inspan::unridden_prepared::route(), today());
         assert_eq!(post_uds(&socket, &path, br#""Running tests""#).await, 404);
         l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn a_python_switch_on_a_python_free_runtime_marks_the_linked_worker_unavailable() {
+        let (l, dir) = linked_setup(r#"shift; exec "$0" "$@""#, false, GEMMA_API_MODEL, false, false).await;
+        let f = &l.f;
+        std::fs::write(dir.join("control.json"), json!({ "modelId": GEMMA_API_MODEL }).to_string()).unwrap();
+        ready(&l).await;
+        crate::unridden::set_server(f, UnriddenServer::Python).await;
+        let view = f.manager.worker();
+        assert_eq!(
+            (view.state, view.reason.as_deref()),
+            (WorkerState::Unavailable, Some("Sidepull is not installed")),
+            "{view:?}"
+        );
+        let tested = f.manager.test_worker(&f.h.app.wf.unridden_run_config()).await;
+        assert!(!tested.ok, "{tested:?}");
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn a_server_switch_replaces_the_running_worker_on_the_next_start() {
+        let keys = tempfile::tempdir().unwrap();
+        let script = r#"case "$1" in */venv/bin/python) exec "$@";; esac; shift; exec "$0" "$@""#;
+        let run = UnriddenRunConfig {
+            server: Some(UnriddenServer::Python),
+            device: "cpu".into(),
+            launcher: vec!["/bin/sh".into(), "-c".into(), script.into(), env!("CARGO_BIN_EXE_inspan").into()],
+            ..Default::default()
+        };
+        let f = Fixture::with(local(keys.path(), run, false)).await;
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        link_fake(&f);
+        let dir = native_fake(&f.root().join("runtime").join(&f.runtimes()[0]), false);
+        std::fs::write(dir.join("control.json"), json!({ "modelId": GEMMA_API_MODEL }).to_string()).unwrap();
+        f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+        until(&f, WorkerState::Ready).await;
+        assert_eq!(lines(&f, "launches.jsonl").len(), 1);
+        assert!(native_launches(&dir).is_empty());
+
+        crate::unridden::set_server(&f, UnriddenServer::Linked).await;
+        let stale = f.manager.worker();
+        assert_eq!(stale.state, WorkerState::Unavailable, "{stale:?}");
+        f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+        until(&f, WorkerState::Ready).await;
+        assert_eq!(lines(&f, "launches.jsonl").len(), 1);
+        assert_eq!(native_launches(&dir).len(), 1);
         f.manager.shutdown_worker().await;
     }
 
