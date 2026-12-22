@@ -394,8 +394,8 @@ describe("App shell", () => {
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(dialog).toHaveAttribute("open");
     expect(within(dialog).getByRole("checkbox", { name: "Single-key shortcuts" })).toHaveFocus();
-    for (const key of ["/", "j / k", "Enter, Space", "Esc", "[", "t", "?"]) expect(within(dialog).getByText(key, { selector: "dt" })).toBeInTheDocument();
-    expect(within(dialog).queryByText("d", { selector: "dt" })).not.toBeInTheDocument();
+    for (const key of ["/", "j / k", "Enter, Space", "Esc", "[", "t", "?"]) expect(within(dialog).getAllByText((_, el) => el?.tagName === "DT" && el.textContent === key).length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText((_, el) => el?.tagName === "DT" && el.textContent === "d")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(dialog).not.toHaveAttribute("open");
   });
