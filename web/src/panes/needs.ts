@@ -862,6 +862,20 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
   return /[.?!…:]$/.test(s) ? s : s + ".";
 }
 
+export function decisionNote(card: PlacedCard, ask: Ask, target: string, text: string): string {
+  const merge = /^Merge PR #(\d+) at head ([0-9a-f]{7,40}): reply ["“]merge["”]\.?$/i.exec(text);
+  if (merge && isMergeGate(card) && target.startsWith("PR ") && target.endsWith(`#${merge[1]}`) && card.options.includes("merge")) {
+    return `Head ${merge[2]}`;
+  }
+  if (isFail(card) && /^Retry,? or drop the ticket\?$/i.test(text) && card.options.includes("retry") && card.options.includes("drop")) {
+    const why = card.cause || ask.detail.split(/ - ["“]retry["”]:/i)[0]?.trim();
+    if (why) return why;
+  }
+  const choices = /^(.+): reply ["“]([^"”]+)["”] or ["“]([^"”]+)["”][.]?$/.exec(text);
+  if (choices && card.options.length === 2 && card.options[0] === choices[2] && card.options[1] === choices[3]) return choices[1]!;
+  return text;
+}
+
 export function glanceRequest(card: PlacedCard) {
   if (card.exception || card.loosePr || card.escalation || card.kind === "report") return null;
   const completeAction = !card.ask && card.glanceText && clippedPreview(card.glanceText, ACT_MAX) &&

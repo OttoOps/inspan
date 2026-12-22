@@ -26,6 +26,11 @@ test("Up next opens the exact decision without answering it", async ({ page, isM
   await expect(tile.getByRole("button", { name: "merge, reply to c6 widgets#16" })).toBeInViewport({ ratio: 1 });
   await expect(needs.locator(".nc-undo")).toHaveCount(0);
   expect(writes).toEqual([]);
+  if (isMobile) {
+    await expect(needs.locator("article.nc")).toHaveCount(1);
+    await needs.getByRole("button", { name: "Show all 9" }).tap();
+    await expect(needs.locator("article.nc")).toHaveCount(9);
+  }
   await needs.getByRole("button", { name: "Show fewer" }).click();
   await expect(needs.getByRole("button", { name: "Show all 9" })).toBeFocused();
   await expect(jump).toBeVisible();
@@ -45,7 +50,12 @@ test("a phone or tablet can reach a listed card without expanding the queue", as
   if (isMobile) await jumps.first().tap();
   else await jumps.first().press("Enter");
   await expect(needs.locator(`article[data-card="${isMobile ? "c1" : "c2"}"]`)).toBeFocused();
-  await expect(needs.locator("article.nc")).toHaveCount(4);
+  await expect(needs.locator("article.nc")).toHaveCount(isMobile ? 1 : 4);
+  if (isMobile) {
+    await expect(needs.locator('[data-jump-card="c1"]')).toHaveCount(0);
+    await needs.locator('[data-jump-card="c0"]').tap();
+    await expect(needs.locator('article[data-card="c0"]')).toBeFocused();
+  }
   await expect(needs.getByRole("button", { name: "Show all 7" })).toHaveAttribute("aria-expanded", "false");
 });
 

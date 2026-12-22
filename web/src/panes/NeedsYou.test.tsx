@@ -15,6 +15,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
+import { decisionNote, parseAsk } from "./needs";
 import { pr, ticket, worker } from "../test/tickets";
 import { boardLayouts, boardState, card, exceptionCard, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
@@ -179,6 +180,30 @@ async function away(user: ReturnType<typeof userEvent.setup>) {
   await tick(IDLE_MS);
   await tick(GUARD_MS);
 }
+
+describe("decision notes", () => {
+  it("keeps the head and drops only instructions repeated by an exact target and verb", () => {
+    const text = 'Merge PR #81 at head d4db97c: reply "merge"';
+    const c = card({ kind: "gate", text, options: ["merge", "hold"] });
+    const ask = parseAsk(c);
+    const target = "PR acme/widgets#81";
+    expect(decisionNote(c, ask, target, text)).toBe("Head d4db97c");
+    expect(decisionNote(c, ask, "PR acme/widgets#181", text)).toBe(text);
+    expect(decisionNote({ ...c, options: ["wait"] }, ask, target, text)).toBe(text);
+    expect(decisionNote(c, ask, target, text + " after CI")).toBe(text + " after CI");
+  });
+
+  it("replaces a repeated choice with evidence while keeping all conditions", () => {
+    const text = "Write refused. Retry, or drop the ticket?";
+    const c = card({ kind: "blocker", text, options: ["retry", "drop"] });
+    const ask = parseAsk(c);
+    const target = "issue acme/widgets#12";
+    expect(decisionNote(c, ask, target, "Retry, or drop the ticket?")).toBe("Write refused.");
+    expect(decisionNote(c, ask, target, "Retry only once, or drop the ticket?")).toBe("Retry only once, or drop the ticket?");
+    expect(decisionNote(c, ask, target, 'Decide after CI: reply "retry" or "drop"')).toBe("Decide after CI");
+    expect(decisionNote(c, ask, target, 'Decide after CI: reply "retry" or "cancel"')).toContain("cancel");
+  });
+});
 
 describe("Needs you pane", () => {
   beforeEach(() => {
@@ -845,7 +870,9 @@ describe("Needs you pane", () => {
     const { user } = await mount(boardState({ tree, cards: [card({ text: "Checks ran twice on the old head.\n**ACTION NEEDED:** reply \"merge\" to merge #81 (the docs fix), here: https://github.com/acme/widgets/pull/81" })] }));
     const full = screen.getByRole("button", { name: "Open full message" });
     expect(full).toHaveAttribute("aria-haspopup", "dialog");
-    expect(full.closest(".nc-quick")?.previousElementSibling).toHaveTextContent("The docs fix.");
+    const note = screen.getByRole("article").querySelector(".nc-q")!;
+    expect(note).toHaveTextContent("The docs fix.");
+    expect(note.compareDocumentPosition(full) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(full);
     expect(screen.getByRole("dialog", { name: "widgets#12 Publish" })).toBeInTheDocument();
   });
@@ -3610,8 +3637,8 @@ describe("Needs you decision target", () => {
     expect(within(key as HTMLElement).getByText("catalog")).toHaveClass("nc-repo");
     expect(target("c1")).toHaveTextContent("Merge PR acme/storefront#807?");
     expect(target("c1")).not.toHaveAttribute("data-sure");
-    expect(target("c1").previousElementSibling).toHaveClass("nc-top");
-    expect(target("c1").nextElementSibling).toHaveClass("nc-act");
+    expect(target("c1").closest(".nc-line")!.previousElementSibling).toHaveClass("nc-top");
+    expect(target("c1").closest(".nc-line")!.nextElementSibling).toHaveClass("nc-act");
     expect(within(target("c1")).getByRole("link", { name: "Open PR acme/storefront#807" })).toHaveAttribute("href", "https://github.com/acme/storefront/pull/807");
   });
 

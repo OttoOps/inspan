@@ -148,10 +148,10 @@
 .nc-num { flex: none; color: var(--fg); font: 650 16px/20px var(--sans); font-variant-numeric: tabular-nums; }
 .nc-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: 13px; line-height: 16px; }
 .nc-nokey { color: var(--fg-2); font-size: 13px; }
-.nc-target { min-width: 0; margin: -2px 0 0; color: var(--fg); font: 600 14px/18px var(--sans); overflow-wrap: anywhere; }
-.nc-target[data-sure="false"] { color: var(--fg-2); font-weight: 500; }
+.nc-line { min-width: 0; margin: -2px 0 0; color: var(--fg); font: 600 14px/18px var(--sans); overflow-wrap: anywhere; }
+.nc-line[data-sure="false"] { color: var(--fg-2); font-weight: 500; }
 .nc-target-in { display: block; }
-.nc-target-in > .ico { margin-right: 6px; vertical-align: -2px; color: var(--fg-2); }
+.nc-target > .ico { margin-right: 6px; vertical-align: -2px; color: var(--fg-2); }
 .nc-target-see { white-space: nowrap; }
 .nc-step { margin-left: 4px; color: var(--fg-2); font-weight: 500; white-space: nowrap; }
 .nc-tags { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 8px; align-self: center; min-width: 0; max-width: 100%; margin-left: auto; }
@@ -527,7 +527,7 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .phone-pane .nc-list { gap: 10px; }
 .phone-pane .nc-strip { display: none; }
 .phone-pane .nc { padding: 12px 14px 6px; gap: 6px; }
-.phone-pane .nc-target { font-size: 15px; line-height: 20px; }
+.phone-pane .nc-line { font-size: 15px; line-height: 20px; }
 .phone-pane .nc-q { font-size: 14px; line-height: 20px; }
 .phone-pane .nc-quick .ico { width: 17px; height: 17px; }
 .phone-pane :is(.nc-title, .nc-q) { min-block-size: 0; }
@@ -555,3 +555,34 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .pane[data-pane="needs"]:not(.phone-pane) .pane-bar:has(.pane-signal.is-clear) .pane-count { display: none; }
 
 .pane[data-pane="needs"]:not(.phone-pane) :is(.pane-signal.is-clear, .pane-signal.is-gate[title="Waiting"]) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+
+.nc-list .nc[data-brief] { gap: 5px; padding: 12px 14px 8px; border-radius: var(--r-lg); }
+.nc[data-brief] .nc-top { flex-wrap: nowrap; min-block-size: 0; align-items: baseline; }
+.nc[data-brief] .nc-title {
+  flex: 1 1 auto; min-width: 0; min-block-size: 0;
+  font-size: 16px; font-weight: 650; line-height: 21px; text-wrap: pretty;
+}
+.nc[data-brief] .nc-key:not([hidden]) { flex: 0 0 auto; max-width: 38%; }
+.nc[data-brief] .nc-key:not([hidden]) .nc-repo { max-width: 10ch; }
+.nc[data-brief] .nc-num { color: var(--fg-2); font-size: 13px; }
+.nc[data-brief] .nc-line { margin: 0; font-size: 14px; font-weight: 500; }
+.nc[data-brief] .nc-target .nc-pr { font-weight: 600; }
+.nc[data-brief] .nc-q { min-block-size: 0; margin-top: 4px; color: var(--fg-2); font: 450 14px/19px var(--sans); }
+.nc[data-brief] .nc-q[data-head] { display: inline; margin-inline-start: 8px; font: 500 13px/18px var(--mono); }
+.nc[data-brief] .nc-key[hidden] { display: none; }
+.nc[data-brief] .nc-target { line-height: 19px; }
+.nc-list:has(.nc[data-brief]) > .nc-item { align-self: stretch; }
+.nc[data-brief] .nc-btn.nc-answer { background: color-mix(in srgb, var(--fg) 9%, var(--surface-2)); color: var(--fg); border-color: color-mix(in srgb, var(--fg) 50%, var(--surface-2)); }
+.nc[data-brief] .nc-btn:is([data-answer="merge"], [data-answer="hold"], [data-answer="retry"]) .nc-opt-text::first-letter { text-transform: uppercase; }
+.nc[data-brief] .nc-btn.nc-answer:hover { color: var(--surface); background: var(--fg); border-color: var(--fg); }
+.nc-total { display: none; }
+.phone-pane .nc-total { display: inline; color: var(--fg-2); font-weight: 500; margin-left: 8px; }
+.nc[data-brief] .nc-q:empty { display: none; }
+.nc[data-brief] .nc-quick { margin-top: auto; }
+.nc[data-brief] .nc-body { flex: 1 1 auto; gap: 6px; }
+.nc[data-brief] .nc-btn.nc-answer[data-answer="drop"] { background: transparent; color: var(--red-text); border-color: var(--red-bd); }
+.nc[data-brief] .nc-btn.nc-answer[data-answer="drop"]:hover { background: var(--red-bg); }
+@container (max-width: 310px) {
+  .nc[data-brief] .nc-top { flex-wrap: wrap; }
+  .nc[data-brief] .nc-title { flex-basis: 100%; }
+}
