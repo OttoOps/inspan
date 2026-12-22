@@ -263,6 +263,10 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Glyph on an answer | Where the work goes: branch is main, pause is on hold, arrow is back to a worker, bin is dropped |
 | Token flies from a card to the title bar | Your answer was sent, and that is where the work went |
 | Card rises from Up next | The next decision takes the place of the one you answered |
+| Four dots on a line in an issue or pull request row | The stages Launch, Build, Review and Merge. Filled dots are behind it, the large dot is where it is, in its state's color, and the stage's word follows |
+| `slow` before a row's age | No progress for longer than the stage usually takes: 10 minutes to launch, an hour to build, review or merge. Never said of work that waits on you or has failed |
+| Small glyphs and a number before a row's state | One glyph per live worker on the ticket, each in its own state |
+| Row grows a story under itself | The story belongs to that row: stage, crew, checks, latest message and actions |
 
 ## Typography
 

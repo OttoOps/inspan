@@ -536,7 +536,7 @@ describe("Issues in progress pane", () => {
     expect(links.map((b) => b.textContent?.replace(/^View \w+ /, "")).sort()).toEqual(["1", "2"]);
   });
 
-  it("shows one worker, then every worker on request", async () => {
+  it("counts the crew on the row and names every worker in the story", async () => {
     const tree = [
       ticket(12, {
         status: "running",
@@ -546,14 +546,35 @@ describe("Issues in progress pane", () => {
     const { user } = await mount({ tree });
     await user.click(head("repo:acme/widgets"));
     const r = row("th-12");
-    expect([...r.querySelectorAll<HTMLElement>(".ix-w")].map((w) => w.dataset.worker)).toEqual(["w-a"]);
-    expect(within(r).getByText("PR 1/2")).toBeInTheDocument();
-    await user.click(within(r).getByRole("button", { name: "Show all 3 workers for widgets#12" }));
-    expect([...r.querySelectorAll<HTMLElement>(".ix-w")].map((w) => w.dataset.worker)).toEqual(["w-b", "w-a", "w-c"]);
-    await user.click(within(r).getByRole("button", { name: "Show fewer workers for widgets#12" }));
-    expect(r.querySelectorAll(".ix-w")).toHaveLength(1);
-    await user.click(within(r).getByRole("button", { name: "Show the 1 finished workers for widgets#12" }));
-    expect(r.querySelectorAll(".ix-w")).toHaveLength(3);
+    expect(r.querySelector(".ix-crew")).toHaveTextContent("2 workers");
+    expect(r.querySelectorAll(".ix-crew svg")).toHaveLength(2);
+    expect([...r.querySelectorAll<HTMLElement>(".story .ix-w")].map((w) => w.dataset.worker)).toEqual(["w-b", "w-a", "w-c"]);
+  });
+
+  it("unfolds a row into its story in place by button, row click and arrow keys", async () => {
+    const { user } = await mount({ tree: [ticket(12, { status: "running", pr: pr(81) })] });
+    await user.click(head("repo:acme/widgets"));
+    const r = row("th-12");
+    const story = r.querySelector<HTMLElement>(".story")!;
+    const toggle = within(r).getByRole("button", { name: "Unfold widgets#12" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-controls", story.id);
+    expect(story).toHaveAttribute("inert");
+    expect(r.querySelector(".jr")).toHaveTextContent("Review stage, 3 of 4");
+    expect(r.querySelector(".ix-stage")).toHaveTextContent("Review");
+    await user.click(toggle);
+    expect(within(r).getByRole("button", { name: "Fold widgets#12" })).toHaveAttribute("aria-expanded", "true");
+    expect(story).not.toHaveAttribute("inert");
+    expect(r).toHaveAttribute("data-open");
+    fireEvent.keyDown(r, { key: "ArrowLeft" });
+    expect(story).toHaveAttribute("inert");
+    fireEvent.keyDown(r, { key: "ArrowRight" });
+    expect(story).not.toHaveAttribute("inert");
+    await user.click(r.querySelector(".ix-when")!);
+    expect(story).toHaveAttribute("inert");
+    expect(r).not.toHaveAttribute("data-inspected");
+    await user.click(within(story).getByRole("button", { name: "Open widgets#12 in the inspector", hidden: true }));
+    expect(r).toHaveAttribute("data-inspected", "true");
   });
 
   it("pauses, resumes and closes tickets through the API", async () => {
@@ -605,7 +626,7 @@ describe("Issues in progress pane", () => {
     expect(screen.getByRole("button", { name: "Fold healthy groups in Issues in progress" })).toBeInTheDocument();
     const stuck = row("pending:widgets#8");
     expect(within(stuck).getByText("did not start")).toHaveAttribute("data-stuck");
-    expect(within(stuck).getByText("Launch did not start")).toBeInTheDocument();
+    expect(within(stuck).getByText("Launch did not start", { selector: ".ix-cause" })).toBeInTheDocument();
     expect(within(stuck).queryByRole("button", { name: /^Pause/ })).toBeNull();
     const joining = row("th-9");
     expect(within(joining).getByText("not joined yet")).toBeInTheDocument();
@@ -714,11 +735,10 @@ describe("Issues in progress pane", () => {
     ];
     const { user } = await mount({ tree });
     if (head("repo:acme/widgets").getAttribute("aria-expanded") === "false") await user.click(head("repo:acme/widgets"));
-    const approved = within(row("th-50")).getByRole("link", { name: /^PR #70/ });
+    const approved = within(row("th-50").querySelector<HTMLElement>(".ix-state")!).getByRole("link", { name: /^PR #70/ });
     expect(approved).toHaveTextContent(/^#70 failing$/);
-    expect(approved.closest(".ix-ws")).toHaveAttribute("data-rest");
     expect(approved.querySelector("[data-mark]")).toHaveAttribute("data-mark", "alert");
-    expect(within(row("th-51")).getByRole("link", { name: /^PR #71/ })).toHaveTextContent(/^#71 CI failing$/);
+    expect(within(row("th-51").querySelector<HTMLElement>(".ix-state")!).getByRole("link", { name: /^PR #71/ })).toHaveTextContent(/^#71 CI failing$/);
   });
 
   it("names another repository's pull request with its owner and repository", async () => {
@@ -939,16 +959,16 @@ describe("Issues in progress pane", () => {
       await user.click(head("repo:acme/widgets"));
       fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!, { clientX: 20, clientY: 30 });
       const menu = screen.getByRole("menu", { name: "Actions for widgets#12" });
-      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open thread", "Open PR #81", "Pause ticket", "Show all workers", "Show finished workers"]);
+      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Unfold the story", "Open thread", "Open PR #81", "Pause ticket"]);
       expect(within(menu).getByRole("menuitem", { name: "Open thread widgets#12" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-12");
       expect(within(menu).getByRole("menuitem", { name: /^PR #81 / })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
       await user.click(within(menu).getByRole("menuitem", { name: "Pause ticket widgets#12" }));
       expect(api.pauseLink).toHaveBeenCalledWith("th-12", true);
       fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!);
-      await user.click(screen.getByRole("menuitem", { name: "Show all 3 workers for widgets#12" }));
-      expect(row("th-12").querySelectorAll(".ix-w")).toHaveLength(3);
+      await user.click(screen.getByRole("menuitem", { name: "Unfold widgets#12" }));
+      expect(row("th-12")).toHaveAttribute("data-open");
       fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!);
-      expect(screen.getByRole("menuitem", { name: "Show fewer workers for widgets#12" })).toHaveTextContent("Show fewer workers");
+      expect(screen.getByRole("menuitem", { name: "Fold widgets#12" })).toHaveTextContent("Fold the story");
       await user.click(screen.getByRole("menuitem", { name: /^Inspect widgets#12/ }));
       expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: null });
     });
@@ -960,12 +980,12 @@ describe("Issues in progress pane", () => {
       t.focus();
       fireEvent.keyDown(t, { key: "F10", shiftKey: true });
       const menu = screen.getByRole("menu", { name: "Actions for ledger#40" });
-      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Go to card", "Pause", "Close ticket"]);
+      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Unfold the story", "Go to card", "Pause", "Close ticket"]);
       await user.keyboard("{Escape}");
       expect(document.activeElement).toBe(t);
       fireEvent.keyDown(row("pending:widgets#8").querySelector(".ix-act")!, { key: "ContextMenu" });
       const stuck = screen.getByRole("menu", { name: "Actions for widgets#8" });
-      expect(within(stuck).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Retry launch", "Drop launch"]);
+      expect(within(stuck).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Unfold the story", "Retry launch", "Drop launch"]);
       await user.click(within(stuck).getByRole("menuitem", { name: "Drop the launch of widgets#8" }));
       expect(api.pendingLaunch).toHaveBeenCalledWith("widgets#8", "drop", "L8");
     });
