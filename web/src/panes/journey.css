@@ -13,7 +13,6 @@
 .jr > i::after {
   content: ""; position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px; box-sizing: border-box;
   border: 1.5px solid var(--border-strong); border-radius: 50%; background: var(--surface);
-  transition: width var(--spring-fast), height var(--spring-fast), margin var(--spring-fast), background-color var(--spring-tint);
 }
 .jr > i[data-on="past"] { --l: var(--jr-past); --r: var(--jr-past); }
 .jr > i[data-on="past"]::after { border-color: var(--jr-past); background: var(--jr-past); }
@@ -59,5 +58,67 @@
   .story-go { min-height: 44px; padding: 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .story, .story-in, .story-btn > svg, .jr > i::after { transition: none; }
+  .story, .story-in, .story-btn > svg { transition: none; }
 }
+
+.work-rail { display: none; }
+@supports (anchor-name: --from) {
+  [data-stop="source"] { anchor-name: --source; }
+  [data-stop="crew"] { anchor-name: --crew; }
+  [data-stop="top"] { anchor-name: --top; }
+  [data-stop="middle"] { anchor-name: --middle; }
+  [data-stop="bottom"] { anchor-name: --bottom; }
+  .work-rail[data-toward] {
+    position: fixed; inset: 0; display: block; z-index: 3; pointer-events: none; opacity: 0;
+    &::before, & i {
+      position: fixed; left: calc(anchor(--bottom left) - 13px); background: currentColor;
+    }
+    &::before {
+      content: ""; width: 2px; top: anchor(--top center); bottom: anchor(--bottom center);
+      transform-origin: top; animation: work-draw var(--spring-slow) 110ms both;
+    }
+    &[data-toward="up"]::before { transform-origin: bottom; }
+    &[data-toward="across"] {
+      & i { display: none; }
+      &::before {
+        top: anchor(--source center); bottom: auto; height: 2px; width: auto;
+        left: calc(anchor(--source right) + 8px); right: calc(anchor(--crew left) + 1px);
+        transform-origin: left; animation: jr-fill var(--spring-slow) both;
+      }
+      &::after {
+        content: ""; position: fixed; right: anchor(--crew left); top: calc(anchor(--source center) - 3px);
+        width: 6px; height: 6px; border-width: 2px 2px 0 0; border-style: solid; rotate: 45deg;
+        animation: work-point var(--spring-fast) 200ms both;
+      }
+    }
+    & i {
+      width: 12px; height: 2px; margin-top: -1px; animation: work-point var(--spring-fast) both;
+      &::before {
+        content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; top: -5px; left: -5px;
+        border: 2px solid currentColor; background: var(--surface);
+      }
+    }
+    & i:first-child { top: anchor(--top center); }
+    & i:nth-child(2) { top: anchor(--middle center, -30px); }
+    & i:last-child { top: anchor(--bottom center); }
+    & i:nth-child(2) { animation-delay: 220ms; }
+    &[data-toward="up"] i:first-child, &[data-toward="down"] i:last-child { animation-delay: 400ms; }
+    &[data-toward="up"] i:first-child::before, &[data-toward="down"] i:last-child::before { background: currentColor; }
+  }
+}
+@keyframes work-draw { from { transform: scaleY(0); } }
+@keyframes work-point { from { transform: scale(0); } }
+
+[data-advance="1"] { --step: 15px; }
+[data-advance="2"] { --step: 30px; }
+[data-advance="3"] { --step: 45px; }
+[data-advance] > .jr > i[data-on="now"] {
+  &::before {
+    content: ""; position: absolute; right: 50%; top: calc(50% - 1px); height: 2px; width: var(--step);
+    background: currentColor; transform-origin: left; animation: jr-fill var(--spring-slow), jr-settle var(--spring-tint) 600ms forwards;
+  }
+  &::after { animation: jr-travel var(--spring-slow); }
+}
+@keyframes jr-fill { from { transform: scaleX(0); } }
+@keyframes jr-travel { from { transform: translateX(calc(-1 * var(--step))); } }
+@keyframes jr-settle { to { opacity: 0; } }

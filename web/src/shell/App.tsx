@@ -13,6 +13,7 @@ import { FullProvider } from "../panes/FullMessage";
 import { InspectProvider, subjectElement, useInspector } from "../panes/inspect";
 import { FOCUS_KEY, TriageFocusContext, type TriageFocus } from "../layout/triageFocus";
 import { useShowFinished } from "../panes/Finished";
+import { WorkChange } from "../panes/WorkChange";
 import { useDueCount } from "../panes/attention";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
 import { REPLY_SLOT, restoreJumpFocus, showAllFor, snoozedHeadFor } from "../panes/NeedsYou";
@@ -838,6 +839,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
             </PartGuard>
           )}
         </main>
+        {view === "dispatch" && !dashboard && !editing ? <WorkChange /> : null}
         <DoneToasts onActivity={() => (view === "activity" ? landIn(view) : goView("activity", true))} />
         <PartGuard name="Details">
           <Suspense fallback={null}>{inspectorSeen || focusOn ? <InspectorDrawer onGoToCard={goToCard} docked={focusOn} onLeave={triageFocus.leave} /> : null}</Suspense>

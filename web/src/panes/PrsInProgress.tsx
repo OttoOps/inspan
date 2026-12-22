@@ -324,7 +324,7 @@ function Group({ g, name, open, onToggle, now, jump, pin, stories }: { g: HeldGr
       <button
         type="button"
         className="pr-hd peeks"
-        data-summary={summary ? "" : undefined}
+        data-summary={summary ? "" : undefined} data-crew-thread={team?.t.thread}
         data-fit-row="head"
         aria-expanded={open}
         aria-controls={id}
@@ -564,7 +564,7 @@ export function PrsInProgress() {
   return (
     <div
       ref={paneRef}
-      className="pr-pane"
+      className="pr-pane" data-motion-held={hold.held ? "" : undefined}
       data-fit=""
       data-filter={mode}
       data-short={short ? "" : undefined}

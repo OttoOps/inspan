@@ -2783,7 +2783,7 @@ export function NeedsYou() {
         {said}
       </p>
       {strip && stripSlot ? createPortal(strip, stripSlot) : null}
-      <div ref={hold.body.ref} className="nc-hold" onPointerEnter={hold.body.onPointerEnter} onPointerLeave={inFrame(hold.body.onPointerLeave)} onPointerDown={hold.body.onPointerDown} onPointerOver={hold.body.onPointerOver}>
+      <div ref={hold.body.ref} className="nc-hold" data-motion-held={held ? "" : undefined} onPointerEnter={hold.body.onPointerEnter} onPointerLeave={inFrame(hold.body.onPointerLeave)} onPointerDown={hold.body.onPointerDown} onPointerOver={hold.body.onPointerOver}>
         {fails.map((n) => {
           const shownFull = full.includes(n);
           return (

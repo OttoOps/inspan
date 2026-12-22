@@ -907,7 +907,7 @@ export function Initiatives() {
   const content = (
     <div
       ref={paneRef}
-      className="ini-pane"
+      className="ini-pane" data-motion-held={hold.held ? "" : undefined}
       data-fit=""
       data-glance={glance ? "" : undefined}
       data-pattern={pattern}
