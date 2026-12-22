@@ -1763,6 +1763,19 @@ mod linked {
         );
         let tested = f.manager.test_worker(&f.h.app.wf.unridden_run_config()).await;
         assert!(!tested.ok, "{tested:?}");
+        assert!(f.manager.worker().pid.is_some(), "Test leaves the worker alone");
+        assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while f.manager.worker().pid.is_some() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a question stops the worker the configured server cannot replace");
+        let view = f.manager.worker();
+        assert_eq!(view.state, WorkerState::Unavailable, "{view:?}");
+        assert_eq!(native_launches(&dir).len(), 1);
+        l.no_hosted_request();
         f.manager.shutdown_worker().await;
     }
 
