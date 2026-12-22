@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowTicket } from "../api/generated/FlowTicket";
 import { boardState, card, flowView } from "../test/fixtures";
-import { at, blocked, issue, ref, wait } from "../test/flow";
+import { at, blocked, capacity, issue, ref, wait } from "../test/flow";
 import { mountPane, minsAgo, node, NOW, rollup, ticket } from "../test/tickets";
 import { GraphPane } from "../graph/Graph";
 import { FlowQueue } from "./FlowQueue";
@@ -105,7 +105,7 @@ describe("Queue map", () => {
   });
 
   const using = (used: number, cap: number, free: number, running = [slot(1)]) =>
-    ({ ...flow, active: used, maxTickets: cap, free, running, capacity: { ...flow.capacity!, flow: { used, cap, free: cap - used }, free } });
+    ({ ...flow, active: used, maxTickets: cap, free, running, capacity: capacity({ flow: { used, cap, free: cap - used }, free }) });
 
   it("traces a slot to the right decision, skips paused tickets and keeps the real next issue", async () => {
     const { user, inspected } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow });
@@ -131,7 +131,7 @@ describe("Queue map", () => {
     const overFlow = flowView({
       active: 2, maxTickets: 1, free: 0, running: [slot(1), slot(2)],
       queue: [], blocked: [],
-      capacity: { ...flow.capacity!, flow: { used: 2, cap: 1, free: 0 }, free: 0, heldBy: "flow" },
+      capacity: capacity({ flow: { used: 2, cap: 1, free: 0 }, free: 0, heldBy: "flow" }),
       graph: { nodes: [node(1, "one"), node(2, "two")], edges: [], warnings: [] },
     });
     await mountPane(<QueueLead />, boardState({ flow: true, stallThresholdMins: 240, tree: [oldIdle, freshRun], cards: [] }), { flow: overFlow });
@@ -315,11 +315,25 @@ describe("Queue map", () => {
     expect(document.querySelector(".ql-answer")).toHaveAttribute("data-echo", "short");
   });
 
-  it("marks no row as next while auto-launch is off", async () => {
-    const manual = { ...flow, launch: "off" as const, queue: [issue(4, { wait: wait("manual", [], { actor: "person" }) })] };
+  it.each([
+    ["a person launches it", wait("manual", [], { actor: "person" })],
+    ["the ticket cap is full too", wait("capFull", [at.setting("maxTicketsTotal")])],
+  ])("marks no row as next while auto-launch is off and %s", async (_, why) => {
+    const manual = { ...flow, launch: "off" as const, queue: [issue(4, { wait: why })] };
     await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: manual });
     expect(document.querySelector(".fq-row[data-first], .fq-first")).toBeNull();
     expect(document.querySelector(".qm-launch")).toHaveTextContent("Launch off");
+    expect(document.querySelector(".ql")).toHaveAttribute("data-kind", "manual");
+    expect(document.querySelector(".ql-answer")).not.toHaveAttribute("data-echo");
+  });
+
+  it("drops the next tag without moving the rows when launch goes off under keyboard focus", async () => {
+    const { store, api } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow });
+    act(() => screen.getByRole("button", { name: /^Inspect widgets#4/ }).focus());
+    vi.mocked(api.flow).mockResolvedValue({ ...flow, launch: "off", queue: [issue(4, { wait: wait("manual", [], { actor: "person" }) })] });
+    await act(() => store.refreshFlow({ force: true }));
+    expect(document.querySelector(".fq-row[data-first]")).toHaveAttribute("data-first", "stale");
+    expect(document.querySelector(".fq-first")).toBeNull();
   });
 
   it("drops the limits and the next tag from a stale read but keeps the row its size", async () => {
@@ -327,6 +341,20 @@ describe("Queue map", () => {
     expect(document.querySelector(".fq-limits summary")).toHaveTextContent(/^Tickets and limits: Limits from the last read$/);
     expect(document.querySelector(".fq-row[data-first]")).toHaveAttribute("data-first", "stale");
     expect(document.querySelector(".fq-first")).toBeNull();
+  });
+
+  it("puts what another limit leaves behind the last read once the read is stale", async () => {
+    const caps = capacity({ flow: { used: 1, cap: 4, free: 3 }, free: 1, heldBy: "tickets" });
+    const capped = { ...using(1, 4, 1), capacity: caps, queue: [issue(4, { wait: wait("offerNext", [at.issue(4)]) })] };
+    const { store, api } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: capped });
+    const cap = document.querySelector('[data-part="capacity"]')!;
+    expect(cap.querySelector(":scope > .meta:not(.sr)")).toHaveTextContent("only 1 more ticket");
+    expect(document.querySelector(".fq-why")).toHaveTextContent("1 offered next");
+    vi.mocked(api.flow).mockResolvedValue({ ...capped, stale: true });
+    await act(() => store.refreshFlow({ force: true }));
+    expect(cap.querySelector(":scope > .meta:not(.sr)")).toBeNull();
+    expect(cap.querySelector(".fq-limit-data")).toHaveTextContent(/^Last read · .*only 1 more ticket/);
+    expect(document.querySelector(".fq-why")).toHaveTextContent("1 waiting");
   });
 
   it("shows what a blocker shared by several issues is doing", async () => {

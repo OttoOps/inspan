@@ -421,6 +421,20 @@ test("keeps the focused Up next issue when the read then turns stale", async ({ 
   await expect(inspect).toBeFocused();
 });
 
+test("keeps focus on the blocked count when a good read folds the summary away", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone never folds the summary");
+  const blocked = [{ ...wissue(4), blockers: [{ repo: "acme/widgets", number: 1, label: "widgets#1", url: "https://github.com/acme/widgets/issues/1" }], unresolved: [] }];
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2], { blocked, stale: true })), ok(flowRead([1, 2], { blocked }))]);
+  await page.goto("#queue");
+  const go = qlead(page).getByRole("button", { name: /^1 blocked/ });
+  await go.focus();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "ready");
+  await expect(go).toBeFocused();
+  await go.blur();
+  await expect(go).toBeHidden();
+});
+
 test("keeps a pressed Refresh in place while the first read answers with an empty graph", async ({ page }) => {
   let release: () => void = () => {};
   const held = new Promise<void>((r) => (release = r));
