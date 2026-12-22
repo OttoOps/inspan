@@ -35,8 +35,10 @@ that had been silent for an hour.
 
 Chosen option 3.
 
-- **A detail line that owns its space.** The line fades in after the pointer
-  has rested on a row for 300 ms, so crossing a list shows nothing. Neighbours
+- **A detail line that owns its space.** The reference, the age, the cause and
+  a failing pull request stay on it in grey. The rest of the line fades in
+  after the pointer has rested on a row for 300 ms, so crossing a list shows
+  nothing. Neighbours
   then show at once, until the pointer has been away for 500 ms. Keyboard
   focus and an open inspector show it immediately, and **Show text labels**
   keeps every line up. A touch screen has no hover, so it reaches the same
@@ -58,10 +60,16 @@ Chosen option 3.
 
 Option 1 costs a click for every fact. Option 2 moved the words being read.
 
+The first version of option 3 hid the whole line. Blind judges, shown the old
+and new screens without being told which was which, preferred the new one on
+four of five screens but the old one for Triage, where too much was hidden.
+With the reference, age and cause kept in view, they preferred the new one on
+all five.
+
 ## Consequences
 
-- A row is as tall as its two lines even while one is hidden, so the board does
-  not fit more rows than before. It is quieter, not denser.
+- A row is as tall as its two lines even while part of one is hidden, so the
+  board does not fit more rows than before. It is quieter, not denser.
 - A script or a test that presses a control in a detail line has to point at
   the row first.
 - Reduced motion turns the movement off. The ring still drains, since it is a
