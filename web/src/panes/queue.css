@@ -72,7 +72,6 @@ button.ql-t:hover { text-decoration: underline; text-decoration-thickness: 2px; 
 .ql-budget { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .ql-budget b, .ql-used { color: var(--fg); font-weight: 600; }
 .ql-slots { display: inline-flex; gap: 2px; max-width: min(100%, 108px); height: 9px; color: var(--accent); }
-.ql-used[data-full] + .ql-slots { color: var(--pause); }
 .ql-slots > span { flex: 1 1 9px; width: 9px; border-radius: 1px; background: var(--border-strong); }
 .ql-slots > span::after {
   content: ""; display: block; height: 100%; border-radius: inherit; background: currentColor;

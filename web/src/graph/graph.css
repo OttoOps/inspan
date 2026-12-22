@@ -211,7 +211,7 @@
 .stack-pane .gzsum:not(.compact) .gz1 { align-items: center; gap: 8px; }
 .stack-pane .gzsum:not(.compact) .gz1 .mark > svg { order: -1; flex: none; }
 .stack-pane .gzsum:not(.compact) .gz1 :is(.mark-w, .mark-for) { order: 1; flex: none; font-size: 12.5px; }
-.stack-pane .gzsum:not(.compact) .gzn:not([data-state="blocked"], [data-state="stalled"]) :is(.mark-w, .mark-for) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.stack-pane .gzsum:not(.compact) .gzn:not([data-state="blocked"], [data-state="stalled"], [data-state="needs"]) :is(.mark-w, .mark-for) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .stack-pane .gzsum:not(.compact) .gz-prog { grid-column: 2; grid-row: 1; gap: 8px; }
 .stack-pane .gzsum:not(.compact) .gz-prog > .num { min-width: 4ch; margin-inline-start: auto; text-align: right; }
 .stack-pane .gzsum:not(.compact) .gz-bar { height: 4px; }
