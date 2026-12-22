@@ -74,6 +74,13 @@ describe("planStack", () => {
     expect(planStack({ height: 927, needs: { natural: 398, rows: [356], first: 356 }, initiatives: short, work: 205 })).toEqual({ needs: 398, initiatives: 120 });
   });
 
+  it("shows every initiative that fits above an easy work row when the whole list is short", () => {
+    const list = { measured: { natural: 260, rows: [40, 80, 120, 160, 200, 240], first: 40 }, min: 96, max: 320 };
+    const quiet = { natural: 120, rows: [120], first: 120 };
+    expect(planStack({ height: 616, needs: quiet, initiatives: list, work: 224 })).toEqual({ needs: 120, initiatives: 260 });
+    expect(planStack({ height: 615, needs: quiet, initiatives: list, work: 224 })).toEqual({ needs: 120, initiatives: 240 });
+  });
+
   it("keeps the automatic Initiatives height at its target when the pane has no height cap", () => {
     const long = { measured: { natural: 900, rows: [40, 80, 120, 160, 200, 240, 280, 320, 360], first: 40 }, min: 96, max: Number.MAX_SAFE_INTEGER };
     expect(planStack({ height: 1400, needs: { natural: 120, rows: [120], first: 120 }, initiatives: long, work: 224 })).toEqual({ needs: 120, initiatives: 160 });

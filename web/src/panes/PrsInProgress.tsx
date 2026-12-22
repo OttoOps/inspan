@@ -1,10 +1,13 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { Glide } from "../layout/glide";
 import { useSlotRoom } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { forgeTag } from "../forge";
 import type { PaneSummary } from "../layout/registry";
+import { Icon } from "../layout/icons";
 import { focusStop } from "../layout/rowNav";
+import { ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { AskLink, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
@@ -13,9 +16,11 @@ import { pinStyle, useHeldHeights, usePaneHold, type HeldHeights } from "./liveE
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
-import { loosePrs, prBadge, prIdentity, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
+import { loosePrs, prBadge, prIdentity, prKeys, prParent, prTally, prTitle, prView, usualState, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
 import { ctlItem, linkItem } from "./rowItems";
 import { titleOf } from "./tickets";
+import { taskTitle } from "./glanceBrief";
+import { projectsOf } from "./projects";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./prs.css";
 
@@ -73,7 +78,7 @@ function targetOf(r: PrRow): InspectTarget | null {
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
-function Row({ r, now, jump, pin }: { r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"] }) {
+function Row({ r, now, jump, pin, usual }: { r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean }) {
   const { current, inspect } = useInspector();
   const target = targetOf(r);
   const badge = prBadge(r);
@@ -104,6 +109,7 @@ function Row({ r, now, jump, pin }: { r: PrRow; now: number; jump: Jump; pin: He
       data-thread={r.t.thread ?? undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
       data-pinned={pinned ? "" : undefined}
+      data-usual={usual ? "" : undefined}
       style={pinStyle(pinned)}
       aria-label={`${badge}${tag}: ${title}, ${r.s.word}, of ${parent}`}
       onClick={click}
@@ -120,19 +126,28 @@ function Row({ r, now, jump, pin }: { r: PrRow; now: number; jump: Jump; pin: He
         </span>
         {target ? (
           <button type="button" className="pr-t" aria-label={`Inspect ${badge}${tag}: ${title}`} onClick={(e) => open(e.currentTarget)}>
-            {title}
+            <TaskTitle text={title} />
           </button>
         ) : (
-          <span className="pr-t">{title}</span>
+          <span className="pr-t">
+            {taskTitle(title) === title ? (
+              title
+            ) : (
+              <>
+                <span className="sr">{title}</span>
+                <span aria-hidden="true">{taskTitle(title)}</span>
+              </>
+            )}
+          </span>
         )}
         {r.pr || !r.s.card ? (
-          <span className="pr-v">
+          <span className="pr-v" title={usual ? cap(r.s.word) : undefined}>
             <Mark state={r.s.mark} word={cap(r.s.word)} pill />
           </span>
         ) : null}
       </div>
       <div className="pr-2">
-        <span className="pr-p" title={r.t.issue ?? r.t.label}>
+        <span className="pr-p" title={r.t.issue ?? r.t.label} data-said={(!pt || pt === title) && badge.endsWith(parent) ? "" : undefined}>
           {parent + (pt && pt !== title ? ` ${pt}` : "")}
         </span>
         {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" /> : null}
@@ -186,11 +201,13 @@ function GoneLine({ k, s }: { k: string; s: Stand }) {
   );
 }
 
-function Group({ g, open, onToggle, now, jump, pin }: { g: HeldGroup; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"] }) {
+function Group({ g, name, open, onToggle, now, jump, pin }: { g: HeldGroup; name: string | undefined; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"] }) {
   const id = useId();
   const tally = prTally(g.rows);
   const shown = prTally(g.rows, open);
   const keys = open ? "" : prKeys(g.rows);
+  const usual = open ? usualState(g.rows) : null;
+  const usualMark = g.rows.find((r) => r.s.word === usual?.word)?.s.mark;
   return (
     <div role="listitem" className="pr-group" data-group={g.id} data-kind={g.kind} data-attention={g.attention ? "" : undefined}>
       <button
@@ -203,17 +220,26 @@ function Group({ g, open, onToggle, now, jump, pin }: { g: HeldGroup; open: bool
         onClick={onToggle}
       >
         <span className="pr-chev" aria-hidden="true">
-          ▸
+          <Icon name="chevron" small />
         </span>
         <span className="pr-hd-l">
-          <span className="pr-hd-t">{g.name}</span>
+          <span className="pr-hd-t">
+            <ShortName full={g.name} short={name ?? g.name} />
+          </span>
           {g.sub ? <span className="pr-hd-sub">{g.sub}</span> : null}
           {keys ? <span className="pr-hd-keys">{keys}</span> : null}
         </span>
-        <span className="pr-hd-r num">{shown}</span>
+        <span className="pr-hd-r num">
+          {shown}
+          {usualMark ? (
+            <span className="pr-hd-u" aria-hidden="true">
+              <Mark state={usualMark} word={`${usual?.n === g.rows.length ? "all" : usual?.n} ${usual?.word.toLowerCase()}`} />
+            </span>
+          ) : null}
+        </span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} pull requests`} hidden={!open}>
-        {g.slots.map((x) => ("r" in x ? <Row key={idOf(x.key)} r={x.r} now={now} jump={jump} pin={pin} /> : <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />))}
+        {g.slots.map((x) => ("r" in x ? <Row key={idOf(x.key)} r={x.r} now={now} jump={jump} pin={pin} usual={x.r.s.word === usual?.word} /> : <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />))}
       </div>
     </div>
   );
@@ -222,6 +248,7 @@ function Group({ g, open, onToggle, now, jump, pin }: { g: HeldGroup; open: bool
 export function PrsInProgress() {
   const now = useNow(AGE_TICK_MS);
   const view = useShownDispatch(now);
+  const projects = view && projectsOf(view);
   const [mode, setMode] = usePaneMemory<PrFilter>("prs:filter", "active");
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
   const [said, setSaid] = useState("");
@@ -430,7 +457,7 @@ export function PrsInProgress() {
           onFocusCapture={pins.reveal}
         >
           {groups.map((g) => (
-            <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} />
+            <Group key={g.id} g={g} name={projects?.get(g.id)?.short} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} />
           ))}
         </div>
       ) : (
@@ -438,6 +465,13 @@ export function PrsInProgress() {
       )}
       {extra ? null : fresh}
       {menu}
+      <Glide
+        root={pane}
+        rows=".pr-hd, .pr-row"
+        cue=".pr-v .mark"
+        signature={groups.map((g) => `${g.id}:${isOpen(g)}:${g.rows.map((r) => `${r.key}=${r.s.word}`).join()}`).join("\n")}
+        paused={still}
+      />
     </div>
   );
 }

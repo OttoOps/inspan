@@ -26,7 +26,9 @@ import { useOpenFull } from "./FullMessage";
 import { BottleneckBadge } from "./BottleneckBadge";
 import { textClipped, useAnswerDetail, useAnswerWhy, type AnswerHandlers } from "./AnswerDetail";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
-import { requestIntent } from "./glanceBrief";
+import { requestIntent, taskTitle } from "./glanceBrief";
+import { useSense, type AskKind } from "./sense";
+import { TaskTitle } from "../layout/TaskTitle";
 import "./needs.css";
 import { CardLink, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { refIndex, tokPrs } from "./refs";
@@ -591,20 +593,37 @@ function useDecision(card: PlacedCard, glance = false) {
   return { ...decisionOf(context, pill, tree ?? [], pillUrl, preview?.raw), request: preview?.text ?? null };
 }
 
-function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
+const ASK_VERB: Readonly<Record<AskKind, string>> = { approve: "Approve", choose: "Choose", provide: "Provide", unblock: "Unblock" };
+const REPLY_WITH: Readonly<Record<AskKind, string>> = {
+  approve: "Reply with a yes or no",
+  choose: "Reply with your choice",
+  provide: "Reply with what it needs",
+  unblock: "Reply with a way forward",
+};
+
+function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title: string }) {
   const decision = useDecision(card);
-  const action = tileKind(card) ?? (isMergeGate(card) ? "Merge" : "Decide");
+  const sense = useSense();
+  const sensed = sense?.asks[card.id];
+  const known = tileKind(card) ?? (isMergeGate(card) ? "Merge" : sensed ? ASK_VERB[sensed] : null);
+  const about = tileText(card, parseAsk(card, true), title).heading;
   const target = decision.target ?? `Check target · ${card.label || card.id}`;
   const icon = isFail(card) ? "blocker" : !decision.sure ? "warning" : card.kind === "report" ? "report" : "gate";
   return (
     <>
-      <span className="sr">Go to </span>
-      <span className="nc-jump-kind" data-tone={toneOf(card)}>
+      <span className="sr">{`Go to ${known ?? "Decide"} ${target}${about ? `, ${plain(about)}` : ""}, ${cardName(card)}`}</span>
+      <span className="nc-jump-kind" data-tone={toneOf(card)} aria-hidden="true">
         <Icon name={icon} small />
-        {action}
+        {known ?? (about ? null : "Decide")}
       </span>
-      <span className="nc-jump-target">{target}</span>
-      <span className="sr">, {cardName(card)}</span>
+      {about ? (
+        <span className="nc-jump-about" aria-hidden="true">
+          <TaskTitle text={plain(about)} />
+        </span>
+      ) : null}
+      <span className="nc-jump-target" data-with={about ? "" : undefined} aria-hidden="true">
+        {target}
+      </span>
       <span className="nc-jump-age num">{age(card.at, now)}</span>
       <Icon name="chevron" small />
     </>
@@ -637,7 +656,7 @@ export function RequestPreview({ card, now, initiative, arrived, brief }: { card
   );
 }
 
-function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key: string) => void }) {
+function DecisionJump({ slot, now, title, jump }: { slot: Slot; now: number; title: string; jump: (key: string) => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const height = useRef(0);
   const card = "card" in slot && !slot.stale ? slot.card : null;
@@ -656,7 +675,7 @@ function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key
       aria-disabled={card ? undefined : true}
       style={!card && height.current ? { minHeight: height.current } : undefined}
     >
-      {card ? <JumpLabel card={card} now={now} /> : "gone" in slot ? slot.gone : "Decision changed"}
+      {card ? <JumpLabel card={card} now={now} title={title} /> : "gone" in slot ? slot.gone : "Decision changed"}
     </button>
   );
 }
@@ -818,6 +837,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const clarify = useBoard((s) => s.clarify.find((c) => c.key === key && c.inst === cardInstance(card)) ?? null);
   const options = answerable(card) ? cardOptions(stale ? { ...card, link: null } : card) : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
+  const wanted = useSense()?.asks[card.id];
+  const replyWith = wanted ? REPLY_WITH[wanted] : "Reply with decision";
   const showDismiss = !!card.loosePr && dismissable(card);
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
@@ -825,6 +846,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const decision = useDecision(card, useGlance() || key === previewKey);
   const { request } = decision;
   const { heading, lead, rest } = tileText(card, ask, title);
+  const bare = heading ? taskTitle(lead) : lead;
+  const cut = bare !== lead && lead.endsWith(bare) ? lead.length - bare.length : 0;
   const evidence = request ? evidenceRefs(card, request) : rest;
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
@@ -1294,8 +1317,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                 </button>
               ) : null}
               {primary ? (
-                <button type="button" className="nc-btn nc-answer" aria-label={`Reply with decision to ${name}`} aria-expanded={box === "reply"} onClick={openReply}>
-                  <span className="nc-opt-text">Reply with decision</span>
+                <button type="button" className="nc-btn nc-answer" aria-label={`${replyWith} to ${name}`} aria-expanded={box === "reply"} onClick={openReply}>
+                  <span className="nc-opt-text">{replyWith}</span>
                 </button>
               ) : null}
               {showDismiss ? (
@@ -1430,7 +1453,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       {!request || heading ? (
         <RefTab.Provider value={-1}>
           <p className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
-            <RefText text={lead} />
+            {cut ? <span className="sr">{lead.slice(0, cut)}</span> : null}
+            <RefText text={cut ? lead.slice(cut, cut + 1).toUpperCase() + lead.slice(cut + 1) : lead} />
           </p>
         </RefTab.Provider>
       ) : null}
@@ -2519,7 +2543,7 @@ export function NeedsYou() {
                 onFocus={() => setKeepLead((k) => ({ ...k, focus: true }))}
                 onBlur={() => setKeepLead((k) => ({ ...k, focus: false }))}
               >
-                <JumpLabel card={leadSlot.card} now={now} />
+                <JumpLabel card={leadSlot.card} now={now} title={ticketTitle(ticketOf(leadSlot.card, tree ?? []))} />
               </button>
             ) : null} /> : null}
         {strip && !stripSlot ? strip : null}
@@ -2536,7 +2560,7 @@ export function NeedsYou() {
                     <li key="fold" role="none" className={whole || glance ? "nc-fold" : "nc-inline-next"}>
                       <div className="nc-next" role="group" aria-label={whole ? undefined : "Up next"}>
                         {preview ? <span className="nc-next-head">Up next</span> : null}
-                        {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} jump={jump} />)}
+                        {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} title={"card" in item ? ticketTitle(ticketOf(item.card, tree ?? [])) : ""} jump={jump} />)}
                         {fold}
                       </div>
                     </li>

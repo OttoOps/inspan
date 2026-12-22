@@ -711,6 +711,15 @@ test.describe("phone", () => {
     });
   }
 
+  test("keeps every section tab on one row in a wide system font", async ({ page }) => {
+    await open(page, phoneBoard());
+    await page.evaluate(() => document.documentElement.style.setProperty("--sans", 'Verdana, "DejaVu Sans", sans-serif'));
+    await tabsFit(page);
+    const tabs = await page.getByRole("tablist", { name: "Board sections" }).getByRole("tab").all();
+    const tops = await Promise.all(tabs.map(async (t) => Math.round((await box(t)).y)));
+    expect(new Set(tops).size).toBe(1);
+  });
+
   test("keeps the tab rows and the first decision in view in landscape", async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await open(page, phoneBoard());

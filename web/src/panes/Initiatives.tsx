@@ -7,12 +7,15 @@ import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { matchingInitiatives } from "../filter/initiatives";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
+import { Glide } from "../layout/glide";
 import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext } from "../layout/context";
+import { Icon } from "../layout/icons";
 import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import { measureFit } from "../layout/stackedDispatch";
+import { ShortName } from "../layout/TaskTitle";
 import { hm, stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
@@ -172,6 +175,21 @@ function slotsText(x: InitRow): string {
 }
 
 const ASKS_SHOWN = 2;
+
+function keyParts(keys: readonly string[], asks: GlanceRow["asks"]): { text: string; said: boolean }[] {
+  const named = new Set(asks.slice(0, ASKS_SHOWN).map((a) => a.target));
+  let root = "";
+  let last = "";
+  return keys.map((k) => {
+    const short = k.startsWith("#");
+    root = short ? root : k.replace(/#\d+$/, "");
+    const full = short ? root + k : k;
+    const said = named.has(full);
+    const text = said || last === root ? k : full;
+    last = said ? last : root;
+    return { text, said };
+  });
+}
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
@@ -356,6 +374,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
 }
 
 interface ShownRow extends GlanceRow {
+  short?: string;
   why?: string;
 }
 
@@ -368,7 +387,9 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
   return (
     <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
-        <span className="ini-name">{x.name}</span>
+        <span className="ini-name">
+          <ShortName full={x.name} short={x.short ?? x.name} />
+        </span>
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
         {why ? (
@@ -391,20 +412,20 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
           ) : null}
           <span className="ini-txt num">
             <b>{p.lead}</b>
-            {p.rest ? ` · ${p.rest}` : ""}
+            {p.rest ? <span className="ini-rest">{` · ${p.rest}`}</span> : null}
           </span>
         </div>
       </td>
       <td className="ini-c-open" title={x.keys.join(", ") || undefined}>
-        {x.keys.map((k, i) => (
-          <span key={`${k}-${i}`} className="ini-key">
-            {k}
+        {keyParts(x.keys, asks).map((k, i) => (
+          <span key={`${k.text}-${i}`} className={k.said ? "sr" : "ini-key"}>
+            {k.text}
           </span>
         ))}
       </td>
       <td className="ini-c-slots num" title={slotsText(x)}>
         <b>{x.slots}</b>
-        {x.watchers ? <span className="ini-w"> +w</span> : null}
+        {x.watchers ? <span className="sr"> + watcher</span> : null}
       </td>
       <td className="ini-c-att">
         {asks.slice(0, ASKS_SHOWN).map((a) => (
@@ -413,7 +434,7 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
         {x.asks.length > ASKS_SHOWN ? <span className="ini-ask-more num">+{x.asks.length - ASKS_SHOWN} in Needs you</span> : null}
         {launch ? <span className="ini-launch">{launch}</span> : null}
         {aside ? (
-          <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={aside}>
+          <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={aside} data-said={why || aside.startsWith("Silent") ? "" : undefined}>
             {aside}
           </span>
         ) : null}
@@ -455,6 +476,7 @@ const invKey = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key)
 interface Frame {
   inv: string[];
   body: string[];
+  rest: string[];
   foot: string[];
   notes: [string, string, string];
 }
@@ -491,8 +513,11 @@ export function Initiatives() {
   const moved = useMovement();
   const glance = useContext(GlanceContext);
   const phone = glance === "phone";
-  const portfolio = useContext(PhoneTabsContext) || !!glance;
+  const tabbed = useContext(PhoneTabsContext);
+  const portfolio = tabbed || !!glance;
   const shown = useInitRows(now, portfolio);
+  const [restOpen, setRestOpen] = useState(false);
+  const restId = useId();
   const [chosen, choose] = useState<GlanceScope | null>(null);
   const [pick, select] = useState<GlanceList>("all");
   const [project, setProject] = useState<string | null>(null);
@@ -585,7 +610,12 @@ export function Initiatives() {
   const invSlots = keepSlots(inv, was?.inv ?? null, invKey, lastInv.current);
   const miles = glance ? milestones(moved.movement, shown.place, { keep: shown.filter.historyTicket, linked: (e) => evidenceOf(e, moved.links) !== null }) : new Map<string, Milestone>();
   const projects = projectsOf(shown.source);
-  const ordered = projectRows(rows, inv, shown.live, miles).map((x): ShownRow => ({ ...x, why: projects.get(x.id)?.why }));
+  const stuck = (x: InitRow) => !portfolio && projects.get(x.id)?.mark === "fail" && x.queued === null && !x.foot;
+  const listed = [...rows.filter(stuck), ...rows.filter((x) => !stuck(x))].map((x) => ({ ...x, asks: [...x.asks].sort((a, b) => Number(!shown.filter.card(a.card)) - Number(!shown.filter.card(b.card))) }));
+  const ordered = projectRows(listed, inv, shown.live, miles).map((x): ShownRow => {
+    const { short, why } = projects.get(x.id) ?? {};
+    return { ...x, short, why };
+  });
   const read = moved.movement !== null && moved.movement.state !== "unknown";
   const settle = (k: Kept<ShownRow>): Kept<ShownRow> => {
     if (!was || k.gone || !k.x.mile) return k;
@@ -599,7 +629,11 @@ export function Initiatives() {
   const placed = new Set([...invSlots, ...bodySlots, ...footSlots].map((x) => x.key));
   const arrived = [...inv.map(invKey), ...rows.map((x) => x.id)].filter((k) => !placed.has(k));
   const target = overview?.target;
-  frame.current = { inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
+  const idle = tabbed && !glance && !shown.filter.on && bodySlots.some(({ x }) => x.current) ? bodySlots.filter(({ x }) => !x.current).map((k) => k.key) : [];
+  const rest = new Set(was?.rest ?? idle);
+  const restSlots = bodySlots.filter((k) => rest.has(k.key));
+  const restBlocked = restSlots.filter(({ x, gone }) => !gone && x.mark === "fail").length;
+  frame.current = { inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), rest: [...rest], foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
   if (!was) {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
@@ -620,6 +654,7 @@ export function Initiatives() {
     select("all");
     choose("all");
     land.current = arrived[0] ?? null;
+    setRestOpen(true);
     frame.current = null;
     hold.list.toTop();
     setSaid(`Showing ${arrived.length} new in Initiatives.`);
@@ -779,11 +814,35 @@ export function Initiatives() {
               </th>
             </tr>
           </thead>
-          <tbody>{bodySlots.map(row)}</tbody>
+          <tbody>{bodySlots.filter((k) => !rest.has(k.key)).map(row)}</tbody>
+          {restSlots.length ? (
+            <>
+              <tbody className="ini-idle">
+                <tr>
+                  <td colSpan={7}>
+                    <button type="button" aria-expanded={restOpen} aria-controls={restId} onClick={() => setRestOpen((v) => !v)}>
+                      <Icon name="chevron" small />
+                      {restSlots.length} with no active work
+                      {restBlocked ? <span> · {restBlocked} blocked</span> : null}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+              <tbody id={restId} hidden={!restOpen}>{restSlots.map(row)}</tbody>
+            </>
+          ) : null}
           {footSlots.length ? <tfoot>{footSlots.map(row)}</tfoot> : null}
         </table>
       )}
       {news && newsAt.current ? createPortal(news, newsAt.current) : news}
+      <Glide
+        root={pane}
+        rows="tr[data-init]"
+        cue=":is(.ini-c-health, .ini-g-health) .mark"
+        signature={(glance ? selected.items : [...bodySlots, ...footSlots]).map(({ key, x }) => `${key}:${x.word}`).join("\n")}
+        paused={hold.held}
+        slide={!glance}
+      />
     </div>
   );
   return <ProjectDisclosure.Provider value={target && !phone ? { open: project, select: setProject } : null}>{content}</ProjectDisclosure.Provider>;
@@ -797,7 +856,8 @@ export function useInitiativesSummary(): PaneSummary {
   return useMemo(() => {
     if (!shown) return { count: null, text: "Loading", urgency: null };
     const all = portfolio ? shown.rows : shown.rows.filter((x) => !x.foot);
-    const blocked = all.filter((x) => x.mark === "fail").length;
+    const active = portfolio && !glance ? all.filter((x) => x.current) : all;
+    const blocked = (active.length ? active : all).filter((x) => x.mark === "fail").length;
     const total = portfolio ? shown.all.length : shown.all.filter((x) => !x.foot).length;
     const count = shown.filter.count(all.length, total);
     const needing = all.filter((x) => x.mark === "need").length;
@@ -806,5 +866,5 @@ export function useInitiativesSummary(): PaneSummary {
     if (blocked) return { count, text: `${blocked} blocked`, urgency: "blocker", folded };
     if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: "gate", folded };
     return { count, text: "", urgency: null, folded };
-  }, [shown, portfolio]);
+  }, [shown, portfolio, glance]);
 }

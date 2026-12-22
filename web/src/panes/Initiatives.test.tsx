@@ -10,7 +10,7 @@ import { FilterProvider } from "../filter/FilterProvider";
 import { boardState, card } from "../test/fixtures";
 import { at, capacity, issue, wait } from "../test/flow";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
-import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext } from "../layout/context";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { glanceState } from "./glance";
 import { glanceRows, initRows, investigations, keepSlots, launchOf, placerOf } from "./initiatives";
@@ -134,6 +134,14 @@ describe("Initiatives pane", () => {
     expect(links.map((b) => b.dataset.ask)).toEqual(["c1", "c2"]);
     expect(att).not.toHaveTextContent("Merge");
     expect(att).not.toHaveTextContent("export format");
+  });
+
+  it("lists only the tickets its ask links do not already name", async () => {
+    const cards = [card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Which export format should ship?", options: ["csv", "json"] })];
+    await mount({ tree: [ticket(12), ticket(14), ticket(15)], cards })();
+    const open = row("repo:acme/widgets").querySelector<HTMLElement>(".ini-c-open")!;
+    expect([...open.querySelectorAll(".ini-key")].map((k) => k.textContent)).toEqual(["widgets#14", "#15"]);
+    expect(open).toHaveAttribute("title", "widgets#12, #14, #15");
   });
 
   it("numbers two asks on one ticket so each link names its own card", async () => {
@@ -1358,6 +1366,35 @@ describe("Initiatives with queued work and no ticket", () => {
     await glance({ flow: true, tree })({ flow: queuedFlow(undefined, { stale: true }) });
     expect(part("track:billing", "ini-g-state")).toHaveTextContent(/^2 ready$/);
     expect(part("epic:acme/widgets#40", "ini-g-state")).toHaveTextContent(/^1 blocked$/);
+  });
+
+  it("lists blocked projects first beside the cards that already say what needs you", async () => {
+    const asks = [card({ id: "c1", ticket: "th-20", label: "widgets#20" })];
+    const work = [ticket(20, { status: "idle" }), ticket(41, { status: "idle" })];
+    const flow = queuedFlow([rollup("asks", { name: "Asks", ticketThreads: ["th-20"] }), { ...exportsEpic, ticketThreads: ["th-41"] }]);
+    const ids = () => [...document.querySelectorAll<HTMLElement>("tbody tr[data-init]")].map((r) => r.dataset.init).filter((id) => id !== "run-1");
+    await mount({ flow: true, tree: work, cards: asks })({ flow });
+    expect(ids()).toEqual(["epic:acme/widgets#40", "asks"]);
+    cleanup();
+    await glance({ flow: true, tree: work, cards: asks })({ flow });
+    expect(ids()).toEqual(["asks", "epic:acme/widgets#40"]);
+  });
+
+  it("folds the phone's idle projects into one line that keeps their blockers counted", async () => {
+    const { user } = await mountPane(
+      <PhoneTabsContext.Provider value={true}>
+        <Summary />
+        <Initiatives />
+      </PhoneTabsContext.Provider>,
+      boardState({ flow: true, tree }),
+      { flow: queuedFlow([billing, rollup("later", { name: "Later", progress: { ...noProgress, waiting: 1, graphWaiting: ["acme/widgets#80"] } })]) },
+    );
+    const fold = screen.getByRole("button", { name: /with no active work/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(row("later")).not.toBeVisible();
+    expect(row("track:billing")).toBeVisible();
+    await user.click(fold);
+    expect(row("later")).toBeVisible();
   });
 
   it("counts an epic's queued root as ready and a run's stalled members as blocked, each with the flow's wait", async () => {

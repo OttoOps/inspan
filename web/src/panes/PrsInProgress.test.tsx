@@ -107,6 +107,13 @@ describe("PRs in progress pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent(/^4$/);
   });
 
+  it("says an unopened PR's step once", async () => {
+    await mount({ tree: tree() });
+    const wip = group("repo:acme/widgets").querySelector<HTMLElement>('[data-key="w:w-12c"]')!;
+    expect(wip.querySelector(".pr-b")).toHaveTextContent("WIP 3/3");
+    expect(wip.querySelector(".pr-p")).toHaveTextContent(/^widgets#12$/);
+  });
+
   it("filters Active, Merged and All with live counts", async () => {
     const { user } = await mount({ tree: tree() });
     const active = screen.getByRole("button", { name: "Active, 4 pull requests" });

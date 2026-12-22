@@ -33,12 +33,14 @@ function PhoneTab({
   const count = summary.count === null ? "" : String(summary.count);
   const lead = count.split("/")[0] ?? "";
   const shown = Number(lead) > 99 ? "99+" : lead;
+  const stuck = summary.urgency === "blocker" ? /^\d+/.exec(summary.text)?.[0] : undefined;
   const news = usePaneNews(spec.id);
   const name = count && count !== "0" ? `${spec.title}, ${count.replace("/", " of ")}` : spec.title;
   return (
     <button
       type="button"
       role="tab"
+      title={stuck ? summary.text : undefined}
       aria-label={news ? `${name}, ${news.label}${selected ? ", select to show" : ""}` : name}
       id={`phone-tab-${spec.id}`}
       className="phone-tab"
@@ -56,6 +58,11 @@ function PhoneTab({
       {shown && shown !== "0" ? (
         <span className="side-count num" data-urgency={countUrgency(summary, spec.quietCount)}>
           {shown}
+        </span>
+      ) : null}
+      {stuck ? (
+        <span className="phone-tab-stuck num" aria-hidden="true">
+          {stuck}
         </span>
       ) : null}
       {news ? <span className="phone-tab-news" data-urgent={news.urgent ? "" : undefined} aria-hidden="true" /> : null}
