@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { lazyPart, PartGuard } from "../shell/lazy";
 
-const LazyGraph = lazyPart(() => import("./Graph").then((m) => m.GraphPane));
+export const LazyGraph = lazyPart(() => import("./Graph").then((m) => m.GraphPane));
 
 export function GraphBody() {
   return (

@@ -140,7 +140,7 @@ export function refIndex(board: BoardState): RefIndex {
   return ix;
 }
 
-function ticketRef(ix: RefIndex, t: Ticket): Ref {
+export function ticketRef(ix: RefIndex, t: Ticket): Extract<Ref, { kind: "ticket" }> {
   const cards = t.thread ? ix.allCards.filter((c) => cardThread(c) === t.thread) : [];
   const st = ticketState(t, cards);
   const onGh = !t.tracker || t.tracker === "github";

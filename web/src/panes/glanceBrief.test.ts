@@ -153,6 +153,13 @@ describe("project summaries", () => {
     expect([...projectNames([a, b]).values()]).toEqual(["Storefront: close out the launch tasks", b.x.name]);
   });
 
+  it("uses a picked name only where the title has no topic of its own", () => {
+    const row = group();
+    const items = [kept({ ...row, id: "a", name: "Storefront: close out the launch tasks" }), kept({ ...row, id: "b", name: "Split shareable code into a public repository" })];
+    const picked = { "Storefront: close out the launch tasks": "launch tasks", "Split shareable code into a public repository": "Split shareable code" };
+    expect([...projectNames(items, picked).values()]).toEqual(["Storefront", "Split shareable code"]);
+  });
+
   it("counts a blocked project with live work once and never leads with clearance on stale data", () => {
     const row = { ...group(["Deployment key"]), name: "Release distribution and rollback" };
     const items = [kept(row), kept({ ...group(), id: "other" }), { ...kept(row), gone: true }];
