@@ -101,8 +101,8 @@ function ticketPr(card: PlacedCard, tree: readonly JsonValue[]): Check[] {
   const seen = new Map((t ? prsOf(t) : []).map(livePr).flatMap((p) => (p ? [[prIdentity(p.url), p] as const] : [])));
   const [pr] = seen.values();
   if (seen.size !== 1 || !pr) return [];
-  const [kind, , word] = PR_KIND[prVerdict(pr)] ?? [];
-  const sign = SIGN[kind ?? ""];
+  const [kind, mark, word] = PR_KIND[prVerdict(pr)] ?? [];
+  const sign = mark === "pr-open" ? "plain" : SIGN[kind ?? ""];
   return sign && word && word !== "open" ? [{ sign, word: `PR ${changeNum(pr)} ${word}` }] : [];
 }
 
