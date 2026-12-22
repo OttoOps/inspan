@@ -270,7 +270,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Verdict line on a decision | What the board can tell before you answer: `Ready to merge`, `Checks still running`, `Your call` |
 | Solid green answer | The pull request is ready and its checks pass; a plain answer is your call |
 | `?` beside a check | The board does not know it |
-| Row of cells under the answers | The initiative: green is done, amber is this decision, solid gray waits on it, faint is the rest |
+| Row of cells under the answers | The initiative: green is done, amber is this decision (red when it is a blocker), solid gray waits on it, faint is the rest |
 | Glyph on an answer | Where the work goes: branch is main, pause is on hold, arrow is back to a worker, bin is dropped |
 | Token flies from a card to the title bar | Your answer was sent, and that is where the work went |
 | Card rises from Up next | The next decision takes the place of the one you answered |

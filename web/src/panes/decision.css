@@ -25,6 +25,7 @@
 .dc-cells > i { width: 5px; height: 10px; border-radius: 2px; background: var(--track-line); }
 .dc-cells > i[data-cell="done"] { background: var(--done); }
 .dc-cells > i[data-cell="here"] { background: var(--need); height: 14px; }
+.dc-cells[data-tone="fail"] > i[data-cell="here"] { background: var(--fail); }
 .dc-cells > i[data-cell="held"] { background: var(--fg-2); }
 @media (forced-colors: active) { .dc-cells > i { forced-color-adjust: none; border: 1px solid CanvasText; } }
 
