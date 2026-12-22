@@ -4,7 +4,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { SplitPlan } from "../api/generated/SplitPlan";
-import { changeNum, changeRef, forgeTag, isForgeUrl, onForge } from "../forge";
+import { changeNum, changeRef, forgeLabel, forgeTag, GITHUB, isForgeUrl, onForge } from "../forge";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
@@ -76,7 +76,6 @@ import {
   targetKey,
   ticketCards,
   ticketIds,
-  pickedPr,
   noteOf,
   prExact,
   prPart,
@@ -104,6 +103,7 @@ import { useOpenRun } from "../graph/RunDialog";
 import { useTraceOnGraph } from "../graph/trace";
 import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
 import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, RefuseContext, Sec, T3Link, type Disclosure } from "./parts";
+import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import "./inspector.css";
 
@@ -240,11 +240,24 @@ function ActBtn({ action, text, label, env }: { action: TicketAction; text: stri
   );
 }
 
-function PauseBtn({ thread, paused, label, env, quiet }: { thread: string; paused: boolean; label: string; env: Env; quiet?: boolean }) {
-  const action: TicketAction = { kind: paused ? "resume" : "pause", thread };
+function IssueLink({ href, label, tracker }: { href: string; label: string; tracker?: Ticket["tracker"] }) {
+  const forge = forgeLabel({ url: href, tracker });
+  const name = `Open issue ${label} on ${forge.name}`;
   return (
-    <Btn className={quiet ? "insp-btn insp-quiet" : "insp-btn"} label={`${paused ? "Resume" : "Pause"} ${label}`} busy={env.busy.has(actionKey(action))} onClick={() => env.act(action, `${paused ? "Resume" : "Pause"} ${label}`)}>
-      {paused ? "Resume" : "Pause"}
+    <ExtLink className="insp-btn" href={href} label={name} title={name}>
+      {forge === GITHUB ? "Issue" : `Issue on ${forge.name}`}
+      <Icon name="open" small />
+    </ExtLink>
+  );
+}
+
+function PauseBtn({ thread, paused, label, env, worker }: { thread: string; paused: boolean; label: string; env: Env; worker?: boolean }) {
+  const action: TicketAction = { kind: paused ? "resume" : "pause", thread };
+  const verb = paused ? "Resume" : "Pause";
+  const text = `${verb} ${worker ? "worker" : "ticket"}`;
+  return (
+    <Btn className={worker ? "insp-btn insp-quiet" : "insp-btn"} label={`${text} ${label}`} busy={env.busy.has(actionKey(action))} onClick={() => env.act(action, `${verb} ${label}`)}>
+      {text}
     </Btn>
   );
 }
@@ -603,19 +616,17 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
       />
       <RcPanel pr={pr} scope="top" id={`${env.uid}-rc-top`} dis={env.dis} />
       <div className="insp-acts" role="group" aria-label="Actions">
-        {gh ? (
-          <ExtLink className="insp-btn" href={gh} label={`Open issue ${t.label} ${onForge({ url: gh, tracker: t.tracker })}`}>
-            {`Open issue ${onForge({ url: gh, tracker: t.tracker })}`}
-          </ExtLink>
-        ) : null}
+        {gh ? <IssueLink href={gh} label={t.label} tracker={t.tracker} /> : null}
         {prl ? (
-          <ExtLink className="insp-btn" href={prl.url} label={`Open ${changeRef(prl)} for ${t.label} ${onForge(prl.url)}`}>
-            {`Open ${changeRef(prl)} ${onForge(prl.url)}`}
+          <ExtLink className="insp-btn" href={prl.url} label={`Open ${changeRef(prl)} for ${t.label} ${onForge(prl.url)}`} title={`${changeRef(prl)} ${onForge(prl.url)}`}>
+            {changeRef(prl) + forgeTag(prl.url)}
+            <Icon name="open" small />
           </ExtLink>
         ) : null}
         {link ? (
           <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${t.label}`}>
-            Open T3 thread
+            T3 thread
+            <Icon name="open" small />
           </T3Link>
         ) : null}
         {!settled && !t.done && t.thread && t.joined !== false ? <PauseBtn thread={t.thread} paused={!!t.paused} label={t.label} env={env} /> : null}
@@ -675,7 +686,7 @@ function WorkerItem({ w, t, cards, inspected, panel, env }: { w: Worker; t: Tick
       </span>
       <span className="insp-wa">
         <PrPill pr={w.pr} owner={w.label ?? name} scope={scope} panel={panel} dis={env.dis} />
-        {w.thread && w.joined !== false && !w.done ? <PauseBtn thread={w.thread} paused={!!w.paused} label={w.label ?? name} env={env} quiet /> : null}
+        {w.thread && w.joined !== false && !w.done ? <PauseBtn thread={w.thread} paused={!!w.paused} label={w.label ?? name} env={env} worker /> : null}
       </span>
       <RcPanel pr={w.pr} scope={scope} id={panel} dis={env.dis} />
     </li>
@@ -698,7 +709,8 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
         ) : null}
         {link ? (
           <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${cardLabel(c)}`}>
-            Open T3 thread
+            T3 thread
+            <Icon name="open" small />
           </T3Link>
         ) : null}
         <FullBtn c={c} />
@@ -739,15 +751,12 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
         env={env}
       />
       <div className="insp-acts" role="group" aria-label="Actions">
-        {gh ? (
-          <ExtLink className="insp-btn" href={gh} label={`Open issue ${label} ${onForge(gh)}`}>
-            {`Open issue ${onForge(gh)}`}
-          </ExtLink>
-        ) : null}
+        {gh ? <IssueLink href={gh} label={label} /> : null}
         {pt ? <LaunchBtns t={pt} label={label} env={env} /> : null}
         {t3 ? (
           <T3Link className="insp-btn" href={t3} label={`Open the T3 thread for ${label}`}>
-            Open T3 thread
+            T3 thread
+            <Icon name="open" small />
           </T3Link>
         ) : null}
         {ep ? <RunBtn epic={ep} label={label} /> : null}
@@ -890,14 +899,11 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
     <>
       <Pills mark={st.mark} word={st.word} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
       <div className="insp-acts" role="group" aria-label="Actions">
-        {gh ? (
-          <ExtLink className="insp-btn" href={gh} label={`Open issue ${i.label} ${onForge(gh)}`}>
-            {`Open issue ${onForge(gh)}`}
-          </ExtLink>
-        ) : null}
+        {gh ? <IssueLink href={gh} label={i.label} /> : null}
         {th ? (
           <T3Link className="insp-btn" href={th} label={`Open the thread that filed ${i.label}`}>
-            Open filing thread
+            Filing thread
+            <Icon name="open" small />
           </T3Link>
         ) : null}
         {L.route ? <RouteAct i={i} route={L.route} className="insp-btn" /> : null}
@@ -1372,7 +1378,7 @@ function Crumb({ hit, env, onClose }: { hit: Hit; env: Env; onClose: () => void 
             )}
           </li>
         ) : null}
-        {item ? <li>{here(item)}</li> : null}
+        {item ? <li className={hit.kind === "ticket" && item !== hit.t.label ? undefined : "sr"}>{here(item)}</li> : null}
       </ol>
     </nav>
   );
@@ -1391,7 +1397,13 @@ function headParts(hit: Hit, sub: InspectTarget, ctx: Ctx): { id: string; tag: s
   const fw = worker ? (((t.workers ?? []) as Worker[]).find((w) => workerKey(w) === worker) ?? null) : null;
   const ids = fw ? workerIds(fw) : ticketIds(t);
   const url = sub.kind === "ticket" ? sub.pr : null;
-  return { id: t.label, tag: partTag(t, fw), ids: ids && url ? { ...ids, pr: livePr(pickedPr(t, url)) } : ids };
+  const linked = livePr(ticketPr(t, fw, url));
+  const extra = ids && {
+    issue: ids.issue?.url === ticketIssueUrl(t) ? null : ids.issue,
+    pr: url || ids.pr?.url === linked?.url ? null : ids.pr,
+    parent: ids.parent,
+  };
+  return { id: t.label, tag: partTag(t, fw), ids: extra };
 }
 
 function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {
@@ -1751,7 +1763,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
                 {head.id}
               </span>
               {head.tag ? <span className="insp-tag">{head.tag}</span> : null}
-              <IdChips ids={head.ids} owner={head.id} />
+              <IdChips ids={head.ids} owner={head.id} repo={shownHit.kind === "ticket" ? shownHit.t.repo : null} />
             </p>
             <h2 id={titleId} ref={title} tabIndex={-1}>
               {heading}

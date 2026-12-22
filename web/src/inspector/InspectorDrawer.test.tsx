@@ -128,7 +128,7 @@ describe("Inspector drawer", () => {
     expect(within(d).getByRole("link", { name: "Open issue widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
     expect(within(d).getByRole("link", { name: "Open PR #81 for widgets#12 on GitHub" })).toBeInTheDocument();
     expect(within(d).getByRole("link", { name: "Open the T3 thread for widgets#12" })).toBeInTheDocument();
-    expect(within(d).getByRole("button", { name: "Pause widgets#12" })).toBeInTheDocument();
+    expect(within(d).getByRole("button", { name: "Pause ticket widgets#12" })).toBeInTheDocument();
     const workers = within(d).getByRole("region", { name: /Workers/ });
     expect(within(workers).getByText("PR 1/2 build")).toBeInTheDocument();
     const deps = within(d).getByRole("region", { name: "Dependencies" });
@@ -478,6 +478,20 @@ describe("Inspector drawer", () => {
     });
   });
 
+  it("keeps a worker's other issue and parent beside the ticket's own action", async () => {
+    const w = { ...worker("w-12", { status: "running", label: "widgets#12 PR 1/2", pr: pr(81) }), issue: "acme/gizmo#12", parentIssue: "acme/gizmo#9" };
+    const tree = [ticket(12, { status: "running", workers: [w] })];
+    const { user } = await mount({ tree }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "ticket"]] });
+    await user.click(screen.getByRole("button", { name: "ticket" }));
+    const d = within(drawer());
+    expect(d.getByRole("link", { name: "Issue acme/gizmo#12 for widgets#12 on GitHub" })).toHaveTextContent("acme/gizmo#12");
+    expect(d.getByRole("link", { name: "Issue acme/gizmo#12 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/gizmo/issues/12");
+    expect(d.getByRole("link", { name: "Parent issue acme/gizmo#9 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/gizmo/issues/9");
+    expect(d.getByRole("link", { name: "Open issue widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
+    expect(d.getByRole("button", { name: "Pause ticket widgets#12" })).toHaveTextContent("Pause ticket");
+    expect(d.getByRole("button", { name: "Pause worker widgets#12 PR 1/2" })).toHaveTextContent("Pause worker");
+  });
+
   it("opens the PR picked from the PR chain when a worker has several", async () => {
     const { tree: base, flow } = epic();
     const w = worker("w-12", { status: "running", label: "widgets#12 PR 1/2 build", pr: pr(81), otherPrs: [pr(82)] });
@@ -710,7 +724,7 @@ describe("Inspector drawer", () => {
     const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
     const { user, emit } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
     await user.click(screen.getByRole("button", { name: "card c1" }));
-    const pause = within(drawer()).getByRole("button", { name: "Pause widgets#12" });
+    const pause = within(drawer()).getByRole("button", { name: "Pause ticket widgets#12" });
     pause.focus();
     await emit(boardState({ tree, cards: [], rev: 2 }));
     const d = drawer();
@@ -848,11 +862,11 @@ describe("Inspector drawer", () => {
     ];
     const { user } = await mount({ tree, cards: [c, c2] }, { openers });
     await user.click(screen.getByRole("button", { name: "hub" }));
-    expect(within(drawer()).getByRole("link", { name: "Open PR #81 for widgets#12 on GitHub" })).toHaveTextContent("Open PR #81 on GitHub");
+    expect(within(drawer()).getByRole("link", { name: "Open PR #81 for widgets#12 on GitHub" })).toHaveTextContent("PR #81");
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "lab" }));
     const d = drawer();
-    expect(within(d).getByRole("link", { name: "Open MR !48 for gizmo#7 on GitLab" })).toHaveTextContent("Open MR !48 on GitLab");
+    expect(within(d).getByRole("link", { name: "Open MR !48 for gizmo#7 on GitLab" })).toHaveTextContent("MR !48 on GitLab");
     expect(within(d).getByRole("link", { name: "Open issue gizmo#7 on GitLab" })).toHaveAttribute("href", "https://gitlab.acme.example/group/gizmo/-/issues/7");
     expect(d.querySelector(".insp-acts")).not.toHaveTextContent(/GitHub|PR #/);
     await user.keyboard("{Escape}");
@@ -874,7 +888,7 @@ describe("Inspector drawer", () => {
     const d = drawer();
     expect(within(d).getByText("This ticket is no longer on the board. Its last known state is below.")).toBeInTheDocument();
     expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
-    expect(within(d).getByRole("button", { name: "Pause widgets#12" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(d).getByRole("button", { name: "Pause ticket widgets#12" })).toHaveAttribute("aria-disabled", "true");
     expect(within(d).getByRole("button", { name: "Close details" })).not.toHaveAttribute("aria-disabled");
   });
 
@@ -889,11 +903,11 @@ describe("Inspector drawer", () => {
     const { tree, flow } = epic();
     const { user, api } = await mount({ flow: true, tree }, { flow });
     await user.click(await rowButton(user));
-    await user.click(within(drawer()).getByRole("button", { name: "Pause widgets#12" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Pause ticket widgets#12" }));
     await settle();
     expect(api.pauseLink).toHaveBeenCalledWith("th-12", true);
     vi.mocked(api.pauseLink).mockRejectedValueOnce(new Error("link is gone"));
-    await user.click(within(drawer()).getByRole("button", { name: "Pause widgets#12 PR 1/2 build" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Pause worker widgets#12 PR 1/2 build" }));
     await settle();
     expect(api.pauseLink).toHaveBeenLastCalledWith("w-12", true);
     const strip = within(drawer()).getByRole("alert");
@@ -1039,7 +1053,7 @@ describe("Inspector drawer", () => {
     expect(d).toHaveAttribute("data-kind", "ticket");
     expect(d).not.toHaveAttribute("data-gone");
     expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 8");
-    expect(within(d).getByRole("button", { name: "Pause widgets#8" })).not.toHaveAttribute("aria-disabled");
+    expect(within(d).getByRole("button", { name: "Pause ticket widgets#8" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("follows a pending launch on the flow graph to the ticket it joins", async () => {
@@ -1078,7 +1092,7 @@ describe("Inspector drawer", () => {
     expect(drawer()).toHaveAttribute("data-gone");
     await emit(boardState({ tree: [ticket(8, { status: "running", launchId: "L9" }), ticket(9)], rev: 4 }));
     expect(drawer()).toHaveAttribute("data-kind", "issue");
-    expect(within(drawer()).queryByRole("button", { name: "Pause widgets#8" })).toBeNull();
+    expect(within(drawer()).queryByRole("button", { name: "Pause ticket widgets#8" })).toBeNull();
   });
 
   it("does not follow a dropped launch whose replacement joined in the same update", async () => {
@@ -1087,7 +1101,7 @@ describe("Inspector drawer", () => {
     await user.click(screen.getByRole("button", { name: "open" }));
     await emit(boardState({ tree: [ticket(8, { status: "running", launchId: "L9" }), ticket(9)], rev: 2 }));
     expect(drawer()).toHaveAttribute("data-kind", "issue");
-    expect(within(drawer()).queryByRole("button", { name: "Pause widgets#8" })).toBeNull();
+    expect(within(drawer()).queryByRole("button", { name: "Pause ticket widgets#8" })).toBeNull();
   });
 
   it("does not take a fresh launch of the same issue for the one it showed", async () => {
@@ -1098,7 +1112,7 @@ describe("Inspector drawer", () => {
     expect(drawer()).toHaveAttribute("data-gone");
     await emit(boardState({ tree: [ticket(8, { status: "running", launchId: "L9" }), ticket(9)], rev: 3 }));
     expect(drawer()).toHaveAttribute("data-kind", "issue");
-    expect(within(drawer()).queryByRole("button", { name: "Pause widgets#8" })).toBeNull();
+    expect(within(drawer()).queryByRole("button", { name: "Pause ticket widgets#8" })).toBeNull();
   });
 
   it("leaves an issue that was never pending on the issue", async () => {
@@ -1246,7 +1260,7 @@ describe("Inspector drawer on a new issue", () => {
     expect(within(d).getByText("open")).toBeInTheDocument();
     expect(within(d).getByText("acme/widgets")).toBeInTheDocument();
     expect(within(d).getByRole("link", { name: "Open issue widgets#21 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/21");
-    expect(within(d).getByRole("link", { name: "Open the thread that filed widgets#21" })).toHaveTextContent("Open filing thread");
+    expect(within(d).getByRole("link", { name: "Open the thread that filed widgets#21" })).toHaveTextContent("Filing thread");
     const note = within(d).getByRole("region", { name: "Note from the filing thread" });
     expect(note.querySelector("strong")).toHaveTextContent("#81");
     expect(note).toHaveTextContent("Filed by Fix flaky sync · 30m");
@@ -1267,7 +1281,7 @@ describe("Inspector drawer on a new issue", () => {
     const cov = within(d).getByRole("region", { name: /Previous coverage/ });
     expect(cov).toHaveTextContent("Fixed by PR #88 from widgets#12 PR 1/1");
     const acts = [...within(d).getByRole("group", { name: "Actions" }).children].map((el) => el.textContent);
-    expect(acts).toEqual(["Open issue on GitHub", "Open filing thread", "View PR #88", "Relaunch…", "Dismiss"]);
+    expect(acts).toEqual(["Issue", "Filing thread", "View PR #88", "Relaunch…", "Dismiss"]);
     expect(within(d).queryByRole("button", { name: /^Launch/ })).toBeNull();
 
     // Opening Relaunch prepares inline confirmation bound to the report without touching the generic composer.
@@ -1385,18 +1399,18 @@ describe("Inspector drawer on a new issue", () => {
     await user.click(screen.getByRole("button", { name: "open n5" }));
     expect(within(drawer()).getByText("needs you")).toBeInTheDocument();
     expect(within(drawer()).getByRole("region", { name: "Where its work is" })).toHaveTextContent("Card b7 in Needs you asks about it.");
-    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Follow work", "Dismiss"]);
+    expect(acts()).toEqual(["Issue", "Filing thread", "Follow work", "Dismiss"]);
     await user.click(within(drawer()).getByRole("button", { name: "Answer the card about widgets#23 in Needs you, card b7" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "open n6" }));
     expect(within(drawer()).getByText("closed")).toBeInTheDocument();
     expect(within(drawer()).getByRole("region", { name: "Closed" })).toHaveTextContent("Closed on GitHub.");
-    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Dismiss"]);
+    expect(acts()).toEqual(["Issue", "Filing thread", "Dismiss"]);
 
     await user.click(screen.getByRole("button", { name: "open n7" }));
     expect(within(drawer()).getByText("closed")).toBeInTheDocument();
-    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "View PR #1090", "Dismiss"]);
+    expect(acts()).toEqual(["Issue", "Filing thread", "View PR #1090", "Dismiss"]);
   });
 
   it("restores a dismissed issue and offers no launch", async () => {
