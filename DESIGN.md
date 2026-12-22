@@ -287,6 +287,8 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Bracketed group of Triage rows | Reports with similar titles in the same repository, grouped to review before launching both |
 | Blue running chip on a Triage report | Active ticket in the same repository sharing title terms (may overlap, not confirmed coverage) |
 | Bar beside Launch in Triage | Free ticket and execution slots on the machine (green healthy, amber tight, red cap full) |
+| Row of cells above the models in Launch | One cell for each ticket the board can hold: blue is open now, empty is free, and white (dark in the light theme) is what this launch takes |
+| Mark and word on a typed line in Launch | What pressing Launch does with that line: it starts, is open already, is refused, waits to be read, or is held until you fix another line |
 
 ## Typography
 

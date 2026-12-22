@@ -9,7 +9,7 @@ import { App } from "../shell/App";
 import { fakeApi } from "../shell/harness";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { boardLayouts, boardState, card } from "../test/fixtures";
+import { boardLayouts, boardState, card, newIssue } from "../test/fixtures";
 import { choice, role as overrideRole, target } from "../test/launchOverrides";
 import { watchReserves } from "./ComposerProvider";
 import { pr, ticket } from "../test/tickets";
@@ -402,15 +402,40 @@ describe("Launch and Ask drawer", () => {
     const user = userEvent.setup();
     await setup();
     await user.click(top("launch"));
-    const close = screen.getByRole("button", { name: "Close Launch and Ask" });
-    close.focus();
+    const first = within(drawer()).getByRole("button", { name: "Launch", pressed: true });
+    first.focus();
     await user.tab({ shift: true });
     expect(within(drawer()).getByRole("button", { name: "This launch only" })).toHaveFocus();
     await user.tab();
-    expect(close).toHaveFocus();
+    expect(first).toHaveFocus();
     within(drawer()).getByRole("heading", { name: "Launch tickets", level: 2 }).focus();
     await user.tab({ shift: true });
     expect(within(drawer()).getByRole("button", { name: "This launch only" })).toHaveFocus();
+  });
+
+  it("adds an offered report to the launch and takes it off again, and starts neither", async () => {
+    const user = userEvent.setup();
+    const { api } = await setup({}, { newIssues: [newIssue("n1", "acme/api", 9, { title: "Login loops" }), newIssue("n2", "acme/api", 10, { title: "Slow search" })] });
+    await user.click(top("launch"));
+    await user.click(within(drawer()).getByRole("button", { name: "Add api#9, Login loops, to this launch" }));
+    expect(issues()).toHaveValue("acme/api#9");
+    const list = within(drawer()).getByRole("list", { name: "This launch" });
+    expect(list).toHaveTextContent("Login loops");
+    expect(list).toHaveTextContent("Starts now");
+    expect(within(drawer()).getByRole("button", { name: "Add api#10, Slow search, to this launch" })).toHaveFocus();
+    await user.click(within(list).getByRole("button", { name: "Take acme/api#9 off this launch" }));
+    expect(issues()).toHaveValue("");
+    expect(within(drawer()).getByRole("button", { name: "Add api#9, Login loops, to this launch" })).toBeInTheDocument();
+    expect(api.launch).not.toHaveBeenCalled();
+  });
+
+  it("puts a starting question in the box without asking it", async () => {
+    const user = userEvent.setup();
+    const { api } = await setup();
+    await user.click(top("ask"));
+    await user.click(within(drawer()).getByRole("button", { name: /^What needs me\?/ }));
+    expect(document.getElementById("question")).toHaveValue("What needs me?");
+    expect(api.ask).not.toHaveBeenCalled();
   });
 
   it("offers Show all when a short answer still overflows its box", async () => {

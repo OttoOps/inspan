@@ -1018,6 +1018,14 @@ closed, but closing drops any [This launch only](#this-launch-only) model
 choice. An answer that arrives while Ask is closed puts a green dot on the Ask
 button until you open Ask. Ctrl+Enter (Cmd+Enter on a Mac) in the Launch box
 launches.
+
+While you type, Launch says what each line will do before you press
+the button: the issue's title when the board knows it, and whether the line
+starts now, is on the board already, is past the ticket cap and would be
+refused, or is read at launch. Below the box it lists the flow's ready issues
+and the reports in Triage. Pressing one only adds it to the box. In Ask, the
+tiles with live counts put their question in the box and send nothing.
+
 Launch takes GitHub, GitLab, and
   Jira issue references (`owner/repo#41`, `PROJ-123`, or an issue URL) and
   makes each one a ticket thread. When a non-GitHub reference does not resolve
