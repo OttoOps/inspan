@@ -2610,8 +2610,9 @@ export function NeedsYou() {
         {reorder && !heldWord ? <span className="nc-wait">Order updates when you move away</span> : null}
       </div>
     ) : null;
+  const empty = !glance && !phone && !filter.on && !offline && !stale && !strip && !board.cards.length && !fails.length && !kept.length;
   return (
-    <div ref={pane} className="nc-pane" data-fit="" data-glance={glance ? "" : undefined} onFocus={trackFocus} onBlur={untrack}>
+    <div ref={pane} className="nc-pane" data-fit="" data-empty={empty ? "" : undefined} data-glance={glance ? "" : undefined} onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>

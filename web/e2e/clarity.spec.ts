@@ -150,6 +150,30 @@ test("keeps an idle project in place through arrivals and restores the list when
   await expect(page.locator("[data-pane=initiatives] [data-inv]")).toHaveCount(2);
 });
 
+test("a decision link reveals the answers even when arrivals were held below the pointer", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop stack");
+  const emit = await open(page, quietBoard(), "stacked-dispatch", { width: 1440, height: 900 });
+  const needs = page.locator("[data-pane=needs]");
+  const notice = needs.locator(".all-clear");
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  const center = (el: Element) => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
+  await expect.poll(async () => Math.abs(await notice.evaluate(center) - await needs.locator(".pane-title").evaluate(center))).toBeLessThan(2);
+  const link = page.locator(".pr-row").first();
+  await link.hover();
+  await emit({ ...loadBoard(asksFor(6)), rev: 2 });
+  const ask = page.locator(".pr-ask").first();
+  await expect(ask).toBeVisible();
+  await expect(needs.locator(".nc").first()).toBeAttached();
+  expect((await needs.boundingBox())!.height).toBeLessThan(120);
+  const id = await ask.getAttribute("data-ask");
+  await ask.click();
+  const target = needs.locator(`[data-card="${id}"]`);
+  await expect(target).toBeFocused();
+  const answers = target.locator("button[data-answer]");
+  await expect(answers).toHaveCount(2);
+  for (const option of await answers.all()) await expect(option).toBeInViewport({ ratio: 1 });
+});
+
 test("keeps both investigations and full progress beside their actions", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop stack");
   await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1440, height: 900 });
