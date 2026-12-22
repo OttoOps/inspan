@@ -6583,14 +6583,10 @@ impl Wf {
     }
 
     pub(crate) fn flow_room_with(&self, watch: &RunWatch) -> Result<usize> {
-        self.flow_room_under(&self.config(), watch)
+        self.flow_room_in(&self.config(), watch)
     }
 
-    pub(crate) fn flow_room_in(&self, cfg: &Config) -> Result<usize> {
-        self.flow_room_under(cfg, &self.run_watch()?)
-    }
-
-    fn flow_room_under(&self, cfg: &Config, watch: &RunWatch) -> Result<usize> {
+    pub(crate) fn flow_room_in(&self, cfg: &Config, watch: &RunWatch) -> Result<usize> {
         Ok(Self::room_left(cfg, &self.slot_counts_with(Own::default(), watch)?))
     }
 

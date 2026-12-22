@@ -440,6 +440,31 @@ pub struct RunCard {
 }
 
 #[derive(Default)]
+pub(crate) struct RunMembers {
+    nodes: HashSet<String>,
+    keys: HashMap<String, Vec<Option<String>>>,
+}
+
+impl RunMembers {
+    pub(crate) fn of(runs: &[FlowRun]) -> Self {
+        let mut out = RunMembers::default();
+        for m in runs.iter().filter(|r| r.holds()).flat_map(|r| &r.members) {
+            out.nodes.extend(m.node.clone());
+            out.keys.entry(m.key()).or_default().push(m.node.clone());
+        }
+        out
+    }
+
+    pub(crate) fn has(&self, key: &str, node: Option<&str>) -> bool {
+        node.is_some_and(|n| self.nodes.contains(n))
+            || self
+                .keys
+                .get(key)
+                .is_some_and(|ns| ns.iter().any(|n| n.is_none() || node.is_none() || n.as_deref() == node))
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct RunWatch {
     epics: HashSet<String>,
     bare: HashSet<String>,

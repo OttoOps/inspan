@@ -1,5 +1,6 @@
 import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FlowTicket } from "../api/generated/FlowTicket";
 import { boardState, card, flowView } from "../test/fixtures";
 import { at, blocked, issue, ref, wait } from "../test/flow";
 import { mountPane, node, NOW, rollup, ticket } from "../test/tickets";
@@ -118,6 +119,15 @@ describe("Queue map", () => {
     expect(document.querySelector(".ql-item")).toHaveAttribute("data-key", id(4));
     await user.click(within(path).getByRole("button", { name: /Trace acme\/widgets#2/ }));
     expect(path).toHaveTextContent("1 further downstream");
+  });
+
+  it("draws only the tickets that take a flow slot", async () => {
+    const outside = (n: number, uncounted: FlowTicket["uncounted"]) => ({ ...slot(n), uncounted });
+    const running = [slot(1), outside(2, "watchesRun"), outside(3, "notInFlow"), outside(4, "pullRequest"), outside(5, "paused")];
+    await mountPane(<QueueLead />, boardState({ flow: true, tree: [1, 2, 3, 4, 5].map((n) => ticket(n)) }), { flow: { ...flow, active: 1, running } });
+    const slots = screen.getByRole("group", { name: "Tickets occupying flow slots" });
+    expect(within(slots).getAllByRole("button")).toHaveLength(1);
+    expect(within(slots).getByRole("button", { name: /acme\/widgets#1/ })).toBeInTheDocument();
   });
 
   it("refocuses the selected flow ticket on expanding an initiative", async () => {

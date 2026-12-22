@@ -29,6 +29,7 @@ export function occupants(view: ProjectSource, v: FlowView): Occupant[] {
   const live = new Map(d.every.filter(t => t.thread).map(t => [t.thread, t]));
   const rows: Occupant[] = [];
   for (const flow of v.running) {
+    if (flow.uncounted) continue;
     const id = issueId(flow);
     const node = fx.nodes.get(refKey(id));
     const t = flow.thread ? live.get(flow.thread) : undefined;

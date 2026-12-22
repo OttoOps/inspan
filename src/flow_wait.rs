@@ -1003,6 +1003,7 @@ mod tests {
             thread: None,
             link: None,
             node: None,
+            uncounted: None,
         });
         plan.active += 1;
         v.planning = Some(Box::new(plan));
