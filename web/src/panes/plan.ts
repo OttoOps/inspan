@@ -1,18 +1,29 @@
 import type { BulkFlowResponse } from "../api/generated/BulkFlowResponse";
+import type { BoardState } from "../api/generated/BoardState";
 import type { GraphRunTarget } from "../api/board";
+import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { RunTarget } from "../api/generated/RunTarget";
 import type { RunView } from "../api/generated/RunView";
 import { FLOW_FORGE } from "../forge";
+import { roomOf, type Room } from "../launch/manifest";
 import { parseIssueRef, refIdentity } from "../launch/refs";
+import type { LeadTone } from "../layout/Lead";
+import { taskTitle } from "./glanceBrief";
+import type { MarkState } from "./Mark";
 import { refKey } from "./needs";
-import { blockerSegs, dueOf, issueId, nodeById, prLinkLabel, refText, runName, runOpen, type Seg } from "./queue";
+import { blockerSegs, capacityOf, dueOf, issueId, nodeById, prLinkLabel, refText, runName, runOpen, type Seg } from "./queue";
+import { cardsByThread, issueRef, rowState, ticketsOf, type RowState } from "./tickets";
 
 export type PlanAction = "addToFlow" | "launch";
 
 export type PlanState = "ready" | "blocked" | "skipped" | "held" | "optedOut" | "locked" | "running" | "closed" | "uncovered" | "unread" | "noFlow" | "other";
+
+export type CandidateGroup = "ready" | "addable" | "waiting" | "running";
+
+export type DetailTone = "normal" | "warn" | "bad" | "need" | "run";
 
 export interface Gate {
   ok: boolean;
@@ -34,6 +45,12 @@ export interface PlanItem {
   blockers: string[];
   order: string | null;
   subIssues: number;
+  queueAt?: number | null;
+  queueTotal?: number | null;
+  predictedAt?: number | null;
+  predictedTotal?: number | null;
+  liveMark?: MarkState;
+  liveWord?: string;
   add: Gate;
   launch: Gate;
 }
@@ -42,17 +59,30 @@ export interface PlanCtx {
   flowOn: boolean;
   v: FlowView | null;
   room?: number | null;
+  board?: Pick<BoardState, "tree" | "cards" | "capacity"> | null;
 }
 
 export interface Candidate {
   key: string;
   ref: string;
   label: string;
+  shortLabel: string;
   title: string;
   where: string;
+  group: CandidateGroup;
+  mark: MarkState;
+  rank: number | null;
+  detail: string;
+  detailTone: DetailTone;
+  priority: string | null;
+  due: string | null;
+  canAdd: boolean;
+  canLaunch: boolean;
 }
 
 export const UNCOVERED_LOCK = "The flow does not cover this repository";
+
+const PRIORITIES = ["high", "medium", "low"] as const;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -61,6 +91,71 @@ const ordinal = (n: number) => {
   const s = t >= 11 && t <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
   return `${n}${s}`;
 };
+
+const prioRank = (p: string | null | undefined): number => {
+  const i = p ? PRIORITIES.indexOf(p.toLowerCase() as (typeof PRIORITIES)[number]) : -1;
+  return i === -1 ? PRIORITIES.length : i;
+};
+
+interface OrderKey {
+  priority: string | null;
+  milestone: FlowIssue["milestone"];
+  createdAt?: string | null;
+  repo: string;
+  number: number;
+}
+
+export function compareQueueOrder(a: OrderKey, b: OrderKey): number {
+  const pr = prioRank(a.priority) - prioRank(b.priority);
+  if (pr) return pr;
+  const da = a.milestone?.dueOn ?? null;
+  const db = b.milestone?.dueOn ?? null;
+  if (da && db) {
+    const c = da.localeCompare(db);
+    if (c) return c;
+  } else if (da || db) {
+    return da ? -1 : 1;
+  }
+  const ca = a.createdAt ?? "";
+  const cb = b.createdAt ?? "";
+  if (ca && cb) {
+    const c = ca.localeCompare(cb);
+    if (c) return c;
+  } else if (ca || cb) {
+    return ca ? -1 : 1;
+  }
+  const ra = a.repo.toLowerCase().localeCompare(b.repo.toLowerCase());
+  if (ra) return ra;
+  return a.number - b.number;
+}
+
+const LIVE_STATE: Readonly<Record<RowState, readonly [MarkState, string, DetailTone]>> = {
+  blocked: ["fail", "Blocked on you", "bad"],
+  fail: ["fail", "Failed", "bad"],
+  need: ["need", "Needs you", "need"],
+  run: ["run", "Running", "run"],
+  launch: ["launch", "Launching", "run"],
+  wait: ["wait", "Waiting", "normal"],
+  pause: ["pause", "Paused", "normal"],
+  idle: ["idle", "Idle", "normal"],
+  done: ["done", "Finished", "normal"],
+};
+
+function ticketIndex(board: Pick<BoardState, "tree" | "cards"> | null | undefined) {
+  const byRef = new Map<string, readonly [MarkState, string, DetailTone]>();
+  if (!board) return byRef;
+  const cards = cardsByThread(board.cards ?? []);
+  for (const t of ticketsOf(board.tree ?? [])) {
+    if (t.done) continue;
+    const theirs = (t.thread && cards.get(t.thread)) || [];
+    const rs = rowState(t, theirs);
+    let entry = LIVE_STATE[rs];
+    if (rs === "need" && theirs.some((c) => c.kind === "gate")) entry = ["need", "Merge gate", "need"];
+    const r = issueRef(t) || t.issue;
+    if (r) byRef.set(refKey(r), entry);
+  }
+  return byRef;
+}
 
 function runHolds(v: FlowView | null): Map<string, string> {
   const out = new Map<string, string>();
@@ -97,6 +192,15 @@ export function optInRule(v: FlowView | null): "label" | "fixed" | "none" | "unk
   return opt.some((o) => o.locked === "flow.optIn sets no label to toggle") ? "fixed" : "label";
 }
 
+export function flowModeLabel({ flowOn, v }: Pick<PlanCtx, "flowOn" | "v">): string {
+  if (!flowOn) return "Flow off";
+  if (!v) return "Reading flow";
+  if (!v.enabled) return "Queue off";
+  if (v.launch === "auto") return "Auto launch";
+  if (v.launch === "off") return "Launch off";
+  return "Ask to launch";
+}
+
 export function policyLines({ flowOn, v }: PlanCtx): string[] {
   if (!flowOn) return ["The flow queue is off, so there is no queue to add to and nothing starts on its own. Launch now starts a ticket at once."];
   if (!v) return ["Reading the flow queue. Launch now starts a ticket at once."];
@@ -130,6 +234,18 @@ function orderLine(p: { priority: string | null; milestone: FlowIssue["milestone
   return parts.join(" · ");
 }
 
+export function predictedPlace(v: FlowView | null, node: GraphNode | null, extra: readonly OrderKey[] = []): { place: number; total: number } | null {
+  if (!v?.enabled || !node || !node.repo || typeof node.number !== "number") return null;
+  const holds = runHolds(v);
+  const free = v.queue.filter((i) => !holds.has(refKey(issueId(i))));
+  const self: OrderKey = { priority: node.priority, milestone: node.milestone, createdAt: node.createdAt, repo: node.repo, number: node.number };
+  const others = extra.filter((e) => !(e.repo.toLowerCase() === self.repo.toLowerCase() && e.number === self.number));
+  const all: OrderKey[] = [...free, ...others, self];
+  all.sort(compareQueueOrder);
+  const at = all.findIndex((x) => x.repo.toLowerCase() === self.repo.toLowerCase() && x.number === self.number);
+  return at >= 0 ? { place: at + 1, total: all.length } : null;
+}
+
 const NO_ADD_OFF: Gate = { ok: false, why: "The flow queue is off." };
 
 function launchGate(node: GraphNode | null): Gate {
@@ -138,12 +254,27 @@ function launchGate(node: GraphNode | null): Gate {
   return { ok: true, why: "" };
 }
 
+function openBlockersOf(node: GraphNode | null, nodes: readonly GraphNode[]): string[] {
+  if (!node) return [];
+  return node.blockedBy.filter((b) => nodes.find((x) => refKey(x.id) === refKey(b))?.state !== "closed");
+}
+
 function stateOf(node: GraphNode | null, ctx: PlanCtx, repo: string, l: ReturnType<typeof lists>, key: string): Omit<PlanItem, "key" | "ref" | "label" | "title" | "url" | "github" | "launch" | "order" | "subIssues"> {
   const { flowOn, v } = ctx;
   const nodes = v?.graph?.nodes ?? [];
-  const blockersOf = (n: GraphNode | null) => (n ? n.blockedBy.filter((b) => nodes.find((x) => refKey(x.id) === refKey(b))?.state !== "closed") : []);
+  const blockersOf = (n: GraphNode | null) => openBlockersOf(n, nodes);
   if (node?.state === "closed") return { state: "closed", word: "Closed", line: "Closed, so it stays out of the flow.", blockers: [], add: { ok: false, why: "Closed issues stay out of the flow." } };
-  if (node?.ticket) return { state: "running", word: "Running", line: "A ticket is already open for it.", blockers: [], add: { ok: false, why: "A ticket is open for it." } };
+  if (node?.ticket) {
+    const live = ticketIndex(ctx.board).get(key);
+    return {
+      state: "running",
+      word: live?.[1] ?? "Running",
+      ...(live ? { liveMark: live[0], liveWord: live[1] } : {}),
+      line: "A ticket is already open for it.",
+      blockers: [],
+      add: { ok: false, why: "A ticket is open for it." },
+    };
+  }
   if (!flowOn || !v?.enabled) {
     return { state: "noFlow", word: "No queue", line: "The flow queue is off, so it can only launch now.", blockers: blockersOf(node), add: flowOn ? { ok: false, why: "The flow queue is not enabled." } : NO_ADD_OFF };
   }
@@ -154,7 +285,15 @@ function stateOf(node: GraphNode | null, ctx: PlanCtx, repo: string, l: ReturnTy
     if (run) return { state: "held", word: "In a run", line: `Ready, but held by ${run}, so the ordinary queue passes over it.`, blockers: [], add: { ok: false, why: "Already in the queue." } };
     const free = v.queue.filter((i) => !holds.has(refKey(issueId(i))));
     const at = free.findIndex((i) => refKey(issueId(i)) === key);
-    return { state: "ready", word: "Ready", line: `In the queue: ${ordinal(at + 1)} of ${free.length} ready${free.length < v.queue.length ? " outside flow runs" : ""}.`, blockers: [], add: { ok: false, why: "Already in the queue." } };
+    return {
+      state: "ready",
+      word: "Ready",
+      queueAt: at + 1,
+      queueTotal: free.length,
+      line: `In the queue: ${ordinal(at + 1)} of ${free.length} ready${free.length < v.queue.length ? " outside flow runs" : ""}.`,
+      blockers: [],
+      add: { ok: false, why: "Already in the queue." },
+    };
   }
   const b = l.blocked.get(key);
   if (b) {
@@ -194,7 +333,15 @@ function stateOf(node: GraphNode | null, ctx: PlanCtx, repo: string, l: ReturnTy
         add: { ok: false, why: "It already has the opt-in label. Set the flow's milestone on it on GitHub to queue it." },
       };
     }
-    return { state: "optedOut", word: "Not queued", line: "Not in the queue: it lacks the flow's opt-in label.", blockers: bl, add: { ok: true, why: "" } };
+    const pred = bl.length ? null : predictedPlace(v, node);
+    return {
+      state: "optedOut",
+      word: "Not queued",
+      ...(pred ? { predictedAt: pred.place, predictedTotal: pred.total } : {}),
+      line: "Not in the queue: it lacks the flow's opt-in label.",
+      blockers: bl,
+      add: { ok: true, why: "" },
+    };
   }
   const covered = coveredRepos(v);
   if (node) {
@@ -274,19 +421,257 @@ export function planRefs(text: string): { refs: string[]; bad: string[] } {
   return { refs, bad };
 }
 
-export function candidates(v: FlowView | null): Candidate[] {
+function repoNames(v: FlowView): Set<string> {
+  const byBase = new Map<string, Set<string>>();
+  const add = (repo: string) => {
+    const base = repo.slice(repo.lastIndexOf("/") + 1).toLowerCase();
+    const s = byBase.get(base) ?? new Set<string>();
+    s.add(repo.toLowerCase());
+    byBase.set(base, s);
+  };
+  for (const i of [...(v.queue ?? []), ...(v.blocked ?? []), ...(v.skipped ?? [])]) add(i.repo);
+  for (const n of v.graph?.nodes ?? []) if (n.repo) add(n.repo);
+  const ambiguous = new Set<string>();
+  for (const [base, repos] of byBase) if (repos.size > 1) ambiguous.add(base);
+  return ambiguous;
+}
+
+function shortRef(repo: string, number: number, ambiguous: ReadonlySet<string>): string {
+  const slash = repo.lastIndexOf("/");
+  const base = slash >= 0 ? repo.slice(slash + 1) : repo;
+  return ambiguous.has(base.toLowerCase()) ? `${repo}#${number}` : `${base}#${number}`;
+}
+
+function shortIssueId(id: string, ambiguous: ReadonlySet<string>): string {
+  const hash = id.indexOf("#");
+  if (hash < 0) return id;
+  const repo = id.slice(0, hash);
+  const num = Number(id.slice(hash + 1));
+  return Number.isFinite(num) ? shortRef(repo, num, ambiguous) : id;
+}
+
+export function candidates(v: FlowView | null, board?: Pick<BoardState, "tree" | "cards"> | null): Candidate[] {
   if (!v) return [];
   const out = new Map<string, Candidate>();
   const put = (c: Candidate) => {
     if (!out.has(c.key)) out.set(c.key, c);
   };
-  const fromIssue = (i: FlowIssue, where: string) => put({ key: refKey(issueId(i)), ref: issueId(i), label: issueId(i), title: i.title, where });
-  (v.queue ?? []).forEach((i) => fromIssue(i, "Ready"));
-  (v.blocked ?? []).forEach((i) => fromIssue(i, "Waiting"));
-  (v.skipped ?? []).forEach((i) => fromIssue(i, "Skipped"));
-  for (const n of v.graph?.nodes ?? []) {
+  const ambiguous = repoNames(v);
+  const holds = runHolds(v);
+  const live = ticketIndex(board);
+  const nodes = v.graph?.nodes ?? [];
+  let rank = 0;
+
+  for (const i of v.queue ?? []) {
+    const key = refKey(issueId(i));
+    const held = holds.get(key);
+    const due = dueOf(i);
+    if (held) {
+      put({
+        key,
+        ref: issueId(i),
+        label: issueId(i),
+        shortLabel: shortRef(i.repo, i.number, ambiguous),
+        title: taskTitle(i.title),
+        where: "Ready",
+        group: "waiting",
+        mark: held.includes("paused") ? "pause" : "wait",
+        rank: null,
+        detail: `Held by ${held}`,
+        detailTone: "warn",
+        priority: i.priority,
+        due,
+        canAdd: false,
+        canLaunch: true,
+      });
+    } else {
+      rank += 1;
+      const meta = [i.priority ? `${i.priority} priority` : "", due ? due : ""].filter(Boolean).join(" · ");
+      put({
+        key,
+        ref: issueId(i),
+        label: issueId(i),
+        shortLabel: shortRef(i.repo, i.number, ambiguous),
+        title: taskTitle(i.title),
+        where: "Ready",
+        group: "ready",
+        mark: "pr-green",
+        rank,
+        detail: meta,
+        detailTone: "normal",
+        priority: i.priority,
+        due,
+        canAdd: false,
+        canLaunch: true,
+      });
+    }
+  }
+
+  for (const b of v.blocked ?? []) {
+    const key = refKey(issueId(b));
+    const segs = blockerSegs(b)?.map((x) => (typeof x === "string" || "pr" in x ? x : { ...x, home: null }));
+    const why = segs
+      ? segs.map((x) => (typeof x === "string" ? x : "pr" in x ? prLinkLabel(x.pr, x.home) : refText(x.ref, null))).join("")
+      : "waiting on other work";
+    const cap = why.charAt(0).toUpperCase() + why.slice(1);
+    const hasHard = b.blockers.length > 0 || (b.fileConflicts?.length ?? 0) > 0 || b.external;
+    put({
+      key,
+      ref: issueId(b),
+      label: issueId(b),
+      shortLabel: shortRef(b.repo, b.number, ambiguous),
+      title: taskTitle(b.title),
+      where: "Waiting",
+      group: "waiting",
+      mark: hasHard ? "fail" : "wait",
+      rank: null,
+      detail: cap,
+      detailTone: hasHard ? "bad" : "warn",
+      priority: b.priority,
+      due: dueOf(b),
+      canAdd: false,
+      canLaunch: true,
+    });
+  }
+
+  for (const s of v.skipped ?? []) {
+    const key = refKey(issueId(s));
+    put({
+      key,
+      ref: issueId(s),
+      label: issueId(s),
+      shortLabel: shortRef(s.repo, s.number, ambiguous),
+      title: taskTitle(s.title),
+      where: "Skipped",
+      group: "waiting",
+      mark: "idle",
+      rank: null,
+      detail: "Skipped on launch card",
+      detailTone: "normal",
+      priority: s.priority,
+      due: dueOf(s),
+      canAdd: false,
+      canLaunch: true,
+    });
+  }
+
+  for (const n of nodes) {
     if (n.state === "closed" || !n.repo || typeof n.number !== "number") continue;
-    put({ key: refKey(n.id), ref: `${n.repo}#${n.number}`, label: `${n.repo}#${n.number}`, title: n.title ?? "", where: n.ticket ? "Running" : n.optIn && !n.optIn.inFlow ? "Not queued" : "Open" });
+    const key = refKey(n.id);
+    if (out.has(key)) continue;
+    const ref = `${n.repo}#${n.number}`;
+    const short = shortRef(n.repo, n.number, ambiguous);
+    const title = taskTitle(n.title ?? "");
+    const due = dueOf(n);
+    if (n.ticket) {
+      const st = live.get(key) ?? (n.ticket.status === "launching" ? (["launch", "Launching", "run"] as const) : (["run", "Running", "run"] as const));
+      put({
+        key,
+        ref,
+        label: ref,
+        shortLabel: short,
+        title,
+        where: "Running",
+        group: "running",
+        mark: st[0],
+        rank: null,
+        detail: st[1],
+        detailTone: st[2],
+        priority: n.priority,
+        due,
+        canAdd: false,
+        canLaunch: false,
+      });
+      continue;
+    }
+    const bl = openBlockersOf(n, nodes);
+    const o = n.optIn;
+    if (o && !o.inFlow) {
+      if (o.locked) {
+        put({
+          key,
+          ref,
+          label: ref,
+          shortLabel: short,
+          title,
+          where: "Not queued",
+          group: "addable",
+          mark: o.locked === UNCOVERED_LOCK ? "external" : "idle",
+          rank: null,
+          detail: o.locked === UNCOVERED_LOCK ? "Outside flow repos · launch now only" : `${o.locked}`,
+          detailTone: "normal",
+          priority: n.priority,
+          due,
+          canAdd: false,
+          canLaunch: true,
+        });
+      } else if (o.on) {
+        put({
+          key,
+          ref,
+          label: ref,
+          shortLabel: short,
+          title,
+          where: "Not queued",
+          group: "addable",
+          mark: "wait",
+          rank: null,
+          detail: "Has label, missing milestone",
+          detailTone: "warn",
+          priority: n.priority,
+          due,
+          canAdd: false,
+          canLaunch: true,
+        });
+      } else {
+        const pred = bl.length ? null : predictedPlace(v, n);
+        const detail = bl.length
+          ? `Blocked by ${bl.slice(0, 2).map((b) => shortIssueId(b, ambiguous)).join(", ")}${bl.length > 2 ? ` +${bl.length - 2}` : ""}`
+          : pred
+            ? `Joins queue #${pred.place}${n.priority ? ` · ${n.priority}` : ""}`
+            : "Can join queue";
+        put({
+          key,
+          ref,
+          label: ref,
+          shortLabel: short,
+          title,
+          where: "Not queued",
+          group: "addable",
+          mark: bl.length ? "fail" : "idle",
+          rank: pred?.place ?? null,
+          detail,
+          detailTone: bl.length ? "bad" : "normal",
+          priority: n.priority,
+          due,
+          canAdd: true,
+          canLaunch: true,
+        });
+      }
+      continue;
+    }
+    const detail = bl.length
+      ? `Blocked by ${bl.slice(0, 2).map((b) => shortIssueId(b, ambiguous)).join(", ")}${bl.length > 2 ? ` +${bl.length - 2}` : ""}`
+      : o?.inFlow
+        ? "Held out of Ready"
+        : "Not in queue";
+    put({
+      key,
+      ref,
+      label: ref,
+      shortLabel: short,
+      title,
+      where: "Open",
+      group: bl.length ? "waiting" : "addable",
+      mark: bl.length ? "fail" : "idle",
+      rank: null,
+      detail,
+      detailTone: bl.length ? "bad" : "normal",
+      priority: n.priority,
+      due,
+      canAdd: false,
+      canLaunch: true,
+    });
   }
   return [...out.values()];
 }
@@ -295,9 +680,245 @@ export function search(list: readonly Candidate[], text: string): Candidate[] {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...list];
   return list.filter((c) => {
-    const hay = `${c.label} ${c.ref} ${c.title}`.toLowerCase();
+    const hay = `${c.label} ${c.ref} ${c.shortLabel} ${c.title} ${c.detail}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
+}
+
+export interface RunningTally {
+  total: number;
+  blocked: number;
+  need: number;
+  active: number;
+  parts: readonly { key: string; mark: MarkState; text: string }[];
+}
+
+export function runningTally(rows: readonly Candidate[]): RunningTally {
+  let blocked = 0;
+  let need = 0;
+  for (const r of rows) {
+    if (r.detailTone === "bad") blocked += 1;
+    else if (r.detailTone === "need") need += 1;
+  }
+  const active = rows.length - blocked - need;
+  const parts: { key: string; mark: MarkState; text: string }[] = [];
+  if (blocked) parts.push({ key: "blocked", mark: "fail", text: `${blocked} blocked` });
+  if (need) parts.push({ key: "need", mark: "need", text: `${need} need you` });
+  if (active) parts.push({ key: "active", mark: "run", text: `${active} active` });
+  return { total: rows.length, blocked, need, active, parts };
+}
+
+export function readyHeaderWhy(v: FlowView | null, _room: Room | null): string {
+  if (!v?.enabled) return "";
+  const cap = capacityOf(v);
+  if (v.launch === "off") return "Manual launch only";
+  if (!cap.flow.free) return "Waiting for a flow slot";
+  return v.launch === "auto" ? "Auto-launches in order" : "Asks in Needs you in order";
+}
+
+export interface ActionForecast {
+  count: number;
+  summary: string;
+  warning: string | null;
+  warnTone: "warn" | "bad" | null;
+  offReason: string | null;
+}
+
+export interface PlanForecast {
+  lead: { tone: LeadTone; focus: string; rest: string; sub: string };
+  room: Room | null;
+  seatsStarts: number;
+  flowCap: FlowCapacity | null;
+  add: ActionForecast;
+  launch: ActionForecast;
+}
+
+function shortSkip(items: readonly PlanItem[], v: FlowView | null, flowCap: FlowCapacity | null): string {
+  if (!v?.enabled) return "Starts a ticket at once";
+  if (flowCap && !flowCap.flow.free) return "Skips the full flow queue";
+  const pickedKeys = new Set(items.map((i) => i.key));
+  const freeQueue = v.queue.filter((i) => !runHolds(v).has(refKey(issueId(i))));
+  const firstUnpicked = freeQueue.findIndex((i) => !pickedKeys.has(refKey(issueId(i))));
+  const jumpsAhead = items.some((i) => (i.queueAt ? i.queueAt - 1 > firstUnpicked && firstUnpicked >= 0 : true)) && firstUnpicked === 0 && freeQueue.length > 0;
+  if (jumpsAhead) return `Skips ahead of #1 (${freeQueue[0]!.label})`;
+  if (v.launch === "ask") return "Skips queue order & launch card";
+  if (v.launch === "off") return "Starts while flow launch is off";
+  return "Starts outside queue order";
+}
+
+function shortOffReason(items: readonly PlanItem[], action: PlanAction, ctx: PlanCtx, snapLoading: boolean, unread: boolean): string {
+  if (!items.length) {
+    if (action === "addToFlow") {
+      if (!ctx.flowOn || !ctx.v?.enabled) return "Flow queue is off";
+      if (optInRule(ctx.v) === "none") return "Covered repos auto-join the queue";
+      if (optInRule(ctx.v) === "fixed") return "Opt-in is set on GitHub";
+      return "Pick an unqueued issue to add";
+    }
+    const r = roomOf(ctx.board?.capacity);
+    if (r && r.free === 0) return "No ticket slot free right now";
+    return "Pick any open issue to start now";
+  }
+  if (action === "addToFlow") {
+    if (snapLoading) return "Waiting for flow read to land";
+    if (unread) return "Read the flow again first";
+  }
+  const reasons = [...new Set(items.map((i) => (action === "addToFlow" ? i.add.why : i.launch.why)).filter(Boolean))];
+  if (reasons.length === 1) return reasons[0]!.replace(/\.$/, "");
+  return action === "addToFlow" ? "None of these can join the queue" : "None of these can launch now";
+}
+
+export function planForecast(items: readonly PlanItem[], ctx: PlanCtx, snapLoading: boolean, unread: boolean): PlanForecast {
+  const room = roomOf(ctx.board?.capacity) ?? (typeof ctx.room === "number" ? { used: 0, cap: ctx.room, free: Math.max(0, ctx.room), slots: null } : null);
+  const flowCap = ctx.flowOn && ctx.v?.enabled ? capacityOf(ctx.v) : null;
+  const addItems = items.filter((i) => i.github && i.add.ok);
+  const launchItems = items.filter((i) => i.github && i.launch.ok);
+  const addN = addItems.length;
+  const launchN = launchItems.length;
+
+  let addForecast: ActionForecast;
+  if (addN > 0) {
+    const extraKeys: OrderKey[] = addItems.flatMap((i) => {
+      const n = nodeById(ctx.v, i.ref);
+      return n && !i.blockers.length ? [{ priority: n.priority, milestone: n.milestone, createdAt: n.createdAt, repo: n.repo, number: n.number }] : [];
+    });
+    const places = addItems.flatMap((i) => {
+      if (i.blockers.length) return [];
+      const n = nodeById(ctx.v, i.ref);
+      const p = predictedPlace(ctx.v, n, extraKeys);
+      return p ? [`#${p.place}`] : [];
+    });
+    const blockedCount = addItems.filter((i) => i.blockers.length).length;
+    const placePart = places.length
+      ? `Joins at ${places.slice(0, 3).join(", ")}${places.length > 3 ? ` +${places.length - 3}` : ""}`
+      : blockedCount
+        ? "Waits in Blocked until blockers close"
+        : "Joins in flow order";
+    const launch = ctx.v?.launch ?? "ask";
+    const thenPart = launch === "auto" ? "auto-launches on a free slot" : launch === "off" ? "launch is off" : "asks in Needs you";
+    const stay = items.length - addN;
+    const summary = [`Adds opt-in label (${placePart})`, thenPart, stay ? `${stay} stays as is` : ""].filter(Boolean).join(" · ");
+    addForecast = {
+      count: addN,
+      summary,
+      warning: blockedCount && places.length ? `${plural(blockedCount, "issue")} wait in Blocked until blockers close.` : null,
+      warnTone: blockedCount && places.length ? "warn" : null,
+      offReason: null,
+    };
+  } else {
+    addForecast = {
+      count: 0,
+      summary: "",
+      warning: null,
+      warnTone: null,
+      offReason: shortOffReason(items, "addToFlow", ctx, snapLoading, unread),
+    };
+  }
+
+  let launchForecast: ActionForecast;
+  if (launchN > 0) {
+    const skip = shortSkip(launchItems, ctx.v, flowCap);
+    const early = launchItems.filter((i) => i.blockers.length || i.state === "blocked");
+    const stay = items.length - launchN;
+    const free = room?.free ?? null;
+    const fitPart =
+      free === null
+        ? "takes 1 slot each"
+        : free <= 0
+          ? "0 slots free (will be refused)"
+          : free < launchN
+            ? `only ${free} of ${launchN} fit (${launchN - free} refused)`
+            : `uses ${launchN} of ${free} free`;
+    const summary = [skip, fitPart, stay ? `${stay} stays as is` : ""].filter(Boolean).join(" · ");
+    let warning: string | null = null;
+    let warnTone: "warn" | "bad" | null = null;
+    if (free !== null && free <= 0) {
+      warning = "No ticket slot is free now, so the board will refuse these launches.";
+      warnTone = "bad";
+    } else if (free !== null && free < launchN) {
+      warning = `Only ${plural(free, "ticket slot")} free. Sent in picked order; the board refuses the rest.`;
+      warnTone = "warn";
+    } else if (early.length) {
+      warning = `${early.map((i) => i.label).join(", ")} ${early.length === 1 ? "is" : "are"} held by blockers or conflicts and ${early.length === 1 ? "launches" : "launch"} anyway.`;
+      warnTone = "warn";
+    }
+    launchForecast = { count: launchN, summary, warning, warnTone, offReason: null };
+  } else {
+    launchForecast = {
+      count: 0,
+      summary: "",
+      warning: null,
+      warnTone: null,
+      offReason: shortOffReason(items, "launch", ctx, snapLoading, unread),
+    };
+  }
+
+  let lead: PlanForecast["lead"];
+  if (!items.length) {
+    const flowNote = !ctx.flowOn || !ctx.v?.enabled
+      ? "Flow queue is off. Pick or type an issue to launch now."
+      : flowCap && !flowCap.flow.free
+        ? "Flow slots are full. Launch now skips the wait."
+        : flowCap
+          ? `${flowCap.flow.free} of ${flowCap.flow.cap} flow slots free.`
+          : "Pick issues or type a reference or lane.";
+    if (!room) {
+      lead = { tone: "waiting", focus: "Pick issues", rest: " to plan", sub: flowNote };
+    } else if (room.free > 0) {
+      lead = { tone: "news", focus: `${room.free}`, rest: ` more ${room.free === 1 ? "ticket fits" : "tickets fit"}`, sub: flowNote };
+    } else {
+      lead = {
+        tone: "blocked",
+        focus: "No room",
+        rest: " for another ticket",
+        sub: ctx.flowOn && ctx.v?.enabled ? "Close or finish one to launch now. Queueing still works." : "Close or finish one first.",
+      };
+    }
+  } else if (launchN > 0 && room && room.free <= 0) {
+    lead = {
+      tone: "blocked",
+      focus: "No room",
+      rest: ` to launch ${launchN}`,
+      sub: addN ? `${plural(addN, "issue")} can still join the queue.` : "Close or finish a ticket first.",
+    };
+  } else if (launchN > 0 && addN > 0) {
+    const fits = room ? Math.min(launchN, room.free) : launchN;
+    lead = {
+      tone: room && launchN > room.free ? "needs" : "news",
+      focus: `${fits}`,
+      rest: ` can launch · ${addN} can queue`,
+      sub: room && launchN > room.free ? `${launchN - room.free} over the ticket limit.` : "",
+    };
+  } else if (launchN > 0) {
+    const fits = room ? Math.min(launchN, room.free) : launchN;
+    const stay = items.length - launchN;
+    const bits = [
+      room && launchN > room.free ? `${launchN - room.free} over the ticket limit` : "",
+      stay ? `${stay} cannot launch` : "",
+    ].filter(Boolean);
+    lead = {
+      tone: room && launchN > room.free ? "needs" : "news",
+      focus: `${fits}`,
+      rest: `${fits < items.length ? ` of ${items.length}` : ""} ${fits === 1 ? "starts" : "start"} now`,
+      sub: bits.join(" · "),
+    };
+  } else if (addN > 0) {
+    lead = {
+      tone: "moving",
+      focus: `${addN}`,
+      rest: `${addN < items.length ? ` of ${items.length}` : ""} can join the queue`,
+      sub: addForecast.summary,
+    };
+  } else {
+    lead = {
+      tone: "waiting",
+      focus: "Nothing",
+      rest: " ready to send",
+      sub: launchForecast.offReason || addForecast.offReason || "Remove or adjust your picks.",
+    };
+  }
+
+  const seatsStarts = room ? Math.min(launchN, room.free) : launchN;
+  return { lead, room, seatsStarts, flowCap, add: addForecast, launch: launchForecast };
 }
 
 export function effectOf(action: PlanAction, items: readonly PlanItem[], ctx: PlanCtx): string {
