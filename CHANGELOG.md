@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1](https://github.com/OttoOps/inspan/compare/v1.5.0...v1.5.1) - 2026-12-22
+
+### Fixed
+
+- *(board)* settle Needs you in one move
+- *(board)* keep inspector answers in the card
+
 ## [1.5.0](https://github.com/OttoOps/inspan/compare/v1.4.0...v1.5.0) - 2026-12-22
 
 ### Added
