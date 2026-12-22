@@ -18,10 +18,22 @@ describe("mdBlocks code and quotes", () => {
     expect(mdBlocks("1. one\n   ```\n\ttab\n   ```\nAfter").map(shape)).toEqual([["one"], { code: [" tab"], lang: "" }, "After"]);
     expect(mdBlocks("1. one\n   ```\n   x\n```\nAfter").map(shape)).toEqual([["one"], { code: ["x"], lang: "" }, "After"]);
     expect(mdBlocks("```\na\n    ```\nb\n```").map(shape)).toEqual([{ code: ["a", "    ```", "b"], lang: "" }]);
+    expect(mdBlocks("  ```\n  a\n     ```\n  b\n  ```").map(shape)).toEqual([{ code: ["a", "   ```", "b"], lang: "" }]);
+    expect(mdBlocks("- ```js\n  x\n  ```\n- two").map(shape)).toEqual([[""], { code: ["x"], lang: "js" }, ["two"]]);
   });
 
   it("does not read a table inside a fence", () => {
-    expect(mdTableRows("```\na|b\n-|-\n1|2\n```\na|b\n-|-\n1|2")).toEqual([false, false, false, false, false, true, true, true]);
+    const table = "a|b\n-|-\n1|2";
+    const rows = [true, true, true];
+    expect(mdTableRows("```\n" + table + "\n```\n" + table)).toEqual([false, false, false, false, false, ...rows]);
+    expect(mdTableRows("1. one\n   ```\n   x\n```\n" + table)).toEqual([false, false, false, false, ...rows]);
+    expect(mdTableRows("```\nlog\n\n" + table)).toEqual([false, false, false, ...rows]);
+  });
+
+  it("finds the question after a list's fence, never inside a tabbed one", () => {
+    expect(askAt("1. one\n   ```\n   x\n```\nMerge it now?")?.text).toBe("Merge it now?");
+    expect(askAt("1. one\n\t```\n\tIs this code?\n\t```\nDone.")).toBeNull();
+    expect(askAt("```\nIs the log cut?")).toBeNull();
   });
 
   it("reads on after a fence that never closes, unless the text was cut", () => {

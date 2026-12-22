@@ -477,5 +477,5 @@
 }
 @media (max-height: 480px) {
   .fm-layout { display: block; overflow-y: auto; overscroll-behavior: contain; }
-  .fm-reader, .fm-dock, .fm-dlg[data-split] .fm-dock { overflow: visible; max-height: none; }
+  .fm-reader, .fm-dock, .fm-dlg[data-split] .fm-dock { overflow: visible; max-height: none; align-self: start; }
 }

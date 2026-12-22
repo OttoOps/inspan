@@ -74,7 +74,13 @@ export function canShowModal(): boolean {
 
 const askNorm = (t: string) => untok(t).trim().replace(/[.!?]+$/, "").toLowerCase();
 
-const MERGE_ASK = /^merge (?:(?:PR|MR|pull request|merge request) )?\S+?(?: on GitLab)?(?: at (?:head )?([0-9a-f]{7,40}))?(?:: reply ((?:["“][^"”]+["”](?:,? or |, )?)+))?(?:[.?](?=\s|$)|$)\s*(.*)$/is;
+const MERGE_ASK = /^merge (?:(?:PR|MR|pull request|merge request) )?(?:\[\[[a-z]+:)?([\w./-]*)([#!]\d+)(?:\]\])?(?: on GitLab)?(?: at (?:head )?([0-9a-f]{7,40}))?(?:: reply ((?:["“][^"”]+["”](?:,? or |, )?)+))?(?:[.?](?=\s|$)|$)\s*(.*)$/is;
+
+function namesTarget(repo: string, number: string, target: string): boolean {
+  const [, home = "", n] = /^\S+ (\S*?)([#!]\d+)/.exec(target) ?? [];
+  const [said, known] = [repo.toLowerCase(), home.toLowerCase()];
+  return n === number && (!said || said === known || known.endsWith(`/${said}`));
+}
 
 const escaped = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -361,10 +367,10 @@ function FullMessage({
   const forked = new Set(fates).size > 1;
   const headAskText = parts.ask ? parts.ask.map(mdPlain).join(" ") : full.ask || "";
   const mergeAsk = !parts.ask && !esc && decision.sure && decision.change && decision.target && /^Merge\s+/i.test(decision.pre) ? MERGE_ASK.exec(full.ask) : null;
-  const merge = mergeAsk && [...(mergeAsk[2] ?? "").matchAll(/["“]([^"”]+)["”]/g)].every((m) => options.includes(m[1]!)) ? mergeAsk : null;
-  const headSha = merge?.[1]?.slice(0, 7);
+  const merge = mergeAsk && namesTarget(mergeAsk[1]!, mergeAsk[2]!, decision.target!) && [...(mergeAsk[4] ?? "").matchAll(/["“]([^"”]+)["”]/g)].every((m) => options.includes(m[1]!)) ? mergeAsk : null;
+  const headSha = merge?.[3]?.slice(0, 7);
   const shownFact = (t: string) => /^checks are green\.?$/i.test(t) && facts.checks.some((x) => x.word === "Checks pass");
-  const mergeRest = merge?.[3] && !shownFact(merge[3]) ? merge[3] : "";
+  const mergeRest = merge?.[5] && !shownFact(merge[5]) ? merge[5] : "";
   const ageText = age(card.at, now) || card.atLocal;
   const writer = card.worker && card.worker.label !== ref ? card.worker.label : "";
 
