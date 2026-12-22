@@ -60,8 +60,8 @@ def version_at(commit: str) -> str:
 
 
 def plan() -> dict[str, str]:
-    push = git("rev-parse", "HEAD")
-    for line in git("ls-remote", "origin", "refs/heads/release-plz-*").splitlines():
+    push = os.environ.get("RELEASE_AHEAD_PUSH") or git("rev-parse", "HEAD")
+    for line in reversed(git("ls-remote", "origin", "refs/heads/release-plz-*").splitlines()):
         commit, ref = line.split()
         try:
             git("fetch", "--quiet", "--no-tags", "--depth=2", "origin", commit)
@@ -84,11 +84,22 @@ def plan() -> dict[str, str]:
     return {}
 
 
+def usable_artifacts(artifacts: list[dict[str, Any]], soon: datetime) -> tuple[set[str], set[str]]:
+    all_names = {a["name"] for a in artifacts}
+    usable = {
+        a["name"]
+        for a in artifacts
+        if not a["expired"] and datetime.fromisoformat(a["expires_at"]) > soon
+    }
+    return usable, all_names
+
+
 def find() -> dict[str, str]:
     repo = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions"
     parent = git("rev-parse", "HEAD^")
     marker = f"release-tree-{git('rev-parse', 'HEAD^{tree}')}"
-    archives = {f"inspan-{version_at('HEAD')}-{built['target']}" for built in RELEASED}
+    version = version_at("HEAD")
+    archives = {f"inspan-{version}-{built['target']}" for built in RELEASED}
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         query = f"branch=main&event=push&head_sha={parent}&per_page=1"
@@ -99,18 +110,46 @@ def find() -> dict[str, str]:
         run = runs[0]
         artifacts = api(f"{repo}/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
         soon = datetime.now(UTC) + SHELF_LIFE
-        held = {a["name"] for a in artifacts if not a["expired"] and datetime.fromisoformat(a["expires_at"]) > soon}
-        if marker in held:
-            if gone := sorted(archives - held):
-                say(f"{run['html_url']} built this tree but no longer holds {', '.join(gone)}")
-                return {}
+        usable, all_names = usable_artifacts(artifacts, soon)
+        if marker in usable and archives <= usable:
             say(f"{run['html_url']} built this tree")
             return {"run": str(run["id"])}
+        if other := sorted(n for n in all_names if n.startswith("release-tree-") and n != marker):
+            say(f"{run['html_url']} is building another tree ({', '.join(other)})")
+            return {}
+        if stale := sorted((archives | {marker}) & (all_names - usable)):
+            say(f"{run['html_url']} built this tree but {', '.join(stale)} expired")
+            return {}
         jobs = api(f"{repo}/runs/{run['id']}/jobs?per_page=100")["jobs"]
         lost = [job["name"] for job in jobs if job["name"] != UNRELATED_JOB and job["conclusion"] in LOST]
-        if run["status"] == "completed" or lost:
-            say(f"{run['html_url']} did not build this tree {lost or ''}".rstrip())
+        if lost:
+            say(f"{run['html_url']} did not build this tree {lost}")
             return {}
+        missing_done = (
+            [
+                built["target"]
+                for built in RELEASED
+                if f"inspan-{version}-{built['target']}" not in usable
+                and any(
+                    job.get("status") == "completed" and f"({built['target']})" in job["name"]
+                    for job in jobs
+                )
+            ]
+            if marker in usable
+            else []
+        )
+        if run["status"] == "completed" or missing_done:
+            # Re-read artifacts once in case an upload finished between the
+            # artifacts check and the jobs check.
+            artifacts = api(f"{repo}/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
+            usable, _ = usable_artifacts(artifacts, datetime.now(UTC) + SHELF_LIFE)
+            if marker in usable and archives <= usable:
+                say(f"{run['html_url']} built this tree")
+                return {"run": str(run["id"])}
+            still_missing_done = [t for t in missing_done if f"inspan-{version}-{t}" not in usable]
+            if run["status"] == "completed" or still_missing_done:
+                say(f"{run['html_url']} did not build this tree")
+                return {}
         if time.monotonic() >= deadline:
             say(f"{run['html_url']} is still building after {WAIT_SECONDS} s")
             return {}
