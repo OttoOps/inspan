@@ -3,7 +3,7 @@
   left: auto; right: 0; width: 340px;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto auto;
-  max-height: min(70vh, 540px); padding: var(--sp-sm);
+  max-height: min(70vh, 540px); padding: var(--sp-sm); transform-origin: calc(100% - 24px) 0;
 }
 .tp-pop:focus { outline: none; }
 .tp-search {
@@ -87,7 +87,7 @@
     position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 55;
     width: auto; max-width: none; max-height: 75dvh;
     padding: var(--sp-md) var(--sp-md) calc(var(--sp-md) + env(safe-area-inset-bottom, 0px));
-    border-radius: var(--r-md) var(--r-md) 0 0; border-bottom: 0;
+    border-radius: var(--r-md) var(--r-md) 0 0; border-bottom: 0; transform-origin: calc(100% - 24px) 100%;
   }
   .tp-search { height: 36px; font-size: 16px; }
   .tp-opt { min-height: 44px; }

@@ -301,7 +301,9 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   }, []);
 
   useLayoutEffect(() => {
-    if (exit) live.current = false;
+    if (!exit) return;
+    live.current = false;
+    if (timer.current) clearTimeout(timer.current);
   }, [exit]);
 
   const capWas = useRef(cap);

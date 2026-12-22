@@ -23,7 +23,9 @@
 }
 .nc-dlg.fm-dlg::backdrop {
   background: rgb(6 9 14 / 0.55);
+  transition: opacity var(--spring-slow);
 }
+.nc-dlg.fm-dlg[data-leaving]::backdrop { transition: opacity var(--spring-tint); }
 :root[data-theme="light"] .nc-dlg.fm-dlg::backdrop {
   background: rgb(15 23 42 / 0.28);
 }

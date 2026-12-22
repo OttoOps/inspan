@@ -310,7 +310,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 
 What moves as it opens moves back as it closes: along the same line, to the same edge or point, and usually quicker. `useLeaving` in `web/src/layout/leaving.ts` keeps a closing layer drawn until its transitions end, and `Exits` in `web/src/layout/Exits.tsx` does the same for a layer its parent stops rendering.
 
-- **Closing is over at once.** From the first frame of its exit a layer is inert, carries no dialog or menu role, and holds no focus. Focus, clicks and shortcuts go to the board while the layer is still fading. A modal `<dialog>` closes for real and finishes its exit as a manual popover, so the page behind it is live.
+- **Closing is over at once.** From the first frame of its exit a layer is inert, carries no dialog or menu role, and holds no focus. Focus, clicks and shortcuts go to the board while the layer is still fading. A modal `<dialog>` closes for real and finishes its exit as a manual popover, so the page behind it is live. It stays above a drawer it hands over to, so Plan work slides off Launch as Launch slides in.
 - **Reopening turns it around.** A layer opened again while it leaves reverses from where it is, with its current content. One that starts over on each open, such as Run, Plan work, Full message, a row's menu or the theme editor, opens fresh above the one still leaving.
 - **Write entrances as `@starting-style` and transitions.** A keyframe entrance can't be turned around, and it replays when a rule that switched it off no longer applies.
 - **Reduced motion skips both ways.** Nothing leaves: the layer is gone on the next paint.
@@ -334,7 +334,7 @@ Every interaction on the board that opens and closes, or shows and hides, is in 
 | Dispatch and Search sheets on a phone, with their backdrops | Rise from the phone bar | Slide back down, from where the finger let go if they were pulled | Fixed |
 | Menu in the header, and the menu of a row or card opened with a right click or a long press | Grows out of its button or the pointer | Shrinks back to it | Fixed |
 | Routing, capacity, update, skills and version popovers | Grow out of their button | Shrink back to it | Fixed |
-| Theme picker and theme editor | Grow out of the top bar | Shrink back to it. The editor grows as the picker it replaces shrinks | Fixed |
+| Theme picker and theme editor | Grow out of the Menu button | Shrink back to it. The editor grows as the picker it replaces shrinks | Fixed |
 | Options of a filter, and Context | Fade in | Fade out | Fixed |
 | Done notice | Drops in from the top | Lifts back up as it fades. The other notices stay | Fixed |
 | Expanded group in the graph | Slides down as it fades in | Slides back up as it fades | Fixed |
