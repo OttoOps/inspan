@@ -32,7 +32,7 @@
   color: var(--fg-2); font: 700 14px/18px var(--sans);
 }
 .nc-jump, .nc-jump-gone {
-  grid-column: 1 / -1; display: grid; grid-template-columns: 88px minmax(0, 1fr) auto auto 13px; gap: 8px; align-items: center;
+  grid-column: 1 / -1; display: grid; grid-template-columns: minmax(88px, max-content) minmax(0, 1fr) auto auto 13px; gap: 8px; align-items: center;
   width: 100%; min-height: 42px; padding: 5px 8px;
   background: none; border: 0; border-top: 1px solid var(--border);
   text-align: left; font: 600 13.5px/18px var(--sans); overflow-wrap: anywhere;
