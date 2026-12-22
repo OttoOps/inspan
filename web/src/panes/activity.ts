@@ -121,6 +121,13 @@ export function feedHead(head: string | null | undefined, sub: string): string {
   return /^[a-z]+(?:\s|:|,|$)/.test(t) ? (t[0] ?? "").toUpperCase() + t.slice(1) : t;
 }
 
+export function movedNote(f: FeedEntry): string | null {
+  if (f.ticket || f.label !== "board") return null;
+  const m = /^moved (.+) from (\S+) to (\S+) on (\S+) \(.+\)$/i.exec(f.head?.trim() ?? "");
+  if (!m || m[2] === m[4] || (m[1]?.length ?? 0) > 64) return null;
+  return `${m[1]} · ${m[2]} → ${m[4]}`;
+}
+
 export function updatePreview(text: string, lead: boolean): string {
   const limit = lead ? 160 : 64;
   if (text.length <= limit) return text;

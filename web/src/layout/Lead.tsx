@@ -24,7 +24,7 @@ export function Lead({
   id?: string;
   tone?: LeadTone | undefined;
   focus: number | string;
-  rest?: string;
+  rest?: ReactNode;
   sub?: ReactNode;
   children?: ReactNode;
 }) {

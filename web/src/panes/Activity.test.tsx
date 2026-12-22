@@ -91,6 +91,15 @@ describe("Activity pane", () => {
     expect(msg).toHaveAttribute("title", "waiting on widgets#12");
   });
 
+  it("shows both endpoints of a move and keeps the thread and reason one click away", async () => {
+    const head = "Moved widgets#123 from west to new-thread on north (least loaded)";
+    const { user } = await mount(feed({ handle: "m4", label: "board", head, iso: minsAgo(1) }));
+    const msg = rows()[0]!.querySelector(".af-msg");
+    expect(msg).toHaveTextContent("widgets#123 · west → north");
+    await user.click(screen.getByRole("button", { name: "Show full update from board" }));
+    expect(msg).toHaveTextContent(head);
+  });
+
   it("keeps the impact of a failure visible in the latest update", async () => {
     const entry = ev("m8", "widgets#9", "th-9", "Import failed. The staging database is offline. Production is still serving traffic.", 1);
     await mount(feed(entry));

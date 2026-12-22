@@ -7,7 +7,7 @@ import type { WorkbenchController } from "../layout/controller";
 import { PaneNavHostContext, useRevealPane, type PaneNavHost, type RevealPane } from "../layout/nav";
 import { BACK_MARK } from "../shell/backStep";
 import { focusFirst, rowAt, rowIn } from "./focusBack";
-import { FAIL_KINDS } from "./needs";
+import { FAIL_KINDS, isMergeGate } from "./needs";
 import { showAllFor, snoozedHeadFor } from "./NeedsYou";
 import "./askLink.css";
 
@@ -217,6 +217,14 @@ export function useRunJump(say?: (text: string) => void): (run: string, from: HT
   );
 }
 
+function pendingChoice(card: PlacedCard) {
+  const choices = card.options ?? [];
+  if (card.exception || card.escalation || card.loosePr || choices.length !== 2) return null;
+  if (askTone(card) === "fail" && choices.includes("retry") && choices.includes("drop")) return "Retry or drop?";
+  if (isMergeGate(card) && choices.includes("merge") && choices.includes("hold")) return "Merge or hold?";
+  return null;
+}
+
 export function AskLink({
   card,
   target,
@@ -224,15 +232,18 @@ export function AskLink({
   className,
   jump,
   changed = false,
+  showChoice = false,
 }: {
   card: PlacedCard;
   changed?: boolean;
+  showChoice?: boolean;
   target: string;
   text?: string;
   className?: string;
   jump: (card: PlacedCard, from: HTMLElement | null) => void;
 }) {
   const word = askWord(card);
+  const choice = showChoice ? pendingChoice(card) : null;
   const click = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (!changed) jump(card, e.currentTarget);
@@ -244,11 +255,11 @@ export function AskLink({
       data-ask={card.id}
       data-tone={askTone(card)}
       aria-disabled={changed || undefined}
-      aria-label={changed ? undefined : `View the ${word} for ${target} in Needs you`}
-      title={changed ? undefined : "Answer it in Needs you"}
+      aria-label={changed ? undefined : `${choice ? choice + " " : ""}View the ${word} for ${target} in Needs you`}
+      title={changed ? undefined : choice ? "Open the decision in Needs you" : "Answer it in Needs you"}
       onClick={click}
     >
-      {changed ? "Request changed" : text ?? `View ${word}`}
+      {changed ? "Request changed" : choice ?? text ?? `View ${word}`}
     </button>
   );
 }

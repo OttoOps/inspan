@@ -18,7 +18,10 @@
 .pair-pane[data-pane="activity"] > .pane-bar { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .pane:not(.pair-pane) .af-lead { display: none; }
 .pair-pane .af-pane { gap: 6px; }
+.af-row:first-child > .af-1 .af-name { font-size: 16px; line-height: 22px; }
+.af-row:first-child .af-msg { color: var(--fg); }
 .af-lead { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 6px 12px 8px; border-bottom: 1px solid var(--border); max-height: 48%; overflow: auto; }
+.af-period { display: inline-block; margin-inline-start: 10px; font: 500 14px/20px var(--sans); color: var(--fg-2); letter-spacing: normal; }
 .af-jumps { margin-left: -6px; }
 .af-moves { display: grid; gap: 4px; margin: 0 0 4px; padding: 0 0 0 12px; list-style: none; font-size: 13.5px; line-height: 20px; }
 .af-moves li { display: flex; flex-wrap: wrap; gap: 0 8px; min-width: 0; color: var(--fg-2); }
@@ -46,8 +49,8 @@
 .af-mk { grid-column: 2; grid-row: 1; display: inline-flex; justify-content: center; align-items: center; height: 20px; align-self: start; color: var(--fg-2); }
 .af-mk .mark-w, .fin-mk .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.af-1 { flex-wrap: wrap; max-width: 58ch; }
-.af-1 .ask-link { min-height: 24px; }
+.af-1 { flex-wrap: wrap; max-width: 62ch; }
+.af-1 .ask-link { min-height: 24px; font-size: 13px; }
 .af-1 .af-who { position: relative; }
 
 button.af-who::after { content: ""; position: absolute; inset: -4px 0; }
@@ -81,6 +84,8 @@ button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; }
   align-self: flex-start; padding: 0; border: 0; background: none;
   color: var(--fg-2); font: 600 12.5px/18px var(--sans); cursor: pointer;
 }
+.af-history { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 24px; min-width: 32px; padding-inline: 4px; align-self: baseline; margin-block: -2px; border-radius: var(--r-md); }
+.af-history:is(:hover, [aria-expanded="true"]) { color: var(--fg); background: var(--code-bg); }
 .af-more:hover, .fin-more:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
 .af-earlier { display: grid; gap: 10px; margin: 8px 0 4px; padding: 0 0 0 12px; list-style: none; border-left: 2px solid var(--border); }
 .af-earlier .af-age { margin-left: 0; }
@@ -161,6 +166,9 @@ button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; }
 button.fin-t { cursor: pointer; }
 button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .fin-ids { flex: none; display: inline-flex; font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.fin-source { display: inline-grid; place-items: center; min-width: 26px; min-height: 24px; color: var(--fg-2); }
+.fin-source:hover { color: var(--accent); }
+.fin-ids:has(.fin-source) { margin-inline-start: -6px; align-items: center; gap: 4px; }
 .fin-ids:empty { display: none; }
 .fin-ids .insp-chip { padding: 0; background: none; border: 0; font: inherit; }
 .fin-ids, .fin-pr { max-width: 100%; }
@@ -195,11 +203,13 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 
 @media (pointer: coarse) {
+  .af-history { min-width: 44px; margin-block: 0; }
   .af-2 { align-items: center; }
   .af-update { align-items: center; }
   .af-expand { width: 44px; height: 44px; margin-block: 0; }
   .af-1 .ask-link, .af-1 button.af-who { min-height: 44px; }
   button.af-who::after { inset: 0; }
+  .fin-source { min-width: 44px; min-height: 44px; }
   .fin-btn, .fin-tab, .af-new, .af-more, .fin-more { min-height: 44px; }
   .fin-input { min-height: 44px; font-size: 16px; }
 }

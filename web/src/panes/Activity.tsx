@@ -8,7 +8,7 @@ import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useBoard } from "../store/react";
-import { activityLabel, feedHead, feedKey, feedOf, holdFeed, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
+import { activityLabel, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
 import { ActivityLead } from "./ActivityLead";
 import { AskLink, askTone, useAskJump } from "./AskLink";
 import { useAttention } from "./attention";
@@ -42,7 +42,8 @@ function When({ f, now }: { f: FeedEntry; now: number }) {
 function Line({ f, sub, from, lead = false }: { f: FeedEntry; sub: string; from?: string; lead?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const text = feedHead(f.head, sub);
-  const preview = from ? updatePreview(text, lead) : text;
+  const move = from ? movedNote(f) : null;
+  const preview = move ?? (from ? updatePreview(text, lead) : text);
   const full = f.head?.trim() || text;
   const more = text !== preview || full.length > text.length + 14;
   return (
@@ -113,6 +114,7 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
   const { ticket, sub } = whoOf(f, tickets);
   const n = g.rows.length - 1;
   const from = g.rows.every((r) => r.label === f.label) ? sub || ticket : ticket;
+  const history = `${open ? "Hide" : "Show"} ${n} earlier from ${from}`;
   const t = g.ticket ? tickets.find((x) => x.thread === g.ticket) : undefined;
   const title = t ? titleOf(t) : "";
   const short = names?.[title];
@@ -141,21 +143,28 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
             {ticket}
           </span>
         )}
-        {request ? <AskLink card={request} target={ticket} jump={jump} /> : null}
+        {request ? <AskLink card={request} target={ticket} jump={jump} showChoice /> : null}
+        {n ? (
+          <button
+            type="button"
+            className="af-more af-history"
+            aria-expanded={open}
+            aria-label={history}
+            title={history}
+            onClick={() => onFlip(g)}
+          >
+            {open ? `Hide ${n}` : `+${n} earlier`}
+          </button>
+        ) : null}
       </div>
       <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={latest || (!!request && askTone(request) === "fail")} />
-      {(sub && sub !== ONLY_PR) || n || (f.kind === "note" && activityLabel(f.activity)) ? (
+      {(sub && sub !== ONLY_PR) || (f.kind === "note" && activityLabel(f.activity)) ? (
         <div className="af-2">
           <Doing f={f} />
           {sub && sub !== ONLY_PR ? (
             <span className="af-sub" title={sub}>
               {sub}
             </span>
-          ) : null}
-          {n ? (
-            <button type="button" className="af-more" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${n} earlier from ${from}`} onClick={() => onFlip(g)}>
-              {open ? `Hide ${n} earlier` : `+${n} earlier`}
-            </button>
           ) : null}
         </div>
       ) : null}

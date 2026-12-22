@@ -16,9 +16,9 @@ import { titleOf, type Ticket } from "./tickets";
 const LISTED = 6;
 
 function sinceText(since: Since, now: number): string {
-  if (since.at === null) return " in the last hour";
+  if (since.at === null) return "last hour";
   const same = new Date(since.at).toDateString() === new Date(now).toDateString();
-  return same ? ` since ${hmAt(since.at)}` : " since your last look";
+  return same ? `since ${hmAt(since.at)}` : "since your last look";
 }
 
 function Move({ e, links, tickets }: { e: HistoryEvent; links: Links; tickets: readonly Ticket[] }) {
@@ -56,6 +56,7 @@ export function ActivityLead({ groups, since, now, tickets, full }: { groups: re
   const work = fresh.filter((g) => g.ticket);
   const n = work.length || fresh.length;
   const word = work.length ? (n === 1 ? "ticket" : "tickets") : n === 1 ? "notice" : "notices";
+  const period = <span className="af-period"> {sinceText(since, now)}</span>;
   const newest = feedTime(groups[0]?.rows[0]);
   const asked = (attention?.due ?? []).filter((c) => filter.card(c) && Date.parse(c.at) > since.from).length;
   const jumps: JumpCount[] = [];
@@ -73,11 +74,11 @@ export function ActivityLead({ groups, since, now, tickets, full }: { groups: re
   return (
     <div className="af-lead">
       {n ? (
-        <Lead tone="news" focus={full && fresh.length === groups.length ? `${n}+` : n} rest={` ${word} changed${sinceText(since, now)}`} />
+        <Lead tone="news" focus={full && fresh.length === groups.length ? `${n}+` : n} rest={<> {word} changed{period}</>} />
       ) : since.at === null ? (
         <Lead tone="waiting" focus="Quiet" rest={newest ? ` for ${age(new Date(newest).toISOString(), now).replace(/ \d+m$/, "")}` : ""} />
       ) : (
-        <Lead tone="done" focus="Nothing new" rest={sinceText(since, now)} />
+        <Lead tone="done" focus="Nothing new" rest={period} />
       )}
       {jumps.length ? <JumpCounts rows={jumps} label="What moved" className="af-jumps" /> : null}
       {shown.length ? (
