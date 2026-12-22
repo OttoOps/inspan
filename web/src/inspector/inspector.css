@@ -194,6 +194,8 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
   padding-top: 8px; border-top: 1px solid var(--border);
 }
 .insp-dc-behind { flex: 1 1 160px; min-width: 0; }
+.insp-dc-behind > .dc-behind { display: flex; flex-wrap: wrap; white-space: normal; }
+.insp-dc-behind .dc-line { overflow-wrap: anywhere; }
 .insp-dc-foot > .insp-cacts { margin-left: auto; }
 .insp-sending {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;

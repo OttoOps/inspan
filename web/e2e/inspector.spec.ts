@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, holdStream, liveStream, pane, phoneSection, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, holdStream, liveStream, pane, phoneSection, pinFonts, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -145,8 +145,30 @@ function fixture() {
   return { state, flow };
 }
 
-async function open(page: Page) {
+const SPLIT_ANSWERS = ["approve", "keep execution slots", "keep waiting tickets"];
+const LONG_EPIC = "Epic: Make every widget report its own status and list the parts people can clear";
+const UNBROKEN_EPIC = "Epic: widget_status_report_for_every_part_that_people_can_clear";
+
+function splitFixture(epic: string) {
   const { state, flow } = fixture();
+  const [card] = state.cards as Record<string, unknown>[];
+  const [run] = flow.initiatives;
+  return {
+    state: {
+      ...state,
+      cards: [
+        {
+          ...card,
+          text: 'Reply "approve" to approve this PR split, "keep execution slots" or "keep waiting tickets" to approve it with that change, or reply with other changes',
+          options: SPLIT_ANSWERS,
+        },
+      ],
+    },
+    flow: { ...flow, initiatives: [{ ...run, name: epic, progress: { ...run!.progress, done: 10, total: 15 } }] },
+  };
+}
+
+async function open(page: Page, { state, flow }: { state: unknown; flow: unknown } = fixture()) {
   await serveBoard(page, state);
   await page.route(/\/api\/flow/, (route) => route.fulfill({ status: 200, json: flow }));
   await page.route(/\/api\/msg\//, (route) => route.fulfill({ status: 200, json: { body: "The start of a long handoff, and the rest of it." } }));
@@ -157,14 +179,75 @@ async function open(page: Page) {
 
 const drawer = (page: Page) => page.getByRole("dialog");
 
-async function inspectRow(page: Page) {
+async function inspectRow(page: Page, name = /^Inspect widgets#12/) {
   if ((page.viewportSize()?.width ?? 0) <= 720) await phoneSection(page, /^Issues in progress/);
   const ix = pane(page, "issues");
   await expect(ix.locator('[data-group="run-1"] > .ix-hd')).toBeVisible();
-  const btn = ix.getByRole("button", { name: /^Inspect widgets#12/ });
+  const btn = ix.getByRole("button", { name });
   if (!(await btn.isVisible())) await ix.locator('[data-group="run-1"] > .ix-hd').click();
   await btn.click();
   return btn;
+}
+
+async function expectAnswersInCard(page: Page, width: number, epic: string) {
+  const d = drawer(page);
+  await expect.poll(async () => (await d.boundingBox())?.width).toBe(width);
+  await expect.poll(async () => d.evaluate((el) => el.getBoundingClientRect().right)).toBe(page.viewportSize()!.width);
+  const card = d.locator(".insp-dc");
+  const answers = card.getByRole("group", { name: /^Answers for/ }).getByRole("button");
+  await expect(answers).toHaveText(SPLIT_ANSWERS);
+  await expect(card.locator(".dc-line")).toHaveText(epic);
+  await expect(card.locator(".dc-left")).toHaveText("5 issues left");
+
+  for (const box of [d, d.locator(".insp-body")]) {
+    const { scroll, client } = await box.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(scroll).toBeLessThanOrEqual(client);
+  }
+
+  const { outside, overlapping, cut } = await card.evaluate((el) => {
+    const slack = 0.5;
+    const edge = el.getBoundingClientRect();
+    const parts = [...el.querySelectorAll<HTMLElement>(".insp-dc-wait, .insp-dq, .dc-line, .dc-cells, .dc-left, button")];
+    const boxes = parts.map((part) => {
+      const text = document.createRange();
+      text.selectNodeContents(part);
+      const rects = [part.getBoundingClientRect(), ...text.getClientRects()].filter((r) => r.width > 0);
+      return {
+        name: part.textContent || part.className,
+        left: Math.min(...rects.map((r) => r.left)),
+        right: Math.max(...rects.map((r) => r.right)),
+        top: Math.min(...rects.map((r) => r.top)),
+        bottom: Math.max(...rects.map((r) => r.bottom)),
+      };
+    });
+    return {
+      outside: boxes
+        .filter((b) => b.left < edge.left - slack || b.right > edge.right + slack || b.top < edge.top - slack || b.bottom > edge.bottom + slack)
+        .map((b) => b.name),
+      overlapping: boxes.flatMap((a, i) =>
+        boxes
+          .slice(i + 1)
+          .filter((b) => a.left < b.right - slack && b.left < a.right - slack && a.top < b.bottom - slack && b.top < a.bottom - slack)
+          .map((b) => `${a.name} / ${b.name}`),
+      ),
+      cut: [...el.querySelectorAll<HTMLElement>(".insp-dq, .nc-opt-text, .dc-line")]
+        .filter((t) => t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1)
+        .map((t) => t.textContent),
+    };
+  });
+  expect(outside).toEqual([]);
+  expect(overlapping).toEqual([]);
+  expect(cut).toEqual([]);
+
+  await answers.first().focus();
+  for (const [i, name] of SPLIT_ANSWERS.entries()) {
+    if (i) await page.keyboard.press("Tab");
+    const answer = answers.nth(i);
+    await expect(answer).toBeFocused();
+    await expect(answer).toHaveAttribute("data-answer", name);
+    await expect(answer).toBeInViewport({ ratio: 1 });
+  }
+  expect(await d.locator(".insp-body").evaluate((el) => el.scrollLeft)).toBe(0);
 }
 
 test.describe("desktop", () => {
@@ -290,6 +373,13 @@ test.describe("desktop", () => {
     await expect(pane(page, "needs").locator(".pane-body")).toBeFocused();
   });
 
+  test("keeps three answers and a long epic inside the card at 540 px", async ({ page }) => {
+    await pinFonts(page);
+    await open(page, splitFixture(LONG_EPIC));
+    await inspectRow(page, /^Inspect widgets#13/);
+    await expectAnswersInCard(page, 540, LONG_EPIC);
+  });
+
   test("skip links reveal and focus each core pane", async ({ page }) => {
     await open(page);
     await page.keyboard.press("Tab");
@@ -370,6 +460,20 @@ test.describe("phone", () => {
     await expect(d).toHaveCount(0);
     await expect(opener).toBeFocused();
   });
+
+  for (const [width, words, epic] of [
+    [390, "a long epic", LONG_EPIC],
+    [320, "a long epic", LONG_EPIC],
+    [320, "an epic with no spaces", UNBROKEN_EPIC],
+  ] as const) {
+    test(`keeps three answers and ${words} inside the card at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await pinFonts(page);
+      await open(page, splitFixture(epic));
+      await inspectRow(page, /^Inspect widgets#13/);
+      await expectAnswersInCard(page, width, epic);
+    });
+  }
 });
 
 test("keeps drawer text at AA contrast in both themes and layouts on every viewport", async ({ page }) => {
