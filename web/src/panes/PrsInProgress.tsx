@@ -166,15 +166,21 @@ function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup;
         ) : null}
       </div>
       <div className="pr-2">
-        <span className="pr-p peek" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
-          {parent}
-          {project ? <span className="pr-project"> · {project.name}</span> : null}
-          {subject ? <span className="pr-parent-name"> {subject}</span> : null}
+        <span className="pr-m">
+          <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
+            {parent}
+          </span>
+          <span className="pr-age num" title={at ?? src.lastUp ?? undefined}>
+            {at ? age(at, now) : (src.lastUp ?? "")}
+          </span>
+          {project || subject ? (
+            <span className="pr-of peek">
+              {project ? <span className="pr-project">{project.name}</span> : null}
+              {subject ? <span className="pr-parent-name"> {subject}</span> : null}
+            </span>
+          ) : null}
         </span>
         {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" /> : null}
-        <span className="pr-age num peek" title={at ?? src.lastUp ?? undefined}>
-          {at ? age(at, now) : (src.lastUp ?? "")}
-        </span>
       </div>
     </div>
   );

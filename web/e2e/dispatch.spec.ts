@@ -319,7 +319,7 @@ test.describe("desktop", () => {
     const v = await row.locator(".pr-v").boundingBox();
     expect(b && v && Math.abs(b.y - v.y) < 6).toBe(true);
     await slot(page, "prs", 360);
-    await expect.poll(() => row.locator(".pr-1").evaluate((el) => getComputedStyle(el).display)).toBe("grid");
+    await expect.poll(() => row.locator(".pr-t").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
     await expect
       .poll(async () => {
         const seg = await prs.locator(".pr-seg").boundingBox();
@@ -332,7 +332,7 @@ test.describe("desktop", () => {
     expect(t && badge && Math.abs(t.y - badge.y) < 6 && badge.x >= t.x + t.width).toBe(true);
     await fits(page, "prs");
     await slot(page, "prs", 240);
-    await expect.poll(() => shown(row.locator(".pr-age"))).toBe(false);
+    await expect.poll(() => shown(row.locator(".pr-m"))).toBe(false);
     await fits(page, "prs");
   });
 
@@ -1203,7 +1203,7 @@ test.describe("phone", () => {
     await page.getByRole("tab", { name: /PRs in progress/ }).click();
     const pr = page.locator('[data-key="pr:https://github.com/acme/widgets/pull/82"]');
     await expect(pr.locator(".ask-link")).toHaveText("View decision");
-    await expect.poll(() => pr.locator(".pr-1").evaluate((el) => getComputedStyle(el).display)).toBe("grid");
+    await expect.poll(() => pr.locator(".pr-t").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });
