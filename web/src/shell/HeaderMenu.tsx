@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import { IconButton } from "../layout/IconButton";
 import { Icon, type IconName } from "../layout/icons";
+import { Keys } from "./Keys";
 import { singleKey } from "./keys";
 import { menuNav, placeMenu, useMenuDismiss } from "./RowMenu";
 import "./rowMenu.css";
@@ -167,11 +168,11 @@ export function HeaderMenu({ items, button, children }: { items: readonly Header
                   >
                     <Icon name={it.icon} small />
                     <span className="hmenu-label">{it.label}</span>
-                    {check ? <span className="hmenu-check" aria-hidden="true">{it.checked ? "On" : "Off"}</span> : null}
+                    {check ? <span className="hmenu-check" aria-hidden="true" /> : null}
                     {it.keys ? (
-                      <kbd className="hmenu-keys" aria-hidden="true">
-                        {it.keys}
-                      </kbd>
+                      <span className="hmenu-keys" aria-hidden="true">
+                        <Keys of={it.keys} />
+                      </span>
                     ) : null}
                   </button>
                 );
