@@ -81,6 +81,7 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
 interface ProjectLink {
   row: ShownRow;
   combined: boolean;
+  paired: boolean;
   jump: Jump;
 }
 
@@ -93,6 +94,8 @@ function InvCells({ x, on, inspect, trace, project }: {
 }) {
   const row = project?.combined ? project.row : null;
   const ask = row?.asks[0];
+  const step = project?.paired && ask && x.work.startsWith(ask.target + " ") ? x.work.slice(ask.target.length + 1) : "";
+  const work = /^PR \d+\/\d+$/.test(step) ? step : x.work;
   const target = invTarget(x);
   const same = row && target.kind === "init";
   const label = `Inspect ${x.work} in ${x.name}`;
@@ -124,10 +127,10 @@ function InvCells({ x, on, inspect, trace, project }: {
         {row ? (
           <span className="ini-inv-sub" title={cause || undefined}>
             {x.kind !== "silent" ? <b>{why}</b> : null}
-            {hint ? `${x.kind !== "silent" ? " · " : ""}${hint}` : null}
+            {hint ? <span className="ini-inv-detail">{`${x.kind !== "silent" ? " · " : ""}${hint}`}</span> : null}
           </span>
         ) : null}
-        <span className="ini-inv-ref">{x.work}</span>
+        <span className="ini-inv-ref" title={work === x.work ? undefined : x.work}>{work}</span>
         {impact ? <span className="ini-inv-imp"><span> · </span>{impact}</span> : null}
       </span>
       {project ? <span className="ini-inv-progress"><ProgressMeter x={project.row} /></span> : null}
@@ -440,7 +443,7 @@ interface ShownRow extends GlanceRow {
   why?: string;
 }
 
-function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
+function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump; concise: boolean }) {
   const { progress: p, why = "" } = x;
   const asks = x.asks;
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
@@ -480,7 +483,7 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
       </td>
       <td className="ini-c-att">
         {asks.slice(0, ASKS_SHOWN).map((a) => (
-          <AskLink key={a.card.id} card={a.card} target={a.nth ? `${a.target} (${a.nth})` : a.target} text={`${a.target} ${askWord(a.card)}${a.nth ? ` ${a.nth}` : ""}`} className="ini-ask" jump={jump} />
+          <AskLink key={a.card.id} card={a.card} target={a.nth ? `${a.target} (${a.nth})` : a.target} text={concise && !a.nth && x.mark === "need" && askWord(a.card) === "decision" ? a.target : `${a.target} ${askWord(a.card)}${a.nth ? ` ${a.nth}` : ""}`} className="ini-ask" jump={jump} />
         ))}
         {x.asks.length > ASKS_SHOWN ? <span className="ini-ask-more num">+{x.asks.length - ASKS_SHOWN} in Needs you</span> : null}
         {launch ? <span className="ini-launch">{launch}</span> : null}
@@ -527,13 +530,24 @@ const invKey = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key)
 interface Frame {
   inv: string[];
   combined: ReadonlySet<string>;
+  pattern: Pattern;
+  wide: boolean;
   body: string[];
   rest: string[];
   foot: string[];
   notes: [string, string, string];
 }
 
-function useTightBody(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
+type Pattern = "split" | "across" | "compare" | undefined;
+
+function columnLayout(projects: Kept<ShownRow>[], signals: number): Pattern {
+  if (projects.length < 4) return;
+  if (signals) return signals < projects.length ? "split" : undefined;
+  return projects.some(({ x }) => x.asks.length > 0) ? "across" : "compare";
+}
+
+function useWideStack(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
+  const [wide, setWide] = useState(false);
   useLayoutEffect(() => {
     const el = pane.current;
     const body = el?.parentElement;
@@ -541,7 +555,9 @@ function useTightBody(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
     const check = () => {
       const m = measureFit(body);
       body.toggleAttribute("data-tight", !!m && m.first > body.clientHeight);
+      setWide(el.clientWidth >= 1180 && !!el.closest('[data-preset="stacked-dispatch"]') && !el.closest("[data-maximized]"));
     };
+    check();
     const watch = new ResizeObserver(check);
     watch.observe(body);
     watch.observe(el);
@@ -550,6 +566,7 @@ function useTightBody(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
       body.removeAttribute("data-tight");
     };
   }, [pane, ready]);
+  return wide;
 }
 
 function rowHeight(el: HTMLElement) {
@@ -641,7 +658,7 @@ export function Initiatives() {
     const go = [...root.querySelectorAll<HTMLElement>("[data-inv], tr[data-init]")].find((el) => el.dataset.key === to || el.dataset.init === to)?.querySelector<HTMLElement>(".ini-project, .ini-inv-go, .ini-go");
     if (go) focusStop(go);
   });
-  useTightBody(pane, !!shown);
+  const wide = useWideStack(pane, !!shown);
   if (!shown) return <p className="pane-note">Loading the board.</p>;
   const signature = JSON.stringify([!!glance, shown.filter.sig]);
   if (sig.current !== signature) {
@@ -685,16 +702,19 @@ export function Initiatives() {
   const rest = new Set(was?.rest ?? idle);
   const restSlots = bodySlots.filter((k) => rest.has(k.key));
   const restBlocked = restSlots.filter(({ x, gone }) => !gone && x.mark === "fail").length;
-  const combined = was?.combined ?? new Set(
-    bodySlots.flatMap(({ x }) => tabbed && !glance && x.sigs === 1 && !rest.has(x.id) && x.asks.length <= 1 &&
+  const heldLayout = was?.wide === wide ? was : null;
+  const pattern = heldLayout ? heldLayout.pattern : wide && !portfolio && !shown.filter.on && !fresh && !asOfText && !t3Text
+    ? columnLayout(bodySlots, invSlots.length) : undefined;
+  const combined = heldLayout?.combined ?? new Set(
+    bodySlots.flatMap(({ x }) => (tabbed || pattern === "split") && !glance && x.sigs === 1 && !rest.has(x.id) && x.asks.length <= 1 &&
       (x.mark === "fail" || x.mark === "pause") && !x.tag && !x.delay && !x.launch && !x.dependency && !x.stale ? [x.id] : []),
   );
-  frame.current = { inv: invSlots.map((x) => x.key), combined, body: bodySlots.map((x) => x.key), rest: [...rest], foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
+  frame.current = { pattern, wide, inv: invSlots.map((x) => x.key), combined, body: bodySlots.map((x) => x.key), rest: [...rest], foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
   if (!was) {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
   }
-  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...(portfolio && { includeRollup: true }) }, from);
+  const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id, ...((portfolio || pattern) && { includeRollup: true }) }, from);
   const leaving = (key: string) => {
     const el = [...(pane.current?.querySelectorAll<HTMLElement>("tr[data-init]") ?? [])].find((r) => r.dataset.init === key);
     if (el) sizes.current.set(key, rowHeight(el));
@@ -703,7 +723,7 @@ export function Initiatives() {
   const row = ({ key, x, gone }: Kept<ShownRow>) => {
     if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} request={glance && focusKey.current === key ? focusAsk.current : null} />;
     const on = isInspected(current, { kind: "init", key: x.id });
-    return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
+    return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} concise={!!pattern} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
   };
   const showHeld = () => {
     setProject(null);
@@ -789,7 +809,7 @@ export function Initiatives() {
     const flagged = new Set(invSlots.map(item => item.x.init));
     for (const { x } of bodySlots) {
       if (!flagged.has(x.id)) continue;
-      links.set(x.id, { row: x, combined: combined.has(x.id), jump });
+      links.set(x.id, { row: x, combined: combined.has(x.id), paired: pattern === "split", jump });
     }
   }
   const content = (
@@ -798,6 +818,7 @@ export function Initiatives() {
       className="ini-pane"
       data-fit=""
       data-glance={glance ? "" : undefined}
+      data-pattern={pattern}
       onFocus={track}
       onBlur={untrack}
     >

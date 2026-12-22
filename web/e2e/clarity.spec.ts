@@ -88,12 +88,37 @@ test("keeps both investigations and full progress beside their actions", async (
   await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1440, height: 900 });
   const rows = page.locator("[data-pane=initiatives] [data-inv]");
   await expect(rows).toHaveCount(2);
+  const projects = page.locator("[data-pane=initiatives] [data-init]");
+  await expect(projects).toHaveCount(INITIATIVES.length);
+  const ids = await projects.evaluateAll(els => els.map(el => el.getAttribute("data-init")));
+  expect(ids.sort()).toEqual(INITIATIVES.map(p => p.id).sort());
+  for (const project of await projects.all()) await expect(project).toBeInViewport({ ratio: 1 });
+  const links = projects.locator("[data-ask]");
+  await expect(links).toHaveCount(6);
+  for (const link of await links.all()) {
+    await expect(link).toBeInViewport({ ratio: 1 });
+    expect(await link.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })).toBe(true);
+  }
   for (const row of await rows.all()) {
     const meter = row.locator(".ini-inv-progress .ini-txt");
     await expect(meter).toBeInViewport({ ratio: 1 });
     expect(await meter.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
     for (const button of await row.getByRole("button").all()) await expect(button).toBeInViewport({ ratio: 1 });
   }
+});
+
+test("opens the correct decision from a project with two waiting tickets", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop stack");
+  await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1440, height: 900 });
+  const sync = page.locator('[data-pane=initiatives] [data-init="run-sync"]');
+  const decisions = sync.getByRole("button", { name: /View the decision/ });
+  await expect(decisions).toHaveCount(2);
+  await sync.getByRole("button", { name: /decision for ledger#102/ }).click();
+  await expect(page.locator('.nc[data-card="c5"]')).toBeFocused();
+  await expect(page.locator('.nc[data-card="c5"]')).toContainText("Batch size");
 });
 
 test("draws the actual completed fraction, including zero, and no bar for unknown totals", async ({ page, isMobile }) => {
@@ -118,8 +143,9 @@ test("draws the actual completed fraction, including zero, and no bar for unknow
 test("the drawer draws the same fraction as the project and lists the actual work", async ({ page, isMobile }) => {
   test.skip(isMobile, "all projects at once");
   await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1440, height: 2400 });
-  const row = page.locator("[data-pane=initiatives] tr[data-init]").filter({ hasText: "1/6 done" }).first();
-  await row.locator(".ini-go").click();
+  const row = page.locator("[data-pane=initiatives] [data-init]").filter({ hasText: "1/6 done" });
+  await expect(row).toHaveCount(1);
+  await row.locator(".ini-project, .ini-go").click();
   const meter = page.getByRole("dialog").getByRole("region", { name: "Run progress" });
   await expect(meter).toContainText("1/6 done");
   await expect(meter.getByText(/1 running/)).toBeVisible();
@@ -133,7 +159,7 @@ test("gives each project one status in every view", async ({ page, isMobile }) =
   await open(page, board, "stacked-dispatch", { width: 1440, height: 2400 });
   const table = page.locator('[data-pane="initiatives"] tr[data-init]');
   await expect(table.first()).toBeVisible();
-  const dispatch = await statusOf(page, '[data-pane="initiatives"] tr[data-init]', "init");
+  const dispatch = await statusOf(page, '[data-pane="initiatives"] [data-init]', "init");
   expect(Object.keys(dispatch).length).toBeGreaterThan(5);
   expect(Object.values(dispatch)).not.toContain("");
 

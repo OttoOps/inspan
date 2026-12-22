@@ -986,7 +986,11 @@ test.describe("Initiatives holds still while it is in use", () => {
   test("holds while its list is scrolled a little from the top", async ({ page }) => {
     await page.clock.install();
     await page.setViewportSize({ width: 1440, height: 900 });
-    const first = evidenceBoard();
+    const base = evidenceBoard();
+    const more = Array.from({ length: 8 }, (_, i) => ({
+      ...ticket(300 + i), label: `service-${i}#1`, issue: `acme/service-${i}#1`, repo: `acme/service-${i}`,
+    }));
+    const first = { ...base, tree: [...(base.tree as Tree), ...more] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
