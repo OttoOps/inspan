@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, contrast, gateCards, liveStream, pinFonts, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, fromMenu, gateCards, liveStream, pinFonts, serveBoard, watchCsp } from "./board";
 
 const OFFER = { current: "0.35.0", latest: "0.36.0", available: true, notes: null, command: "inspan update" };
 
@@ -154,6 +154,27 @@ for (const layout of ["dispatch", "workspace"] as const) {
     });
   });
 }
+
+test("the version button stays inside the header when text labels wrap it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the logo has a taller row of its own on a phone");
+  const board = state();
+  const skills = { present: true, release: "0.35.0", installed: "0.34.0", fix: "inspan skills update", fixes: ["inspan skills update"], missingSteps: [] };
+  await open(page, { board: { ...board, service: { ...board.service, skills } } });
+  await fromMenu(page, "Show text labels");
+  await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
+  let shortest = Infinity;
+  for (let width = 1400; width >= 740; width -= 20) {
+    await page.setViewportSize({ width, height: 900 });
+    const { bar, button, tools } = await page.evaluate(() => {
+      const at = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect;
+      return { bar: at("header.top"), button: at(".top .ver-btn"), tools: at(".top .tools") };
+    });
+    if (tools.top > bar.top) shortest = Math.min(shortest, tools.top - bar.top);
+    expect(button.top, `top at ${width}`).toBeGreaterThanOrEqual(bar.top);
+    expect(button.bottom, `bottom at ${width}`).toBeLessThanOrEqual(bar.bottom);
+  }
+  expect(shortest, "the logo's row once the tools wrap below it").toBeLessThan(40);
+});
 
 test("in Focus the version sits over the strip's Needs you button, and Escape closes it without leaving Focus", async ({ page, isMobile }) => {
   test.skip(isMobile, "Focus runs at a desktop width");
