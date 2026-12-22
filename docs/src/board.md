@@ -146,8 +146,10 @@ progress a little wider. Each pane first gets the height of its first row:
 Needs you's first row of tiles, or one line when nothing waits; Initiatives'
 first initiative, or the first item or notice under Needs investigation; and
 the first ticket and pull request below, at least 120 px. Needs you then
-takes more whole rows while the room lasts, and Initiatives fits whole rows
-up to 168 px, with no part of the next row in view. When the window is too
+takes more whole rows while the room lasts. Initiatives shows its whole list
+when that is at most 320 px tall, or as many whole rows as fit, while the
+panes below keep 236 px. A longer list fits whole rows up to 168 px. No part
+of the next row is in view. When the window is too
 short for every first row, Needs you gives up room first, down to the bottom of
 the answers on its first row of tiles; the titles, text and question threads
 below the answers then scroll within Needs you, and the answers keep their
@@ -204,7 +206,13 @@ dependency also turns the Initiatives count red, in every preset and on the
 phone section bar. PRs in progress
 counts stay neutral, since a failing PR shows on its row. The phone section bar and the
 Workspace sidebar count the same way and add no mark of their own: the
-Needs you count already says a decision waits. A folded pane's header also says what its hidden body would
+Needs you count already says a decision waits. The phone's Initiatives tab
+counts the blocked initiatives with active work, as Glance does. Its list
+folds the ones with no active work into one line, such as
+`15 with no active work · 4 blocked`. In Dispatch, Initiatives lists the
+blocked ones first, since the cards in Needs you already name what waits on
+you. The phone's Issues tab opens with up to two lines of **Moving** work.
+Tap one to go to its ticket. A folded pane's header also says what its hidden body would
 have shown, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. A maximized pane keeps
 the same header. Expand opens it again. Collapse is
@@ -235,16 +243,22 @@ below, quiet. The
 [verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
 records these layouts at each reference size.
 
-An initiative has one status and one reason wherever the board shows them:
-[Glance](#glance), the Initiatives table, the Issues in progress headers, the
-grouped graph on Queue and the inspector. The words are `Blocked`,
-`Blocked on you`, `Stalled`, `Needs you`, `Advancing`, `Ready`, `Waiting`,
-`Snoozed`, `Idle`, `Status unconfirmed` and `Completed`. Stopped
-work comes first, so an initiative with a failed worker beside a running one
-reads `Blocked`. How long a stalled initiative has been silent is a detail
-beside the word, such as `Stalled` with `6h`. The status covers all of the
-initiative's work, so a filter that hides a ticket or a card doesn't change
-it.
+An initiative has one status, one name and one reason wherever the board
+shows them: [Glance](#glance), the Initiatives table, the Issues in progress
+headers, the grouped graph on Queue and the inspector. PRs in progress uses
+the same name. The words are `Blocked`, `Blocked on you`, `Stalled`,
+`Needs you`, `Advancing`, `Ready`, `Waiting`, `Snoozed`, `Idle`,
+`Status unconfirmed` and `Completed`. Stopped work comes first, so an
+initiative with a failed worker beside a running one reads `Blocked`. How
+long a stalled initiative has been silent is a detail beside the word, such
+as `Stalled` with `6h`. The status covers all of the initiative's work, so a
+filter that hides a ticket or a card doesn't change it. A state that every
+row of a group shares is said once in the group's header.
+
+Lists move only to show a change. An item that arrives fades in, one that
+changes place slides there, and a status that changes fades to its new word.
+A refresh with the same content moves nothing, a row under the pointer or
+focus stays put, and reduced motion turns all of it off.
 
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
   become a tile, blockers first. Tiles fill as many columns at least 340 px
@@ -276,8 +290,8 @@ it.
   target with its owner and repository, such as `PR acme/storefront#807` on
   a `catalog#48` card, `MR gitlab.acme.example/group/gizmo!48`, or
   `issue acme/widgets#12` when the card names no pull request. The host
-  shows for every forge except github.com and gitlab.com. When the card's worker is on a step,
-  the line ends with `Step 2 of 4`. The target is the pull request a merge
+  shows for every forge except github.com and gitlab.com. When the card's worker is on a step
+  of a ticket with several, the line ends with `Step 2 of 4`. The target is the pull request a merge
   gate's `here:` link points at, else the one pull request the card text
   names, else the one the card's full message links; a card whose text names
   two takes the one its ask links, else the one its message links. A
@@ -627,7 +641,10 @@ it.
   differs, and its age. The title is the worker's `humanTitle` or
   `issueTitle`, else the ticket's, so it names the issue the pull request
   closes. A pull request waiting on a merge gate keeps its readiness pill
-  and adds a `View decision` link back to the card. A pull request in
+  and adds a `View decision` link back to the card. When three or more rows
+  of an open group of four or more share its most common state, the group's header counts
+  them beside the state's mark, such as `5 ready`, and those rows show the
+  mark alone. A pull request in
   another repository than its ticket's names its owner and repository, such
   as `PR acme/storefront#807` beside `catalog#48`, here, in a folded group's
   header and on the ticket's row in Issues in progress.
@@ -848,7 +865,7 @@ issues, initiatives or runs the board holds:
   own. With nothing ready, it says why:
   every ready issue is held by a flow run (marked Paused when paused runs
   hold them all, Held otherwise), every issue waits on other work
-  (with the open runs and a button for the top bottleneck), the flow skipped
+  (with the open runs and a button that says what the top bottleneck holds up), the flow skipped
   the rest, only runs are open, the queue is empty (with how issues join
   it), the flow queue is off or not enabled, or it could not be read (with
   Retry). A last read kept after a failed refresh, or one GitHub could not
@@ -933,7 +950,10 @@ bottom:
   you open it: where ticket launches go, over a time range you pick.
   [The routing panel](#the-routing-panel) covers what it shows.
 
-**Activity & Settled** holds the activity feed beside the finished tickets:
+**Activity & Settled** opens with what changed since you last looked, or in the
+last hour, such as `3 tickets changed`. Under it, each kind of change, such as
+`3 merged` or `4 started`, opens the list of what it counts. When nothing
+changed it says so. Below are the activity feed and the finished tickets:
 
 - **Activity.** Notes and events from tickets, the latest `board.feed` (50)
   of them, under the ticket and worker that sent them. Runs from the same
@@ -4243,6 +4263,14 @@ issue, after its pull request closes or its worker or ticket finishes, or
 after you restore it. A Needs you card about the issue routes the entry to
 that card, so the same question doesn't wait in two places.
 
+Triage opens with how many reports wait, how many are new today, the age of
+the oldest, and the newest one by name. Select the newest to go to its row.
+Under that, a line for each group jumps to it. Kind, Repository,
+Filing thread and Newest pick the grouping. Kind shows while
+[`decisions.glance`](config.md#board-decisions) is on. It sorts reports into
+broken, improvements and upkeep, and leaves any the model isn't sure about
+under Not sorted yet.
+
 On the page, the Triage tab (`#issues`, shortcut `2` or `g n`) always shows the
 global `counts.newIssues`, the `triage` entries, so a routed or closed entry
 never adds to it. The view opens on To triage, and Unverified, Routed, Closed
@@ -4346,8 +4374,8 @@ a skip, raises a card or launches anything.
 - The heading counts the ready issues and shows the flow slots free now,
   such as "1 of 3 free". Under the Refresh button the panel spells the slots
   out: "1 of 3 flow slots free · launch: ask", which limit holds the queue
-  (the flow limit, or the ticket cap or execution slots when they leave less
-  than the flow limit would), what the launch mode does with a free slot,
+  when it is not the flow limit itself (the ticket cap or execution slots,
+  when they leave less than the flow limit would), what the launch mode does with a free slot,
   and the scope of the rows. Flow slots are `flow.maxTickets`, apart from
   the global caps the telemetry line counts.
 - The tab, the heading count and the Ready rows count the same list, the
@@ -5067,14 +5095,15 @@ initiatives arrives Grouped and a smaller one arrives with every issue drawn;
 once you pick Grouped or All issues, this browser keeps that choice.
 
 - **Grouped.** One summary node per initiative, in the order the Initiatives
-  table uses, then initiatives with no open ticket, then finished epics
-  (`Completed`), and Standalone last.
-  Together they hold every graph node: each shows its name, status and reason,
-  scope and graph node count, progress, the execution slots its tickets hold
-  (`+w`, titled `+ watcher`, when an epic watcher is among them, which holds
-  none), running and waiting counts with any blocked, failed, needs-you,
-  idle or paused tickets between them,
-  and the blocker edges that cross into or out of it, such as
+  table uses. Each shows its name, status, progress and reason, and the
+  initiatives it holds up, such as `Holds up Billing`. Five or more
+  initiatives with no ticket and nothing ready to start fold into one line, such as `16 quiet projects` with how many
+  are blocked, waiting or done, and open in place. The filter opens the fold
+  when a match is inside it. The tooltip and accessible name keep the rest:
+  scope and graph node count, the execution slots its tickets hold (`+w`,
+  titled `+ watcher`, when an epic watcher is among them, which holds none),
+  the count of tickets in each state, and the blocker edges that cross into
+  or out of it, such as
   `→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)` or
   `← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)`. A Jira or
   GitLab group reads `local state only (no GitHub dependency edges)`. Above
