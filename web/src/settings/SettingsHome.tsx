@@ -63,6 +63,7 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
       links: "Reminders, replies and limits",
       decisions: "Suggestions and local models",
       typesafe: "API key and hosted questions",
+      components: "Inspan, Sidepull and Drawbar",
       runtime: "Timeouts, run limits and updates",
       upstreams: "MCP servers and blocked tools",
       json: "Full configuration and defaults",

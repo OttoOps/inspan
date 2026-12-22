@@ -14,7 +14,7 @@ pub const RELEASES: &str = "https://github.com/OttoOps/inspan/releases";
 pub const RELEASES_ENV: &str = "INSPAN_RELEASES_URL";
 pub const NO_CHECK_ENV: &str = "INSPAN_NO_UPDATE_CHECK";
 pub const CLI_FRESH: SignedDuration = SignedDuration::from_hours(24);
-pub const SERVICE_EVERY: Duration = Duration::from_secs(3600);
+pub const SERVICE_EVERY: Duration = Duration::from_secs(55 * 60);
 const CACHE_FILE: &str = "update-check.json";
 const CHECK_DEADLINE: Duration = Duration::from_secs(10);
 
@@ -106,7 +106,7 @@ pub fn releases_url() -> Result<String> {
     checked_releases(&url)
 }
 
-fn checked_releases(url: &str) -> Result<String> {
+pub(crate) fn checked_releases(url: &str) -> Result<String> {
     let url = url.trim_end_matches('/').to_string();
     let Ok(parsed) = reqwest::Url::parse(&url) else { bail!("{RELEASES_ENV} is not a URL") };
     if !parsed.username().is_empty() || parsed.password().is_some() {

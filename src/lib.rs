@@ -21,6 +21,7 @@ pub mod claude_usage;
 pub mod clock;
 pub mod codehost;
 pub mod codex_mcp;
+pub mod components;
 pub mod config;
 pub mod config_edit;
 pub mod config_reload;

@@ -164,7 +164,7 @@ fn x86_libgomp(ldconfig: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn machine() -> String {
+pub(crate) fn machine() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: gethostname writes at most buf.len() bytes into a buffer we own.
     let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
@@ -173,7 +173,7 @@ fn machine() -> String {
 }
 
 #[cfg(not(unix))]
-fn machine() -> String {
+pub(crate) fn machine() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
@@ -844,6 +844,12 @@ impl Manager {
             return Err(anyhow!(damaged()));
         }
         Ok(sanitized(rec))
+    }
+
+    pub(crate) fn recorded_version(&self) -> Option<crate::release::Version> {
+        let record = self.read_record().runtime?;
+        let version = crate::release::Version::parse(&record.version)?;
+        (version.pre.is_none() && worker_runs(&self.runtime_dir(&record.dir))).then_some(version)
     }
 
     fn read_record(&self) -> Record {

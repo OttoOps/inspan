@@ -20,6 +20,8 @@ pub fn spawn(wf: Arc<Wf>, dir: PathBuf) {
     if check_disabled(true) {
         return;
     }
+    let companions = wf.clone();
+    tokio::spawn(async move { companions.follow_components().await });
     let Ok(releases) = releases_url() else { return };
     let stream = (releases == RELEASES).then_some(STREAM);
     tokio::spawn(async move { follow(&wf, &dir, &releases, stream).await });
@@ -59,11 +61,9 @@ enum Event {
 
 async fn run(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {
     let (tx, mut rx) = mpsc::channel(1);
-    let mut online = false;
     let mut due = Instant::now() + MIN_GAP;
     let mut earliest = Instant::now();
     let mut retry = Duration::from_secs(30);
-    let mut pending = true;
     let mut announced = None;
     let listen = listen(stream, tx);
     tokio::pin!(listen);
@@ -71,16 +71,10 @@ async fn run(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {
         let published = tokio::select! {
             () = &mut listen => return,
             () = wf.release_refresh.notified() => false,
-            () = sleep_until(due), if pending || !online => false,
+            () = sleep_until(due) => false,
             event = rx.recv() => match event {
-                Some(Event::Offline) => {
-                    online = false;
-                    continue;
-                }
-                Some(Event::Open) => {
-                    online = true;
-                    false
-                }
+                Some(Event::Offline) => continue,
+                Some(Event::Open) => false,
                 Some(Event::Published) => true,
                 None => return,
             }
@@ -96,14 +90,15 @@ async fn run(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {
                     announced = Some(v.clone());
                     tracing::info!(latest = %v, "a newer inspan release is out; run `inspan update`");
                 }
+                wf.host_checked(Some(&v));
                 wf.release_found(v);
                 retry = Duration::from_secs(30);
-                pending = published && unchanged;
+                let pending = published && unchanged;
                 due = Instant::now() + if pending { retry } else { SERVICE_EVERY };
             }
             Err(e) => {
                 tracing::debug!("update check: {e:#}");
-                pending = true;
+                wf.host_checked(None);
                 due = Instant::now() + retry;
                 retry = (retry * 2).min(SERVICE_EVERY);
             }

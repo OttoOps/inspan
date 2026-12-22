@@ -2896,6 +2896,15 @@ async fn delete_unridden(State(web): State<Web>, remote: Option<Extension<Settin
     unridden_done(&web, remote, "remove", done, StatusCode::OK)
 }
 
+async fn get_components(State(web): State<Web>) -> Response {
+    json_ok(StatusCode::OK, json!(web.app.wf.components().await))
+}
+
+async fn check_components(State(web): State<Web>) -> Response {
+    web.app.wf.check_components(true).await;
+    get_components(State(web)).await
+}
+
 async fn post_update_check(State(web): State<Web>) -> Response {
     if !crate::release::check_disabled(web.app.config().update_check) {
         web.app.wf.release_refresh.notify_one();
@@ -2919,10 +2928,34 @@ async fn get_update_restart(State(web): State<Web>) -> Response {
     json_ok(StatusCode::OK, json!(web.app.wf.restart_view()))
 }
 
+async fn update_inspan_component(State(web): State<Web>, raw: Bytes) -> Response {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Requested {
+        version: String,
+    }
+    let Some(version) =
+        serde_json::from_slice::<Requested>(&raw).ok().and_then(|b| crate::release::Version::parse(&b.version))
+    else {
+        return error(StatusCode::BAD_REQUEST, "Choose an Inspan release.");
+    };
+    if !web.app.wf.component_offered(&version) {
+        return error(StatusCode::CONFLICT, "Check again and review the current release.");
+    }
+    update_response(&web, web.app.wf.start_selected(&version).await)
+}
+
 async fn post_update(State(web): State<Web>) -> Response {
+    update_response(&web, web.app.wf.start_update().await)
+}
+
+fn update_response(
+    web: &Web,
+    result: Result<crate::board_update::UpdateProgress, Box<crate::board_update::StartRefused>>,
+) -> Response {
     use crate::board_update::{ALREADY_UPDATING, StartRefused, UpdateRefused, UpdateStarted};
     let refused = |status, error: String, progress| json_ok(status, json!(UpdateRefused { error, progress }));
-    match web.app.wf.start_update().await.map_err(|e| *e) {
+    match result.map_err(|e| *e) {
         Ok(progress) => json_ok(StatusCode::ACCEPTED, json!(UpdateStarted { progress })),
         Err(StartRefused::Busy(progress)) => refused(StatusCode::CONFLICT, ALREADY_UPDATING.into(), progress),
         Err(StartRefused::Unavailable) => refused(
@@ -2963,6 +2996,9 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/workflow/repos/{slot}", put(put_repo_override).delete(delete_repo_override))
         .route("/api/models/repos/{role}", put(put_repo_model).delete(delete_repo_model))
         .route("/api/models/projects/{role}", put(put_project_model).delete(delete_project_model))
+        .route("/api/settings/components", get(get_components))
+        .route("/api/settings/components/check", post(check_components))
+        .route("/api/settings/components/inspan", post(update_inspan_component))
         .route("/api/update", post(post_update))
         .route("/api/update/check", post(post_update_check))
         .route("/api/update/offer/dismiss", post(dismiss_update_offer))
