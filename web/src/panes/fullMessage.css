@@ -82,8 +82,7 @@
   letter-spacing: -0.02em;
   color: var(--fg);
 }
-.fm-top h2:focus { outline: none; }
-.fm-top h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+.fm-top h2:is(:focus, :focus-visible) { outline: none; }
 .fm-close {
   flex: none;
   margin-left: auto;
@@ -238,7 +237,7 @@
 }
 
 .fm-dock {
-  flex: 0 1 auto;
+  flex: none;
   min-height: 0;
   max-height: 68%;
   overflow-y: auto;
@@ -468,4 +467,8 @@
   .nc-dlg-opt:not(:has(.fm-why)) .fm-ans {
     min-height: 44px;
   }
+}
+@media (max-height: 480px) and (max-width: 899px) {
+  .fm-layout { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .fm-reader, .fm-dock { overflow: visible; max-height: none; }
 }
