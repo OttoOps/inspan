@@ -866,7 +866,8 @@ async fn a_wait_that_changes_while_the_local_worker_is_busy_is_never_sent() {
 
 async fn glancing(l: Local, activity: bool) -> (Board, Arc<Mock>, Arc<Client>, tempfile::TempDir) {
     let wf = &l.f.h.app.wf;
-    let decisions = json!({ "provider": "unridden", "activity": activity, "glance": true });
+    let decisions =
+        json!({ "provider": "unridden", "activity": activity, "glance": true, "unridden": wf.unridden_run_config() });
     std::fs::write(l.f.h.dir.path().join("inspan-config.json"), json!({ "decisions": decisions }).to_string()).unwrap();
     wf.reload_config().await.unwrap();
     wf.set_wait_scan_every(Some(Duration::from_secs(3600)));
@@ -1777,6 +1778,28 @@ mod linked {
         assert_eq!(native_launches(&dir).len(), 1);
         l.no_hosted_request();
         f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn glance_judgments_run_on_the_linked_worker_without_python() {
+        let (l, dir) = linked_setup(r#"shift; exec "$0" "$@""#, false, GEMMA_API_MODEL, false, false).await;
+        std::fs::write(dir.join("control.json"), json!({ "modelId": GEMMA_API_MODEL }).to_string()).unwrap();
+        ready(&l).await;
+        let (b, mock, client, _keys) = glancing(l, false).await;
+        assert_eq!(b.f.h.app.wf.unridden_run_config().effective_server(), UnriddenServer::Linked);
+        file_report(&b.f, 41, "Import crashes").await;
+        b.f.h.app.wf.scan_sense();
+        glance_idle(&b.f).await;
+        let state = b.send("GET", "/api/state", None).await.1;
+        assert_eq!(state["sense"]["provider"], "unridden", "{state}");
+        assert_eq!(state["sense"]["reports"].as_object().unwrap().len(), 1, "{state}");
+        let metrics = b.f.h.app.wf.sense_metrics();
+        assert_eq!((metrics.calls, metrics.answered, metrics.errors), (1, 1, 0));
+        assert_eq!((client.asked(), mock.requests()), (0, 0));
+        let launches = native_launches(&dir);
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0]["pythonEnv"], json!([]));
+        b.f.manager.shutdown_worker().await;
     }
 
     #[tokio::test]
