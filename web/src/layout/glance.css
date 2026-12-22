@@ -21,7 +21,6 @@
   }
   & .glance-menu[aria-expanded="false"] ~ .views:not(:focus-within) { display: none; }
   & > .top:has(.glance-menu[aria-expanded="false"]) + .tele:not(:focus-within):not(:has(.stale, .conn:not([data-tone="ok"]), .fbar[data-open], .fb-n, .fb-new, [aria-expanded="true"])) { display: none; }
-  & .phone-bar { order: 2; border-top: 1px solid var(--border); border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
 }
 @media (max-width: 409px) {
   .app:has(.phone-page[role="tabpanel"]) > .top {

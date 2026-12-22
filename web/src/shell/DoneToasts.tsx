@@ -60,10 +60,17 @@ function DoneToast({ notice, onDismiss, onActivity }: { notice: Notice; onDismis
   );
 }
 
-const BARS = ".app > .top, .app > .tele, .phone-bar";
+const BARS = ".app > .top, .app > .tele";
+const TABS = ".phone-bar";
+const TABS_GAP = 8;
 const LINE = ".nc-clear";
 
 const shown = (el: HTMLElement | null) => (el && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : !el.closest("[hidden]")) ? el : null);
+
+function tabsFloor(): number {
+  const r = document.querySelector<HTMLElement>(TABS)?.getBoundingClientRect();
+  return r?.height ? Math.round(r.top) - TABS_GAP : 0;
+}
 
 function lineFloor(dock: HTMLElement): number {
   const line = document.querySelector<HTMLElement>(LINE);
@@ -87,8 +94,8 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     const bars = [...document.querySelectorAll<HTMLElement>(BARS)];
     const top = Math.max(0, ...bars.map((b) => Math.round(b.getBoundingClientRect().bottom)));
     el.style.setProperty("--done-dock-top", `${top}px`);
-    const floor = lineFloor(el);
-    if (floor) el.style.setProperty("--done-dock-floor", `${floor}px`);
+    const floor = Math.min(...[lineFloor(el), tabsFloor()].filter(Boolean));
+    if (Number.isFinite(floor)) el.style.setProperty("--done-dock-floor", `${floor}px`);
     else el.style.removeProperty("--done-dock-floor");
     el.toggleAttribute("data-full", el.scrollHeight > el.clientHeight + 1);
   };
@@ -109,7 +116,7 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     const watch = new ResizeObserver(() => place());
     const bind = () => {
       watch.disconnect();
-      for (const b of document.querySelectorAll<HTMLElement>(BARS)) watch.observe(b);
+      for (const b of document.querySelectorAll<HTMLElement>(`${BARS}, ${TABS}`)) watch.observe(b);
       if (dock.current) watch.observe(dock.current);
       const line = document.querySelector<HTMLElement>(LINE);
       if (line) watch.observe(line);
