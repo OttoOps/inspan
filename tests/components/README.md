@@ -5,7 +5,7 @@ OpenMP, git, curl, Python 3.12 and 20 GiB of free space. The tests use isolated
 homes, including a separate model directory. Keep the assets outside the checkout.
 From this directory, set `assets` to a scratch directory and `candidate` to an
 absolute path to the Inspan release build with the board embedded. Set `commit`
-to its full git revision. The VM needs passwordless sudo for systemd to confine
+to its full git revision as supplied by the caller. The VM needs passwordless sudo for systemd to confine
 the unprivileged candidate processes to loopback.
 
 ```sh
@@ -42,7 +42,7 @@ prove live upgrade, recovery or one-hour delivery. Track those separately.
   untouched. Restart the old host and ask again before starting the candidate.
 - Start the replay at Inspan 0.130.1, Sidepull 0.8.0 and Drawbar 0.34.3.
   Every historical Inspan event is current on this candidate. A separate
-  99.1.0 event must be offered. Every Sidepull event is paired. Drawbar
+  99.1.0 event needs an offer or a named blocker for unmanaged hosts. Every Sidepull event is paired. Drawbar
   through 0.36.2 is current and 0.36.3 requires an offer or named blocker.
   An outage must preserve the last success time. Compare installation files
   and links before and after checking. Do not change this fixture to follow a

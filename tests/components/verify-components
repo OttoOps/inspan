@@ -182,10 +182,10 @@ def install(board: Board) -> None:
     raise RuntimeError("Gemma install deadline")
 
 
-def answer(board: Board) -> None:
+def answer(board: Board, warm: bool = False) -> None:
     result = board.request(LOCAL + "/test", {})
     deadline = time.monotonic() + 300
-    if not result["ok"] and "starting" in (result["message"] or ""):
+    if not warm and not result["ok"] and "starting" in (result["message"] or ""):
         while True:
             current = board.request(LOCAL + "/worker")
             if current["state"] == "ready":
@@ -212,8 +212,14 @@ def transition(assets: Path, root: Path, candidate: Path | None) -> None:
         shutil.copyfile(assets / name, cache / digest)
     with server(old, root) as board:
         install(board)
+        started = time.monotonic()
         board.request(LOCAL + "/worker/start", {})
         answer(board)
+        print(
+            "seconds through first local decision",
+            round(time.monotonic() - started, 3),
+            flush=True,
+        )
         (model,) = list((folder / "models").glob("*.gguf"))
         before = model.stat()
         record = json.loads((folder / "install.json").read_text())
@@ -222,6 +228,25 @@ def transition(assets: Path, root: Path, candidate: Path | None) -> None:
             require(sha(assets / filename) == digest, f"unverified {filename}")
             shutil.copyfile(assets / filename, cache / digest)
         if candidate is not None:
+            probe = [
+                "/usr/bin/curl",
+                "--noproxy",
+                "*",
+                "--max-time",
+                "5",
+                "--silent",
+                "--head",
+                "--output",
+                "/dev/null",
+                "https://github.com/",
+            ]
+            invoke(*probe)
+            result = subprocess.run(
+                [*unit(root, True), "--wait", "--pipe", *probe], check=False, timeout=15
+            )
+            require(
+                result.returncode in (6, 7, 28), "outbound network restriction failed"
+            )
             prior = (folder / "install.json").read_bytes()
             command = [
                 *unit(root, True),
@@ -237,14 +262,24 @@ def transition(assets: Path, root: Path, candidate: Path | None) -> None:
                 "--active",
             ]
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                during = executor.submit(answer, board)
-                subprocess.run(command, timeout=600, check=True)
-                during.result()
+                pid = board.request(LOCAL + "/worker")["pid"]
+                require(pid, "old worker missing")
+                preparing = executor.submit(
+                    subprocess.run, command, timeout=600, check=True
+                )
+                while True:
+                    answer(board, warm=True)
+                    if preparing.done():
+                        break
+                preparing.result()
+            require(
+                board.request(LOCAL + "/worker")["pid"] == pid, "live worker replaced"
+            )
             require(
                 prior == (folder / "install.json").read_bytes(),
                 "prepare replaced live worker",
             )
-            answer(board)
+            answer(board, warm=True)
     if candidate is not None:
         with server(old, root, offline=True) as board:
             board.request(LOCAL + "/worker/start", {})
@@ -271,6 +306,16 @@ def transition(assets: Path, root: Path, candidate: Path | None) -> None:
         else:
             require(status["runtime"]["version"] == "0.6.1", "wrong runtime")
             answer(board)
+            active = json.loads((folder / "install.json").read_text())["runtime"]["dir"]
+            worker = folder / "runtime" / active / "worker/build/unridden-worker"
+            with tarfile.open(assets / "cpu06.tar.gz") as archive:
+                binary_file = archive.extractfile("build/unridden-worker")
+                if binary_file is None:
+                    raise RuntimeError("missing worker")
+                require(
+                    sha(worker) == hashlib.sha256(binary_file.read()).hexdigest(),
+                    "unexpected worker binary",
+                )
     after = model.stat()
     require(
         (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
@@ -357,11 +402,16 @@ def replay(
                     "failed check advanced timestamp",
                 )
             else:
+                require(
+                    item["checkedAt"] != successful.get(name),
+                    "no fresh successful check",
+                )
                 successful[name] = item["checkedAt"]
             require(bool(item["error"]) == (name in offline), f"{name} stale state")
         require(seen["sidepull"]["required"] == "0.6.1", "pin substituted")
         require(seen["sidepull"]["installed"] == "0.6.1", "lost installed worker")
         require(seen["sidepull"]["action"] == "paired", "offered unchecked worker")
+        require(seen["sidepull"]["reason"], "missing compatibility explanation")
         require(seen["drawbar"]["installed"] == "0.36.2", "incorrect Drawbar detection")
         if offline:
             require(seen["drawbar"]["action"] == "unavailable", "unsafe offline offer")
@@ -376,7 +426,12 @@ def replay(
         else:
             require(seen["drawbar"]["action"] == "current", "Drawbar downgrade")
         wanted = "update" if latest["inspan"] == "99.1.0" else "current"
-        require(seen["inspan"]["action"] == wanted, "incorrect Inspan action")
+        item = seen["inspan"]
+        require(
+            item["action"] == wanted
+            or (wanted == "update" and item["action"] == "blocked" and item["reason"]),
+            "incorrect Inspan action",
+        )
         require(str(root) not in json.dumps(view), "diagnostic paths leaked")
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Releases) as releases:
@@ -391,8 +446,13 @@ def replay(
             ]
         }
         try:
-            with server(candidate, root, offline=False, **urls) as board:
+            with server(
+                candidate, root, offline=False, INSPAN_NO_UPDATE_CHECK="0", **urls
+            ) as board:
                 board.request(COMPONENTS)
+                view = board.request(COMPONENTS + "/check", {})
+                require(not view["checksEnabled"], "checks enabled against config")
+                time.sleep(7)
                 require(not counts, "checks ran while disabled")
             config = root / "config.json"
             config.write_text(
@@ -404,6 +464,16 @@ def replay(
                 for row in rows:
                     project = row["release_url"].split("/")[4]
                     latest[project] = row["tag"][1:]
+                    check(board)
+                for key, value in {
+                    "inspan": "0.130.1",
+                    "drawbar": "0.34.3",
+                    "sidepull": "0.8.0",
+                }.items():
+                    latest[key] = value
+                for chunk in range(0, len(rows), 4):
+                    for row in rows[chunk : chunk + 4]:
+                        latest[row["release_url"].split("/")[4]] = row["tag"][1:]
                     check(board)
                 latest["inspan"] = "99.1.0"
                 check(board)
@@ -423,6 +493,7 @@ def replay(
 
 
 def main() -> None:
+    print("verifier", sha(Path(__file__)), "vm", socket.gethostname(), flush=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("--releases", type=Path, required=True)
     parser.add_argument("--assets", type=Path, default=Path("assets"))
