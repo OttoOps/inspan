@@ -57,6 +57,23 @@ work needs no T3 Code server. On Linux and macOS, the GitHub App tests also need
 T3's 74 tools. At runtime the catalog comes live from `tools/list`, refreshed
 every 10 minutes and cached in the store for when T3 is down.
 
+### Sidepull pin check
+
+Installs trust only the sizes and SHA-256 digests compiled into
+`src/unridden_pins.rs`, and fetch no checksum file. When you change those
+pins, check them against the release once:
+
+```sh
+cargo test --locked --lib -- --ignored every_pinned_worker_matches_the_release_checksums the_pinned_runtime_source_downloads_and_matches_its_digest
+```
+
+The first test downloads the release's `SHA256SUMS`. It compares that file's
+own digest with the one in the test, then matches every worker pin by file
+name and digest. The second downloads the separately pinned source asset,
+which `SHA256SUMS` does not list, and checks its size and digest. For a new
+release, put the new `SHA256SUMS` digest in the first test and confirm it
+against the release's attestation or another copy you trust.
+
 ### Board browser checks
 
 Playwright runs the built board in Chromium against fixture responses.
