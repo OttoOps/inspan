@@ -813,7 +813,8 @@ a.nf-thread:hover { color: var(--accent); }
     opacity: 0;
     pointer-events: none;
   }
-  .solo-pane .ni-row:not([data-active="true"]):is(:hover, :has(.ni-acts :focus-visible)) .ni-acts,
+  .solo-pane .ni-row:not([data-active="true"]):hover .ni-acts,
+  .solo-pane .ni-row .ni-acts:has(:focus-visible),
   :root[data-labels="on"] .solo-pane .ni-row:not([data-active="true"]) .ni-acts {
     opacity: 1;
     pointer-events: auto;
