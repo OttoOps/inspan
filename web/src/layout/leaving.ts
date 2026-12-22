@@ -16,7 +16,7 @@ export function useLeaving(open: boolean, layer: RefObject<HTMLElement | null>, 
     const el = layer.current;
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && el?.contains(focused)) focused.blur();
-    const moving = el?.getAnimations?.() ?? [];
+    const moving = (el?.getAnimations?.() ?? []).filter((a) => "transitionProperty" in a);
     if (!moving.length) return setWas("out");
     let here = true;
     void Promise.allSettled(moving.map((a) => a.finished)).then(() => {

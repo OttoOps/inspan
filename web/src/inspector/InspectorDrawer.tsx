@@ -1585,6 +1585,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const body = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
   const drawn = useRef<ReactElement<ComponentProps<"div">> | null>(null);
+  const exits = useRef(0);
   const liveKey = useRef("");
   const lastNotice = useRef("");
   const dockedRef = useRef(docked);
@@ -1642,6 +1643,10 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const leaving = useLeaving(!docked && !!current && !!sub && !!shownHit && !!shownCtx, dialog, !docked);
 
   useLayoutEffect(() => {
+    if (leaving) exits.current += 1;
+  }, [leaving]);
+
+  useLayoutEffect(() => {
     if (!fresh || !opened) return;
     const from = rose.current;
     rose.current = null;
@@ -1676,11 +1681,14 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
 
   useEffect(() => {
     if (current || !wasOpen.current) return;
-    wasOpen.current = false;
     last.current = null;
     setErr(null);
     setSaid("Details closed.");
   }, [current]);
+
+  useEffect(() => {
+    if (!current && !leaving) wasOpen.current = false;
+  }, [current, leaving]);
 
   useLayoutEffect(() => {
     const d = dialog.current;
@@ -1841,7 +1849,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
           leave();
         }}
       >
-        <GoneContext.Provider value={false}>
+        <GoneContext.Provider key={exits.current} value={false}>
           <div className="insp-top">
             <p className="insp-crumb">Details</p>
             <div className="insp-tacts">{leaveBtn}</div>
@@ -1901,7 +1909,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
       data-gone={gone ? "" : undefined}
       onKeyDown={onKey}
     >
-      <GoneContext.Provider value={gone}>
+      <GoneContext.Provider key={exits.current} value={gone}>
         <div className="insp-top">
           <Crumb hit={shownHit} env={env} onClose={dismiss} />
           <div className="insp-tacts">

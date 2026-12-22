@@ -1,5 +1,4 @@
 import { useLayoutEffect, type RefObject } from "react";
-import { still, timing } from "../layout/spring";
 
 export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
@@ -29,7 +28,9 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
       drag = { sheet, id: e.pointerId, y: e.clientY };
     };
     const track = (e: PointerEvent) => {
-      if (drag?.id === e.pointerId) drag.sheet.style.setProperty("--drag", `${Math.max(0, e.clientY - drag.y)}px`);
+      if (drag?.id !== e.pointerId) return;
+      drag.sheet.toggleAttribute("data-dragging", true);
+      drag.sheet.style.setProperty("--drag", `${Math.max(0, e.clientY - drag.y)}px`);
     };
     const end = (e: PointerEvent) => {
       if (!drag || drag.id !== e.pointerId) return;
@@ -37,11 +38,11 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
       drag = null;
       const dy = Math.max(0, e.clientY - y);
       const far = e.type === "pointerup" && dy > Math.min(sheet.clientHeight / 3, 96);
+      sheet.toggleAttribute("data-dragging", false);
       sheet.style.removeProperty("--drag");
-      if (far) {
-        if (sheet instanceof HTMLDialogElement) sheet.close();
-        else sheet.querySelector<HTMLButtonElement>(".cmp-top .cmp-x, .insp-top [aria-label='Close details']")?.click();
-      } else if (!still()) sheet.animate([{ translate: `0 ${dy}px` }, { translate: "none" }], timing("move"));
+      if (!far) return;
+      if (sheet instanceof HTMLDialogElement) sheet.close();
+      else sheet.querySelector<HTMLButtonElement>(".cmp-top .cmp-x, .insp-top [aria-label='Close details']")?.click();
     };
     app.addEventListener("pointerdown", down);
     app.addEventListener("pointermove", track);
