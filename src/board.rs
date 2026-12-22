@@ -2672,6 +2672,8 @@ fn same_issue_slug_by(canonical: impl Fn(&str) -> String, a: &str, b: &str) -> b
     }
 }
 
+pub(crate) const UNCONFIRMED_HOLD: &str = "GitHub could not confirm that the board does not already hold it";
+
 struct HeldIssue {
     label: String,
     issue: Option<String>,
@@ -4636,18 +4638,20 @@ impl Wf {
     }
 
     fn may_be_held(&self, mut held: Vec<HeldIssue>, want: &WantedIssue<'_>) -> Result<Vec<HeldIssue>> {
-        let mut aliases = self.repo_aliases_snapshot();
-        let lost = self.lost_github_redirects();
-        if !lost.is_empty() && self.rechecks_launches()? {
-            for (repo, canonical) in lost {
-                aliases.entry(repo).or_insert(canonical);
-            }
+        let aliases = self.repo_aliases_snapshot();
+        let mut with_lost = self.lost_github_redirects();
+        with_lost.extend(aliases.clone());
+        held.retain(|h| h.has_node(want) != Some(false) && h.is(want, &with_lost));
+        if !held.is_empty() && !self.rechecks_launches()? {
+            held.retain(|h| h.is(want, &aliases));
         }
-        held.retain(|h| h.has_node(want) != Some(false) && h.is(want, &aliases));
         Ok(held)
     }
 
     fn confirmed_held<'h>(&self, held: &'h [HeldIssue], want: &WantedIssue<'_>) -> Result<Option<&'h HeldIssue>> {
+        if held.is_empty() {
+            return Ok(None);
+        }
         let aliases = if self.rechecks_launches()? { self.run_aliases() } else { self.repo_aliases_snapshot() };
         Ok(held.iter().find(|h| h.surely_is(want, &aliases)))
     }
@@ -5701,7 +5705,7 @@ impl Wf {
         let held = self.board_held(Own::default()).and_then(|held| self.may_be_held(held, &want));
         match held.and_then(|held| Ok((held.is_empty(), self.confirmed_held(&held, &want)?.is_some()))) {
             Ok((true, _)) => None,
-            Ok((false, false)) => Some("GitHub could not confirm that the board does not already hold it"),
+            Ok((false, false)) => Some(UNCONFIRMED_HOLD),
             _ => Some("another launch of it is under way"),
         }
     }
