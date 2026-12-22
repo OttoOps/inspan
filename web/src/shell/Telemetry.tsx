@@ -6,6 +6,7 @@ import { Icon } from "../layout/icons";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { useInspector } from "../panes/inspect";
 import { useAttention } from "../panes/attention";
+import { isFail } from "../panes/needs";
 import { prRows } from "../panes/prs";
 import { CAP_NOTE, capacityRows } from "../panes/queue";
 import { Mark, type MarkState } from "../panes/Mark";
@@ -158,6 +159,8 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   const cap = fv?.capacity;
   const room = Math.max(0, Math.min(s.active.free, s.open.free));
   const line = fv?.queue ?? [];
+  const due = useAttention()?.due;
+  const stuck = Math.min(waiting.person, (due ?? []).filter(isFail).length);
   const nothing = !waiting.person && !waiting.dep && !waiting.slot && !waiting.flowUnknown;
   return (
     <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details">
@@ -202,9 +205,14 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
             <b>Nothing</b>
           ) : (
             <ul className="cap-who">
-              {waiting.person ? (
+              {waiting.person > stuck ? (
                 <li>
-                  <Mark state="need" word={`${waiting.person} ${waiting.person === 1 ? "card" : "cards"} for you`} />
+                  <Mark state="need" word={`${waiting.person - stuck} ${waiting.person - stuck === 1 ? "decision" : "decisions"} for you`} />
+                </li>
+              ) : null}
+              {stuck ? (
+                <li>
+                  <Mark state="fail" word={`${stuck} ${stuck === 1 ? "blocker" : "blockers"} for you`} />
                 </li>
               ) : null}
               {waiting.slot ? (
