@@ -136,6 +136,16 @@ export function eventLine(text: string): string | null {
   return null;
 }
 
+const PLAIN_VERB: readonly (readonly [RegExp, string])[] = [
+  [/^Merged /, "Merged"],
+  [/^PR \d+ launched /, "Launched"],
+  [/^Moved /, "Moved"],
+];
+
+export function eventVerb(event: string | null): string | null {
+  return PLAIN_VERB.find(([re]) => event !== null && re.test(event))?.[1] ?? null;
+}
+
 export function updatePreview(text: string, lead: boolean): string {
   const limit = lead ? 160 : 64;
   if (text.length <= limit) return text;
