@@ -132,10 +132,41 @@ describe("triageJudge", () => {
 
     const hits = relatedWorkOf(syncBug, tickets);
     expect(hits.map((h) => [h.ticket.label, h.running, h.shared, h.matchedIn, h.openPrs, h.latestHead])).toEqual([
-      ["ledger#101", true, ["sync"], "both", [150], "Rebased on main, rerunning the sync tests"],
+      ["ledger#101", true, ["sync"], "both", ["PR #150"], "Rebased on main, rerunning the sync tests"],
     ]);
     expect(hits[0]!.noteWords).toEqual(["sync"]);
     expect(relatedWorkOf(themeChore, tickets)).toEqual([]);
+  });
+
+  it("lists every open pull request of an overlapping ticket, whoever holds it", () => {
+    const pr = (number: number, state: string, repo = "acme/ledger") => ({ number, state, url: `https://github.com/${repo}/pull/${number}` });
+    const t: Ticket = {
+      label: "ledger#101",
+      issue: "acme/ledger#101",
+      repo: "acme/ledger",
+      status: "running",
+      title: "Split the sync engine",
+      thread: "t1",
+      pr: pr(149, "merged"),
+      otherPrs: [pr(151, "open")],
+      workers: [
+        { label: "PR 1/2", status: "done", done: true, pr: pr(150, "merged"), otherPrs: [pr(152, "open"), pr(9, "open", "acme/docs")] },
+        { label: "PR 2/2", status: "running", pr: pr(151, "open") },
+      ],
+    };
+    const [hit] = relatedWorkOf(newIssue("s", "acme/ledger", 490, { title: "Sync deletes pending invoices" }), [t]);
+    expect(hit!.openPrs).toEqual(["PR #151", "PR #152", "PR acme/docs#9"]);
+  });
+
+  it("puts the kind with the worst report first and keeps the kind order on a tie", () => {
+    const flash = newIssue("b", "acme/themes", 1, { title: "Dark mode flashes on refresh" });
+    const retry = newIssue("e", "acme/jobs", 2, { title: "Add a retry button" });
+    const loss = newIssue("u", "acme/ledger", 3, { title: "Sync deletes pending invoices" });
+    const calm = newIssue("v", "acme/ledger", 4, { title: "Dark icons look wrong" });
+    const kinds = { b: "broken", e: "experience" } as const;
+    const names = (rows: typeof loss[]) => arrangeGroups(newGroups(rows, "kind", kinds), { by: "kind", clusters: clusterSimilar(rows), kinds, now: NOW }).map((g) => g.id);
+    expect(names([flash, retry, loss])).toEqual(["unsorted", "broken", "experience"]);
+    expect(names([flash, retry, calm])).toEqual(["broken", "unsorted", "experience"]);
   });
 
   it("summarizes repo pulse including blocked and needs-you tickets outside overlap", () => {

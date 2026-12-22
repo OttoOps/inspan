@@ -5,6 +5,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { taskTitle } from "./glanceBrief";
 import { minsSince } from "./initiatives";
 import { coversOf, newAt, newLabels, type NewBy, type NewGroup } from "./newIssues";
+import { prRefIn, prVerdict } from "./prs";
 import type { ReportKind } from "./sense";
 import { rowState, titleOf, type Ticket, type TicketState } from "./tickets";
 
@@ -55,7 +56,7 @@ export interface RelatedTicket {
   sharedWords: string[];
   noteWords: string[];
   matchedIn: "title" | "note" | "both";
-  openPrs: number[];
+  openPrs: string[];
   latestHead: string | null;
   latestIso: string | null;
   workerCount: number;
@@ -540,7 +541,8 @@ export function arrangeGroups(
     ...g,
     rows: arrangeGroupRows(g.rows, { clusters, prioritize: true, kinds, now }),
   }));
-  if (by === "kind") return arranged;
+  const worst = (g: NewGroup) => (g.rows[0] ? severityOf(g.rows[0], kinds?.[g.rows[0].id]).tier : -1);
+  if (by === "kind") return arranged.sort((a, b) => worst(b) - worst(a));
   return arranged.sort((a, b) => {
     const wa = a.rows[0];
     const wb = b.rows[0];
@@ -573,16 +575,11 @@ const GENERIC_OVERLAP = new Set([
   "tests",
 ]);
 
-function openPrsOf(t: Ticket): number[] {
-  const out = new Set<number>();
-  const add = (pr: { number?: number | null; state?: string | null } | null | undefined) => {
-    if (pr?.number && pr.state !== "merged" && pr.state !== "closed") out.add(pr.number);
-  };
-  add(t.pr);
-  for (const w of t.workers ?? []) {
-    if (!w.done) add(w.pr);
-  }
-  return [...out];
+function openPrsOf(t: Ticket): string[] {
+  const refs = [t, ...(t.workers ?? [])]
+    .flatMap((x) => [x.pr, ...(x.otherPrs ?? [])])
+    .flatMap((pr) => (pr?.number && !["merged", "closed"].includes(prVerdict(pr)) ? [prRefIn({ ...pr, number: pr.number }, t)] : []));
+  return [...new Set(refs)];
 }
 
 function cardsForTicket(t: Ticket, cards: readonly PlacedCard[]): PlacedCard[] {
