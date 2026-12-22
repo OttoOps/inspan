@@ -1644,7 +1644,6 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             &path.join("systemd-run"),
             &format!(
                 r#"#!/bin/sh
-unset GH_TOKEN GITHUB_TOKEN
 setsid=$(PATH=/usr/bin:/bin command -v setsid)
 echo "$*" >> '{fake}/runs'
 while [ $# -gt 0 ]; do
