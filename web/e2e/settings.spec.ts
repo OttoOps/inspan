@@ -152,7 +152,7 @@ test("keeps overview and a pending edit across phone and desktop navigation", as
   const index = dlg.getByRole("navigation", { name: "All settings" });
   await index.getByRole("button", { name: /^Launch models/ }).click();
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
-  await ticket.locator("summary").click();
+  await ticket.getByRole("button", { name: "Change" }).click();
   const effort = ticket.getByRole("combobox", { name: "Effort" });
   await effort.selectOption("low");
   await dlg.getByRole("button", { name: "Back to all settings" }).click();
@@ -289,14 +289,13 @@ test("can compare all saved launch choices and jump to the worker without droppi
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
   const ask = dlg.getByRole("region", { name: "Ask box" });
   const search = dlg.getByRole("combobox", { name: "Search settings" });
-  await expect(worker.getByText("pool primary (gpt-5 · high) · user config")).toBeVisible();
-  if (isMobile) {
-    for (const row of [ticket, worker, ask]) {
-      await expect(row.locator("summary")).toBeInViewport();
-      await expect(row.getByRole("button", { name: "Pool", exact: true })).toBeHidden();
-    }
-    await ticket.locator("summary").tap();
+  await expect(worker.getByText("pool primary (gpt-5 · high)")).toBeVisible();
+  await expect(worker.getByText("Codex A")).toBeVisible();
+  for (const row of [ticket, worker, ask]) {
+    await expect(row.getByRole("button", { name: "Change" })).toBeInViewport();
+    await expect(row.getByRole("button", { name: "Pool", exact: true })).toBeHidden();
   }
+  await ticket.getByRole("button", { name: "Change" }).click();
   const effort = ticket.getByRole("combobox", { name: "Effort" });
   await effort.selectOption("low");
   await search.fill("models.worker");
@@ -304,22 +303,26 @@ test("can compare all saved launch choices and jump to the worker without droppi
   const mode = worker.getByRole("button", { name: "Pool", exact: true });
   await expect(mode).toBeFocused();
   await expect(mode).toBeInViewport();
+  await expect(worker.getByText(/Source: user config\.$/)).toBeVisible();
   await worker.getByRole("button", { name: "Manage pools" }).click();
   await expect(dlg.getByRole("textbox", { name: "New pool name" })).toBeVisible();
   await search.fill("models.worker");
   await search.press("Enter");
   await expect(mode).toBeFocused();
-  if (isMobile) {
-    await expect(effort).toBeHidden();
-    await expect(ticket.locator("summary")).toContainText("Unsaved");
-    await ticket.locator("summary").tap();
-    await expect(mode).toBeHidden();
-    await expect(ticket.locator("details")).toHaveAttribute("open", "");
-  } else {
-    await expect(mode).toBeVisible();
-  }
+  await expect(mode).toBeVisible();
   await expect(effort).toHaveValue("low");
   await expect(effort).toBeVisible();
+  const unsaved = ticket.getByRole("region", { name: "Unsaved change" });
+  await expect(unsaved).toContainText("Codex A · gpt-5 · high");
+  await expect(unsaved).toContainText("Codex A · gpt-5 · low");
+  await expect(ticket.getByRole("button", { name: "Editing" })).toBeDisabled();
+  await worker.getByRole("button", { name: "Done" }).click();
+  await expect(mode).toBeHidden();
+  await expect(effort).toBeVisible();
+  await unsaved.getByRole("button", { name: "Discard" }).click();
+  await expect(effort).toHaveValue("high");
+  await ticket.getByRole("button", { name: "Done" }).click();
+  await expect(effort).toBeHidden();
   expect(sent).toEqual([]);
 });
 
@@ -332,13 +335,14 @@ test("keeps a model edit through a narrow window and a return to desktop", async
   const dlg = page.getByRole("dialog", { name: "Settings" });
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
   const worker = dlg.getByRole("region", { name: "Worker launches" });
+  await ticket.getByRole("button", { name: "Change" }).click();
   const effort = ticket.getByRole("combobox", { name: "Effort" });
   await effort.selectOption("low");
   await page.setViewportSize({ width: 820, height: 850 });
-  await expect(ticket.locator("summary")).toContainText("Unsaved");
+  await expect(ticket.getByRole("region", { name: "Unsaved change" })).toBeVisible();
   await expect(effort).toHaveValue("low");
-  await worker.locator("summary").click();
-  await expect(effort).toBeHidden();
+  await worker.getByRole("button", { name: "Change" }).click();
+  await expect(effort).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 850 });
   await expect(effort).toHaveValue("low");
   await expect(worker.getByRole("button", { name: "Specific model" })).toBeVisible();
@@ -386,7 +390,7 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   await expect(dlg.locator("#settings-path")).toHaveText("Shared launch defaults");
 
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
-  if (isMobile) await ticket.locator("summary").click();
+  await ticket.getByRole("button", { name: "Change" }).click();
   await ticket.getByRole("combobox", { name: "Effort" }).selectOption("low");
   await ticket.getByRole("button", { name: "Save ticket model" }).click();
   await expect(ticket.getByText("Saved.")).toBeVisible();

@@ -19,14 +19,7 @@
 #settings-models .conf-panel.is-shared { padding-top: var(--sp-lg); border-top: 1px solid var(--border); }
 
 .bp-body { gap: 10px; }
-.bp-scope { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; }
-.bp-badge {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 2px 7px; border-radius: var(--r-sm);
-  border: 1px solid var(--blue-bd); background: var(--accent-soft);
-  color: var(--accent); font: 600 11px/15px var(--mono); letter-spacing: 0.01em;
-}
-.bp-badge .ico { width: 12px; height: 12px; }
+.bp-scope { margin: 0; }
 .bp-tray {
   display: grid; grid-template-columns: minmax(0, 1fr);
   background: color-mix(in srgb, var(--accent-soft) 16%, var(--surface-receded));

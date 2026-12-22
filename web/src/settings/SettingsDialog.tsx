@@ -460,7 +460,7 @@ export function SettingsDialog() {
           <section className="conf-panel md-zone is-shared" aria-labelledby="settings-themes-h">
             <div className="md-zone-head">
               <h3 id="settings-themes-h" tabIndex={-1}>Themes</h3>
-              <span className="md-scope-tag">Shared board</span>
+              <span className="conf-scope">Everyone on the board</span>
             </div>
             {themesPanel(true)}
           </section>
@@ -523,7 +523,6 @@ export function SettingsDialog() {
                 )}
                 {sec === "launches" ? (
                   <>
-                    <p className="meta">Save each model separately. Defaults apply to everyone’s next launch or question.</p>
                     <div id="settings-pickers" ref={hostFor(pickerHome)} />
                   </>
                 ) : null}

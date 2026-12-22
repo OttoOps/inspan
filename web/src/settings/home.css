@@ -1,6 +1,6 @@
 .conf-home { display: grid; gap: 20px; }
 .conf-home-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-sm); flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-sm); flex-wrap: wrap;
   margin: 0 0 8px 2px;
 }
 .conf-panel .conf-home h4 {
@@ -13,15 +13,7 @@
 .conf-home-lead[data-tone="need"] strong { color: var(--need); font-weight: 650; }
 .conf-home-lead[data-tone="fail"] strong { color: var(--fail); font-weight: 650; }
 
-.conf-scope-pill {
-  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--r-sm);
-  border: 1px solid var(--border); background: var(--surface);
-  color: var(--fg-2); font: 500 11px/16px var(--mono);
-}
-.conf-scope-pill.is-instant {
-  border-color: var(--blue-bd);
-  background: var(--accent-soft); color: var(--accent);
-}
+.conf-scope { color: var(--fg-2); font-size: 12.5px; line-height: 18px; }
 
 .conf-list {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
@@ -44,11 +36,12 @@
 .conf-destination > .ico { flex: none; transform: rotate(-90deg); color: var(--fg-2); }
 .conf-destination-hint { font-weight: 400; font-size: 13px; color: var(--fg-2); text-align: right; overflow-wrap: anywhere; }
 
-.conf-launch-row { grid-template-columns: minmax(118px, auto) minmax(0, 1fr) 48px minmax(92px, auto) auto; gap: 10px; }
+.conf-launch-list { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+.conf-launch-row { grid-column: 1 / -1; grid-template-columns: subgrid; gap: 16px; }
 .conf-launch-row:is([data-health="broken"], [data-health="limited"]) .conf-launch-name { font-weight: 650; }
-.conf-launch-model { color: var(--fg); font-weight: 500; text-align: right; }
+.conf-launch-model { color: var(--fg); font-weight: 500; text-align: left; }
 .conf-launch-row[data-health="unset"] .conf-launch-model { color: var(--fg-2); font-weight: 400; }
-.conf-launch-meter { display: flex; align-items: center; justify-content: flex-end; }
+.conf-launch-meter { display: grid; gap: 3px; justify-items: end; }
 .conf-launch-pill { justify-self: end; }
 
 .conf-personal-strip {

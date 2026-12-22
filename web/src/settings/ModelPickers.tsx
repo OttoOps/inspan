@@ -26,11 +26,12 @@ import {
   type PickerForm,
   type PickerMode,
 } from "./models";
-import { draftLine, launchLead, slotReadiness, type HealthKind, type SlotReadiness } from "./readiness";
+import { draftLine, launchLead, slotReadiness, type SlotReadiness } from "./readiness";
 import { stashTake, useAuthStash } from "./stash";
 import { LaunchOverrides } from "./LaunchOverrides";
 import { LineText, PickerFields } from "./PickerFields";
 import { SectionLinks } from "./SectionLinks";
+import { UsageGauge } from "./UsageGauge";
 import "./models.css";
 
 export interface ModelPickersProps {
@@ -45,19 +46,6 @@ export interface ModelPickersProps {
   onAskSaved?: () => void | Promise<void>;
   keep?: boolean;
   full?: boolean;
-}
-
-export function UsageGauge({ usageLeft, reserve, kind }: { usageLeft: number; reserve: number | null; kind: HealthKind }) {
-  const clamped = Math.max(0, Math.min(100, usageLeft));
-  const fillW = Math.max(clamped > 0 ? 2 : 0, Math.round((clamped / 100) * 52));
-  const resX = reserve != null && reserve > 0 && reserve < 100 ? Math.round((reserve / 100) * 52) : null;
-  return (
-    <svg className="md-meter" data-kind={kind} viewBox="0 0 52 6" aria-hidden="true" focusable="false">
-      <rect x="0" y="1" width="52" height="4" rx="2" className="md-meter-track" />
-      {fillW > 0 && <rect x="0" y="1" width={fillW} height="4" rx="2" className="md-meter-fill" />}
-      {resX !== null && <rect x={resX} y="0" width="1.5" height="6" rx="0.5" className="md-meter-res" />}
-    </svg>
-  );
 }
 
 export function ModelPickers({
@@ -139,17 +127,14 @@ export function ModelPickers({
             <strong>{lead.highlight}</strong>
             {lead.tail}
           </p>
-          <div className="md-lead-tags">
-            {unsavedCount > 0 && (
-              <span className="md-pill" data-kind="reserve">
-                <Glyph state="need" />
-                <span>{unsavedCount === 1 ? "1 unsaved" : `${unsavedCount} unsaved`}</span>
-              </span>
-            )}
-            {!full && <span className="md-scope-tag">Shared · Save to apply</span>}
-          </div>
+          {unsavedCount > 0 && (
+            <span className="md-pill" data-kind="reserve">
+              <Glyph state="need" />
+              <span>{`${unsavedCount} unsaved`}</span>
+            </span>
+          )}
         </div>
-        {!full && <p className="md-lead-sub">{lead.sub}</p>}
+        <p className="md-lead-sub">{lead.sub}</p>
       </div>
       {!full && (
         <SectionLinks
@@ -395,22 +380,20 @@ function PickerSection({
     >
       <div className="md-row">
         <div className="md-job-meta">
-          <div className="md-title">
-            <h4 id={id("h")} tabIndex={-1}>{p.title}</h4>
-            {cur.dirty && !busy && !expanded && <span className="md-pending">Unsaved</span>}
-          </div>
-          <p className="md-affects">{readiness.affects}</p>
+          <h4 id={id("h")} tabIndex={-1}>{p.title}</h4>
+          {readiness.note && <p className="md-affects">{readiness.note}</p>}
         </div>
 
         <div className="md-answer">
-          {line ? (
+          {readiness.kind === "unset" ? (
+            readiness.detail && <p className="md-answer-line md-unset-val">{readiness.detail}</p>
+          ) : line ? (
             <p className={line.bad ? "md-answer-line bad" : "md-answer-line"}>
-              {readiness.kind === "unset" ? (
-                <span className="md-unset-val">Not set</span>
-              ) : line.bad ? (
+              {line.bad ? (
                 <span className="md-cause-inline">
                   <Glyph state="fail" />
                   <span>{readiness.cause || line.text}</span>
+                  {readiness.cause && readiness.source && <span className="md-ans-src">{readiness.source}</span>}
                 </span>
               ) : (
                 <span className="md-ans-main">{formatModelChoice(data?.[slot], data)}</span>
@@ -433,26 +416,19 @@ function PickerSection({
                 <span className="md-pip" key={pip.id} data-kind={pip.kind}>
                   <Glyph state={pip.mark} />
                   <span className="md-pip-name">{pip.name}</span>
+                  {pip.usageLeft !== null && <UsageGauge usageLeft={pip.usageLeft} reserve={pip.reserve} kind={pip.kind} />}
                   <span className="md-pip-note">{pip.note}</span>
                 </span>
               ))}
-              {readiness.source && <span className="md-ans-src">{readiness.source}</span>}
             </div>
           )}
 
-          {!readiness.cause && readiness.isPool && readiness.poolPips.length === 0 && (poolDesc || readiness.source) && (
-            <p className="md-sub">
-              {[poolDesc, readiness.source].filter(Boolean).join(" · ")}
-            </p>
-          )}
+          {!readiness.cause && readiness.isPool && readiness.poolPips.length === 0 && poolDesc && <p className="md-sub">{poolDesc}</p>}
 
-          {!readiness.isPool && (readiness.detail || readiness.source) && (
+          {!readiness.cause && !readiness.isPool && readiness.kind !== "unset" && readiness.detail && (
             <p className="md-sub" data-kind={readiness.kind}>
-              {!readiness.cause && readiness.detail
-                ? (readiness.kind === "reserve" ? `At reserve: ${readiness.detail}` : readiness.detail)
-                : null}
-              {!readiness.cause && readiness.detail && readiness.source ? " · " : null}
-              {readiness.source && <span className="md-ans-src">{readiness.source}</span>}
+              {readiness.usageLeft !== null && <UsageGauge usageLeft={readiness.usageLeft} reserve={readiness.reserve} kind={readiness.kind} />}
+              <span>{readiness.detail}</span>
             </p>
           )}
 
@@ -471,15 +447,10 @@ function PickerSection({
         </div>
 
         <div className="md-status-col">
-          <div className="md-health-stack">
-            <span className="md-pill" data-kind={readiness.kind}>
-              <Glyph state={readiness.mark} />
-              <span>{readiness.badge}</span>
-            </span>
-            {readiness.usageLeft !== null && (
-              <UsageGauge usageLeft={readiness.usageLeft} reserve={readiness.reserve} kind={readiness.kind} />
-            )}
-          </div>
+          <span className="md-pill" data-kind={readiness.kind}>
+            <Glyph state={readiness.mark} />
+            <span>{readiness.badge}</span>
+          </span>
           <button
             ref={toggleBtn}
             type="button"
@@ -511,6 +482,7 @@ function PickerSection({
       {expanded && (
         <div className="md-drawer" id={id("drawer")} ref={drawerRef}>
           <div className="md-editor">
+            <p className="meta">{[readiness.job, readiness.source && `Source: ${readiness.source}.`].filter(Boolean).join(" ")}</p>
             <PickerFields data={data} group={p.group} form={form} edit={edit} modeBtns={modeBtns} />
 
             {draftLaunchErr && (
@@ -538,7 +510,6 @@ function PickerSection({
                       </span>
                     </span>
                   </div>
-                  <span className="md-diff-scope">{readiness.affects}</span>
                 </div>
                 <div className="md-acts">
                   <button className="pbtn quiet" type="button" disabled={busy} onClick={discard}>

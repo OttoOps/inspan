@@ -419,7 +419,6 @@ describe("SettingsDialog modes", () => {
     await user.click(launches);
     expect(launches).toHaveAttribute("aria-selected", "true");
     expect(launches).toHaveFocus();
-    expect(screen.getByText("Save each model separately. Defaults apply to everyone’s next launch or question.")).toBeVisible();
     expect(screen.getByTestId("pickers")).toHaveAttribute("data-focus", "");
     expect(screen.getByLabelText("Launch permissions")).toHaveValue("\u0001null");
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();

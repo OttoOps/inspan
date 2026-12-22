@@ -1,5 +1,4 @@
 import { serverSkin, SKIN_WORD, type Skin } from "../theme/prefs";
-import { Icon } from "../layout/icons";
 import { SettingLink } from "./SectionLinks";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { MODE_OPTIONS, Segmented } from "../theme/Segmented";
@@ -18,13 +17,7 @@ export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
   const board = serverSkin();
   return (
     <div className="conf-body bp-body" id="settings-browser">
-      <p className="bp-scope meta">
-        <span className="bp-badge">
-          <Icon name="themeSystem" small />
-          Instant
-        </span>
-        <span>Changes apply immediately in this browser only.</span>
-      </p>
+      <p className="bp-scope meta">Changes apply immediately in this browser only.</p>
       <div className="bp-tray">
         <div className="bp-cell" id="pref-appearance">
           <div className="bp-cell-h">

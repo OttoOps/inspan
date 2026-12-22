@@ -31,7 +31,8 @@ export interface SlotReadiness {
   isPool: boolean;
   poolSummary: string;
   poolPips: PoolPip[];
-  affects: string;
+  job: string;
+  note: string;
 }
 
 export interface LeadState {
@@ -41,6 +42,8 @@ export interface LeadState {
   tail: string;
   sub: string;
 }
+
+const SHARED = "Everyone’s next launch or question uses these. Each one saves on its own.";
 
 const AUTH_RE = /auth|sign.?in|login|log in|token|credential/i;
 
@@ -56,11 +59,14 @@ function cleanWhy(s: string | null | undefined): string {
   return (s ?? "").trim().replace(/\.+$/, "");
 }
 
-function affectsFor(slot: ModelSlot, d: ModelsData | null): string {
-  if (slot === "ticket") return "New tickets";
-  if (slot === "worker") return "PR workers · overrides apply";
-  if (d?.askLocal) return "New threads · common asks local";
-  return "New Ask threads";
+function jobFor(slot: ModelSlot): string {
+  if (slot === "ticket") return "Coordinates the work on a new ticket.";
+  if (slot === "worker") return "Works on pull requests. Project and repo overrides still win.";
+  return "Answers new questions that start a thread.";
+}
+
+function noteFor(slot: ModelSlot, d: ModelsData | null): string {
+  return slot === "ask" && d?.askLocal ? "Some answers need no thread" : "";
 }
 
 function memberByInstance(routing: Routing | null | undefined, id: string | null | undefined): RouteMember | null {
@@ -120,7 +126,8 @@ function resolvePool(slot: ModelSlot, cfg: ModelChoice, d: ModelsData, routing: 
   const name = cfg.pool || "?";
   const pool: Pool | undefined = (d.pools ?? []).find((p) => p.name === name);
   const source = sourceLabel(cfg.source);
-  const affects = affectsFor(slot, d);
+  const job = jobFor(slot);
+  const note = noteFor(slot, d);
   const answer = cfg.mixed || pool?.mixed ? `Pool ${name} (mixed)` : `Pool ${name}`;
   const summary = pool ? poolInfo(d, name) : "";
   if (!pool && (d.pools?.length ?? 0) > 0) {
@@ -138,7 +145,8 @@ function resolvePool(slot: ModelSlot, cfg: ModelChoice, d: ModelsData, routing: 
       isPool: true,
       poolSummary: summary,
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
   const routeMatch = routing?.mode === "pool" && routing.pool === name ? routing : null;
@@ -199,12 +207,14 @@ function resolvePool(slot: ModelSlot, cfg: ModelChoice, d: ModelsData, routing: 
     isPool: true,
     poolSummary: summary,
     poolPips: pips,
-    affects,
+    job,
+    note,
   };
 }
 
 export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: Routing | null): SlotReadiness {
-  const affects = affectsFor(slot, d);
+  const job = jobFor(slot);
+  const note = noteFor(slot, d);
   if (!d) {
     return {
       slot,
@@ -220,7 +230,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: false,
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
   const cfg = d[slot];
@@ -242,7 +253,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: cfg.mode === "pool",
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
 
@@ -250,7 +262,7 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
   if (!cfg || formatted === "unset") {
     const hasProviders = (d.providers?.length ?? 0) > 0;
     const detail = !hasProviders
-      ? "No enabled instances"
+      ? ""
       : slot === "worker"
         ? "Uses workflow default"
         : "Pick a model to run";
@@ -258,8 +270,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       slot,
       kind: "unset",
       mark: "wait",
-      badge: "Unset",
-      answer: "Not set",
+      badge: "Not set",
+      answer: "",
       source,
       detail,
       cause: "",
@@ -268,7 +280,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: false,
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
 
@@ -299,7 +312,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: false,
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
 
@@ -320,7 +334,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: false,
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
 
@@ -339,7 +354,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: false,
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
 
@@ -360,7 +376,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: false,
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
 
@@ -379,7 +396,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
       isPool: false,
       poolSummary: "",
       poolPips: [],
-      affects,
+      job,
+      note,
     };
   }
 
@@ -397,7 +415,8 @@ export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: R
     isPool: false,
     poolSummary: "",
     poolPips: [],
-    affects,
+    job,
+    note,
   };
 }
 
@@ -418,28 +437,28 @@ export function launchLead(items: readonly SlotReadiness[], d: ModelsData | null
       highlight: "No launch models set",
       tail: "",
       sub: providers
-        ? "Shared defaults for everyone on the board. Open any job to choose a model."
-        : "No T3 instances are enabled yet. Enable a provider in T3 to assign models.",
+        ? "Pick one for each job. Everyone on the board uses them."
+        : "No T3 instance is enabled. Turn on a provider in T3 to pick models.",
     };
   }
   if (broken > 0) {
-    const rest = [ready ? `${ready} ready` : "", reserve ? `${reserve} at reserve` : "", unset ? `${unset} unset` : ""].filter(Boolean).join(" · ");
+    const rest = [ready ? `${ready} ready` : "", reserve ? `${reserve} at reserve` : "", unset ? `${unset} not set` : ""].filter(Boolean).join(" · ");
     return {
       tone: "fail",
       headline: "",
       highlight: `${broken} ${broken === 1 ? "job" : "jobs"} cannot run`,
       tail: rest ? ` · ${rest}` : "",
-      sub: "Shared defaults for everyone on the board. Open any job to change it.",
+      sub: SHARED,
     };
   }
   if (reserve > 0 || unset > 0) {
-    const warns = [reserve ? `${reserve} at reserve` : "", unset ? `${unset} unset` : ""].filter(Boolean).join(" · ");
+    const warns = [reserve ? `${reserve} at reserve` : "", unset ? `${unset} not set` : ""].filter(Boolean).join(" · ");
     return {
       tone: "need",
       headline: ready ? `${ready} ready · ` : "",
       highlight: warns,
       tail: "",
-      sub: "Shared defaults for everyone on the board. Open any job to change it.",
+      sub: SHARED,
     };
   }
   return {
@@ -447,7 +466,7 @@ export function launchLead(items: readonly SlotReadiness[], d: ModelsData | null
     headline: "",
     highlight: `All ${ready} launch jobs ready`,
     tail: "",
-    sub: "Shared defaults for everyone on the board. Open any job to change it.",
+    sub: SHARED,
   };
 }
 
