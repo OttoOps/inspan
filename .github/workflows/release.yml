@@ -132,21 +132,18 @@ jobs:
       && (needs.build.result == 'success' || needs.promote.result == 'success') }}
     needs: [version, build, promote]
     environment: release
-    continue-on-error: true
-    outputs:
-      signed: ${{ steps.signed.outcome == 'success' }}
     permissions: {}
     strategy:
       fail-fast: false
       matrix:
         target: [aarch64-apple-darwin]
     runs-on: macos-15
-    env: &sign-macos-env
+    env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.version.outputs.version }}
       ARCHIVE: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}
       LEGACY: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
-    steps: &sign-macos-steps
+    steps:
       - uses: actions/download-artifact@v8
         with:
           name: unsigned-${{ env.ARCHIVE }}
@@ -292,51 +289,21 @@ jobs:
           tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
           tar -czf "$LEGACY.tar.gz" "$LEGACY"
       - uses: actions/upload-artifact@v7
-        id: signed
         with:
           name: ${{ env.ARCHIVE }}
           path: |
             dist/${{ env.ARCHIVE }}.tar.gz
             dist/${{ env.LEGACY }}.tar.gz
           if-no-files-found: error
-          overwrite: true
-
-  build-on-mac:
-    name: build on a Mac
-    if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v')
-      && needs.sign-macos.result != 'skipped' && needs.sign-macos.outputs.signed != 'true' }}
-    needs: [version, sign-macos]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-build.yml
-    with:
-      ref: ${{ github.sha }}
-      version: ${{ needs.version.outputs.version }}
-      targets: '[{"target": "aarch64-apple-darwin", "os": "macos-15"}]'
-
-  sign-mac-build:
-    name: sign the Mac build (${{ matrix.target }})
-    if: ${{ !cancelled() && needs.build-on-mac.result == 'success' }}
-    needs: [version, build-on-mac]
-    environment: release
-    permissions: {}
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [aarch64-apple-darwin]
-    runs-on: macos-15
-    env: *sign-macos-env
-    steps: *sign-macos-steps
 
   checksums:
     name: checksums
     if: >-
       ${{ !cancelled()
       && (needs.build.result == 'success' || needs.promote.result == 'success')
-      && (needs.sign-macos.outputs.signed == 'true' || needs.sign-mac-build.result == 'success'
+      && (needs.sign-macos.result == 'success'
       || (needs.sign-macos.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v'))) }}
-    needs: [build, promote, sign-macos, sign-mac-build]
+    needs: [build, promote, sign-macos]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
