@@ -17,11 +17,11 @@ export const PR_KIND: Readonly<Record<string, [StationKind, PrMark, string]>> = 
   checksFailing: ["blocked", "alert", "CI failing"],
   conflict: ["blocked", "alert", "conflict"],
   changes: ["blocked", "alert", "changes"],
-  draft: ["review", "pr-review", "draft"],
+  draft: ["review", "pr-open", "draft"],
   checksPending: ["review", "pr-review", "CI running"],
   behind: ["review", "pr-review", "behind"],
   review: ["review", "pr-review", "in review"],
-  open: ["review", "pr-review", "open"],
+  open: ["review", "pr-open", "open"],
 };
 
 const WORDS: Record<string, string> = { fail: "failed", run: "running", launch: "launching", wait: "waiting", idle: "idle", pause: "paused" };
@@ -128,7 +128,7 @@ export interface Station {
 function stationOf(w: TreeWorker | null, pr: LivePr | null, t: Ticket, cards: readonly PlacedCard[]): Station {
   if (pr) {
     const v = prVerdict(pr);
-    const [kind, mark, word] = PR_KIND[v] ?? PR_KIND.open ?? ["review", "pr-review", "open"];
+    const [kind, mark, word] = PR_KIND[v] ?? PR_KIND.open ?? ["review", "pr-open", "open"];
     return { kind, mark, word, card: null };
   }
   if (!w || w.done) return { kind: "done", mark: "done", word: "done", card: null };
