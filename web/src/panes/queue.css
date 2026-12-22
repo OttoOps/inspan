@@ -381,14 +381,14 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
   .stack-pane { border-radius: 0; border-inline: 0; }
   .fq-common summary, .fq-limits summary, .fq-limit-data a { line-height: 44px; }
   .fq-strip { grid-template-columns: minmax(0, 1fr); }
-  .fq-1 { row-gap: 4px; }
-  .fq-t { flex-basis: 100%; font-size: 15px; }
+  .fq-1 { align-items: center; row-gap: 4px; }
+  .fq-t { flex: 1 1 156px; font-size: 15px; }
   .fq-share { padding-left: 12px; }
   .fq-row { row-gap: 4px; }
 }
 
 @media (pointer: coarse) {
-  .fq-l a, button.fq-t, button.ql-t { min-height: 44px; }
+  .fq-l a, button.fq-t, button.ql-t, .fq-common summary, .fq-limits summary { min-height: 44px; }
   button.fq-h, button.fq-chip { min-height: 44px; align-items: center; }
   .ql .ni-btn, .ql-plan .ni-btn, .fq-go, .fq-adv > summary { min-height: 44px; height: auto; }
   .fq-adv > summary { line-height: 40px; }

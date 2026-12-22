@@ -32,7 +32,7 @@ function SlotFan({ rows, chosen, select }: { rows: Occupant[]; chosen: Occupant;
     if (above < 0 || above + item.offsetHeight > list.clientHeight) list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2;
   }, [chosen.key, rows.length]);
   return (
-    <div className={`qm-fan s-${chosen.state}`} ref={bar} data-grid={order.length > FAN_LIMIT || undefined}
+    <div className={`qm-fan s-${chosen.state}`} ref={bar}
       onPointerEnter={e => { if (e.pointerType === "mouse") hold(order); }} onPointerLeave={() => hold(null)}>
       <div role="group" aria-label="Tickets occupying flow slots" className="qm-cells">
         {order.map(id => {
