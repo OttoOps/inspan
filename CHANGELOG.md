@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0](https://github.com/OttoOps/inspan/compare/v1.3.0...v1.4.0) - 2026-12-22
+
+### Added
+
+- *(board)* offer auto-updates once
+
+### Fixed
+
+- *(flow)* count only flow tickets in flow slots
+- *(board)* need update checks for the offer
+
+### Other
+
+- describe the automatic updates offer
+
 ## [1.3.0](https://github.com/OttoOps/inspan/compare/v1.2.0...v1.3.0) - 2026-12-22
 
 ### Added
