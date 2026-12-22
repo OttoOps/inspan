@@ -106,7 +106,7 @@ export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
   return { heading, lead, rest, said: heading ? rest : short || ask.detail };
 }
 
-function boardPrUrl(board: BoardState, pill: TilePr & { tok: string }): string | null {
+export function boardPrUrl(board: BoardState, pill: TilePr & { tok: string }): string | null {
   const urls = new Set(tokPrs(refIndex(board), pill.tok).map((pr) => pr.url).filter((u) => pillTakes(pill, u)));
   return urls.size === 1 ? ([...urls][0] ?? null) : null;
 }

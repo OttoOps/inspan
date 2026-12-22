@@ -24,7 +24,7 @@ import { Icon } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, TaskTitle } from "../layout/TaskTitle";
-import { modalOpen, typingInto } from "../shell/keys";
+import { chordOpen, modalOpen, typingInto } from "../shell/keys";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { shortcutsOn, useShortcutsOn } from "../shell/shortcuts";
 import { clock, stamp } from "../shell/time";
@@ -139,6 +139,7 @@ export function useNewShow(): [NewShow, (next: NewShow) => void] {
 const SEEK_FRAMES = 20;
 const DAY = 24 * 60;
 const SPLIT_MIN = 1040;
+const EDGE_PX = 28;
 const SWIPE_TRIGGER = 84;
 const SWIPE_MAX = 128;
 
@@ -511,7 +512,7 @@ function Row({
   };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "touch" || (e.target as HTMLElement).closest("a, button, input, label, .nf-deck")) return;
+    if (e.pointerType !== "touch" || e.clientX < EDGE_PX || e.clientX > innerWidth - EDGE_PX || (e.target as HTMLElement).closest("a, button, input, label, .nf-deck")) return;
     drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false, dx: 0 };
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -1205,6 +1206,7 @@ export function NewIssues() {
 
   const undoSingle = useCallback(
     (u: UndoEntry) => {
+      if (store.getState().issueBusy.includes(actKey(u.id, "restore"))) return;
       setErr(null);
       store.issueAction({ kind: "restore", id: u.id }).then(
         () => {
@@ -1534,8 +1536,9 @@ export function NewIssues() {
   const onPaneKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
-    if (typingInto(target) || modalOpen()) return;
+    if (typingInto(target) || modalOpen() || chordOpen()) return;
     const key = e.key;
+    if (!shortcutsOn()) return;
     if (key === "x") {
       const row = target?.closest<HTMLElement>(".ni-row[data-key]:not([data-gone])");
       if (!row?.dataset.key) return;
@@ -1543,7 +1546,6 @@ export function NewIssues() {
       toggleSelect(row.dataset.key);
       return;
     }
-    if (!shortcutsOn()) return;
     if (key === "u") {
       if (singleUndo) {
         e.preventDefault();
@@ -1554,7 +1556,7 @@ export function NewIssues() {
       }
       return;
     }
-    if (!resolvedActive) return;
+    if (!resolvedActive || !target?.closest(".ni-row[data-key]:not([data-gone]), .nf-deck")) return;
     const activeItem = resolvedActive.i;
     const L = newLabels(activeItem);
     if (key === "s" && L.canLaunch && !resolvedActive.stale && !busy.includes(actKey(activeItem.id, "launch"))) {

@@ -7,7 +7,7 @@ import { askTone } from "./AskLink";
 import { feedTime, isFresh, type Moves, type Since } from "./digest";
 import type { MarkState } from "./Mark";
 import type { Movement } from "./movement";
-import { age } from "./needs";
+import { agoText } from "./needs";
 import { refIndex, ticketRef } from "./refs";
 import { titleOf, type Ticket } from "./tickets";
 
@@ -334,7 +334,7 @@ export function buildActivityStory(opts: {
         ticket: g.ticket,
         groupKey: g.key,
         title,
-        summary: `${s.label} · ${age(new Date(s.at).toISOString(), now)} ago`,
+        summary: `${s.label} · ${agoText(new Date(s.at).toISOString(), now)}`,
       });
     }
   }
@@ -357,7 +357,7 @@ export function buildActivityStory(opts: {
       ticket: th,
       groupKey: th ? (groupByTicket.get(th) ?? null) : null,
       title: label,
-      summary: `${what} · ${age(he.observedAt, now)} ago`,
+      summary: `${what} · ${agoText(he.observedAt, now)}`,
     });
   }
 

@@ -133,7 +133,8 @@ flow launch offers, never below zero. The capacity details say the same in
 words.
 
 For a compact overview, open Dispatch and select **[Glance](#glance)** in
-the top bar. On a phone, tap **Glance** beside **Needs you**.
+the top bar. On a phone, tap the **Dispatch** tab in the bottom bar to list its
+sections, then tap **Glance**.
 
 On larger screens Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
@@ -202,16 +203,15 @@ the pane header,
 while red still marks a blocker: an initiative with an open blocker, error or
 escalation card turns the Initiatives count red, and a failed or blocked
 ticket with no card in Needs you turns the Issues in progress count red. A failed worker or a blocked
-dependency also turns the Initiatives count red, in every preset and on the
-phone section bar. PRs in progress
-counts stay neutral, since a failing PR shows on its row. The phone section bar and the
-Workspace sidebar count the same way and add no mark of their own: the
-Needs you count already says a decision waits. The phone's Initiatives tab
+dependency also turns the Initiatives count red, in every preset and in the
+phone's list of sections. PRs in progress
+counts stay neutral, since a failing PR shows on its row. The phone's list of
+sections and the Workspace sidebar count the same way. The phone's Initiatives entry
 counts the blocked initiatives with active work, as Glance does. Its list
 folds the ones with no active work into one line, such as
 `15 with no active work · 4 blocked`. In Dispatch, Initiatives lists the
 blocked ones first, since the cards in Needs you already name what waits on
-you. The phone's Issues tab opens with up to two lines of **Moving** work.
+you. The phone's Issues section opens with up to two lines of **Moving** work.
 Tap one to go to its ticket. A folded pane's header also says what its hidden body would
 have shown, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. A maximized pane keeps
@@ -546,11 +546,11 @@ the same things.
 - **Issues in progress.** Each open ticket leads with its human title, the
   `humanTitle` in `/api/state`, beside its label as a code badge, and a status
   pill read from its workers: Paused, Failed, Stuck, Running, Launching,
-  Ready, Attention, In review, Waiting or Idle. Point at a row or focus it and
-  Pause (or Resume) and Close appear beside the pill as icon buttons, or Retry
+  Ready, Attention, In review, Waiting or Idle. Select the arrow at the end of
+  a row to unfold its details, where Pause (or Resume) and Close are, or Retry
   and Drop on a launch that has not joined yet ([stuck launches](#stuck-launches)).
-  **Show text labels** keeps them there, and on a touch screen a long press
-  opens them in the row's [menu](#context-menus).
+  The row's [menu](#context-menus) has them too: right-click the row, or press
+  and hold it on a touch screen.
   Each one's tooltip and accessible name say what it acts on, such as
   `Pause widgets#12`. A ticket split into pull requests shows
   `Step 3/4` beside the pill, and its tooltip adds how many have merged. When
@@ -1374,8 +1374,7 @@ a tooltip with its name; Escape hides the tooltip. **Show text labels** in
 the top bar's Menu puts each such control's name beside its icon, and this
 browser remembers the choice. Ask, Launch and Menu in the top bar usually
 show only an icon. The tooltips of Ask and Launch also show their
-shortcut key. Text labels also apply to a ticket row's Pause, Resume, Close,
-Retry and Drop, a card's Reply, Discuss, open-thread and `⋯` More buttons, the dismiss
+shortcut key. Text labels also apply to a card's Reply, Discuss, open-thread and `⋯` More buttons, the dismiss
 button on a notice and the inspector's Full message button. The card's More menu keeps its words
 and puts an icon beside each item. Status pills keep their words, so a state
 never rests on a glyph or a color alone.
@@ -1521,45 +1520,38 @@ first new row.
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch opens on **Needs you**
 unless you picked **Glance**. The [Glance dashboard](#glance) puts progress,
-decisions and the last hour in one scrolling view. Tap **Glance** in the
-header for board views, live status, search and filters. Connection warnings and active filters stay visible.
+decisions and the last hour in one scrolling view.
 Tap a request to open its full card in Needs you. Back returns to that
 request. To read all the cards in Glance, scroll down to **Show all**.
 Drafts and pending replies keep their full cards. The browser remembers
 Glance on this phone until you select another section. A jump to a card
 leaves that preference alone.
 
-The section tabs stay along the bottom of the screen, in the same place in
-every section. The four tabs beside Glance open Needs you, Initiatives, Issues or PRs,
-each with its count when it is not zero, shown as 99+ past 99. On narrow
-screens the counts sit below the labels so all five tabs fit from 320 px.
-With larger text the tabs can wrap. While a filter is on, a tab shows how many of its
-rows match, and its accessible name says how many of how many, even when none
-match. The Workspace sidebar and Edit layout are not offered there, and the desktop
+One bar stays at the bottom of the screen in every view. Its first row reads the
+whole board: decisions due, initiatives blocked or stalled, and workers running.
+Below it are the four views, Search, Launch and **Menu**, which holds Ask,
+Settings and the running version. The Dispatch tab names the section you are in.
+Tap it again to choose another: Glance, Needs you, Initiatives, Issues or PRs,
+each with its count and what stands out in it. While a filter is on, a section
+shows how many of its rows match. The Workspace sidebar and Edit layout are not offered there, and the desktop
 layout, sidebar and preferences come back as they were when the window
 widens again.
 
-The header shrinks to fit too. On most phones in portrait, Ask and Launch
-keep their names beside their icons when there is room. The view tabs drop
-their icons and wrap onto a second row on small screens or with larger text.
-The telemetry
-line keeps to one row: a dot for a live board, or the connection problem in
+The top of the screen keeps only the telemetry
+line, in one row: a dot for a live board, or the connection problem in
 words, without the time of the last data while offline but with the T3 and
 checks details the Workspace layout gives a live board with a problem, then capacity and the launch pool,
 with Waiting moved into the capacity details and a full ticket cap shown as
-"cap full". Search and the filters fold behind one search button, which
-shows how many filters are on. Selecting it, or pressing `/`, opens them with
-the search box focused. A search with text in it, the search box while you
-are typing in it, and each filter that is on stay in view while the rest are
-folded, with Clear filters beside them. Sideways, the view tabs
-share the top row with the command bar. In **Needs you** at 390 by 844 the first decision
+"cap full". **Search** in the bottom bar shows how many filters are on, or how
+many decisions they hide. Selecting it, or pressing `/`, opens a sheet with the
+search box focused and the filters below it. In **Needs you** at 390 by 844 the first decision
 starts under 200 px from the top, with its answers in view. To keep it
 there and keep a held card still, a phone shows no "N new" line above the
-cards: a dot on the Needs you tab marks held new cards and card updates, red
-for a blocker, and its accessible name says what waits. Selecting the Needs
-you tab while it is open shows them, as "N new" or "N updates" does. A
-reply that was not sent turns the dot red too, and when nothing new is held
-selecting the tab opens the notices. The "Order updates when you move away"
+cards: a dot on the Dispatch tab marks held new cards and card updates, red
+for a blocker, and its accessible name says what waits. Selecting **Needs
+you** in the list of sections while it is open shows them, as "N new" or "N
+updates" does. A reply that was not sent turns the dot red too, and when
+nothing new is held selecting it opens the notices. The "Order updates when you move away"
 note is left out. In a
 narrow pane, a ticket row moves its status and buttons to a line under its
 title. On a touch screen, a long press opens a row's
@@ -1676,7 +1668,8 @@ below or on a short touch screen such as a phone held sideways.
 On Dispatch, the **Glance** button in the top bar switches to the compact
 overview. Select it again to return to the previous preset for this width
 in this browser, or Stacked Dispatch if there is no previous preset available.
-Leave Focus to see the button. On a phone, use the **Glance** tab instead.
+Leave Focus to see the button. On a phone, tap the **Dispatch** tab and choose
+**Glance** instead.
 If the saved layouts fail to load, press **Try again** beside the message
 to enable the button. If this browser can't keep a copy of your changes,
 the button leaves your layout in place. Open **Menu** > **Edit layout**
@@ -1719,7 +1712,7 @@ over the panes:
 
 #### Glance
 
-On a phone, tap the **Glance** tab. On larger screens, select **Glance**
+On a phone, tap the **Dispatch** tab and choose **Glance**. On larger screens, select **Glance**
 in the top bar. The desktop overview needs the **Initiatives** pane.
 If you hid it, choose **Menu** > **Edit layout**, turn on **Initiatives**
 and press **Done**. Finish editing and restore any maximized pane to
@@ -2087,7 +2080,7 @@ Needs you and keep Initiatives, the button appears above the panes.
   between Initiatives, Issues in progress and PRs in progress, Enter opens
   one, and `Esc` brings Initiatives back. Browser zoom shrinks the window
   the board lays out for: a 1280 by 800 window at 200% zoom is 640 px wide,
-  so Dispatch shows the phone section bar, including the Glance tab.
+  so the board shows the phone's bottom bar.
 - **Snoozes:** a snoozed ask leaves the Needs you count and waits behind the
   line's snoozed disclosure, such as **2 snoozed**. Opening it lists each
   snoozed ask with its ticket, when it wakes and its ready-when note, each

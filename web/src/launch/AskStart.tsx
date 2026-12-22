@@ -27,12 +27,13 @@ function useFacts(): { starters: Starter[]; reads: string } {
     const tickets = ticketsOf(board.tree).filter((t) => !t.done);
     const prs = prRows(ticketsOf(board.tree), board.cards, loosePrs(board.loosePrs)).filter((r) => r.pr && !r.merged && !r.closed);
     const failing = prs.filter((r) => r.pr?.readiness?.checks === "failing").length;
+    const read = !prs.length || prs.some((r) => r.pr?.readiness?.checks);
     const ready = flow?.enabled ? flow.queue.length : 0;
     const merged = board.history?.merges.total ?? 0;
     const free = board.capacity?.slotsFree ?? 0;
     const all: Starter[] = [
       { key: "need", mark: due ? "need" : "done", n: due, word: due === 1 ? "waits on you" : "wait on you", ask: "What needs me?", instant: true },
-      { key: "ci", mark: failing ? "fail" : "done", n: failing, word: failing === 1 ? "PR failing" : "PRs failing", ask: "Which PRs have failing checks?", instant: true },
+      { key: "ci", mark: failing ? "fail" : read ? "done" : "idle", n: failing, word: read ? (failing === 1 ? "PR failing" : "PRs failing") : "known to fail", ask: "Which PRs have failing checks?", instant: true },
       { key: "run", mark: "run", n: board.capacity?.activeRunningWorkers ?? 0, word: "running", ask: "What is each worker doing now?" },
       { key: "merged", mark: "pr-merged", n: merged, word: "merged", ask: "What merged in the last hour?" },
       { key: "ready", mark: "pr-green", n: ready, word: "ready", ask: "What should start next, and why?" },

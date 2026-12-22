@@ -278,6 +278,11 @@ export function safeUrl(u: string | null | undefined): string | null {
   return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
 }
 
+export function agoText(iso: string, now: number): string {
+  const a = age(iso, now);
+  return a === "now" ? "just now" : a && `${a} ago`;
+}
+
 export function age(iso: string, now: number): string {
   const t = Date.parse(iso);
   if (!t) return "";

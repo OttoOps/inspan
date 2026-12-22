@@ -3,7 +3,7 @@ import { Icon } from "../layout/icons";
 import { Lead } from "../layout/Lead";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { Glyph } from "../panes/Mark";
-import { age } from "../panes/needs";
+import { age, agoText } from "../panes/needs";
 import { SeverityBars } from "../panes/TriageGlyphs";
 import "../panes/newIssues.css";
 import { verdictOf, type Line, type Offer, type Offers, type Plan } from "./manifest";
@@ -89,7 +89,7 @@ function OfferRow({ o, now, onAdd }: { o: Offer; now: number; onAdd: (o: Offer) 
   const cue = o.severity?.shortCue;
   const filed = o.at ? age(o.at, now) : "";
   const facts = cue || filed || o.near;
-  const said = [o.title, cue, filed ? `filed ${filed} ago` : "", o.near ? `${o.near} may already cover it` : ""].filter(Boolean).join(", ");
+  const said = [o.title, cue, o.at && filed ? `filed ${agoText(o.at, now)}` : "", o.near ? `${o.near} may already cover it` : ""].filter(Boolean).join(", ");
   return (
     <li className="nx-row" data-key={o.key}>
       <button type="button" className="nx-b" data-offer={o.ref} data-facts={facts ? "" : undefined} aria-label={`Add ${o.label}, ${said}, to this launch`} onClick={() => onAdd(o)}>

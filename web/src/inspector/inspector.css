@@ -158,6 +158,8 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-dc-ref { display: inline-flex; align-items: center; }
 .insp-dc-wait { color: var(--fg-2); font: 550 12px/16px var(--mono); white-space: nowrap; }
 .insp-dc-copy { display: grid; gap: 5px; min-width: 0; }
+.insp-dc-unsure { display: flex; gap: 6px; margin: 0; color: var(--fg-2); font: 600 13px/18px var(--sans); }
+.insp-dc-unsure > .ico { flex: none; margin-top: 2px; color: var(--ochre-text); }
 .insp-dc .insp-dq { margin: 0; font: 700 15.5px/21px var(--sans); color: var(--fg); overflow-wrap: anywhere; }
 .insp-dc-sha { margin-left: 8px; color: var(--fg-2); font: 500 12px/18px var(--mono); white-space: nowrap; }
 .insp-dc-pr { color: var(--accent); text-decoration: underline; text-decoration-color: var(--fg-3); text-underline-offset: 3px; }

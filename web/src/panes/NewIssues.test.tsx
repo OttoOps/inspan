@@ -12,7 +12,9 @@ import { FilterProvider, useFilterController, useFilterState } from "../filter/F
 import { PaneNavContext } from "../layout/nav";
 import { boardState, flowView, newIssue } from "../test/fixtures";
 import { mountPane, NOW, ticket } from "../test/tickets";
+import { setChord } from "../shell/keys";
 import { PRESS_MS } from "../shell/RowMenu";
+import { setShortcutsOn } from "../shell/shortcuts";
 import { stamp } from "../shell/time";
 import { flashMs, NewIssues, useNewIssuesSummary } from "./NewIssues";
 import { CardGo } from "./RefChip";
@@ -1366,6 +1368,40 @@ describe("Triage pane", () => {
       await settle();
       expect(api.newIssue).toHaveBeenCalledWith("a1", "launch");
       expect(status()).toBe("Launched atlas#552.");
+    });
+
+    it("keeps its keys off while g waits for a view, off a report, or switched off", async () => {
+      const { user, api } = await mount(issues(), async () => ({ ok: true }));
+      const report = document.querySelector<HTMLElement>(".ni-row[data-key] .ni-t")!;
+      report.focus();
+      setChord(true);
+      await user.keyboard("se");
+      setChord(false);
+      screen.getByRole("group", { name: "Group triage by" }).querySelector("button")!.focus();
+      await user.keyboard("se");
+      setShortcutsOn(false);
+      report.focus();
+      await user.keyboard("xse");
+      setShortcutsOn(true);
+      await settle();
+      expect(api.newIssue).not.toHaveBeenCalled();
+      expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
+    });
+
+    it("launches on a swipe from inside the row, never on one that starts at the screen's edge", async () => {
+      const { api } = await mount(issues(), async () => ({ ok: true }));
+      const target = document.querySelector<HTMLElement>(".ni-row[data-key]")!;
+      const swipe = (from: number) => {
+        fireEvent.pointerDown(target, { pointerId: 1, pointerType: "touch", clientX: from, clientY: 100 });
+        fireEvent.pointerMove(target, { pointerId: 1, pointerType: "touch", clientX: from + 110, clientY: 100 });
+        fireEvent.pointerUp(target, { pointerId: 1, pointerType: "touch", clientX: from + 110, clientY: 100 });
+      };
+      swipe(6);
+      await settle();
+      expect(api.newIssue).not.toHaveBeenCalled();
+      swipe(120);
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledTimes(1);
     });
 
     it("surfaces related running work honestly and flags full ticket capacity next to Launch", async () => {

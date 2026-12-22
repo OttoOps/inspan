@@ -39,7 +39,7 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
       const dy = Math.max(0, e.clientY - y);
       if (e.type === "pointerup" && dy > Math.min(sheet.clientHeight / 3, 96)) {
         if (sheet instanceof HTMLDialogElement) sheet.close();
-        else sheet.querySelector<HTMLButtonElement>(".cmp-top button, .insp-top [aria-label='Close details']")?.click();
+        else sheet.querySelector<HTMLButtonElement>(".cmp-top .cmp-x, .insp-top [aria-label='Close details']")?.click();
       } else if (!still()) sheet.animate([{ translate: `0 ${dy}px` }, { translate: "none" }], timing("move"));
     };
     app.addEventListener("pointerdown", down);
