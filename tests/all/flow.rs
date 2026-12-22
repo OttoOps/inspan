@@ -13392,6 +13392,83 @@ async fn a_launch_on_a_redirect_github_answers_not_found_for_is_held_until_githu
 }
 
 #[tokio::test]
+async fn a_launch_stays_held_after_another_check_found_no_repository_under_its_name() {
+    let h = moved_run_with_its_ticket_on_the_board().await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::typed("NOT_FOUND", "Repository not visible")));
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#999' })").await);
+
+    let held = launch_widgets_10(&h).await;
+
+    assert!(held.contains("GitHub could not confirm whether acme/widgets#10 is gizmos#10"), "{held}");
+}
+
+#[tokio::test]
+async fn a_launch_held_on_a_name_github_cannot_find_goes_through_once_no_run_is_held() {
+    let h = moved_run_with_its_ticket_on_the_board().await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::typed("NOT_FOUND", "Repository not visible")));
+    let held = launch_widgets_10(&h).await;
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert!(held.contains("GitHub could not confirm"), "{held}");
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+#[tokio::test]
+async fn a_run_pick_held_on_a_name_github_cannot_find_says_so() {
+    let h = flowing(5);
+    epic(&h);
+    issue(&h, REPO, 9, &[], 4);
+    h.github.set_blockers(REPO, 11, &[(REPO, 9)]);
+    h.github.add_repo("acme/legacy");
+    h.github.alias_repo("acme/legacy", REPO);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/legacy#999', project: 'p-widgets' })").await);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    ticket(&h, "mcp:l11", "acme/legacy#11").await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::typed("NOT_FOUND", "Repository not visible")));
+    h.app.wf.board_tick().await.unwrap();
+    h.github.close_issue(REPO, 9);
+
+    let picked = next(&h).await;
+
+    let reason = picked["picked"][0]["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("GitHub could not confirm"), "{picked}");
+}
+
+#[tokio::test]
+async fn a_retry_beside_a_launch_github_cannot_tell_it_apart_from_is_held() {
+    let h = flowing(4);
+    epic(&h);
+    issue(&h, REPO, 20, &[], 4);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#20' })").await);
+    let id = pending_launch_id(&h, "widgets#20");
+    rename_seen_then_old_slug_recreated(&h);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 20).unwrap());
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+    issue(&h, REPO, 20, &[], 4);
+
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&gate));
+    let (launched, ()) = within("the launch", async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'acme/gizmos#20', project: 'p-widgets' })"), async {
+            gate.arrived().await;
+            h.github.alias_repo(REPO, GIZMOS);
+            reconcile(&h).await;
+            h.github.fault(Rule::on("repoCanonical").fail(Failure::down("GitHub is unreachable")));
+            let e = format!("{:#}", h.app.wf.retry_launch("widgets#20", &id).await.unwrap_err());
+            assert!(e.contains("GitHub could not confirm whether acme/widgets#20 is gizmos#20"), "{e}");
+            gate.release();
+        })
+    })
+    .await;
+
+    assert!(err_text(&launched).contains("GitHub could not confirm"), "{}", launched.text);
+}
+
+#[tokio::test]
 async fn a_launch_on_the_moved_repo_goes_through_beside_a_ticket_on_the_recreated_slug() {
     let h = moved_run_cached_on_a_recreated_slug().await;
     h.github.fault(Rule::on("repoCanonical").fail(Failure::down("GitHub is unreachable")));

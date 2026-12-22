@@ -2679,16 +2679,32 @@ struct HeldIssue {
     why: &'static str,
 }
 
+struct WantedIssue<'a> {
+    label: &'a str,
+    slug: Option<&'a str>,
+    node: Option<&'a str>,
+}
+
 impl HeldIssue {
-    fn is(&self, label: &str, issue: Option<&str>, same: impl Fn(&str, &str) -> bool) -> bool {
-        match (issue, self.issue.as_deref()) {
+    fn claimed(c: Claimed) -> Self {
+        let why = "is launching now; it shows on the board once it launches";
+        HeldIssue { label: c.label, issue: Some(c.issue), node: c.node, why }
+    }
+
+    fn is(&self, want: &WantedIssue<'_>, aliases: &HashMap<String, String>) -> bool {
+        let same = |a: &str, b: &str| same_issue_slug_by(|repo| canonicalize_repo(aliases, repo), a, b);
+        match (want.slug, self.issue.as_deref()) {
             (Some(a), Some(b)) => same(a, b),
-            _ => self.label == label || issue.is_some_and(|a| same(a, &self.label)),
+            _ => self.label == want.label || want.slug.is_some_and(|a| same(a, &self.label)),
         }
     }
 
-    fn has_node(&self, node: Option<&str>) -> Option<bool> {
-        self.node.as_deref().zip(node).map(|(a, b)| a == b)
+    fn has_node(&self, want: &WantedIssue<'_>) -> Option<bool> {
+        self.node.as_deref().zip(want.node).map(|(a, b)| a == b)
+    }
+
+    fn surely_is(&self, want: &WantedIssue<'_>, aliases: &HashMap<String, String>) -> bool {
+        self.has_node(want) == Some(true) || self.is(want, aliases)
     }
 }
 
@@ -3068,14 +3084,17 @@ impl Wf {
             aliases.insert(key, canonical.to_string())
         };
         drop((aliases, confirmed));
+        self.repo_lost_redirects.lock().unwrap_or_else(|e| e.into_inner()).remove(&requested.to_ascii_lowercase());
         if old.is_some_and(|old| !old.eq_ignore_ascii_case(canonical)) {
             self.forget_nodes_placed_in(requested);
         }
     }
 
     fn forget_nodes_placed_in(&self, repo: &str) {
+        let mut aliases = self.repo_aliases_snapshot();
+        aliases.remove(&repo.to_ascii_lowercase());
         let mut nodes = self.issue_nodes.lock().unwrap_or_else(|e| e.into_inner());
-        nodes.retain(|_, (at, _)| !at.eq_ignore_ascii_case(repo));
+        nodes.retain(|_, (at, _)| !canonicalize_repo(&aliases, at).eq_ignore_ascii_case(repo));
     }
 
     pub(crate) fn forget_github_repo_alias(&self, repo: &str) {
@@ -3088,7 +3107,8 @@ impl Wf {
         *revisions.entry(key.clone()).or_default() += 1;
         let old = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
         self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-        if old.is_some() {
+        if let Some(old) = old {
+            self.repo_lost_redirects.lock().unwrap_or_else(|e| e.into_inner()).insert(key, old);
             self.forget_nodes_placed_in(repo);
         }
     }
@@ -3100,12 +3120,8 @@ impl Wf {
         self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
     }
 
-    pub(crate) fn keep_unanswered_github_repo_alias(&self, repo: &str, canonical: &str) {
-        let key = repo.to_ascii_lowercase();
-        let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
-        if self.unchecked_github_repos().contains(&key) && !self.repo_identities().contains_key(&key) {
-            self.write_github_repo_alias(&mut revisions, repo, canonical);
-        }
+    pub(crate) fn lost_github_redirects(&self) -> HashMap<String, String> {
+        self.repo_lost_redirects.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn stored_github_repo_answer_is(&self, repo: &str, canonical: &str) -> bool {
@@ -4596,7 +4612,7 @@ impl Wf {
         Ok(rows)
     }
 
-    fn held_as(&self, label: &str, issue: Option<&str>, node: Option<&str>, own: Own<'_>) -> Result<Vec<HeldIssue>> {
+    fn board_held(&self, own: Own<'_>) -> Result<Vec<HeldIssue>> {
         let links = self.store.children(BOARD, true)?.into_iter().map(|l| HeldIssue {
             label: l.label,
             issue: l.identity.issue,
@@ -4610,48 +4626,58 @@ impl Wf {
             node: p.identity.issue_node,
             why: "was launched and has not joined yet; the board reports it if it never does",
         });
-        let claims = self.claimed_launches(own.claims()).into_iter().map(|c| HeldIssue {
-            label: c.label,
-            issue: Some(c.issue),
-            node: c.node,
-            why: "is launching now; it shows on the board once it launches",
-        });
-        let same = |a: &str, b: &str| self.same_issue_slug(a, b);
-        Ok(links
-            .chain(pending)
-            .chain(claims)
-            .filter(|h| h.has_node(node) != Some(false) && h.is(label, issue, same))
-            .collect())
+        let claims = self.claimed_launches(own.claims()).into_iter().map(HeldIssue::claimed);
+        Ok(links.chain(pending).chain(claims).collect())
     }
 
-    fn ensure_not_on_board(&self, label: &str, issue: Option<&str>, node: Option<&str>, own: Own<'_>) -> Result<()> {
-        let held = self.held_as(label, issue, node, own)?;
-        let Some(first) = held.first() else { return Ok(()) };
+    fn may_be_held(&self, mut held: Vec<HeldIssue>, want: &WantedIssue<'_>) -> Result<Vec<HeldIssue>> {
+        let mut aliases = self.repo_aliases_snapshot();
+        let lost = self.lost_github_redirects();
+        if !lost.is_empty() && self.rechecks_launches()? {
+            for (repo, canonical) in lost {
+                aliases.entry(repo).or_insert(canonical);
+            }
+        }
+        held.retain(|h| h.has_node(want) != Some(false) && h.is(want, &aliases));
+        Ok(held)
+    }
+
+    fn confirmed_held<'h>(&self, held: &'h [HeldIssue], want: &WantedIssue<'_>) -> Result<Option<&'h HeldIssue>> {
         let aliases = if self.rechecks_launches()? { self.run_aliases() } else { self.repo_aliases_snapshot() };
-        let same = |a: &str, b: &str| same_issue_slug_by(|repo| canonicalize_repo(&aliases, repo), a, b);
-        match held.iter().find(|h| h.has_node(node) == Some(true) || h.is(label, issue, same)) {
+        Ok(held.iter().find(|h| h.surely_is(want, &aliases)))
+    }
+
+    fn refuse_held(&self, held: Vec<HeldIssue>, want: &WantedIssue<'_>) -> Result<()> {
+        let held = self.may_be_held(held, want)?;
+        let Some(first) = held.first() else { return Ok(()) };
+        match self.confirmed_held(&held, want)? {
             Some(h) => bail!("{} {}", h.label, h.why),
             None => bail!(
                 "GitHub could not confirm whether {} is {}, which the board holds; try launching it again later",
-                issue.unwrap_or(label),
+                want.slug.unwrap_or(want.label),
                 first.label
             ),
         }
     }
 
+    fn ensure_not_on_board(&self, label: &str, issue: Option<&str>, node: Option<&str>, own: Own<'_>) -> Result<()> {
+        self.refuse_held(self.board_held(own)?, &WantedIssue { label, slug: issue, node })
+    }
+
     pub(crate) async fn recheck_launch(&self, issue: &Issue, node: Option<&str>, own: Own<'_>) -> Result<()> {
-        if !self.epic_preview_on() {
+        if !self.rechecks_launches()? {
             return Ok(());
         }
         let (label, slug) = (issue.label(), issue.slug());
-        let held = self.held_as(&label, Some(&slug), node, own)?;
-        if held.iter().any(|h| h.has_node(node) == Some(true) || h.is(&label, Some(&slug), same_issue_slug)) {
+        let want = WantedIssue { label: &label, slug: Some(&slug), node };
+        let held = self.may_be_held(self.board_held(own)?, &want)?;
+        if held.iter().any(|h| h.surely_is(&want, &HashMap::new())) {
             return Ok(());
         }
         let held = held.iter().filter_map(|h| parse_github_issue_only(h.issue.as_deref().unwrap_or(&h.label)));
         let slugs: Vec<String> = held.chain([issue.clone()]).map(|i| i.scope).collect();
         if slugs.len() > 1 {
-            self.recheck_launch_slugs(&slugs).await;
+            self.recheck_run_slugs(&slugs).await;
         }
         Ok(())
     }
@@ -5660,8 +5686,19 @@ impl Wf {
     }
 
     pub(crate) fn launch_taken(&self, raw: &str, node: Option<&str>) -> bool {
-        parse_issue(raw)
-            .is_some_and(|i| self.ensure_not_on_board(&i.label(), Some(&i.slug()), node, Own::default()).is_err())
+        self.launch_deferral(raw, node).is_some()
+    }
+
+    pub(crate) fn launch_deferral(&self, raw: &str, node: Option<&str>) -> Option<&'static str> {
+        let issue = parse_issue(raw)?;
+        let (label, slug) = (issue.label(), issue.slug());
+        let want = WantedIssue { label: &label, slug: Some(&slug), node };
+        let held = self.board_held(Own::default()).and_then(|held| self.may_be_held(held, &want));
+        match held.and_then(|held| Ok((held.is_empty(), self.confirmed_held(&held, &want)?.is_some()))) {
+            Ok((true, _)) => None,
+            Ok((false, false)) => Some("GitHub could not confirm that the board does not already hold it"),
+            _ => Some("another launch of it is under way"),
+        }
     }
 
     pub(crate) async fn claim_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
@@ -5726,10 +5763,10 @@ impl Wf {
 
     pub(crate) fn claim_held_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
         let Some(issue) = parse_github_issue_only(raw) else { return Ok(None) };
+        let (label, slug) = (issue.label(), issue.slug());
         let mut claims = self.claims();
-        if claims.iter().any(|c| self.same_issue_slug(&c.issue, &issue.slug())) {
-            bail!("{} is launching now; it shows on the board once it launches", issue.label());
-        }
+        let held = claims.iter().cloned().map(HeldIssue::claimed).collect();
+        self.refuse_held(held, &WantedIssue { label: &label, slug: Some(&slug), node })?;
         Ok(self.push_claim_into(&mut claims, &issue, node))
     }
 
@@ -11769,6 +11806,22 @@ mod tests {
             Arc::new(crate::upstream::UpstreamManager::empty()),
         );
         (wf, clock)
+    }
+
+    #[test]
+    fn a_name_that_stops_redirecting_forgets_the_issues_placed_through_it() {
+        let (wf, _) = wf();
+        wf.record_github_repo_alias("acme/widgets", "acme/middle");
+        wf.record_github_repo_alias("acme/middle", "acme/gizmos");
+        let placed = [("N10", "acme/widgets"), ("N11", "acme/middle"), ("N12", "acme/gizmos"), ("N13", "acme/tools")];
+        *wf.issue_nodes.lock().unwrap() =
+            placed.iter().map(|(id, repo)| (id.to_string(), (repo.to_string(), 10))).collect();
+
+        wf.record_github_repo_alias("acme/middle", "acme/middle");
+
+        let mut kept: Vec<String> = wf.issue_nodes.lock().unwrap().keys().cloned().collect();
+        kept.sort();
+        assert_eq!(kept, ["N12", "N13"]);
     }
 
     #[tokio::test]
