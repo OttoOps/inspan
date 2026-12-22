@@ -3,9 +3,6 @@ import { Keys } from "./Keys";
 import { setShortcutsOn, useShortcutsOn } from "./shortcuts";
 import { VIEWS } from "./views";
 
-const DIGITS = `${VIEWS[0]?.digit ?? ""} to ${VIEWS[VIEWS.length - 1]?.digit ?? ""}`;
-const TITLES = VIEWS.map((v) => v.title).join(", ");
-
 export interface Shortcut {
   keys: string;
   does: string;
@@ -22,8 +19,7 @@ export const GROUPS: readonly ShortcutGroup[] = [
   {
     goal: "Go somewhere",
     rows: [
-      { keys: DIGITS, does: TITLES, single: true },
-      { keys: VIEWS.map((v) => `g ${v.go}`).join(", "), does: "The same views, by letter", single: true },
+      ...VIEWS.map((v) => ({ keys: `${v.digit}, g ${v.go}`, does: v.title, single: true })),
       { keys: "g t, g p", does: "Issues or PRs in progress", single: true },
       { keys: "/", does: "Search; Esc clears it", single: true },
       { keys: "f", does: "Only Needs you and the selected card, or back", single: true },
