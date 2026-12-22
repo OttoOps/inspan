@@ -2,7 +2,7 @@ import { cardKey } from "../api/board";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { countsOf, progressOf, trackerOf } from "./initiatives";
+import { countsOf, progressOf, trackerOf, type Progress } from "./initiatives";
 import type { MarkState } from "./Mark";
 import { answeredText, FAIL_KINDS, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
 import { livePr, prExec, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
@@ -91,7 +91,7 @@ export interface IssueGroup {
   items: IssueItem[];
   quiet: IssueRow[];
   cards: string[];
-  done?: number;
+  progress?: Progress;
 }
 
 export interface IssueLayout {
@@ -121,10 +121,9 @@ export function inheritedStatus(rows: readonly IssueRow[]): [MarkState, string] 
   return ["idle", "Idle"];
 }
 
-function runLine(g: TicketGroup, held: ReadonlySet<string>): string {
+function runProgress(g: TicketGroup, held: ReadonlySet<string>): Progress {
   const whole = { ...g, rows: g.all };
-  const p = progressOf(whole, countsOf(whole, trackerOf(whole), held));
-  return p.lead + (p.rest ? ` · ${p.rest}` : "");
+  return progressOf(whole, countsOf(whole, trackerOf(whole), held));
 }
 
 const parentOf = (r: TicketRow, fx: FlowIndex): string | null | undefined => {
@@ -227,7 +226,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   if (by === "initiative") {
     groups = d.groups.map((g) => ({
       ...base({ id: g.id, name: g.name, kind: g.kind, sub: g.sub, init: g.init, rows: g.rows.map(rowOf) }),
-      done: countsOf(g, null, d.held).done,
+      progress: g.init ? runProgress(g, d.held) : undefined,
     }));
   } else {
     const byId = new Map<string, IssueRow[]>();
@@ -240,10 +239,9 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
     );
     groups.sort(by === "state" ? (a, b) => rankOf(a.id as RowState) - rankOf(b.id as RowState) : (a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name));
   }
-  const source = new Map(d.groups.map((g) => [g.id, g]));
   const deco = new Map<string, RowDeco>();
   for (const g of groups) {
-    const whole = source.get(g.id);
+    const p = g.progress;
     g.items = arrange(g, by, fx, up, chainRoot);
     g.quiet = g.items.flatMap((x) => (x.r?.quiet ? [x.r] : []));
     const lead = g.items.find((x) => x.r?.watcher)?.r;
@@ -261,7 +259,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
         chipHide: r.chipHide,
         chipTip: parent ? `Sub-issue of ${parent}` : null,
         watch: r.watcher ? `epic watcher${g.init?.runId ? ` · ${g.init.runId}` : ""}` : null,
-        run: r.watcher && by === "initiative" && g.init?.runId && whole ? runLine(whole, d.held) : null,
+        run: r.watcher && by === "initiative" && g.init?.runId && p ? p.lead + (p.rest ? ` · ${p.rest}` : "") : null,
         inherit: r === lead && !r.cards.length && by === "initiative" ? inheritedStatus(g.rows) : null,
         holds: failing(r) && holdsOf(r) > 0 ? [r.n?.directUnlocksCount ?? 0, holdsOf(r)] : null,
       });
@@ -295,7 +293,7 @@ export function tixTally(g: IssueGroup, by: TixBy, open = false): string {
   if (by !== "state") for (const k of Object.keys(TIX_RANK) as OpenState[]) if (c.get(k)) out.push(`${c.get(k)} ${TIX_TALLY[k]}`);
   const p = g.init?.progress;
   const runLine = open && by === "initiative" && !!g.init?.runId && g.rows.some((r) => r.watcher && !r.cards.length);
-  if (p && typeof p.total === "number" && !runLine) out.push(`${g.done ?? p.done}/${p.total} done`);
+  if (p && typeof p.total === "number" && g.progress && !runLine) out.push(g.progress.lead);
   return out.join(" · ");
 }
 

@@ -76,7 +76,7 @@ describe("Initiatives pane", () => {
     expect(cells("run-1")).toEqual([
       "Initiative run-1run-1 · epic widgets#100Ticket 12",
       "Advancing",
-      "2/5 done · 1 running · 1 idle · 2 ready",
+      "2/6 done · 1 running · 1 idle · 2 ready",
       "widgets#12#13",
       "2",
       "widgets#13 idle 50m",
@@ -91,6 +91,15 @@ describe("Initiatives pane", () => {
     ]);
     expect(cells("repo:acme/ledger").slice(0, 3)).toEqual(["acme/ledgerrepoTicket 40 · idle 10m", "Idle", "1 open · 1 idle"]);
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
+  });
+
+  it("marks partial totals as lower bounds and never fills a bar for an unknown total", async () => {
+    const progress = { ...rollup("x").progress, moreSubIssues: true, total: 3 };
+    const tree = [ticket(12), ticket(13), ticket(40, { repo: "acme/ledger", issue: "acme/ledger#40" })];
+    const flow = flowWith([rollup("run-1", { progress })], [node(12, "run-1"), node(13, "run-1")]);
+    await mount({ flow: true, tree })({ flow });
+    expect(cells("run-1")[2]).toContain("2/6+ done");
+    expect(row("repo:acme/ledger").querySelector(".ini-bar")).toBeNull();
   });
 
   it("counts a run's skipped members apart from its waiting ones", async () => {
@@ -343,6 +352,7 @@ describe("Initiatives pane", () => {
     const tree = [ticket(12, { status: "running" }), ticket(14, { status: "running" })];
     await mount({ flow: true, tree })({ flow });
     expect(cells("run-1")[2]).toBe("2/5 done · 1 running");
+    expect(row("run-1").querySelector(".g-rest")).toHaveStyle({ flexGrow: "2" });
   });
 
   it("blocks the initiative of a stuck launch with an open card", async () => {
