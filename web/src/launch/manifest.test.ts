@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { FlowView } from "../api/generated/FlowView";
 import { boardState, flowView, newIssue } from "../test/fixtures";
 import { blocked, issue, ref } from "../test/flow";
 import { ticket } from "../test/tickets";
@@ -18,6 +19,12 @@ describe("planOf", () => {
       ["acme/api#10", null, false],
     ]);
     expect(p.starts).toBe(3);
+  });
+
+  it("reads a line while the flow is off or has not answered", () => {
+    for (const flow of [flowView({ enabled: false, queue: [issue(3, { title: "Keep cursors" })] }), {} as FlowView]) {
+      expect(plan("acme/widgets#3", { flow }).lines[0]).toMatchObject({ fate: "starts", title: null });
+    }
   });
 
   it("never counts an open ticket or a repeat as a start", () => {

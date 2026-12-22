@@ -93,7 +93,8 @@ function ticketFor(p: IssueRef, tickets: readonly Ticket[]): Ticket | null {
   return tickets.find((t) => !t.done && hit(t)) ?? tickets.find(hit) ?? null;
 }
 
-export function planOf({ text, board, flow, models, picks }: PlanInput): Plan {
+export function planOf({ text, board, flow: view, models, picks }: PlanInput): Plan {
+  const flow = view?.enabled ? view : null;
   const tickets = ticketsOf(board?.tree ?? []);
   const cards = cardsByThread(board?.cards ?? []);
   const room = roomOf(board?.capacity);
