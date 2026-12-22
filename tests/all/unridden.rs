@@ -2648,6 +2648,28 @@ async fn a_linked_worker_that_lost_its_execute_bit_needs_repair() {
 
 #[cfg(all(unix, feature = "unridden"))]
 #[tokio::test]
+async fn a_linked_record_an_older_release_rewrote_stays_linked() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let mut rec = f.record();
+    rec["runtime"].as_object_mut().unwrap().remove("server");
+    std::fs::write(f.root().join("install.json"), serde_json::to_vec(&rec).unwrap()).unwrap();
+
+    let status = f.manager.status().await;
+    assert!(status.runtime.is_some() && status.active.as_deref() == Some("small"), "{status:?}");
+    let fetched = f.downloads();
+    let again = f.install("small").await;
+    assert_eq!(again.stage, JobStage::Done, "{again:?}");
+    assert_eq!(f.downloads(), fetched, "the rewritten linked runtime is reused");
+
+    rec["runtime"]["uv"] = json!("u");
+    std::fs::write(f.root().join("install.json"), serde_json::to_vec(&rec).unwrap()).unwrap();
+    let refused = f.manager.install("large", None).await.unwrap_err();
+    assert!(refused.to_string().contains("is damaged"), "a Python record with no source is still damaged: {refused}");
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
 async fn a_worker_bundle_without_an_executable_worker_installs_nothing() {
     let mut f = Fixture::new().await;
     let bundle = tarball(

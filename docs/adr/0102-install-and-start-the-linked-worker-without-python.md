@@ -52,9 +52,11 @@ CPython and Python packages.
   runtime was built for (`server: "linked"` or `"python"`). A `"linked"`
   runtime records empty `source` and `uv` digests, so an older Inspan release
   still reads the record, sees an out-of-date runtime and offers **Repair
-  runtime** instead of treating the record as damaged. A missing `server` field deserializes as
-  `"python"`, so existing venv installs remain ready on both paths without
-  reinstalling. Readiness on `"linked"` requires only current version/commit
+  runtime** instead of treating the record as damaged. A record with no
+  `server` field comes from an older release. With both digests empty it is a
+  linked runtime that release rewrote, so it still reads as `"linked"`.
+  Otherwise it reads as `"python"`, so existing venv installs remain ready on
+  both paths without reinstalling. Readiness on `"linked"` requires only current version/commit
   pins and `worker/build.json` plus `worker/build/unridden-worker`; readiness
   on `"python"` keeps today's full checks. Switching to `"python"` on a
   Python-free runtime reports it as not ready so **Repair runtime** adds the
