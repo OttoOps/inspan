@@ -15,7 +15,7 @@ import { safeUrl } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
 import { usePlan } from "./PlanWork";
 import { issueId, nodeOf } from "./queue";
-import { holdLine, lastRead, leadOf, splitLine, type LeadKind } from "./queueLead";
+import { holdLine, lastRead, leadOf, splitLine, type Lead, type LeadKind } from "./queueLead";
 import { CardGo } from "./RefChip";
 import { useSteady } from "./steady";
 import { useRevealRouting } from "./routingReveal";
@@ -58,6 +58,46 @@ const TONE: Readonly<Partial<Record<LeadKind, LeadTone>>> = {
 
 const PRESS_ONLY = { press: true } as const;
 const NO_CARDS: readonly PlacedCard[] = [];
+
+function FlowSlots({ slots }: { slots: NonNullable<Lead["slots"]> }) {
+  const { used, limit, free, mode, label } = slots;
+  const otherCap = free < Math.max(0, limit - used);
+  const launch = mode === "off" ? "Launch off" : mode === "auto" ? "Auto launch" : "Ask before launch";
+  return (
+    <p className="ql-budget meta" title={label}>
+      <span>Flow slots</span>
+      <span className="ql-used num" data-full={used >= limit || undefined}>
+        <Tick n={used} />/{limit} used
+      </span>
+      {limit > 0 && limit <= 24 && used <= limit ? (
+        <span className="ql-slots" aria-hidden="true">
+          {Array.from({ length: limit }, (_, i) => <span key={i} data-busy={i < used || undefined} />)}
+        </span>
+      ) : null}
+      {used > limit ? <b>{used - limit} over</b> : null}
+      {otherCap ? <b>{free} available</b> : null}
+      <span>{launch}</span>
+    </p>
+  );
+}
+
+function Outcome({ lead }: { lead: Lead }) {
+  const { line, slots } = lead;
+  if (slots && lead.next?.wait?.kind === "flowFull") {
+    const start = "Ready. ";
+    const end = `: ${slots.used} of ${slots.limit} flow slots are in use.`;
+    if (line.startsWith("Ready. Waits until ") && line.endsWith(end)) {
+      return (
+        <>
+          <span className="sr">{start}</span>
+          {line.slice(start.length, -end.length)}
+          <span className="sr">{end}</span>
+        </>
+      );
+    }
+  }
+  return <>{line}</>;
+}
 
 export function QueueLead() {
   const board = useBoard((s) => s.board);
@@ -167,8 +207,26 @@ export function QueueLead() {
     const b = lead.bottleneck;
     const says = lead.holds ? `${b.label} holds up ${lead.holds}` : "";
     acts.push(
-      <button key={`neck:${b.id}`} type="button" className="ni-btn" data-quiet="" data-act="bottleneck" aria-label={`${says ? `${says}. ` : ""}Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
-        {says || `Top bottleneck ${b.label}`}
+      <button key={`neck:${b.id}`} type="button" className="ni-btn" data-go="" data-act="bottleneck" aria-label={`${says ? `${says}. ` : ""}Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
+        {lead.holds ? `Inspect ${b.label} · holds up ${lead.holds}` : `Inspect ${b.label}`}
+      </button>,
+    );
+  }
+  if (lead.kind === "next" && lead.next?.wait?.kind === "flowFull" && lead.slots?.free === 0 && v?.running.length) {
+    acts.push(
+      <button
+        key="tickets"
+        type="button"
+        className="ni-btn"
+        data-go=""
+        data-act="tickets"
+        onClick={() => {
+          const details = document.querySelector<HTMLDetailsElement>(".fq-limits");
+          if (details) details.open = true;
+          land(".fq-limits summary");
+        }}
+      >
+        View flow tickets
       </button>,
     );
   }
@@ -273,7 +331,7 @@ export function QueueLead() {
           </p>
         ) : (
           <p className="ql-line" id="ql-line" data-part="outcome">
-            {lead.line}
+            <Outcome lead={lead} />
           </p>
         )}
         {hold ? (
@@ -286,8 +344,9 @@ export function QueueLead() {
             {lead.stale}
           </p>
         ) : null}
+        {acts.length ? <div className="ql-acts">{acts}</div> : null}
         {lead.slots ? (
-          <p className="ql-meta meta">{lead.slots}</p>
+          <FlowSlots slots={lead.slots} />
         ) : loading && flowOn ? (
           <p className="ql-meta meta ql-ph" aria-hidden="true">
             <span className="ql-ph-m" />
@@ -298,7 +357,6 @@ export function QueueLead() {
             {lead.fresh}
           </p>
         ) : null}
-        {acts.length ? <div className="ql-acts">{acts}</div> : null}
       </div>
       <JumpCounts
         className="ql-stats"
@@ -306,12 +364,21 @@ export function QueueLead() {
         label="Queue counts"
         rows={[
           {
+            key: "ready",
+            count: lead.readyShown,
+            icon: "queue",
+            word: "ready",
+            label: `${lead.readyShown} ready, go to the Ready queue`,
+            tone: lead.ready ? "moving" : "waiting",
+            go: lead.ready ? () => land("#fq-ready-h") : null,
+          },
+          {
             key: "waiting",
             count: waiting === null ? null : lead.waitingShown,
             icon: "graph",
-            word: "waiting",
-            label: `${lead.waitingShown} waiting on other work, go to Blocked by dependency`,
-            tone: "waiting",
+            word: waiting === 1 ? "blocked issue" : "blocked issues",
+            label: `${lead.waitingShown} blocked, waiting on other work, go to Blocked by dependency`,
+            tone: waiting ? "blocked" : "waiting",
             go: goWaiting,
           },
           {
@@ -327,7 +394,7 @@ export function QueueLead() {
       />
       <div className="ql-plan">
         {plan ? (
-          <button type="button" className="ni-btn ql-plan-btn" data-go="" data-act="plan" aria-label="Plan work: queue or launch issues, or run an epic or lane" onClick={(e) => plan.show(e.currentTarget)}>
+          <button type="button" className="ni-btn ql-plan-btn" data-go={acts.length ? undefined : ""} data-quiet={acts.length ? "" : undefined} data-act="plan" aria-label="Plan work: queue or launch issues, or run an epic or lane" onClick={(e) => plan.show(e.currentTarget)}>
             Plan work
           </button>
         ) : null}

@@ -8,7 +8,7 @@ import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitTarget } from "../api/generated/WaitTarget";
 import { FLOW_FORGE } from "../forge";
 import { shortRef } from "./needs";
-import { flowPhase, issueId, nodeById, runOpen, slotsLine, waitSentence } from "./queue";
+import { capacityOf, flowPhase, issueId, nodeById, runOpen, slotsLine, waitSentence } from "./queue";
 
 export type LeadKind = "loading" | "off" | "disabled" | "error" | "next" | "manual" | "paused" | "held" | "nomatch" | "blocked" | "skipped" | "runs" | "empty";
 
@@ -20,12 +20,13 @@ export interface Lead {
   bottleneck: GraphNode | null;
   holds: string;
   ready: number;
+  readyShown: number | string | null;
   waiting: number | null;
   waitingShown: number | string | null;
   skipped: number;
   openRuns: number | null;
   runs: number;
-  slots: string | null;
+  slots: { label: string; mode: FlowView["launch"]; used: number; limit: number; free: number } | null;
   stale: string | null;
   fresh: string | null;
 }
@@ -50,6 +51,7 @@ const BLANK: Omit<Lead, "kind" | "line"> = {
   bottleneck: null,
   holds: "",
   ready: 0,
+  readyShown: null,
   waiting: null,
   waitingShown: null,
   skipped: 0,
@@ -146,16 +148,19 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
 
   const runs = v.runs ?? [];
   const openRuns = runs.filter(runOpen).length;
+  const { flow, free } = capacityOf(v);
+  const shown = (i: FlowIssue) => match(i, flowPhase(v, i, ["ready"]));
   const shownBlocked = v.blocked.filter((b) => match(b, flowPhase(v, b, ["blocked"]))).length;
   const base: Omit<Lead, "kind" | "line"> = {
     ...BLANK,
     ready: v.queue.length,
+    readyShown: count(filtering ? v.queue.filter(shown).length : v.queue.length, v.queue.length),
     waiting: v.blocked.length,
     waitingShown: count(shownBlocked, v.blocked.length),
     skipped: v.skipped.length,
     openRuns,
     runs: runs.length,
-    slots: slotsLine(v),
+    slots: { label: slotsLine(v), mode: v.launch, used: flow.used, limit: flow.cap, free },
     stale: staleLine(v, error, at),
   };
   const current = !base.stale;
@@ -163,7 +168,6 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
   if (!current) base.slots = null;
 
   if (v.queue.length) {
-    const shown = (i: FlowIssue) => match(i, flowPhase(v, i, ["ready"]));
     const order = startOrder(v.queue);
     const hit = order.find((i) => shown(i) && !runHeld(i));
     if (!hit) {

@@ -26,7 +26,7 @@ export const ROW_OPENERS: ReadonlyArray<readonly [string, string]> = [
   [".af-row", "button.af-who"],
 ];
 
-const PANE_ORDER = ["needs", "initiatives", "issues", "prs", "newIssues", "graph", "flow", "runs", "routing", "activity", "finished"];
+const PANE_ORDER = ["needs", "initiatives", "issues", "prs", "newIssues", "flow", "graph", "runs", "routing", "activity", "finished"];
 
 function shown(el: Element): boolean {
   return el.closest("[hidden]") === null && el.getAttribute("aria-hidden") !== "true";

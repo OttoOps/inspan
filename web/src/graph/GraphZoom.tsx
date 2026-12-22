@@ -1,6 +1,7 @@
 import { useId, useRef, type KeyboardEvent } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { Ctx } from "../inspector/model";
+import { projectCue } from "../panes/projects";
 import { useGlide } from "../layout/glide";
 import { Tick } from "../layout/Lead";
 import { STATES, STATUS_LABEL } from "../panes/glance";
@@ -142,12 +143,14 @@ export function GraphZoom({
     const out = !!hits && !grp.nodes.some((n) => hits.has(n.id));
     const said = `${on ? "Collapse" : "Expand"} ${t.said}${out ? ". outside the filter" : ""}`;
     const low = quiet.has(grp);
+    const project = m.projects.get(grp.id);
+    const why = project ? projectCue(project) : t.why;
     const cls = ["gzn", t.adhoc ? "adhoc" : "", on ? "on" : "", out ? "out" : "", low ? "low" : ""].filter(Boolean).join(" ");
     const edge = grp.in.length || grp.out.length ? t.note : "";
     const named = (ids: readonly string[]) => [...new Set(ids)].map((id) => m.projects.get(id)?.short ?? id).join(" and ");
     const holds = grp.out.length ? `Holds up ${named(grp.out.map((e) => e.toG))}` : !t.why && grp.in.length ? `Waiting on ${named(grp.in.map((e) => e.fromG))}` : "";
     return (
-      <button key={grp.id} type="button" className={cls} data-group={grp.id} data-key={grp.id} data-state={m.projects.get(grp.id)?.state} aria-expanded={on} aria-label={said} title={said} onClick={() => onTile(grp.id)}>
+      <button key={grp.id} type="button" className={cls} data-group={grp.id} data-key={grp.id} data-state={project?.state} aria-expanded={on} aria-label={said} title={said} onClick={() => onTile(grp.id)}>
         <span className="gz1">
           <span className={t.short.includes("#") ? "iname" : "iname ttl"}>{t.short}</span>
           <ProjectStatus x={t} />
@@ -164,7 +167,7 @@ export function GraphZoom({
             </span>
           </span>
         )}
-        {t.why && !compact ? <span className="gz-why">{t.why}</span> : null}
+        {why && !compact ? <span className="gz-why">{why}</span> : null}
         {holds && !compact ? <span className={`gz4 ${t.tone}`} aria-hidden="true">{holds}</span> : null}
         {edge && !compact ? <span className="sr">{edge}</span> : null}
       </button>
@@ -228,6 +231,7 @@ export function GraphZoom({
               Collapse group
             </button>
           </div>
+          {m.projects.get(g.id)?.why ? <p className="gz-detail">{m.projects.get(g.id)?.why}</p> : null}
           <div className="gzcols">
             {x.cols.map(([h, list], i) => (
               <section key={i} className="gzcol" aria-labelledby={`${head}-${i}`}>

@@ -11,7 +11,7 @@ import type { InspectTarget } from "./inspect";
 import type { Milestone, Placer } from "./movement";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { prRepoName, routeOf } from "./prs";
-import { wakeText } from "./snooze";
+import { wakeText, wakeTime } from "./snooze";
 import { issueId, WAIT_WORD } from "./queue";
 import { runHeld, startOrder } from "./queueLead";
 import {
@@ -176,6 +176,8 @@ export interface InitRow extends GroupStatus {
   motionSource: "worker" | "ticket" | null;
   idleTask?: { title: string; minutes: number | null };
   delay?: string;
+  nextWake?: string;
+  firstWait?: string;
   progress: Progress;
   keys: string[];
   slots: number;
@@ -632,9 +634,10 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     const last = uncertain && failureOf(uncertain.t);
     const snoozes = new Set([...snoozedOf(g), ...offersOf(g, ctx, ctx.snoozed ?? [])].map(cardKey));
     const waits = snoozes.size ? d.attention.waits.filter(w => snoozes.has(w.key)) : [];
+    const known = source.rows.flatMap(r => r.watcher ? [] : knownWaits(r.t));
     const delay = [
       uncertain && [uncertain.t.label, UNCONFIRMED, last && `Last known · ${last.reason}`].filter(Boolean).join(" · "),
-      ...source.rows.flatMap(r => r.watcher ? [] : knownWaits(r.t)),
+      ...known,
       ...waits.map(w => [w.target, w.reason, `Wakes ${wakeText(w.wakes, ctx.now)}`].filter(Boolean).join(" · ")),
     ].filter(Boolean).join(" · ");
     if (!n && label.mark !== "fail") {
@@ -665,6 +668,8 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       motionSource,
       idleTask: idleTitle && alone ? { title: idleTitle, minutes: sinceMins(alone.t, ctx.now) } : undefined,
       delay,
+      nextWake: waits.length ? wakeTime(Math.min(...waits.map(w => w.wakes)), ctx.now) : undefined,
+      firstWait: known[0],
       progress,
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
