@@ -216,6 +216,37 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .ix-row { padding-block: 6px; }
 }
 
+.ix-counts, .ix-cols { display: none; }
+@container pane (min-width: 561px) {
+  .ix-list { --issue-columns: 14px minmax(0, min(270px, 40cqw)) minmax(0, 1fr); }
+  .ix-list:has(.ix-cols) { scroll-padding-block-start: 32px; }
+  .ix-cols {
+    position: sticky; top: 0; z-index: 1; display: grid;
+    grid-template-columns: var(--issue-columns); gap: 8px; align-items: center;
+    min-height: 30px; padding: 0 8px; background: var(--surface); color: var(--fg-2);
+    font: 550 12px/18px var(--sans); border-bottom: 1px solid var(--border-strong);
+  }
+  .ix-cols > span:first-child { grid-column: 2; }
+  .ix-cols ~ .ix-group .ix-hd-r { display: none; }
+  .ix-list:has(.ix-cols) .ix-counts {
+    grid-area: 1 / 3; display: grid; align-items: baseline; gap: 6px;
+    grid-template-columns: 56px 60px 34px minmax(0, 1fr); text-align: center;
+  }
+  .ix-counts > span:last-child { text-align: left; color: var(--fg-2); }
+  .ix-counts b { font-weight: 650; }
+  .ix-counts [data-zero] { color: var(--fg-2); }
+  .ix-hd:has(.ix-hd-peek), .ix-hd:has(.ix-counts) { display: grid; grid-template-columns: var(--issue-columns); align-items: center; gap: 3px 8px; min-height: 38px; }
+  .ix-hd .ix-chev { grid-area: 1 / 1; }
+  .ix-hd-l { grid-area: 1 / 2; display: block; min-width: 0; }
+  .ix-hd-peek { display: block; max-width: 32ch; font-size: 12.5px; line-height: 18px; }
+  .ix-hd-t { font-size: 14px; }
+  .ix-hd-s { grid-area: 1 / 2; place-self: center start; }
+  .ix-hd-s + .ix-hd-l { padding-inline-start: 21px; }
+  .ix-hd-r { grid-area: 1 / 3; max-width: 38ch; }
+  .ix-hd-s:has(:is(.s-fail, .s-alert, .s-pause)) { grid-area: 2 / 2; }
+  .ix-hd-s:has(:is(.s-fail, .s-alert, .s-pause)) + .ix-hd-l { padding-left: 0; }
+  .ix-group + .ix-group { border-top: 1px solid var(--border); }
+}
 @container pane (min-width: 620px) {
   .ix-asks ~ .ix-2:has(> .ix-ws:only-child > .ix-w[data-single]:only-child) {
     grid-area: 2 / 2 / 3 / -1; max-width: 40cqw; justify-content: flex-end;

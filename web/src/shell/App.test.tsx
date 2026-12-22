@@ -60,7 +60,7 @@ describe("App shell", () => {
   it("renders the all-clear strip from an empty snapshot", async () => {
     const { sources } = renderApp();
     await act(async () => sources.last().emit("state", boardState()));
-    expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
+    expect(screen.getByText("All clear.")).toBeInTheDocument();
     expect(screen.getByText("Live")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Capacity:/ })).toHaveTextContent("1/4 execution slots · 1 worker running");
   });

@@ -106,6 +106,33 @@ async function listFits(page: Page) {
 
 const head = (page: Page, id: string) => pane(page, "issues").locator(`[data-group="${id}"] > .ix-hd`);
 
+test("aligns idle and running tickets under their headings, with a first ticket to recognize", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone keeps inline status labels");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const tree = ["widgets", "shipping", "ledger"].flatMap((repo) => [
+    ticket(repo, 1, { status: "running", title: "Prepare invoices" }),
+    ticket(repo, 2),
+  ]);
+  const state = { ...boardState(), tree };
+  await serveBoard(page, state);
+  await holdStream(page, state);
+  await page.goto("./");
+  const ix = pane(page, "issues");
+  const labels = ix.locator(".ix-cols .ix-counts");
+  await expect(labels).toBeVisible();
+  await expect(ix.locator(".ix-group")).toHaveCount(3);
+  const widgets = head(page, "repo:acme/widgets");
+  await expect(widgets.locator(".ix-hd-peek")).toHaveText("Prepare invoices");
+  await expect(widgets.locator(".ix-counts > *")).toHaveText(["2", "1", "1", ""]);
+  const lefts = await ix.locator(".ix-counts").evaluateAll((els) => els.map((e) => [...e.children].map((s) => Math.round(s.getBoundingClientRect().left))));
+  for (const row of lefts.slice(1)) expect(row).toEqual(lefts[0]);
+  await widgets.click();
+  await expect(row(page, "th-widgets-1")).toBeVisible();
+  await ix.getByRole("button", { name: "State", exact: true }).click();
+  await expect(labels).toHaveCount(0);
+  await listFits(page);
+});
+
 test("keeps the worker and its ticket distinct on pause", async ({ page, isMobile }) => {
   const posts: string[] = [];
   await page.route(/\/api\/links\/.*\/pause$/, async (route) => {

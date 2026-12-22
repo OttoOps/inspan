@@ -99,7 +99,9 @@ describe("PRs in progress pane", () => {
     expect(within(ready).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
     expect(within(ready).getByText("Port the pane")).toBeInTheDocument();
     expect(within(ready).getByText("Ready")).toBeInTheDocument();
-    expect(within(ready).getByText("widgets#12 · Step 2/3 Ticket 12")).toBeInTheDocument();
+    expect(ready.querySelector(".pr-p")).toHaveTextContent("widgets#12 · Step 2/3 Ticket 12");
+    expect(ready).toHaveAccessibleDescription("Ticket 12");
+    expect(ready.querySelector(".pr-p")).toHaveAttribute("title", "acme/widgets#12 · Ticket 12");
     expect(within(ready).getByText("5m")).toBeInTheDocument();
     const wip = group("repo:acme/widgets").querySelector<HTMLElement>('[data-key="w:w-12c"]')!;
     expect(within(wip).getByText("WIP 3/3")).toBeInTheDocument();
