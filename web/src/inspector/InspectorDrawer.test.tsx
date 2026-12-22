@@ -768,6 +768,24 @@ describe("Inspector drawer", () => {
     expect(announced()).toContain("Card c1 moved to another ticket.");
   });
 
+  it("keeps the exact consequence of each option and only navigates to the live card", async () => {
+    const tree = [ticket(12, { status: "failed" })];
+    const c = card({
+      id: "c1", ticket: "th-12", label: "widgets#12", kind: "blocker", options: ["retry", "drop"],
+      text: 'The worker failed. Retry, or drop the ticket?\n\n- "retry": relaunches the worker\n- "drop": closes widgets#12',
+    });
+    const { user } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    const needs = within(within(drawer()).getByRole("region", { name: /Needs you/ }));
+    expect(needs.getByText("The worker failed.")).toBeVisible();
+    expect(needs.getByText("Retry").nextElementSibling).toHaveTextContent("relaunches the worker");
+    expect(needs.getByText("Drop").nextElementSibling).toHaveTextContent("closes widgets#12");
+    expect(needs.getByRole("button", { name: "Full message for card c1 widgets#12" })).toHaveTextContent("Full message");
+    await user.click(needs.getByRole("button", { name: "Review choices for card c1 widgets#12 in Needs you" }));
+    expect(goToCard).toHaveBeenCalledWith("c1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   describe("Full message", () => {
     let unstub: () => void = () => {};
     beforeEach(() => {
@@ -784,7 +802,7 @@ describe("Inspector drawer", () => {
       const needs = within(d).getByRole("region", { name: /Needs you/ });
       const full = within(needs).getByRole("button", { name: "Full message for card c1 widgets#12" });
       expect(full).toHaveAttribute("aria-haspopup", "dialog");
-      expect(full.closest(".icon-btn-wrap")?.nextElementSibling).toHaveAccessibleName("Go to card c1 widgets#12 in Needs you");
+      expect(full.closest(".icon-btn-wrap")?.previousElementSibling).toHaveAccessibleName("Go to card c1 widgets#12 in Needs you");
       await user.click(full);
       await settle();
       const msg = screen.getByRole("dialog", { name: "widgets#12 Ticket 12" });

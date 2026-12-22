@@ -1479,7 +1479,7 @@ test.describe("every issue and pull request from Glance", () => {
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Standalone");
     await d.getByRole("region", { name: /Open tickets/ }).getByRole("button", { name: /^chore/ }).click();
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Tidy up");
-    await d.getByRole("button", { name: "Pause chore" }).click();
+    await d.getByRole("button", { name: "Pause ticket chore" }).click();
     await expect.poll(() => paused).toEqual(["th-70"]);
     await page.keyboard.press("Escape");
     await expect(d).toHaveCount(0);

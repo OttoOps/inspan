@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cardKey, launchAgainFailed, type IssueLaunchConfirm, type IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
@@ -20,7 +20,7 @@ import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
-import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
+import { age, choiceMeanings, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { ProjectStatus } from "../panes/ProjectStatus";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
@@ -284,9 +284,10 @@ function FullBtn({ c }: { c: PlacedCard }) {
   return (
     <IconButton
       icon="message"
+      labelled
       label="Full message"
       name={`Full message for card ${cardLabel(c)}`}
-      className="insp-btn insp-ic"
+      className="insp-btn"
       aria-haspopup="dialog"
       aria-disabled={gone || undefined}
       onClick={(e) => {
@@ -299,18 +300,36 @@ function FullBtn({ c }: { c: PlacedCard }) {
   );
 }
 
+function choiceWord(word: string) {
+  return /^(retry|drop|merge|hold)$/.test(word) ? word[0]!.toUpperCase() + word.slice(1) : word;
+}
+
 function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; env: Env }) {
   const k = cardView(c);
+  const pair = !c.escalation && !c.exception && !c.loosePr ? choiceMeanings(c, k.ask.detail, null) : null;
+  const choices = pair && pair.note !== k.ask.detail ? pair : null;
+  const why = choices?.note ?? k.ask.detail;
+  const jump = choices ? "Review choices for card" : "Go to card";
   return (
-    <li className="insp-card" data-inspected={inspected ? "true" : undefined}>
-      <Mark state={k.mark} word={k.word} pill />
+    <li className="insp-card insp-request" data-inspected={inspected ? "true" : undefined} data-tone={k.mark}>
+      {choices && c.kind === "blocker" ? <span className="sr">{k.word}</span> : <Mark state={k.mark} word={k.word} pill />}
       <span className="insp-dq">{k.ask.ask}</span>
-      {k.ask.detail ? <span className="insp-meta">{k.ask.detail}</span> : null}
+      {why ? <span className="insp-meta">{why}</span> : null}
+      {choices ? (
+        <dl className="insp-choices">
+          {choices.meanings.map((meaning, i) => (
+            <Fragment key={c.options[i]}>
+              <dt>{choiceWord(c.options[i]!)}</dt>
+              <dd>{meaning}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      ) : null}
       <span className="insp-cacts">
-        <FullBtn c={c} />
-        <Btn label={`Go to card ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
-          {`Go to card ${c.id}`}
+        <Btn className="insp-btn insp-review" label={`${jump} ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
+          {choices ? "Review choices" : "Go to card"}
         </Btn>
+        <FullBtn c={c} />
       </span>
     </li>
   );
