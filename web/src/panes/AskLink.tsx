@@ -152,7 +152,8 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
     (card: PlacedCard, from: HTMLElement | null) => {
       if (!filter.card(card)) {
         say?.(`The filter hides the ${askWord(card)} for ${card.label ?? card.id} in Needs you. Clear the filter to answer it.`);
-        document.querySelector<HTMLElement>(".fbar .fb-clear")?.focus();
+        const clear = [...document.querySelectorAll<HTMLElement>(".fbar .fb-clear, .phone-search")];
+        clear.find((el) => !el.closest("dialog:not([open])"))?.focus();
         return;
       }
       const o = originOf(from, from?.dataset.requestKey ?? card.id, reveal, host, wb);
