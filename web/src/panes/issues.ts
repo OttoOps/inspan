@@ -334,7 +334,7 @@ export function joinTag(t: Ticket): string | null {
 
 export function noteOf(t: Ticket): string {
   const last = t.latest ?? t.last;
-  if (!last) return t.joined === false ? launchNote(t) : "No messages yet";
+  if (!last) return t.joined === false ? launchNote(t) : "";
   const settled = last.dismissed || last.answered || !noteBy(t);
   if (last.kind === "gate" && settled) return `${last.dismissed ? "Dismissed: " : "Answered: "}${untok(answeredText(last.head ?? "", t.latest?.label ?? t.label))}`;
   return untok(tidy(last.head ?? ""));
