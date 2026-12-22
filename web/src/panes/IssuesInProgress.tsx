@@ -1011,7 +1011,8 @@ export function IssuesInProgress() {
   const unmatched = !!view?.filter.on;
   const frame = shownL.current?.groups ?? L.groups;
   const comparable = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);
-  const columns = !comparable ? null : !tabbed && !unmatched && frame.length >= 4 && L.groups.every(g => projects?.has(g.id)) ? "progress" : "counts";
+  const compareProgress = !tabbed && !unmatched && frame.length >= 4 && frame.some(g => g.rows.length > 1 || g.init?.progress.total != null);
+  const columns = !comparable ? null : compareProgress && L.groups.every(g => projects?.has(g.id)) ? "progress" : "counts";
   const goTo = (g: IssueGroup, r: IssueRow) => {
     setRunningOpen(false);
     land.current = r.key;
