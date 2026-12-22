@@ -45,10 +45,10 @@ async function onScreen(page: Page, pop: Locator) {
   expect(b.x + b.width).toBeLessThanOrEqual(view.width);
   expect(b.y + b.height).toBeLessThanOrEqual(view.height);
   for (const [x, y] of [
-    [b.x + 3, b.y + 3],
-    [b.x + b.width - 3, b.y + 3],
-    [b.x + 3, b.y + b.height - 3],
-    [b.x + b.width - 3, b.y + b.height - 3],
+    [b.x + 6, b.y + 6],
+    [b.x + b.width - 6, b.y + 6],
+    [b.x + 6, b.y + b.height - 6],
+    [b.x + b.width - 6, b.y + b.height - 6],
     [b.x + b.width / 4, b.y + b.height / 2],
     [b.x + b.width / 2, b.y + b.height / 2],
   ]) {

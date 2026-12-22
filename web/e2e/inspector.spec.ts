@@ -390,7 +390,7 @@ test("keeps drawer text at AA contrast in both themes and layouts on every viewp
     title: d.getByRole("heading", { level: 2 }),
     pill: d.locator(".insp-pills .mark-w").first(),
     split: d.locator(".insp-rc-w"),
-    chip: d.locator(".insp-pills > .insp-chip").first(),
+    fact: d.locator(".insp-facts .insp-fact").first(),
     act: d.locator(".insp-acts .insp-btn").first(),
     sec: d.locator(".insp-sec h3").first(),
     text: d.locator(".insp-text"),
@@ -414,6 +414,7 @@ test("keeps drawer text at AA contrast in both themes and layouts on every viewp
         ([l, t]) => {
           document.documentElement.dataset.layout = l;
           document.documentElement.dataset.theme = t;
+          for (const a of document.getAnimations()) if (a.effect?.getComputedTiming().endTime !== Infinity) a.finish();
         },
         [skin, theme],
       );
