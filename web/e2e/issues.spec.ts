@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, fits, fromMenu, holdStream, pane, serveBoard, shown, slot, watchCsp } from "./board";
+import { boardState, contrast, fits, fromMenu, holdStream, pane, phoneSection, serveBoard, shown, slot, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -104,6 +104,13 @@ async function listFits(page: Page) {
   ).toBe(true);
 }
 
+async function unfold(page: Page, key: string) {
+  const r = row(page, key);
+  await r.getByRole("button", { name: /^Unfold / }).click();
+  await expect(r.locator(".story")).toHaveAttribute("data-story", "open");
+  return r;
+}
+
 const head = (page: Page, id: string) => pane(page, "issues").locator(`[data-group="${id}"] > .ix-hd`);
 
 test("offers a manual launch on an empty board and takes no action on open", async ({ page, isMobile }) => {
@@ -111,7 +118,7 @@ test("offers a manual launch on an empty board and takes no action on open", asy
   const launches: string[] = [];
   page.on("request", (r) => { if (r.url().endsWith("/api/launch")) launches.push(r.method()); });
   await page.goto("./");
-  if (isMobile) await page.getByRole("tab", { name: /^Issues/ }).click();
+  if (isMobile) await phoneSection(page, /^Issues/);
   const ix = pane(page, "issues");
   await expect(ix.getByRole("group", { name: "Group issues by" })).toBeHidden();
   const start = ix.getByRole("button", { name: "Launch an issue" });
@@ -159,12 +166,12 @@ test("keeps the worker and its ticket distinct on pause", async ({ page, isMobil
   await serveBoard(page, state);
   await holdStream(page, state);
   await page.goto("./");
-  if (isMobile) await page.getByRole("tab", { name: /^Issues/ }).click();
+  if (isMobile) await phoneSection(page, /^Issues/);
   const ix = pane(page, "issues");
   await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
   const r = row(page, "th-widgets-12");
   if (isMobile) await r.getByRole("button", { name: /^Inspect widgets#12/ }).tap();
-  else await r.hover();
+  else await unfold(page, "th-widgets-12");
   const at = isMobile ? page.getByRole("dialog") : r;
   const pauseWorker = at.getByRole("button", { name: "Pause worker widgets#12 PR 1/1", exact: true });
   const pauseTicket = at.getByRole("button", { name: "Pause ticket widgets#12", exact: true });
@@ -229,8 +236,7 @@ test.describe("desktop", () => {
     const ix = pane(page, "issues");
     await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
     for (const [key, name] of [["th-widgets-12", "Pause ticket widgets#12"], ["th-gizmo-30", "Resume gizmo#30"], ["pending:ledger#41", "Retry the launch of ledger#41"]] as const) {
-      await row(page, key).hover();
-      await row(page, key).getByRole("button", { name, exact: true }).click();
+      await (await unfold(page, key)).getByRole("button", { name, exact: true }).click();
     }
     await expect
       .poll(() => posts)
@@ -250,16 +256,21 @@ test.describe("desktop", () => {
 
   test("reflows rows in wide and narrow dock slots down to the dock minimum", async ({ page }) => {
     await open(page);
-    const r = row(page, "th-widgets-12");
-    await expect(r).toBeVisible();
+    const r = await unfold(page, "th-widgets-12");
+    const boxes = async () => {
+      const [t, jr, side] = await Promise.all([".ix-t", ".jr", ".ix-side"].map((part) => r.locator(part).boundingBox()));
+      return { t: t!, jr: jr!, side: side! };
+    };
     await slot(page, "issues", 900);
-    const t = await r.locator(".ix-1").boundingBox();
-    const side = await r.locator(".ix-side").boundingBox();
-    expect(t && side && side.y >= t.y + t.height - 2 && side.x > t.x).toBe(true);
+    const wide = await boxes();
+    expect(wide.jr.x >= wide.t.x + wide.t.width && Math.abs(wide.jr.y + wide.jr.height / 2 - wide.t.y - wide.t.height / 2) <= 4).toBe(true);
+    expect(wide.side.y >= wide.t.y + wide.t.height - 2 && wide.side.x > wide.t.x).toBe(true);
     await fits(page, "issues");
     await listFits(page);
     await slot(page, "issues", 480);
-    await expect.poll(async () => (await r.locator(".ix-side").boundingBox())!.y).toBeGreaterThan((await r.locator(".ix-1").boundingBox())!.y + 10);
+    await expect.poll(async () => { const at = await boxes(); return at.jr.y - at.t.y; }).toBeGreaterThan(10);
+    const narrow = await boxes();
+    expect(narrow.side.y).toBeGreaterThan(narrow.jr.y + narrow.jr.height - 2);
     await fits(page, "issues");
     await listFits(page);
     await slot(page, "issues", 320);
@@ -289,11 +300,14 @@ test.describe("desktop", () => {
     await open(page);
     const ix = pane(page, "issues");
     await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+    for (const key of ["th-widgets-12", "th-widgets-14", "th-gizmo-30"]) await unfold(page, key);
     const targets = {
       step: row(page, "th-widgets-12").locator(".ix-step"),
       pill: row(page, "th-widgets-12").locator(".ix-state .mark-w"),
+      stage: row(page, "th-widgets-12").locator(".ix-stage"),
+      fact: row(page, "th-widgets-12").locator(".story-fact > dt").first(),
       note: row(page, "th-widgets-12").locator(".ix-note"),
-      more: row(page, "th-widgets-12").locator(".ix-wdone .mark-w"),
+      more: row(page, "th-widgets-12").locator('.ix-w[data-worker="w-1"] .ix-wn'),
       chip: row(page, "th-widgets-14").locator(".ix-chip"),
       jump: row(page, "th-widgets-13").locator(".ix-needs"),
       label: row(page, "th-widgets-13").locator(".ix-l a, .ix-l").first(),
@@ -315,6 +329,7 @@ test.describe("desktop", () => {
           [skin, theme],
         );
         await page.mouse.move(0, 0);
+        await ix.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
         for (const [name, l] of Object.entries(targets)) expect(await contrast(l), `${skin} ${theme} ${name}`).toBeGreaterThanOrEqual(4.5);
       }
     }
@@ -361,7 +376,7 @@ test.describe("phone", () => {
 
   test("shows issues without sideways scroll and jumps to the Needs you tab", async ({ page }) => {
     await open(page);
-    await page.getByRole("tab", { name: /Issues in progress/ }).click();
+    await phoneSection(page, /^Issues in progress/);
     const r = row(page, "th-widgets-13");
     await expect(r).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -374,44 +389,38 @@ test.describe("phone", () => {
 });
 
 test.describe("icon row actions", () => {
-  test("draws Resume and Close as icons with their names as tooltips, inside the pane", async ({ page, isMobile }) => {
+  test("names Resume and Close in words in the unfolded story, inside the pane", async ({ page, isMobile }) => {
     test.skip(isMobile, "hovers with a mouse");
     await open(page);
     await pane(page, "issues").getByRole("button", { name: "Expand every group in Issues in progress" }).click();
-    const resume = row(page, "th-gizmo-30").getByRole("button", { name: "Resume gizmo#30", exact: true });
-    const close = row(page, "th-gizmo-30").getByRole("button", { name: "Close gizmo#30", exact: true });
-    for (const b of [resume, close]) {
-      await expect(b.locator(".icon-btn-text")).toBeHidden();
-      expect((await b.boundingBox())!.width).toBeLessThanOrEqual(24);
+    const r = row(page, "th-gizmo-30");
+    const resume = r.getByRole("button", { name: "Resume gizmo#30", exact: true });
+    const close = r.getByRole("button", { name: "Close gizmo#30", exact: true });
+    for (const b of [resume, close]) await expect(b).toBeHidden();
+    await unfold(page, "th-gizmo-30");
+    const area = (await pane(page, "issues").locator(".pane-body").boundingBox())!;
+    for (const [b, word] of [[resume, "Resume"], [close, "Close"]] as const) {
+      await expect(b.locator(".icon-btn-text")).toBeVisible();
+      await expect(b.locator(".icon-btn-text")).toHaveText(word);
+      const box = (await b.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width + 1);
     }
-    await row(page, "th-gizmo-30").hover();
     await close.hover();
-    const tip = close.locator("xpath=..").locator(".icon-btn-tip");
-    await expect(tip).toBeVisible();
-    await expect(tip).toHaveText("Close gizmo#30");
-    const [t, area] = await Promise.all([tip.boundingBox(), pane(page, "issues").locator(".pane-body").boundingBox()]);
-    expect(t!.x + t!.width).toBeLessThanOrEqual(area!.x + area!.width + 1);
-    await tip.click();
-    await page.waitForTimeout(300);
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(close.locator("xpath=..").locator(".icon-btn-tip")).toBeHidden();
     await page.mouse.move(0, 0);
     await close.focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
     await expect(close).toBeFocused();
-    await expect(tip).toBeVisible();
-    await tip.click();
-    await page.waitForTimeout(300);
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(close).toBeFocused();
   });
 
   test("shows the row action words once text labels are on, on 44px touch targets on a phone", async ({ page, isMobile }) => {
     await open(page);
-    if (isMobile) await page.getByRole("tab", { name: /Issues in progress/ }).click();
+    if (isMobile) await phoneSection(page, /^Issues in progress/);
     await pane(page, "issues").getByRole("button", { name: "Expand every group in Issues in progress" }).click();
     await fromMenu(page, "Show text labels");
-    const pause = row(page, "th-widgets-12").getByRole("button", { name: "Pause ticket widgets#12", exact: true });
+    const pause = (await unfold(page, "th-widgets-12")).getByRole("button", { name: "Pause ticket widgets#12", exact: true });
     await expect(pause.locator(".icon-btn-text")).toHaveText("Pause ticket");
     await expect(pause.locator(".icon-btn-text")).toBeVisible();
     if (isMobile) {

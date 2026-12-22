@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contrast, FakeLayouts, fromMenu, liveStream, pane, pinFonts, searchBox, serveBoard, serveLayouts, watchCsp } from "./board";
+import { contrast, FakeLayouts, fromMenu, liveStream, pane, phoneSection, pinFonts, searchBox, serveBoard, serveLayouts, watchCsp } from "./board";
 import { asksFor, INITIATIVES, loadBoard, loadFlow, loadHistory, MOVEMENT, OPEN_PRS, SNOOZED_ON, STALLED, URGENT, type DueCount } from "./load";
 import { setPrefs } from "./parity";
 
@@ -495,7 +495,7 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
       if (phone) {
         await expect(line(page)).toHaveCount(0);
         await whole(tiles(page).first().getByRole("button", { name: /^hold, reply to/ }), "the top ask's second answer");
-        await page.getByRole("tab", { name: /^Initiatives/ }).click();
+        await phoneSection(page, /^Initiatives/);
       } else {
         await glanceReads(page, 1);
         await shoot(page, `after-glance-1280x800-zoom-${zoom}`);
@@ -570,10 +570,10 @@ test.describe("the phone keeps Stacked Dispatch under the same load", () => {
     for (const due of DUES) {
       test(`shows each section's first row, reaches full details and never scrolls sideways with ${due} due in ${theme}`, async ({ page }) => {
         const { layouts } = await open(page, { size: PHONE, due, theme });
-        await expect(page.getByRole("tab", { name: /^Initiatives/ })).toBeVisible();
+        await expect(page.locator("#vtab-dispatch")).toHaveAccessibleName(/^Dispatch, Needs you/);
         await expect(line(page)).toHaveCount(0);
         for (const [name, id] of [["Needs you", "needs"], ["Initiatives", "initiatives"], ["Issues in progress", "issues"], ["PRs in progress", "prs"]] as const) {
-          await page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+          await phoneSection(page, new RegExp(`^${name}`));
           await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", id);
           const first = pane(page, id).locator("[data-fit-row]:not([data-fit-row=head]), .nc-list > .nc-item, .all-clear, .nc-none").first();
           await whole(first, `${name} first row`);
@@ -586,7 +586,7 @@ test.describe("the phone keeps Stacked Dispatch under the same load", () => {
           await noSideways(page);
           if (theme === "dark" && due === 1 && (id === "needs" || id === "initiatives")) await shoot(page, `phone-390x844-1-due-${id}`);
         }
-        await page.getByRole("tab", { name: /^Initiatives/ }).click();
+        await phoneSection(page, /^Initiatives/);
         const stalled = ini(page).locator(`[data-init="${STALLED}"]`);
         await expect(stalled).toBeVisible();
         await expect(stalled).toContainText("Stalled 6h");
@@ -602,13 +602,13 @@ test.describe("the phone keeps Stacked Dispatch under the same load", () => {
 
   test("a newly urgent request shows on the Needs you tab while the details of a row are open", async ({ page }) => {
     const { emit } = await open(page, { size: PHONE, due: 1 });
-    await page.getByRole("tab", { name: /^Initiatives/ }).click();
+    await phoneSection(page, /^Initiatives/);
     await effort(page, "track:billing").locator(".ini-name").tap();
     await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText("Billing");
     await emit(loadBoard(asksFor(1, [URGENT])));
     await expect(drawer(page).getByRole("region", { name: /^Needs you/ }).locator('[data-ask-item="c9"]')).toContainText("Retry the run, or revert #991?");
     await drawer(page).getByRole("button", { name: "Close details" }).tap();
-    await page.getByRole("tab", { name: /^Needs you/ }).click();
+    await phoneSection(page, /^Needs you/);
     await expect(tiles(page).first()).toHaveAttribute("data-card", "c9");
     await whole(tiles(page).first().locator(".nc-target"), "the urgent ask's target");
     await noSideways(page);

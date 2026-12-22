@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FakeLayouts, liveStream, pinFonts, serveBoard } from "./board";
+import { FakeLayouts, liveStream, phoneSection, pinFonts, serveBoard } from "./board";
 import { asksFor, INITIATIVES, loadBoard, loadFlow, loadTree } from "./load";
 
 interface Move {
@@ -219,7 +219,7 @@ test("opens the correct decision from a project with two waiting tickets", async
 
 test("draws the actual completed fraction, including zero, and no bar for unknown totals", async ({ page, isMobile }) => {
   await open(page, loadBoard(asksFor(6)), "stacked-dispatch", isMobile ? undefined : { width: 1440, height: 2400 });
-  if (isMobile) await view(page, "Initiatives");
+  if (isMobile) await phoneSection(page, /^Initiatives/);
   const meters = page.locator("[data-pane=initiatives] .ini-prog");
   await expect(meters.first()).toBeVisible();
   await expect(meters.filter({ hasText: "0/5 done" }).first()).toBeVisible();
@@ -368,7 +368,7 @@ test("links the same ticket across Dispatch without moving a control, scrolling 
 test("leads with cross-project failures and ready decisions and holds their targets during a review", async ({ page, isMobile }) => {
   const board = loadBoard(asksFor(6));
   const emit = await open(page, board, "stacked-dispatch", isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-  if (isMobile) await view(page, "PRs");
+  if (isMobile) await phoneSection(page, /^PRs/);
   const urgent = page.locator(".pr-row[data-priority]");
   const ids = urgent.locator(".pr-b");
   await expect(ids).toHaveText(["PR #410", "PR #811", "PR #152", "PR #621"]);
@@ -399,7 +399,7 @@ test("leads with cross-project failures and ready decisions and holds their targ
   expect(await link.boundingBox()).toEqual(before);
   await link.click();
   await expect(page.locator('.nc[data-card="c6"]')).toBeFocused();
-  if (isMobile) await view(page, "PRs");
+  if (isMobile) await phoneSection(page, /^PRs/);
   else await page.mouse.move(0, 0);
   await expect(urgent.nth(1)).toContainText("PR #621");
 });
