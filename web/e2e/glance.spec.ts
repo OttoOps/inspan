@@ -1400,13 +1400,14 @@ test.describe("initiative details from a Glance row", () => {
     const pr = d.getByRole("region", { name: /PR chain/ }).locator("li").first();
     const link = pr.getByRole("link", { name: "PR widgets#95" });
     await expect(link).toBeVisible();
-    const sizes = [(await stop.boundingBox())?.height, (await pr.boundingBox())?.height];
+    const heights = () => Promise.all([stop, pr].map(async (l) => Math.round((await l.boundingBox())!.height)));
+    const sizes = await heights();
     await link.focus();
 
     await emit(effortBoard([snoozed(0)], with50(work(50, { workers: [{ ...failing, status: "running", upAt: ago(1) }], pr: null }))));
     await expect(stop).toHaveAttribute("data-gone", "");
     await expect(pr).toHaveAttribute("data-gone", "");
-    expect([(await stop.boundingBox())?.height, (await pr.boundingBox())?.height]).toEqual(sizes);
+    expect(await heights()).toEqual(sizes);
     await expect(link).toBeFocused();
     await expect(link).not.toHaveAttribute("href");
     await page.keyboard.press("Enter");
