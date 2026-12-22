@@ -461,7 +461,7 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .af-2 { align-items: center; }
   .af-update { align-items: center; }
   .af-expand { width: 44px; height: 44px; margin-block: 0; background: none; }
-  .af-peek :is(.af-expand, .af-history) { height: 44px; min-height: 44px; margin-block: 0; }
+  .af-peek :is(.af-expand, .af-history) { height: 44px; min-height: 44px; margin-block: -12px; }
   .af-1 .ask-link { min-height: 44px; display: inline-flex; align-items: center; margin-block: 0 -12px; }
   .af-1 button.af-who { min-height: 24px; }
   .af-1:has(.ask-link) button.af-who { margin-block-end: -12px; }
