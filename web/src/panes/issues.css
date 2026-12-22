@@ -109,7 +109,7 @@
 .ix-when { grid-area: 1 / 4; display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
 .ix-when > .ix-age { margin-inline-start: auto; }
 .ix-stage { color: var(--fg-2); font: 500 12px/16px var(--sans); }
-.ix-slow { color: var(--fg); font: 700 11px/16px var(--sans); }
+.ix-silent { color: var(--fg); font: 700 11px/16px var(--sans); }
 .ix-open { grid-area: 1 / 5; }
 .ix-cause { grid-area: 2 / 2 / 3 / -1; margin-top: -4px; padding-bottom: 4px; font-size: 12.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ix-row > .story { grid-area: 3 / 2 / 4 / -1; }

@@ -5,7 +5,7 @@ import { ownState, type Ticket, type TreePr } from "./tickets";
 
 export const STAGES = ["Launch", "Build", "Review", "Merge"] as const;
 export const LANDED = STAGES.length;
-export const USUAL_MINS: readonly number[] = [10, 60, 60, 60];
+const SILENT_MINS: readonly number[] = [10, 60, 60, 60];
 
 const SHUT = new Set(["merged", "closed"]);
 const READY = new Set(["ready", "queued"]);
@@ -33,16 +33,11 @@ export function stageWord(at: number): string {
   return STAGES[at] ?? "Done";
 }
 
-export function usualText(at: number): string {
-  const m = USUAL_MINS[at];
-  return m === undefined ? "" : m >= 60 ? `under ${m / 60}h` : `under ${m}m`;
-}
-
 const PACED: ReadonlySet<string> = new Set(["run", "launch", "wait", "idle"]);
 
-export function slowAt(at: number, state: string, mins: number | null, cards: readonly PlacedCard[] = []): boolean {
-  const usual = USUAL_MINS[at];
-  return usual !== undefined && mins !== null && !cards.length && PACED.has(state) && mins > usual;
+export function silentAt(at: number, state: string, mins: number | null, cards: readonly PlacedCard[] = []): boolean {
+  const limit = SILENT_MINS[at];
+  return limit !== undefined && mins !== null && !cards.length && PACED.has(state) && mins > limit;
 }
 
 export function prChecks(pr: TreePr | null | undefined): [MarkState, string][] {

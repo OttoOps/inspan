@@ -52,7 +52,7 @@ import {
 } from "./issues";
 import { GONE_MS, pinStyle, useHeldHeights, useLiveEdge, type HeldHeights } from "./liveEdge";
 import { Checks, Fact, Journey, Story, StoryToggle } from "./Journey";
-import { prChecks, slowAt, stageWord, ticketStage, usualText } from "./journey";
+import { prChecks, silentAt, stageWord, ticketStage } from "./journey";
 import { Glyph, Mark, type MarkState } from "./Mark";
 import { minsSince } from "./initiatives";
 import { usePaneMemory } from "./memory";
@@ -380,7 +380,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const sid = useId();
   const stage = ticketStage(t);
   const quietFor = sinceMins(t, ctx.now);
-  const slow = slowAt(stage, st, quietFor, cards);
+  const silent = silentAt(stage, st, quietFor, cards);
   const trouble = !!chip && PR_TROUBLE.has(chip.word);
   const live = wv.all.filter((w) => !w.done);
   const failing = live.flatMap((w) => {
@@ -517,9 +517,9 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
         ) : null}
       </div>
       <Journey at={stage} tone={markOf(st, cards)} />
-      <span className="ix-when" title={slow && quietFor !== null ? `No progress for ${minsText(quietFor)} in ${stageWord(stage)}, usually ${usualText(stage)}` : undefined}>
+      <span className="ix-when" title={silent && quietFor !== null ? `No progress for ${minsText(quietFor)} in ${stageWord(stage)}` : undefined}>
         <span className="ix-stage">{stageWord(stage)}</span>
-        {slow ? <b className="ix-slow">slow</b> : null}
+        {silent ? <b className="ix-silent">silent</b> : null}
         <span className="ix-age num" title={at.iso ?? at.local ?? undefined}>
           {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
         </span>
@@ -533,9 +533,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
       <Story id={sid} open={sopen}>
         <Fact name="Pace">
           {quietFor !== null && !cards.length ? (
-            <span className="num" data-slow={slow ? "" : undefined}>
-              {slow ? <b>Slow: </b> : null}
-              {stageWord(stage)} usually takes {usualText(stage)}, no progress for {minsText(quietFor)}
+            <span className="num" data-silent={silent ? "" : undefined}>
+              {silent ? <><b>Silent: </b>no progress for {minsText(quietFor)}</> : `Last progress ${minsText(quietFor)} ago`}
             </span>
           ) : null}
           {tag && t.status !== "stuck" ? <span className="ix-tag">{tag}</span> : null}

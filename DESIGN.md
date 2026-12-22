@@ -167,7 +167,7 @@ The system defaults to Nocturnal Station Slate for sustained low-glare readabili
 **Key Characteristics:**
 - Interrupt-first spatial hierarchy: waiting decisions command the top of the workspace when present and collapse to a compact emerald confirmation bar when clear. Stopped work comes next, under Needs investigation, and healthy work last and quietest.
 - Human titles over opaque identifiers: issue numbers and PR badges anchor monospace metadata while real human-readable titles and multi-PR progress chains take primary visual weight.
-- Plain-text PR progress: a ticket split into several pull requests reads `Step n/m` in a blue text pill, with the merged count in its tooltip, so the row stays one line of words rather than a drawn track.
+- Plain-text PR progress: a ticket split into several pull requests reads `Step n/m` in a blue text pill, with the merged count in its tooltip, so the count reads as words. The four stops beside it show where the ticket is, from launch to merge.
 - Zero-dependency architectural precision: crisp 3px and 4px corners, 2px structural panel header rules, flat tonal elevation, system neo-grotesque and tabular monospace type, and unified 16x16 inline SVG iconography.
 - Dual-theme operational parity: Nocturnal Station Slate default paired with an Architectural Swiss Daylight light mode and a comfortable/compact row density switch.
 
@@ -273,7 +273,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Token flies from a card to the title bar | Your answer was sent, and that is where the work went |
 | Card rises from Up next | The next decision takes the place of the one you answered |
 | Four dots on a line in an issue or pull request row | The stages Launch, Build, Review and Merge. Filled dots are behind it, the large dot is where it is, in its state's color, and the stage's word follows |
-| `slow` before a row's age | No progress for longer than the stage usually takes: 10 minutes to launch, an hour to build, review or merge. Never said of work that waits on you or has failed |
+| `silent` before a row's age | No progress for more than 10 minutes while launching, or an hour while building, in review or merging. Never said of work that waits on you or has failed |
 | Small glyphs and a number before a row's state | One glyph per live worker on the ticket, each in its own state |
 | Row grows a story under itself | The story belongs to that row: stage, crew, checks, latest message and actions |
 | Marks above, on and below the Activity hour rail | Events across the last hour in true time: green merges and blue progress rise above, amber decisions sit on the rail, red failures drop below |
