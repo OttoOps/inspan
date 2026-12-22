@@ -50,6 +50,8 @@ export function placeSlots(api: DockviewApi, panes: readonly PaneSpec[], slots: 
 const NEEDS_SHARE = 0.34;
 const GLANCE_NEEDS_SHARE = 0.6;
 const INITIATIVES_HEIGHT = 168;
+const INITIATIVES_WHOLE = 320;
+const WORK_EASY = 236;
 const WORK_MIN = 120;
 export const ISSUES_SHARE = 1.24 / 2.24;
 
@@ -157,7 +159,11 @@ export function planStack({ height, needs, initiatives, work }: Plan): Sizes {
   }
   const needsHeight = Math.max(needs.first, fitHeight({ natural: needs.natural, rows: needs.rows, room: height - below - work }));
   if (!initiatives) return { needs: needsHeight, initiatives: 0 };
-  const room = Math.min(INITIATIVES_HEIGHT, initiatives.max, height - needsHeight - work);
+  const spare = Math.min(INITIATIVES_WHOLE, initiatives.max, height - needsHeight - Math.max(work, WORK_EASY));
+  const whole = initiatives.measured?.natural;
+  if (whole !== undefined && whole <= spare) return { needs: needsHeight, initiatives: Math.max(below, whole) };
+  const target = whole !== undefined && whole <= INITIATIVES_WHOLE ? Math.max(INITIATIVES_HEIGHT, spare) : INITIATIVES_HEIGHT;
+  const room = Math.min(target, initiatives.max, height - needsHeight - work);
   const fitted = initiatives.measured ? fitHeight({ natural: initiatives.measured.natural, rows: initiatives.measured.rows, room }) : room;
   return { needs: needsHeight, initiatives: Math.max(below, Math.min(fitted, room)) };
 }

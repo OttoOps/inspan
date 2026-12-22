@@ -990,7 +990,7 @@ export function stepOf(card: Pick<PlacedCard, "ticket" | "worker"> & Partial<Pic
   const n = worker?.step?.n;
   if (!n) return null;
   const of = Math.max(n, t?.progress?.of ?? 0, ...workers.map((w) => w.step?.of ?? 0));
-  return `Step ${n} of ${of}`;
+  return of > 1 ? `Step ${n} of ${of}` : null;
 }
 
 interface PrHolder {

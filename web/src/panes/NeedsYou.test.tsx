@@ -1720,6 +1720,13 @@ describe("Needs you pane", () => {
     expect(reply).toHaveFocus();
   });
 
+  it("names the reply a judged card wants, and only on that card", async () => {
+    const cards = [card({ options: [], text: "Pick a name for the crate" }), card({ id: "c2", label: "widgets#13", options: [], text: "Send the export" })];
+    await mount(boardState({ cards, sense: { provider: "unridden", reports: {}, asks: { c1: "choose" }, names: {} } }));
+    expect(screen.getByRole("button", { name: "Reply with your choice to c1 widgets#12" })).toHaveTextContent("Reply with your choice");
+    expect(screen.getByRole("button", { name: "Reply with decision to c2 widgets#13" })).toBeVisible();
+  });
+
   it("dismisses a card after the undo window", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }));
     await pick(user, "c1 widgets#12", "Dismiss c1 widgets#12");
@@ -3781,6 +3788,12 @@ describe("Needs you decision target", () => {
     await mount(boardState({ tree, cards: [card({ worker: { thread: "w-2", label: "widgets#12 PR 2/4", link: null, gate: "merge" }, prUrl: "https://github.com/acme/widgets/pull/81" })] }));
     expect(within(target("c1")).getByText("Step 2 of 4")).toHaveClass("nc-step");
     expect(target("c1")).toHaveTextContent("Merge PR acme/widgets#81? Step 2 of 4");
+  });
+
+  it("leaves the step out when a ticket has only one", async () => {
+    const tree = [ticket(12, { thread: "thread-1", progress: { step: 1, of: 1, merged: 0 }, workers: [worker("w-1", { step: { n: 1, of: 1 } })] })];
+    await mount(boardState({ tree, cards: [card({ worker: { thread: "w-1", label: "widgets#12 PR 1/1", link: null, gate: "merge" }, prUrl: "https://github.com/acme/widgets/pull/81" })] }));
+    expect(target("c1")).toHaveTextContent(/Merge PR acme\/widgets#81\?$/);
   });
 
   it("finds the step through a worker's follow-up PR too", async () => {

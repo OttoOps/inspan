@@ -1,13 +1,16 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { PhoneTabsContext } from "../layout/context";
+import { Glide } from "../layout/glide";
 import { useSlotRoom } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { launchAgainFailed } from "../api/board";
 import { forgeTag } from "../forge";
 import { IconButton } from "../layout/IconButton";
-import type { IconName } from "../layout/icons";
+import { Icon, type IconName } from "../layout/icons";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
+import { ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
@@ -52,6 +55,7 @@ import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
 import { prNumIn, prRefIn, routeOf } from "./prs";
+import { taskTitle } from "./glanceBrief";
 import { projectsOf, statusText, type Project } from "./projects";
 import { ProjectStatus } from "./ProjectStatus";
 import { ctlItem, linkItem, openChange } from "./rowItems";
@@ -62,6 +66,7 @@ import "./issues.css";
 const BY_KEY = "t3board.tixBy";
 const BY_WORD: Record<TixBy, string> = { initiative: "Initiative", state: "State", repo: "Repo" };
 const SHORT_DOCK = 260;
+const MAX_RUNS = 2;
 
 interface Hold {
   open: boolean;
@@ -392,10 +397,12 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
         {title ? (
           target ? (
             <button type="button" className="ix-t" aria-label={`Inspect ${label}: ${title}`} onClick={(e) => open(e.currentTarget)}>
-              {title}
+              <TaskTitle text={title} />
             </button>
           ) : (
-            <span className="ix-t">{title}</span>
+            <span className="ix-t">
+              <TaskTitle text={title} />
+            </span>
           )
         ) : target ? (
           <button type="button" className="ix-t ix-t-bare" aria-label={`Inspect ${label}`} onClick={(e) => open(e.currentTarget)}>
@@ -521,6 +528,23 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   );
 }
 
+function Tally({ text }: { text: string }) {
+  const parts = text.split(" · ");
+  const lone = parts[0] === "1 ticket" && parts.length === 2 && /^1 \D/.test(parts[1]!);
+  if (lone)
+    return (
+      <>
+        <span className="sr">{`${parts[0]} · 1 `}</span>
+        {parts[1]!.slice(2)}
+      </>
+    );
+  return parts.map((part, i) => (
+    <span key={part} className={/\/\d+ done$/.test(part) ? "sr" : undefined}>
+      {(i ? " · " : "") + part}
+    </span>
+  ));
+}
+
 function Group({
   g,
   by,
@@ -547,6 +571,8 @@ function Group({
   const shown = tixTally(g, by, open);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
   const keys = open ? "" : groupKeys(g, project && project.silent !== null ? ctx.read : null);
+  const names = open ? [] : g.rows.flatMap((r) => (r.watcher ? [] : [taskTitle(titleOf(r.t) || "")])).filter((x) => x && x !== project?.short);
+  const peek = names[0] ? names[0] + (names.length > 1 ? ` and ${names.length - 1} more` : "") : "";
   const q = g.quiet;
   const one = q.length === 1 ? q[0] : undefined;
   const oneTitle = one ? titleOf(one.t) : "";
@@ -573,21 +599,28 @@ function Group({
         onClick={onToggle}
       >
         <span className="ix-chev" aria-hidden="true">
-          ▸
-        </span>
-        <span className="ix-hd-l">
-          <span className="ix-hd-t">{g.name}</span>
-          {g.sub ? <span className="ix-hd-sub">{g.sub}</span> : null}
-          {keys ? <span className="ix-hd-keys">{keys}</span> : null}
-        </span>
-        <span className="ix-hd-r num">
-          {shown}
+          <Icon name="chevron" small />
         </span>
         {project ? (
           <span className="ix-hd-s" title={project.why || undefined}>
             <ProjectStatus x={project} />
           </span>
         ) : null}
+        <span className="ix-hd-l">
+          <span className="ix-hd-t">
+            <ShortName full={g.name} short={project?.short ?? g.name} />
+          </span>
+          {g.sub ? <span className="ix-hd-sub">{g.sub}</span> : null}
+          {keys ? <span className="ix-hd-keys">{keys}</span> : null}
+          {peek ? (
+            <span className="ix-hd-peek" aria-hidden="true">
+              {peek}
+            </span>
+          ) : null}
+        </span>
+        <span className="ix-hd-r num">
+          <Tally text={shown} />
+        </span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} tickets`} hidden={!open}>
         {lead}
@@ -611,7 +644,7 @@ function Group({
                   onClick={onQuiet}
                 >
                   <span className="ix-chev" aria-hidden="true">
-                    ▸
+                    <Icon name="chevron" small />
                   </span>
                   <span className="ix-qt">
                     {q.length} idle · <span className="ix-mono">{qlabels}</span>
@@ -754,6 +787,8 @@ export function IssuesInProgress() {
     const to = !el ? null : el.closest("[hidden]") ? el.closest<HTMLElement>("[data-group]")?.querySelector<HTMLElement>(".ix-hd") : el;
     if (to) focusStop(to);
   });
+  const tabbed = useContext(PhoneTabsContext);
+  const runs = useRef<{ g: IssueGroup; r: IssueRow }[]>([]);
   const loaded = L !== null;
   const [menuOn, menu] = useRowMenu(".ix-row", ticketMenu);
   const [show, setShow] = usePaneMemory<string | null>(TICKET_SHOW_KEY, null);
@@ -769,6 +804,7 @@ export function IssuesInProgress() {
     }
   }, [show, L, by, folds, quiet, setShow, setFolds, setQuiet]);
 
+  const projects = view && projectsOf(view);
   const external = useMemo(() => {
     const out = new Set<string>();
     for (const n of view?.fx.nodes.values() ?? []) if (n.external && n.ticket?.thread) out.add(n.ticket.thread);
@@ -904,8 +940,17 @@ export function IssuesInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, projects: view && projectsOf(view), read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
+  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, projects, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
+  const goTo = (g: IssueGroup, r: IssueRow) => {
+    land.current = r.key;
+    setFolds(new Map(folds).set(`${by}:${g.id}`, hold(g, true)));
+    if (r.quiet) setQuiet(new Map(quiet).set(g.id, true));
+    bump();
+  };
+  if (!still) runs.current = tabbed && by !== "state" ? L.groups.flatMap((g) => g.rows.flatMap((r) => (r.st === "run" && !r.watcher ? [{ g, r }] : []))) : [];
+  const running = runs.current.slice(0, MAX_RUNS);
+  const moreRuns = runs.current.length - running.length;
 
   const news = held.length ? (
     <button ref={newsRef} type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
@@ -959,6 +1004,18 @@ export function IssuesInProgress() {
           </button>
         </p>
       ) : null}
+      {running.length ? (
+        <div className="ix-runs" role="group" aria-label="Moving now">
+          <Mark state="run" word="Moving" />
+          {running.map(({ g, r }) => (
+            <button key={r.key} type="button" onClick={() => goTo(g, r)}>
+              <b>{taskTitle(titleOf(r.t) || r.t.label || "")}</b>
+              <span className="num">{r.t.label}</span>
+            </button>
+          ))}
+          {moreRuns > 0 ? <p>{`and ${moreRuns} more`}</p> : null}
+        </div>
+      ) : null}
       {L.groups.length || ghosts.length ? (
         <div
           ref={edge.ref}
@@ -1003,6 +1060,13 @@ export function IssuesInProgress() {
       )}
       {extra ? null : news}
       {menu}
+      <Glide
+        root={pane}
+        rows=".ix-hd, .ix-row"
+        cue=".ix-hd-s .mark, .ix-side .mark"
+        signature={L.groups.map((g) => `${g.id}:${isOpen(g)}:${projects?.get(g.id)?.state ?? ""}:${g.rows.map((r) => `${r.key}=${r.st}`).join()}`).join("\n")}
+        paused={still}
+      />
     </div>
   );
 }

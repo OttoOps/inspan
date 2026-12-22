@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
+import { PhoneTabsContext } from "../layout/context";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
@@ -76,6 +77,29 @@ describe("Issues in progress pane", () => {
     expect(screen.getByText("No open tickets. Launch an issue to start one.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Expand every group/ })).toBeNull();
     expect(screen.getByTestId("summary")).toHaveTextContent("0 None open");
+  });
+
+  it("names the moving work first on the phone and takes a tap to its row", async () => {
+    const tree = [ticket(1, { repo: null, title: "Rotate the keys", status: "failed" }), ticket(12, { title: "feat(api): page the feed", workers: [worker("w-12", { status: "running" })] })];
+    const flow = flowWith([rollup("run-1")], [node(12, "run-1")]);
+    const { user } = await mountPane(
+      <PhoneTabsContext.Provider value={true}>
+        <IssuesInProgress />
+      </PhoneTabsContext.Provider>,
+      boardState({ flow: true, tree }),
+      { flow },
+    );
+    const now = screen.getByRole("group", { name: "Moving now" });
+    expect(within(now).getAllByRole("button").map((b) => b.textContent)).toEqual(["page the feedwidgets#12"]);
+    expect(row("th-12")).not.toBeVisible();
+    await user.click(within(now).getByRole("button"));
+    expect(row("th-12")).toBeVisible();
+    expect(row("th-12")).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("leaves the moving line off the desktop panes", async () => {
+    await mount({ tree: [ticket(3, { repo: null, status: "running" })] });
+    expect(screen.queryByRole("group", { name: "Moving now" })).not.toBeInTheDocument();
   });
 
   it("groups by initiative with the attention group first and healthy groups folded", async () => {
@@ -446,6 +470,11 @@ describe("Issues in progress pane", () => {
     await mount({ flow: true, tree }, flow);
     expect([...groupIds()].sort()).toEqual(["epic:acme/widgets#200", "epic:proj-1", "repo:acme/z", "run-1"]);
     expect(rowKeys(group("run-1"))).toEqual(expect.arrayContaining(["th-100", "th-12"]));
+  });
+
+  it("shows no step on a ticket with a single PR", async () => {
+    await mount({ tree: [ticket(12, { status: "running", progress: { step: 1, of: 1, merged: 0 }, workers: [worker("w-a", { status: "running" })] })] });
+    expect(row("th-12").querySelector(".ix-step")).toBeNull();
   });
 
   it("shows a multi-PR ticket's step, a blocked ticket's holds, and the card jump", async () => {
