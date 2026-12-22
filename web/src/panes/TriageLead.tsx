@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { NewIssueView } from "../api/generated/NewIssueView";
+import { Icon } from "../layout/icons";
 import { still } from "../layout/glide";
 import { Lead, JumpCounts, type LeadTone, type JumpCount } from "../layout/Lead";
 import { age } from "./needs";
@@ -138,8 +139,12 @@ export function TriageLead({
             aria-label={`Latest: ${taskTitle(last.title ?? last.label)}, ${last.label}, ${lastAge}. Go to it`}
             onClick={() => onLane({ row: last.id }, still())}
           >
-            <span className="num">{`Latest · ${last.label} · ${lastAge}`}</span>
-            <b>{taskTitle(last.title ?? last.label)}</b>
+            <span className="num">
+              <span className="ni-latest">Latest</span>
+              {" "}{last.label}{lastAge ? ` · ${lastAge.replace(/ \d+m$/, "")}` : ""}
+            </span>
+            <Icon name="chevron" small />
+            {last.id !== rows[0]?.id ? <b>{taskTitle(last.title ?? last.label)}</b> : null}
           </button>
         ) : null}
       </Lead>

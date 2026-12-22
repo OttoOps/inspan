@@ -6,6 +6,7 @@ import type { RouteKind } from "../api/generated/RouteKind";
 import type { Desc } from "../filter/match";
 import { changeRef, onForge } from "../forge";
 import type { MarkState } from "./Mark";
+import { taskTitle } from "./glanceBrief";
 import { safeUrl } from "./needs";
 import { REPORT_KINDS, type ReportKind } from "./sense";
 import type { TreePr } from "./tickets";
@@ -97,6 +98,29 @@ export function statusOf(i: NewIssueView): IssueStatus {
   if (i.reason === "unverified" || i.github?.stale != null) return { mark: "alert", word: "unverified" };
   if (i.reason === "unchecked" || i.github?.state === "unknown") return { mark: "idle", word: "unchecked" };
   return { mark: "wait", word: "open" };
+}
+
+export function sharedStarts(rows: readonly NewIssueView[]): Map<string, string> {
+  const titles = rows.map((i) => taskTitle(i.title ?? ""));
+  const sorted = [...new Set(titles)].sort();
+  const repeated = new Map<string, string>();
+  for (let index = 1; index < sorted.length; index++) {
+    const a = sorted[index - 1]!;
+    const b = sorted[index]!;
+    let at = 0;
+    while (at < a.length && a[at] === b[at]) at++;
+    const prefix = a.slice(0, a.lastIndexOf(" ", at - 1) + 1);
+    if (prefix.length < 12 || prefix.trim().split(" ").length < 3) continue;
+    for (const text of [a, b]) {
+      if (prefix.length > (repeated.get(text)?.length ?? 0)) repeated.set(text, prefix);
+    }
+  }
+  const starts = new Map<string, string>();
+  titles.forEach((text, index) => {
+    const prefix = repeated.get(text);
+    if (prefix) starts.set(rows[index]!.id, prefix);
+  });
+  return starts;
 }
 
 export function rowWhy(i: NewIssueView): string | null {
