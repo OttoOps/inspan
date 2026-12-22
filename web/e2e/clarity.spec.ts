@@ -1,0 +1,158 @@
+import { expect, test, type Page } from "@playwright/test";
+import { FakeLayouts, liveStream, pinFonts, serveBoard } from "./board";
+import { asksFor, INITIATIVES, loadBoard, loadFlow, loadTree } from "./load";
+
+interface Move {
+  how: string;
+  what: string;
+  key: string | null;
+  project: string | null;
+}
+
+type Preset = "glance" | "stacked-dispatch";
+
+const KEYED = "[data-key], [data-init], [data-group], [data-work], [data-strand]";
+
+function flowWithMap() {
+  const flow = loadFlow();
+  const nodes = INITIATIVES.flatMap((i) =>
+    i.threads.map((thread) => {
+      const [, repo = "", number = ""] = /^th-(.+)-(\d+)$/.exec(thread) ?? [];
+      return {
+        id: `acme/${repo}#${number}`, repo: `acme/${repo}`, number: Number(number), label: `${repo}#${number}`, title: `${i.name} ${number}`,
+        state: "open", tracked: true, labels: [], track: "", subIssues: [], blockedBy: [], unlocks: [],
+        flowList: null, ready: false, external: false, ticket: { thread }, warnings: [], initiativeId: i.id,
+      };
+    }),
+  );
+  return { ...flow, graph: { ...flow.graph, nodes } };
+}
+
+async function open(page: Page, board: object, preset: Preset, size?: { width: number; height: number }) {
+  await pinFonts(page);
+  if (size) await page.setViewportSize(size);
+  await page.addInitScript(
+    (keyed) => {
+      const moves: Move[] = [];
+      Object.assign(window, { __moves: moves });
+      const note = (how: string, el: Element) => {
+        const d = (el.closest(keyed) as HTMLElement | null)?.dataset;
+        const p = el.closest<HTMLElement>("[data-init], [data-group]")?.dataset;
+        moves.push({ how, what: el.getAttribute("class") ?? el.tagName, key: d?.key ?? d?.init ?? d?.group ?? d?.work ?? d?.strand ?? null, project: p?.init ?? p?.group ?? null });
+      };
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        note("animate", this);
+        return animate.apply(this, args);
+      };
+      for (const how of ["animationstart", "transitionrun"]) document.addEventListener(how, (e) => note(how, e.target as Element), true);
+    },
+    KEYED,
+  );
+  await serveBoard(page, board, new FakeLayouts(preset));
+  await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: flowWithMap() }));
+  const emit = await liveStream(page, board);
+  await page.goto(new URL("./#dispatch", test.info().project.use.baseURL).href);
+  await expect(page.locator("main")).toBeVisible();
+  return emit;
+}
+
+const view = (page: Page, name: string) => page.getByRole("tab", { name: new RegExp(`^${name}`) }).first().click();
+
+const settled = (page: Page) =>
+  expect
+    .poll(async () => {
+      const before = await movesOf(page);
+      await page.waitForTimeout(700);
+      return (await movesOf(page)).length - before.length;
+    }, { timeout: 15_000 })
+    .toBe(0);
+
+const movesOf = (page: Page) => page.evaluate(() => (window as unknown as { __moves: Move[] }).__moves);
+const forget = (page: Page) => page.evaluate(() => void ((window as unknown as { __moves: Move[] }).__moves.length = 0));
+
+const statusOf = (page: Page, rows: string, id: "init" | "group") =>
+  page.locator(rows).evaluateAll(
+    (els, key) =>
+      Object.fromEntries(
+        els.map((el) => {
+          const words = [...el.querySelectorAll(".mark")].map((m) => m.textContent?.replace(/\s*\d+[hmd]\b.*$/, "").trim() ?? "");
+          return [(el.closest<HTMLElement>(`[data-${key}]`)?.dataset[key] ?? "") as string, words[0] ?? ""];
+        }),
+      ),
+    id,
+  );
+
+test("gives each project one status in every view", async ({ page, isMobile }) => {
+  test.skip(isMobile, "reads the desktop views side by side");
+  const board = loadBoard(asksFor(6));
+  await open(page, board, "stacked-dispatch", { width: 1440, height: 2400 });
+  const table = page.locator('[data-pane="initiatives"] tr[data-init]');
+  await expect(table.first()).toBeVisible();
+  const dispatch = await statusOf(page, '[data-pane="initiatives"] tr[data-init]', "init");
+  expect(Object.keys(dispatch).length).toBeGreaterThan(5);
+  expect(Object.values(dispatch)).not.toContain("");
+
+  const issues = await statusOf(page, ".ix-group[data-group] .ix-hd:has(.mark)", "group");
+  expect.soft(Object.keys(issues).length).toBeGreaterThan(3);
+  for (const [id, word] of Object.entries(issues)) if (dispatch[id]) expect.soft(word, `Issues, ${id}`).toBe(dispatch[id]);
+
+  await view(page, "Queue");
+  await page.getByRole("group", { name: "Graph zoom level" }).getByRole("button", { name: /^Grouped/ }).click();
+  await expect(page.locator(".gzn[data-group]").first()).toBeVisible();
+  for (const fold of await page.locator('.gz-quiet-tog[aria-expanded="false"]').all()) await fold.click();
+  const queue = await statusOf(page, ".gzn[data-group]", "group");
+  expect(Object.keys(queue).filter((id) => dispatch[id]).length).toBeGreaterThan(1);
+  for (const [id, word] of Object.entries(queue)) if (dispatch[id]) expect.soft(word, `Queue, ${id}`).toBe(dispatch[id]);
+
+  const own = await page.context().browser()!.newContext();
+  const glancePage = await own.newPage();
+  await open(glancePage, board, "glance", { width: 1440, height: 1400 });
+  await expect(glancePage.locator(".ini-glance tr[data-init]").first()).toBeVisible();
+  const glance = await statusOf(glancePage, "tr[data-init]", "init");
+  expect(Object.keys(glance).length).toBeGreaterThan(5);
+  for (const [id, word] of Object.entries(glance)) expect.soft(word, `Glance, ${id}`).toBe(dispatch[id]);
+  await own.close();
+});
+
+for (const name of ["Dispatch", "Triage", "Queue", "Activity"]) {
+  test(`keeps ${name} still when a refresh changes nothing`, async ({ page }) => {
+    const board = loadBoard(asksFor(6));
+    const emit = await open(page, board, "stacked-dispatch");
+    await view(page, name);
+    await page.mouse.move(1, 1);
+    await settled(page);
+    for (const rev of [2, 3]) {
+      await forget(page);
+      await emit({ ...board, rev });
+      await page.waitForTimeout(700);
+      expect(await movesOf(page), `refresh ${rev}`).toEqual([]);
+    }
+  });
+}
+
+test("moves only the project that changed, and the totals it is part of", async ({ page, isMobile }) => {
+  test.skip(isMobile, "watches every Dispatch pane at once");
+  const tree = loadTree();
+  const emit = await open(page, loadBoard(asksFor(1), tree), "stacked-dispatch", { width: 1440, height: 2400 });
+  const rows = page.locator('[data-pane="initiatives"] tr[data-init]');
+  const changed = page.locator('[data-pane="initiatives"] tr[data-init="run-graph"] .mark').first();
+  await expect(changed).toBeVisible();
+  await expect(changed).not.toHaveText(/Blocked/);
+  await page.mouse.move(1, 1);
+  await settled(page);
+  const order = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.init ?? ""));
+  const before = await order();
+  await forget(page);
+
+  await emit({ ...loadBoard(asksFor(1), tree.map((t) => (t.thread === "th-atlas-602" ? { ...t, status: "stuck" } : t))), rev: 2 });
+  await expect(changed).toHaveText(/Blocked/);
+  await page.waitForTimeout(900);
+
+  const after = await order();
+  expect(after[0]).toBe("run-graph");
+  expect(after.filter((id) => id !== "run-graph")).toEqual(before.filter((id) => id !== "run-graph"));
+  const moves = await movesOf(page);
+  expect(moves.filter((m) => m.project === "run-graph").length).toBeGreaterThan(0);
+  expect(moves.filter((m) => m.project !== "run-graph" && !/tick|strand/.test(m.what))).toEqual([]);
+});
