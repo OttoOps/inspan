@@ -138,7 +138,7 @@ function PhoneSearch() {
   return (
     <>
       <button className="phone-search" type="button" data-filtered={on ? "" : undefined}
-        aria-label={`Search and filters${on ? ", " + on + " on" : ""}${hidden ? ", " + hidden + " decisions hidden" : ""}`} aria-haspopup="dialog" aria-keyshortcuts="/" onClick={open}>
+        aria-label={`Search and filters${on ? ", " + on + " on" : ""}${hidden ? `, ${hidden} ${hidden === 1 ? "decision" : "decisions"} hidden` : ""}`} aria-haspopup="dialog" aria-keyshortcuts="/" onClick={open}>
         {hidden ? <b className="num">{hidden}</b> : <Icon name="search" />}
         {hidden ? "hidden" : on ? `Filter · ${on}` : "Search"}
       </button>
