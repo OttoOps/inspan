@@ -89,6 +89,8 @@ describe("Plan work", () => {
     const item = dlg.querySelector<HTMLElement>('.pl-item[data-issue="acme/widgets#5"]')!;
     expect(item).toHaveAttribute("data-state", "optedOut");
     expect(item).toHaveTextContent("opened 2026-10-05");
+    expect(item.querySelector(".mf-g")).toHaveClass("s-idle");
+    expect(item).toHaveTextContent("Joins #1");
     expect(within(item).getByText("Can be added to the queue.")).toBeInTheDocument();
     expect(within(dlg).getByRole("region", { name: "What each action does" })).toHaveTextContent(/Adds opt-in label \(Joins at #1\) · asks in Needs you/);
     expect(within(dlg).getByRole("button", { name: "Add 1 issue to the queue" })).toBeInTheDocument();

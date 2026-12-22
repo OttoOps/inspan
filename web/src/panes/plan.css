@@ -84,6 +84,7 @@
 .pl-body {
   gap: 14px;
   padding: 12px 20px 24px;
+  --pl-end: -24px;
 }
 
 .pl-alert {
@@ -145,6 +146,21 @@
   min-width: 0;
   max-height: min(32dvh, 260px);
   overflow-y: auto;
+}
+.pl-picked,
+.pl-body { container-type: scroll-state; }
+@container scroll-state(scrollable: bottom) {
+  .pl-picked::after,
+  .pl-body::after {
+    content: "";
+    position: sticky;
+    bottom: var(--pl-end, 0px);
+    z-index: 1;
+    height: 28px;
+    margin-top: -28px;
+    background: linear-gradient(to bottom, transparent, var(--surface));
+    pointer-events: none;
+  }
 }
 .pl-picked-h { margin: 0; align-items: center; }
 .pl-picked-h h3 {
@@ -406,6 +422,7 @@
 }
 .pl-eff {
   margin: 0;
+  text-wrap: pretty;
   color: var(--fg-2);
   font-size: var(--fs-meta);
   line-height: 16px;
