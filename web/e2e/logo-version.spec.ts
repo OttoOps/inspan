@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, contrast, fromMenu, gateCards, liveStream, pinFonts, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, fromMenu, gateCards, liveStream, menuItem, phoneSection, pinFonts, serveBoard, watchCsp } from "./board";
 
 const OFFER = { current: "0.35.0", latest: "0.36.0", available: true, notes: null, command: "inspan update" };
 
@@ -200,31 +200,32 @@ test("the Workspace rail hides the logo and leaves no version button behind", as
   await expect(page.locator(".top .brand").getByRole("button", { name: "Inspan version" })).toBeVisible();
 });
 
-test.describe("the logo on a phone", () => {
+test.describe("the version on a phone", () => {
   test.skip(({ isMobile }) => !isMobile, "a phone with touch");
 
-  test("a tap opens the running version where only the logo shows, and a tap elsewhere closes it", async ({ page }) => {
+  test("the last line of the Menu names the running version, and a tap on it changes nothing", async ({ page }) => {
     await open(page, { hash: "#needs" });
     await expect(page.getByRole("button", { name: "Update to 0.36.0" })).toBeVisible();
-    expect((await page.locator(".top h1").boundingBox())!.width).toBeLessThanOrEqual(1);
-    const target = (await logo(page).boundingBox())!;
-    expect(target.width).toBeGreaterThanOrEqual(44);
-    expect(target.height).toBeGreaterThanOrEqual(44);
-    await logo(page).tap();
-    await expect(shown(page)).toHaveText("Running Inspan 0.35.0");
-    await onScreen(page, shown(page));
-    await logo(page).tap();
-    await expect(shown(page)).toHaveCount(0);
-    await logo(page).tap();
-    await page.locator('[data-pane="needs"]').tap({ position: { x: 200, y: 300 } });
-    await expect(shown(page)).toHaveCount(0);
+    await expect(logo(page)).toHaveCount(0);
+    const line = await menuItem(page, "Running Inspan 0.35.0");
+    const menu = page.getByRole("menu", { name: "Menu" });
+    await expect(menu.getByRole("menuitem").last()).toHaveText("Running Inspan 0.35.0");
+    await expect(line).toBeDisabled();
+    await onScreen(page, line);
+    expect(await contrast(line)).toBeGreaterThanOrEqual(4.5);
+    await line.tap({ force: true });
+    await expect(line).toBeVisible();
   });
 
-  test("Glance keeps its own button in place of the logo", async ({ page }) => {
+  test("the Menu says so while the version is not known", async ({ page }) => {
+    await open(page, { hash: "#needs", board: state(null) });
+    await expect(await menuItem(page, "The running version is not known yet.")).toBeVisible();
+  });
+
+  test("Glance keeps the version line in the Menu", async ({ page }) => {
     await open(page, { hash: "#needs" });
-    await expect(logo(page)).toHaveCount(1);
-    await page.getByRole("tab", { name: "Glance" }).tap();
-    await expect(page.getByRole("button", { name: "Glance, board views and filters" })).toBeVisible();
+    await phoneSection(page, "Glance");
     await expect(logo(page)).toHaveCount(0);
+    await expect(await menuItem(page, "Running Inspan 0.35.0")).toBeVisible();
   });
 });

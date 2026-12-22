@@ -768,7 +768,7 @@ for (const size of [
 test("the shortcuts list names f", async ({ page }) => {
   await open(page);
   await page.keyboard.press("?");
-  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Focus on Needs you and the selected card's details, or go back")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Only Needs you and the selected card, or back")).toBeVisible();
 });
 
 test("on a phone, where Dispatch shows one pane at a time, no focus control shows", async ({ page }) => {

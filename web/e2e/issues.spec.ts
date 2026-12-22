@@ -114,14 +114,16 @@ async function unfold(page: Page, key: string) {
 const head = (page: Page, id: string) => pane(page, "issues").locator(`[data-group="${id}"] > .ix-hd`);
 
 test("offers a manual launch on an empty board and takes no action on open", async ({ page, isMobile }) => {
-  await serveBoard(page, boardState());
+  const state = boardState();
+  await serveBoard(page, state);
+  await holdStream(page, state);
   const launches: string[] = [];
   page.on("request", (r) => { if (r.url().endsWith("/api/launch")) launches.push(r.method()); });
   await page.goto("./");
   if (isMobile) await phoneSection(page, /^Issues/);
   const ix = pane(page, "issues");
   await expect(ix.getByRole("group", { name: "Group issues by" })).toBeHidden();
-  const start = ix.getByRole("button", { name: "Launch an issue" });
+  const start = (isMobile ? ix : pane(page, "needs")).getByRole("button", { name: "Launch an issue" });
   await start.click();
   const dlg = page.getByRole("dialog", { name: "Launch tickets" });
   await expect(dlg.getByRole("textbox", { name: "Issues to launch, one per line" })).toHaveValue("");

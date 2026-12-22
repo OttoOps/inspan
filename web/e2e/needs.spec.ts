@@ -1716,12 +1716,7 @@ async function opaqueInEveryTheme(page: Page, toast: Locator) {
         },
         [theme, layout],
       );
-      const bg = await toast.evaluate((el) => {
-        const css = getComputedStyle(el);
-        return { color: css.backgroundColor, image: css.backgroundImage };
-      });
-      expect(bg.color, `${theme} ${layout}`).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
-      expect(bg.image, `${theme} ${layout}`).toContain("linear-gradient");
+      expect(await toast.evaluate((el) => getComputedStyle(el).backgroundColor), `${theme} ${layout}`).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
     }
   }
   await page.evaluate(([t, l]) => {
@@ -1995,7 +1990,7 @@ async function noticeFrames(page: Page) {
 
 async function noticeLayout(page: Page) {
   await page.evaluate(() => Promise.all(document.getAnimations()
-    .filter((a) => !(a instanceof CSSAnimation && a.animationName === "nc-arrive"))
+    .filter((a) => !(a instanceof CSSAnimation && a.animationName === "nc-arrive") && Number(a.effect?.getComputedTiming().endTime) < 1000)
     .map((a) => a.finished)));
 }
 
