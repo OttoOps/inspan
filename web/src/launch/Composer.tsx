@@ -749,7 +749,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
               wrap={inline === null ? "soft" : "off"}
               data-reload-safe=""
               rows={1}
-              placeholder="owner/repo#41, PROJ-123, a URL or plain words"
+              placeholder="One per line: owner/repo#41, PROJ-123, a URL or words"
               aria-describedby="launch-hint"
               value={draft}
               onChange={(e) => {
