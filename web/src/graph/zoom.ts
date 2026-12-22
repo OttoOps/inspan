@@ -2,11 +2,12 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import { FLOW_FORGE } from "../forge";
 import { blockerChains, graphState, graphTicket, type Ctx } from "../inspector/model";
-import { countsOf, HEALTH, initRows, type InitRow } from "../panes/initiatives";
+import { countsOf } from "../panes/initiatives";
 import { ticketPill } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
 import { refKey, rootTail, shortRef } from "../panes/needs";
-import { AD_HOC, groupInfo, healthCtx, isWatcher, ownState, ticketState, titleOf, type TicketGroup, type TicketRow } from "../panes/tickets";
+import { projectsOf, statusText, type Project } from "../panes/projects";
+import { AD_HOC, groupInfo, isWatcher, ownState, ticketState, titleOf, type TicketGroup, type TicketRow } from "../panes/tickets";
 import { graphCmp } from "./layout";
 import type { GraphData } from "./model";
 
@@ -43,7 +44,7 @@ export interface ZoomModel {
   owner: Map<string, string>;
   idx: Map<string, GraphNode>;
   up: Map<string, Set<string>>;
-  rows: Map<string, InitRow>;
+  projects: ReadonlyMap<string, Project>;
   edges: number;
   nodes: number;
   open: number;
@@ -97,10 +98,9 @@ export function zoomModel(d: GraphData, c: Ctx): ZoomModel | null {
   for (const e of d.edges) if (e.kind === "prStack") hold(idx.get(refKey(e.to)), idx.get(refKey(e.from)), !!e.basePr);
   const groups = order.map((id) => byId.get(id)).filter((g): g is ZGroup => !!g && (g.nodes.length > 0 || !!g.live));
   const edges = d.edges.filter((e) => e.kind === "blockedBy" || e.kind === "prStack" || e.kind === "parent").length;
-  const rows = new Map(initRows(c.d, healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now)).map((x) => [x.id, x]));
   const finished = (n: GraphNode) => n.state === "closed" && !!byId.get(owner.get(refKey(n.id)) ?? AD_HOC)?.init?.completed;
   const open = d.nodes.filter((n) => !finished(n as GraphNode)).length;
-  return { groups, owner, idx, up, rows, edges, nodes: d.nodes.length, open, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
+  return { groups, owner, idx, up, projects: projectsOf(c.source), edges, nodes: d.nodes.length, open, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
 }
 
 export function zoomName(g: Pick<ZGroup, "id" | "live" | "init">): string {
@@ -168,6 +168,8 @@ export interface ZoomRow {
   tag: string | null;
   mark: MarkState;
   word: string;
+  silent: number | null;
+  why: string;
   lead: string;
   slots: number;
   watchers: number;
@@ -178,15 +180,15 @@ export interface ZoomRow {
 }
 
 export function zoomRow(m: ZoomModel, g: ZGroup, c: Ctx): ZoomRow {
-  const x = g.live ? m.rows.get(g.live.id) : undefined;
+  const x = m.projects.get(g.id);
+  const status = { mark: x?.mark ?? "idle", word: x?.word ?? "Idle", silent: x?.silent ?? null, why: x?.why ?? "" } as const;
   if (g.live && x) {
     const n = countsOf(g.live, x.tag, c.d.held);
     return {
       name: x.name,
       meta: x.meta,
       tag: x.tag,
-      mark: x.mark,
-      word: x.word,
+      ...status,
       lead: x.progress.lead,
       slots: x.slots,
       watchers: x.watchers,
@@ -203,8 +205,6 @@ export function zoomRow(m: ZoomModel, g: ZGroup, c: Ctx): ZoomRow {
     };
   }
   const i = g.init;
-  const hs = i && HEALTH[i.health.state] ? i.health.state : "idle";
-  const [mark, word] = HEALTH[hs] ?? ["idle", "Idle"];
   const p = i?.progress;
   const total = typeof p?.total === "number" ? p.total : null;
   const ready = p?.ready ?? 0;
@@ -212,8 +212,7 @@ export function zoomRow(m: ZoomModel, g: ZGroup, c: Ctx): ZoomRow {
     name: zoomName(g),
     meta: g.id === AD_HOC ? "non-initiative" : i ? groupInfo(i.id, c.fx, [], new Map()).sub : "",
     tag: null,
-    mark,
-    word,
+    ...status,
     lead: total !== null ? `${p?.done ?? 0}/${total} done` : ready ? `${ready} ready` : "No open ticket",
     slots: 0,
     watchers: 0,
@@ -226,7 +225,7 @@ export function zoomRow(m: ZoomModel, g: ZGroup, c: Ctx): ZoomRow {
       [p?.paused ?? 0, "paused"],
     ],
     wait: (p?.waiting ?? 0) + ready,
-    att: { text: hs === "idle" ? "No open ticket" : (i?.health.reason ?? ""), tone: "" },
+    att: { text: status.why ? "" : "No open ticket", tone: "" },
   };
 }
 
@@ -237,6 +236,8 @@ export interface ZoomTile {
   name: string;
   mark: MarkState;
   word: string;
+  silent: number | null;
+  why: string;
   meta: string;
   count: number;
   facts: string[];
@@ -256,8 +257,8 @@ export function zoomTile(m: ZoomModel, g: ZGroup, c: Ctx): ZoomTile {
   const spoken = [x.lead, slotsText(x, " + watcher"), ...facts.slice(2)];
   const note = x.tag ? `${x.tag} · local state only (no ${FLOW_FORGE.name} dependency edges)` : edges.length ? edges.join(" · ") : x.att.text;
   const tone = x.tag ? "" : edges.length ? (g.out.length ? "a-blk" : "a-in") : x.att.tone;
-  const said = [x.name, x.word, `${x.meta ? `${x.meta}, ` : ""}${plural(count, "graph node", "graph nodes")}`, spoken.join(", "), note].filter(Boolean).join(". ");
-  return { id: g.id, name: x.name, mark: x.mark, word: x.word, meta: x.meta, count, facts, spoken, note, tone, adhoc: g.id === AD_HOC, said };
+  const said = [x.name, statusText(x), x.why, `${x.meta ? `${x.meta}, ` : ""}${plural(count, "graph node", "graph nodes")}`, spoken.join(", "), note].filter(Boolean).join(". ");
+  return { id: g.id, name: x.name, mark: x.mark, word: x.word, silent: x.silent, why: x.why, meta: x.meta, count, facts, spoken, note, tone, adhoc: g.id === AD_HOC, said };
 }
 
 export interface ZoomBanner {

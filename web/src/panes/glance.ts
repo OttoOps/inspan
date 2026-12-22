@@ -89,8 +89,8 @@ export function workReason(row: GlanceRow): string {
   if (state === "needs") return ["Needs you", stall, row.delay, !row.asks.length && !row.offers.length && "No matching request shown"].filter(Boolean).join(" · ");
   if (state === "stalled") {
     const silent = row.sig?.kind === "silent" ? row.sig : null;
-    const elapsed = silent?.mins != null ? minsText(silent.mins) : word.replace(/^Stalled /, "");
-    const why = `No progress in ${elapsed}. Cause unknown.`;
+    const elapsed = silent?.mins ?? row.silent;
+    const why = `No progress${elapsed !== null ? ` in ${minsText(elapsed)}` : ""}. Cause unknown.`;
     return [silent?.work, why, row.delay].filter(Boolean).join(" · ");
   }
   if (row.delay) return row.delay;

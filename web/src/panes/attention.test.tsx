@@ -147,7 +147,7 @@ describe("Dispatch on the shared projection", () => {
     const release = rows.find((r) => r.id === RELEASE)!;
     expect([release.mark, release.word, release.asks, release.attention.text]).toEqual(["idle", "Snoozed", [], "2 snoozed"]);
     const ledger = rows.find((r) => r.id === LEDGER)!;
-    expect([ledger.word, ledger.asks]).toEqual(["Stalled 3h", []]);
+    expect([ledger.word, ledger.silent, ledger.asks]).toEqual(["Stalled", 180, []]);
     expect(investigations(d, invCtx(d, NOW)).map((x) => [x.key, x.reason, x.mins, x.ask])).toEqual([["silent:repo:acme/ledger", "Silent", 180, null]]);
   });
 

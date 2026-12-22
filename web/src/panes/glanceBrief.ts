@@ -1,5 +1,5 @@
 import { activityLabel, glanceState, workReason, type GlanceState } from "./glance";
-import { dependencyRemainder, requirementLabel, type DependencyBlock, type GlanceRow, type Kept } from "./initiatives";
+import { dependencyRemainder, requirementLabel, type DependencyBlock, type GlanceRow, type InitRow, type Kept } from "./initiatives";
 import { plain, refKey, shortRef, type FlowIndex } from "./needs";
 import { minsText } from "./tickets";
 
@@ -30,7 +30,7 @@ function projectTopic(name: string): string {
   return topic || subject || title || name;
 }
 
-export function projectNames(items: readonly Kept<GlanceRow>[]): Map<string, string> {
+export function projectNames(items: readonly { x: Pick<InitRow, "id" | "name"> }[]): Map<string, string> {
   const choices = items.map(({ x }) => ({ id: x.id, topic: projectTopic(x.name), full: x.name.replace(/^Epic:\s+/i, "") }));
   const seen = new Set<string>();
   const shared = new Set<string>();

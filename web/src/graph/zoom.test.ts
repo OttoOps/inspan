@@ -56,7 +56,7 @@ describe("graph zoom model", () => {
   });
 
   it("lists a finished epic after live work and leaves its closed issues out of the node count", () => {
-    const done = rollup("epic:done", { epicId: id(8), completed: true, health: { state: "done", reason: "All 2 done · no open ticket" } });
+    const done = rollup("epic:done", { epicId: id(8), completed: true, health: { state: "done", reason: "All 2 done · no open ticket" }, progress: { ...rollup("x").progress, done: 2, total: 2, running: 0, ready: 0, graphReady: [], graphDone: [id(9), id(10)] } });
     const { m, c } = setup({
       initiatives: [rollup("run-a", { epicId: id(7) }), rollup("run-b", { epicId: null }), done],
       graph: {
@@ -68,7 +68,7 @@ describe("graph zoom model", () => {
     expect(m.groups.map((g) => g.id)).toEqual(["run-a", "run-b", "epic:done", "ad_hoc"]);
     expect([m.nodes, m.open]).toEqual([10, 8]);
     const t = zoomTile(m, group(m, "epic:done"), c);
-    expect([t.word, t.count]).toEqual(["Done", 3]);
+    expect([t.word, t.count, t.why, t.note]).toEqual(["Completed", 3, "", "No open ticket"]);
   });
 
   it("has no model outside the flow graph or without initiatives", () => {
@@ -115,7 +115,7 @@ describe("graph zoom model", () => {
     expect(a.tone).toBe("a-blk");
     expect(a.note).toBe("→ Holds 1 cross-group edge to Initiative run-b (widgets#1 → widgets#3)");
     const b = zoomTile(m, group(m, "run-b"), c);
-    expect([b.word, b.facts[0], b.tone]).toEqual(["Idle", "2/5 done", "a-in"]);
+    expect([b.word, b.why, b.facts[0], b.tone]).toEqual(["Ready", "2 ready · not running", "2/5 done", "a-in"]);
     expect(b.facts).toEqual(["2/5 done", "0 slots", "1 run", "2 wait"]);
     expect(zoomTile(m, group(m, "ad_hoc"), c).name).toBe("Standalone");
   });

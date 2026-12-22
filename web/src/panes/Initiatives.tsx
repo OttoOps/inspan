@@ -18,7 +18,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { EvidenceLink, GlanceMovement, MOVE_WORD, whenTitle } from "./GlanceMovement";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
+import { capacityOf, doneOf, INV_SHAPE, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { glancePortfolio, type GlanceList, type GlanceScope } from "./glance";
@@ -26,17 +26,16 @@ import { GlanceOverview } from "./GlanceOverview";
 import { ProjectDisclosure, useProjectDetails } from "./GlanceProjectDetails";
 import { Mark, type MarkState } from "./Mark";
 import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
-import { age, FlowIndex, shortRef } from "./needs";
-import { visibleAttention } from "./attention";
-import { dispatchOf, healthCtx, minsText } from "./tickets";
+import { age, shortRef } from "./needs";
+import { projectRows, projectsOf, readProjects, type ProjectReading } from "./projects";
+import { ProjectStatus } from "./ProjectStatus";
+import { minsText } from "./tickets";
 import { useDispatch, type DispatchView } from "./useDispatch";
 import "./initiatives.css";
 
-interface InitView {
+interface InitView extends ProjectReading {
   source: DispatchView;
-  rows: InitRow[];
   all: InitRow[];
-  inv: Investigation[];
   asOf: number | null;
   t3Down: boolean;
   filter: BoardFilter;
@@ -46,36 +45,24 @@ interface InitView {
 function useInitRows(now: number, portfolio: boolean): InitView | null {
   const view = useDispatch(now);
   const filter = useBoardFilter();
-  const offline = useBoard((s) => (s.connection === "live" ? null : (s.boardAt ?? s.offlineSince ?? now)));
-  const flow = useBoard((s) => s.flow.data);
-  const graphStale = useBoard((s) => s.flow.error !== null || s.flow.data?.stale === true);
-  const graph = useMemo(() => new FlowIndex(flow), [flow]);
+  const offline = useBoard((s) => s.connection !== "live");
   return useMemo(() => {
     if (!view) return null;
     const { board, fx, d } = view;
-    const read = offline === null ? view.now : Math.min(view.now, offline);
-    const ctx = healthCtx(d, fx, board.stallThresholdMins, portfolio ? read : view.now);
-    const all = initRows(d, ctx, portfolio);
+    const { rows: every, inv, live } = readProjects(view);
+    const listed = new Set([...d.groups, ...d.ticketless].map((g) => g.id));
+    const all = portfolio ? every : every.filter((x) => listed.has(x.id));
     const t3Down = board.service?.t3?.connected === false;
-    const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
-    const asOf = offline === null ? null : read;
-    const place = placerOf(d, fx);
-    if (!filter.on) return { source: view, rows: all, all, inv, asOf, t3Down, filter, place };
+    const shown = { source: view, all, live, asOf: offline ? view.read : null, t3Down, filter, place: placerOf(d, fx) };
+    if (!filter.on) return { ...shown, rows: all, inv };
     const matches = matchingInitiatives(d, fx, filter, portfolio);
-    if (portfolio) {
-      const rows = all.filter((x) => matches.has(x.id)).map((x) => ({
-        ...x,
-        asks: x.asks.filter((a) => filter.card(a.card)),
-        offers: x.offers.filter((a) => filter.card(a.card)),
-      }));
-      return { source: view, rows, all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
-    }
-    const seen = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: view.now, attention: visibleAttention(d.attention, filter.card) });
-    const nth = new Map(all.flatMap((x) => x.asks.map((a) => [cardKey(a.card), a.nth] as const)));
-    const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now))
-      .map((x) => ({ ...x, asks: x.asks.map((a) => ({ ...a, nth: nth.get(cardKey(a.card)) ?? a.nth })) }));
-    return { source: view, rows: rows.filter((x) => matches.has(x.id)), all, inv: inv.filter((x) => matches.has(x.init)), asOf, t3Down, filter, place };
-  }, [view, now, offline, graph, graphStale, filter, portfolio]);
+    const rows = all.filter((x) => matches.has(x.id)).map((x) => ({
+      ...x,
+      asks: x.asks.filter((a) => filter.card(a.card)),
+      offers: x.offers.filter((a) => filter.card(a.card)),
+    }));
+    return { ...shown, rows, inv: inv.filter((x) => matches.has(x.init)) };
+  }, [view, offline, filter, portfolio]);
 }
 
 const SINCE: Record<Investigation["kind"], [string, string]> = {
@@ -299,7 +286,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
       </td>
       <td className="ini-g-health">
-        <Mark state={x.mark} word={x.word} />
+        <ProjectStatus x={x} />
       </td>
       <td className="ini-g-done" title={done.label}>
         {done.bar ? (
@@ -368,19 +355,30 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
   return <>{line}{details.panel ? <tr className="ini-details" data-key={x.id}><td colSpan={7}>{details.panel}</td></tr> : null}</>;
 }
 
-function Row({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
-  const { progress: p } = x;
+interface ShownRow extends GlanceRow {
+  why?: string;
+}
+
+function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
+  const { progress: p, why = "" } = x;
   const asks = x.asks;
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
+  const launch = x.queued !== null && x.launch !== why ? x.launch : "";
+  const aside = x.aside.text !== why ? x.aside.text : "";
   return (
     <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
         <span className="ini-name">{x.name}</span>
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
+        {why ? (
+          <span className="ini-why" title={why}>
+            {why}
+          </span>
+        ) : null}
       </td>
       <td className="ini-c-health">
-        <Mark state={x.mark} word={x.word} />
+        <ProjectStatus x={x} />
       </td>
       <td className="ini-c-prog" title={prog}>
         <div className="ini-prog">
@@ -413,10 +411,10 @@ function Row({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boole
           <AskLink key={a.card.id} card={a.card} target={a.nth ? `${a.target} (${a.nth})` : a.target} text={`${a.target} ${askWord(a.card)}${a.nth ? ` ${a.nth}` : ""}`} className="ini-ask" jump={jump} />
         ))}
         {x.asks.length > ASKS_SHOWN ? <span className="ini-ask-more num">+{x.asks.length - ASKS_SHOWN} in Needs you</span> : null}
-        {x.queued !== null && x.launch ? <span className="ini-launch">{x.launch}</span> : null}
-        {x.aside.text ? (
-          <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={x.aside.text}>
-            {x.aside.text}
+        {launch ? <span className="ini-launch">{launch}</span> : null}
+        {aside ? (
+          <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={aside}>
+            {aside}
           </span>
         ) : null}
       </td>
@@ -543,7 +541,7 @@ export function Initiatives() {
   const newsAt = useRef<HTMLElement | null>(null);
   const frame = useRef<Frame | null>(null);
   const lastInv = useRef(new Map<string, Investigation>());
-  const lastRow = useRef(new Map<string, GlanceRow>());
+  const lastRow = useRef(new Map<string, ShownRow>());
   const sizes = useRef(new Map<string, number>());
   const focusKey = useRef<string | null>(null);
   const focusAsk = useRef<string | null>(null);
@@ -586,14 +584,10 @@ export function Initiatives() {
   const was = hold.held ? frame.current : null;
   const invSlots = keepSlots(inv, was?.inv ?? null, invKey, lastInv.current);
   const miles = glance ? milestones(moved.movement, shown.place, { keep: shown.filter.historyTicket, linked: (e) => evidenceOf(e, moved.links) !== null }) : new Map<string, Milestone>();
-  const ordered = glanceRows(
-    rows.map((x) => ({ ...x, asks: [...x.asks].sort((a, b) => Number(!shown.filter.card(a.card)) - Number(!shown.filter.card(b.card))) })),
-    inv,
-    v && !v.stale && !flow?.error ? v : null,
-    miles,
-  );
+  const projects = projectsOf(shown.source);
+  const ordered = projectRows(rows, inv, shown.live, miles).map((x): ShownRow => ({ ...x, why: projects.get(x.id)?.why }));
   const read = moved.movement !== null && moved.movement.state !== "unknown";
-  const settle = (k: Kept<GlanceRow>): Kept<GlanceRow> => {
+  const settle = (k: Kept<ShownRow>): Kept<ShownRow> => {
     if (!was || k.gone || !k.x.mile) return k;
     const x = { ...k.x, mile: heldMile(k.x.mile, miles.get(k.key)) };
     if (x.mile || read) lastRow.current.set(k.key, x);
@@ -616,7 +610,7 @@ export function Initiatives() {
     if (el) sizes.current.set(key, rowHeight(el));
     return sizes.current.get(key);
   };
-  const row = ({ key, x, gone }: Kept<GlanceRow>) => {
+  const row = ({ key, x, gone }: Kept<ShownRow>) => {
     if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} request={glance && focusKey.current === key ? focusAsk.current : null} />;
     const on = isInspected(current, { kind: "init", key: x.id });
     return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
@@ -806,11 +800,11 @@ export function useInitiativesSummary(): PaneSummary {
     const blocked = all.filter((x) => x.mark === "fail").length;
     const total = portfolio ? shown.all.length : shown.all.filter((x) => !x.foot).length;
     const count = shown.filter.count(all.length, total);
-    const needing = all.filter((x) => x.mark === "fail" || x.mark === "need").length;
+    const needing = all.filter((x) => x.mark === "need").length;
     const folded = shown.inv.length ? `${shown.inv.length} to investigate` : undefined;
     if (!all.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };
-    if (portfolio && blocked) return { count, text: `${blocked} blocked`, urgency: "blocker", folded };
-    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: blocked ? "blocker" : "gate", folded };
+    if (blocked) return { count, text: `${blocked} blocked`, urgency: "blocker", folded };
+    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: "gate", folded };
     return { count, text: "", urgency: null, folded };
   }, [shown, portfolio]);
 }

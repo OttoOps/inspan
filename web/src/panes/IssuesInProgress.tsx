@@ -52,8 +52,10 @@ import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
 import { prNumIn, prRefIn, routeOf } from "./prs";
+import { projectsOf, statusText, type Project } from "./projects";
+import { ProjectStatus } from "./ProjectStatus";
 import { ctlItem, linkItem, openChange } from "./rowItems";
-import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
+import { ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./issues.css";
 
@@ -163,6 +165,8 @@ interface RowCtx {
   wopen: ReadonlySet<string>;
   flipWorkers: (key: string) => void;
   external: ReadonlySet<string>;
+  projects: ReadonlyMap<string, Project> | null;
+  read: number;
   arrive: (key: string) => boolean;
   pin: HeldHeights["pin"];
 }
@@ -541,8 +545,8 @@ function Group({
   const id = useId();
   const tally = tixTally(g, by);
   const shown = tixTally(g, by, open);
-  const keys = open ? "" : groupKeys(g, ctx.now);
-  const stall = g.stall !== null ? minsText(g.stall) : "";
+  const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
+  const keys = open ? "" : groupKeys(g, project && project.silent !== null ? ctx.read : null);
   const q = g.quiet;
   const one = q.length === 1 ? q[0] : undefined;
   const oneTitle = one ? titleOf(one.t) : "";
@@ -564,7 +568,8 @@ function Group({
         data-fit-row="head"
         aria-expanded={open}
         aria-controls={id}
-        aria-label={`${g.name}, ${tally}${stall ? `, stalled ${stall}` : ""}${open ? "" : `, collapsed ${keys}`}`}
+        aria-label={`${g.name}, ${tally}${open ? "" : `, collapsed ${keys}`}`}
+        aria-description={project && [statusText(project), project.why].filter(Boolean).join(". ")}
         onClick={onToggle}
       >
         <span className="ix-chev" aria-hidden="true">
@@ -577,13 +582,12 @@ function Group({
         </span>
         <span className="ix-hd-r num">
           {shown}
-          {stall ? (
-            <span className="ix-stall">
-              {" · "}
-              <Mark state="pause" word={`Stalled ${stall}`} />
-            </span>
-          ) : null}
         </span>
+        {project ? (
+          <span className="ix-hd-s" title={project.why || undefined}>
+            <ProjectStatus x={project} />
+          </span>
+        ) : null}
       </button>
       <div role="list" id={id} aria-label={`${g.name} tickets`} hidden={!open}>
         {lead}
@@ -900,7 +904,7 @@ export function IssuesInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
+  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, projects: view && projectsOf(view), read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
 
   const news = held.length ? (
