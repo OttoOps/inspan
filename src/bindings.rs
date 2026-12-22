@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use ts_rs::{Config, ExportError, TS};
 
 use crate::auto_update::AutoUpdate;
+use crate::auto_update::offer::AutoUpdateOffer;
 use crate::board::{BoardState, ModelSettingBody};
 use crate::board_layouts::{BoardLayouts, BucketBody, LayoutDeleted, LayoutSaved, PresetBody};
 use crate::board_overrides::{
@@ -68,6 +69,7 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     OpenVsxInstall::export_all(&cfg)?;
     OpenVsxInstallBody::export_all(&cfg)?;
     AutoUpdate::export_all(&cfg)?;
+    AutoUpdateOffer::export_all(&cfg)?;
     UpdateStarted::export_all(&cfg)?;
     UpdateRefused::export_all(&cfg)?;
     TypesafeKeyStatus::export_all(&cfg)?;

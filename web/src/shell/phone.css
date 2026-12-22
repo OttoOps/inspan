@@ -6,11 +6,13 @@
   & > .tele { grid-row: 1; }
   & > .tele .t-running { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   & > .tele .conn[data-tone="ok"] .conn-short { position: static; width: auto; height: auto; clip-path: none; }
-  & > .main { grid-row: 2; isolation: isolate; }
+  &:has(> .auto-offer) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  & > .auto-offer { grid-row: 2; }
+  & > .main { grid-row: -3; isolation: isolate; }
   & > .main > :is(.pair, .solo, .stack) { padding-top: 0; animation: none; }
 }
 .phone-bar {
-  grid-row: 3; position: relative; display: grid; align-items: center;
+  grid-row: -2; position: relative; display: grid; align-items: center;
   grid-template-columns: minmax(0, 1fr) repeat(3, clamp(44px, 13vw, 76px));
   padding-bottom: env(safe-area-inset-bottom, 0px); border-top: 1px solid var(--border);
   background: var(--surface-2); color: var(--fg);

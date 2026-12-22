@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::auto_update::offer::AutoUpdateOffer;
 use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
 use crate::codehost::ChangeRef;
 use crate::config::{Config, OpenLinks, parse_host_header};
@@ -2415,6 +2416,9 @@ pub struct ServiceView {
     pub open_links: OpenLinks,
     pub undo_secs: u64,
     pub update: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub auto_update_offer: Option<AutoUpdateOffer>,
     pub restart: RestartView,
     pub skills: Value,
     pub models_rev: u64,
@@ -10366,6 +10370,7 @@ impl Wf {
             open_links: self.config().board.open_links,
             undo_secs: self.config().board.undo_secs,
             update: self.update_view(),
+            auto_update_offer: self.auto_update_offer(),
             restart: self.restart_view(),
             skills: self.skills_view(),
             models_rev: self.models_rev.load(Ordering::Acquire),

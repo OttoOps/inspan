@@ -891,6 +891,7 @@ impl Wf {
         }) {
             self.backfill_activity();
         }
+        self.auto_update_seen(prev.auto_update || next.auto_update);
     }
 
     pub fn config_changes(&self) -> tokio::sync::watch::Receiver<Arc<Config>> {

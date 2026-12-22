@@ -91,7 +91,10 @@ impl Wf {
         let pub_g = self.config_publish_lock.lock().await;
         let revision = {
             let _dispatch = self.store.lock_activity_settings().await?;
-            draft.save()?
+            let auto_update = draft.config().auto_update;
+            let revision = draft.save()?;
+            self.auto_update_seen(auto_update);
+            revision
         };
         // No await from the save to the reload, so a dropped request cannot leave a saved change unapplied.
         let restart = match self.reload_locked(&pub_g) {

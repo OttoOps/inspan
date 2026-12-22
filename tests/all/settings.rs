@@ -35,6 +35,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/models/repos/ticket"),
     ("PUT", "/api/models/projects/worker"),
     ("DELETE", "/api/models/projects/worker"),
+    ("POST", "/api/update/offer/dismiss"),
     ("GET", "/api/settings/typesafe-key"),
     ("HEAD", "/api/settings/typesafe-key"),
     ("PUT", "/api/settings/typesafe-key"),
@@ -192,6 +193,7 @@ impl Remote {
         }
         assert_eq!(self.b.text(), None, "a refused save writes nothing");
         assert_eq!(self.b.h.app.config().deny, Config::default().deny);
+        assert_eq!(self.b.h.app.store.meta_get("auto_update_offer").unwrap(), None);
     }
 
     async fn allowed(&self) {
@@ -255,6 +257,18 @@ async fn only_the_board_owner_can_start_an_update_remotely() {
     let (statuses, launched) = remote_update(&owner).await;
     assert_eq!(statuses, [202, 409], "the owner starts one update, and the second request finds it running");
     assert_eq!(launched, 1);
+}
+
+#[tokio::test]
+async fn the_board_owner_can_dismiss_the_automatic_updates_offer_remotely() {
+    let r = Remote::start(tailscale(json!({})), Some(OWNER), false).await;
+    for route in Remote::routes() {
+        let dismiss = || r.send(&route, "POST", "/api/update/offer/dismiss").json(&json!({}));
+        assert_eq!(dismiss().send().await.unwrap().status(), 403, "no CSRF token");
+        let sent = dismiss().header("X-Inspan-CSRF", &r.b.h.app.csrf).send().await.unwrap();
+        assert_eq!(sent.status(), 200);
+    }
+    assert_eq!(r.b.h.app.store.meta_get("auto_update_offer").unwrap().as_deref(), Some("dismissed"));
 }
 
 #[tokio::test]
