@@ -443,12 +443,13 @@ interface ShownRow extends GlanceRow {
 function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump; concise: boolean }) {
   const { progress: p, why = "" } = x;
   const asks = x.asks;
+  const decide = concise && x.mark === "need" && asks.length > 0 && asks.every(a => askWord(a.card) === "decision" && !a.nth);
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
   const reason = !x.stale && x.delay && x.briefDelay && why.endsWith(x.delay) ? why.slice(0, -x.delay.length) + x.briefDelay : why;
   const launch = x.queued !== null && x.launch !== why ? x.launch : "";
   const aside = x.aside.text !== why ? x.aside.text : "";
   return (
-    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
+    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-decide={decide ? "" : undefined} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
         <span className="ini-name">
           <ShortName full={x.name} short={x.short ?? x.name} />
@@ -479,6 +480,7 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
         {x.watchers ? <span className="sr"> + watcher</span> : null}
       </td>
       <td className="ini-c-att">
+        {decide ? <span className="ini-decide" aria-hidden="true">Decide</span> : null}
         {asks.slice(0, ASKS_SHOWN).map((a) => (
           <AskLink key={a.card.id} card={a.card} target={a.nth ? `${a.target} (${a.nth})` : a.target} text={concise && !a.nth && x.mark === "need" && askWord(a.card) === "decision" ? a.target : `${a.target} ${askWord(a.card)}${a.nth ? ` ${a.nth}` : ""}`} className="ini-ask" jump={jump} />
         ))}

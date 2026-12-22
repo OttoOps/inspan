@@ -207,6 +207,11 @@ test("opens the correct decision from a project with two waiting tickets", async
   const sync = page.locator('[data-pane=initiatives] [data-init="run-sync"]');
   const decisions = sync.getByRole("button", { name: /View the decision/ });
   await expect(decisions).toHaveCount(2);
+  await expect(sync.locator(".ini-decide")).toBeVisible();
+  const label = await sync.locator(".ini-decide").boundingBox();
+  const first = await decisions.first().boundingBox();
+  expect(first!.x - (label!.x + label!.width)).toBeGreaterThan(6);
+  expect(first!.x - (label!.x + label!.width)).toBeLessThan(24);
   await sync.getByRole("button", { name: /decision for ledger#102/ }).click();
   await expect(page.locator('.nc[data-card="c5"]')).toBeFocused();
   await expect(page.locator('.nc[data-card="c5"]')).toContainText("Batch size");
