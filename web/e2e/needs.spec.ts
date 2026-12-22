@@ -422,7 +422,9 @@ test("shows the tile's whole title in the full message and keeps the message rea
   cards[0] = { ...cards[0]!, label: `widgets#10: ${title}` };
   await serveCards(page, cards);
   await page.setViewportSize({ width: 390, height: 320 });
-  await card(page, "c0").getByRole("button", { name: "Open full message" }).click();
+  const read = card(page, "c0").getByRole("button", { name: "Read full message" });
+  await expect(read.getByText("Read", { exact: true })).toBeVisible();
+  await read.click();
   const dialog = page.getByRole("dialog", { name: `widgets#10 ${title}` });
   await expect(dialog.getByRole("heading", { level: 2 })).toHaveText(title);
   const body = dialog.locator(".nc-dlg-body");

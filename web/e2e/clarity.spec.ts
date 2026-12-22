@@ -260,3 +260,37 @@ test("a phone swaps only the intervening decisions, leaving every answer ready o
   await page.waitForTimeout(300);
   expect(await movesOf(page)).toEqual([]);
 });
+
+test("keeps both effects visible beside their actual replies and sends only the exact answer", async ({ page, isMobile }) => {
+  await page.clock.install();
+  const c = asksFor(6).find((x) => "id" in x && x.id === "c4")!;
+  const state = loadBoard([c]);
+  const writes: { url: string; data: unknown }[] = [];
+  await open(page, state, "stacked-dispatch", isMobile ? { width: 320, height: 640 } : { width: 1440, height: 900 });
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => {
+    const req = route.request();
+    writes.push({ url: req.url(), data: req.postDataJSON() });
+    return route.fulfill({ status: 200, json: { ok: true } });
+  });
+  const tile = page.locator('.nc[data-card="c4"]');
+  await expect(tile.locator(".nc-q")).toHaveText("Should the console header follow the system theme?");
+  const yes = tile.getByRole("button", { name: /^yes, reply/ });
+  const no = tile.getByRole("button", { name: /^no, reply/ });
+  await expect(yes).toHaveAccessibleDescription("follows it");
+  await expect(no).toHaveAccessibleDescription("keeps the saved theme");
+  for (const action of [yes, no]) {
+    const caption = action.locator(".nc-meaning");
+    await expect(caption).toBeInViewport({ ratio: 1 });
+    expect(await caption.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+  }
+  if (isMobile) {
+    for (const label of ["Read", "Reply", "Discuss"]) await expect(tile.getByText(label, { exact: true })).toBeVisible();
+    await no.tap();
+  } else await no.click();
+  await expect(tile.locator(".nc-undo")).toBeVisible();
+  expect(writes).toEqual([]);
+  await page.clock.runFor(5500);
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]?.url).toMatch(/\/api\/cards\/c4\/answer$/);
+  expect(writes[0]?.data).toMatchObject({ text: "no", token: "tok-c4" });
+});
