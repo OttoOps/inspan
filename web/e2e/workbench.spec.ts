@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, fromMenu, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
+import { fromMenu, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
+import { hierarchyBoard } from "./hierarchy";
 
 const NEEDS_INIT = "Resize Needs you and Initiatives";
 const INIT_ROW = "Resize Initiatives and Issues in progress, PRs in progress";
@@ -13,7 +14,7 @@ test.skip(({ isMobile }) => isMobile, "the workbench geometry runs at desktop wi
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   violations = await watchCsp(page);
-  await serveBoard(page, boardState(gateCards(40, 1)));
+  await serveBoard(page, hierarchyBoard(gateCards(40, 1)));
   await page.goto("./");
   await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
   await expect.poll(() => sashValue(page.getByRole("separator", { name: ISSUES_PRS }))).toBe(55);
@@ -250,12 +251,16 @@ test.describe("workspace sidebar", () => {
 });
 
 test("a pane reflows to its own width", async ({ page }) => {
+  await pane(page, "prs").getByRole("button", { name: /^Merged,/ }).click();
   const summary = pane(page, "prs").locator(".pane-summary-text");
+  await expect(summary).toContainText("Merged");
   await expect(summary).toBeVisible();
   await drag(page, page.getByRole("separator", { name: ISSUES_PRS }), 360, 0);
   expect((await box(pane(page, "prs"))).width).toBeLessThan(380);
   await expect(summary).toBeHidden();
-  await expect(pane(page, "issues").locator(".pane-summary-text")).toBeVisible();
+  await expect(pane(page, "issues").locator(".pane-signal-word")).toBeVisible();
+  await drag(page, page.getByRole("separator", { name: ISSUES_PRS }), -360, 0);
+  await expect(summary).toBeVisible();
 });
 
 test("the light theme keeps the workbench styled", async ({ page }) => {
