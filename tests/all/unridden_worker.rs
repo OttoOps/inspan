@@ -1990,3 +1990,97 @@ mod linked {
         f.manager.shutdown_worker().await;
     }
 }
+
+async fn paired_target(l: &Local, active: bool, fail_decision: bool) -> Arc<inspan::unridden::Manager> {
+    let f = &l.f;
+    let record = std::fs::read(f.root().join("install.json")).unwrap();
+    let prior = f.runtimes();
+    let first = f.downloads();
+    let mut manifest = f.manifest.clone();
+    manifest.runtime.version = "0.5.0".into();
+    manifest.runtime.commit = "next".into();
+    let next = Arc::new(
+        inspan::unridden::Manager::with(f.root(), manifest, f.host.clone()).bound(f.h.app.wf.config_changes()),
+    );
+    next.prepare_pair(active, None, None).await.unwrap();
+    assert_eq!(record, std::fs::read(f.root().join("install.json")).unwrap());
+    assert!(f.fetched()[first..].iter().all(|path| path.ends_with(".tar.gz")));
+    let replacement = f.runtimes().into_iter().find(|name| !prior.contains(name)).unwrap();
+    let bin = f.root().join("runtime").join(replacement).join("venv/bin");
+    std::fs::remove_file(bin.join("python")).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_inspan-fake-unridden"), bin.join("python")).unwrap();
+    if fail_decision {
+        std::fs::write(bin.join("fake.json"), r#"{"status":529,"code":"unavailable"}"#).unwrap();
+    }
+    next
+}
+
+async fn pair_phase(f: &Fixture, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let pair: Value = serde_json::from_slice(&std::fs::read(f.root().join("paired-update.json")).unwrap()).unwrap();
+        if pair["phase"] == expected {
+            return;
+        }
+        assert!(Instant::now() < deadline, "expected {expected}, got {}", pair["phase"]);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test]
+async fn paired_staging_keeps_the_live_worker_and_checks_the_replacement() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let old = ready(&l).await;
+    let next = paired_target(&l, true, false).await;
+    assert_eq!(l.f.manager.worker().pid, old.pid);
+    let cfg = &l.f.h.app.wf.config().decisions.unridden;
+    assert!(l.f.manager.test_worker(cfg).await.ok);
+    l.f.manager.stop_worker().await;
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "healthy").await;
+    assert_eq!(next.installed().unwrap().version, "0.5.0");
+    assert!(next.test_worker(cfg).await.ok);
+    next.shutdown_worker().await;
+    l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn paired_update_defers_a_stopped_worker_until_the_next_requested_start() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    l.f.manager.stop_worker().await;
+    let next = paired_target(&l, false, false).await;
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "deferred").await;
+    assert_eq!(next.worker().state, WorkerState::Stopped);
+    let cfg = &l.f.h.app.wf.config().decisions.unridden;
+    next.start_worker(cfg).await;
+    pair_phase(&l.f, "healthy").await;
+    assert!(next.test_worker(cfg).await.ok);
+    next.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_paired_worker_that_starts_but_fails_a_decision_restores_the_original_record() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let original = l.f.manager.installed().unwrap();
+    let next = paired_target(&l, true, true).await;
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "failed").await;
+    assert!(next.worker().pid.is_none());
+    assert_eq!(l.f.manager.installed().unwrap(), original);
+    ready(&l).await;
+    assert!(l.f.manager.test_worker(&l.f.h.app.wf.config().decisions.unridden).await.ok);
+    l.f.manager.shutdown_worker().await;
+    l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn a_model_change_during_staging_is_preserved() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, false, false).await;
+    assert_eq!(l.f.install("large").await.stage, JobStage::Done);
+    l.f.manager.activate("large").await.unwrap();
+    let now = std::fs::read(l.f.root().join("install.json")).unwrap();
+    assert!(next.resume_pair().await.is_err());
+    assert_eq!(now, std::fs::read(l.f.root().join("install.json")).unwrap());
+}

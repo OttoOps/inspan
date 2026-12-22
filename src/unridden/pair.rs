@@ -132,7 +132,12 @@ impl Manager {
         Ok(built.map_err(failed)?.1)
     }
 
-    async fn prepare_pair(&self, active: bool, previous: Option<String>, previous_hash: Option<String>) -> Result<()> {
+    pub async fn prepare_pair(
+        &self,
+        active: bool,
+        previous: Option<String>,
+        previous_hash: Option<String>,
+    ) -> Result<()> {
         if !self.record_path().try_exists()? {
             return Ok(());
         }
