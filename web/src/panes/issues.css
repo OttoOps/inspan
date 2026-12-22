@@ -311,3 +311,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .ix-ws { flex-basis: 100%; }
 }
 .pane-slot > .ix-ctl { flex-wrap: nowrap; }
+
+@container pane (min-width: 630px) {
+  .ix-row { padding-inline-end: max(8px, 100% - 598px); }
+}

@@ -177,7 +177,7 @@ describe("Snoozing Needs you cards", () => {
 
   it("keeps All clear when every card is snoozed", async () => {
     await mountPane(<Pane />, boardState({ cards: [snoozedTill(NOW + HOUR)] }));
-    expect(screen.getByText("All clear.")).toBeInTheDocument();
+    expect(screen.getByText("No decisions due.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Snoozed (1)" })).toBeInTheDocument();
     expect(count()).toBe("0");
   });

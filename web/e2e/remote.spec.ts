@@ -90,7 +90,7 @@ test("a paired device that may not edit the service config gets the model picker
     return route.fulfill({ status: 403, json: { error: "board settings are only allowed from loopback or, in Tailscale mode, the board's owner" } });
   });
   await page.goto(REMOTE);
-  await expect(page.getByText("All clear.")).toBeVisible();
+  await expect(page.getByText("No decisions due.")).toBeVisible();
   await expect.poll(() => settingsAsked).toBe(1);
   await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
@@ -123,13 +123,13 @@ test("pairing from the sign-in screen's link or a bare pairing link lands on the
   await page.getByLabel("Pairing URL or token").fill(`${ORIGIN}/pair#tok-1`);
   await page.getByRole("button", { name: "Pair browser" }).click();
   await expect(page).toHaveURL(REMOTE);
-  await expect(page.getByText("All clear.")).toBeVisible();
+  await expect(page.getByText("No decisions due.")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: /Sign in/ })).toHaveCount(0);
 
   await refuse(page, 401, { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } });
   await page.goto(`${ORIGIN}/pair#tok-2`);
   await expect(page).toHaveURL(REMOTE);
-  await expect(page.getByText("All clear.")).toBeVisible();
+  await expect(page.getByText("No decisions due.")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: /Sign in/ })).toHaveCount(0);
   expect(redeemed).toEqual(["tok-1", "tok-2"]);
 });

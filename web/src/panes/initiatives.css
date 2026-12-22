@@ -197,13 +197,15 @@
   .ini-tab :is(.ini-c-open, .ini-c-slots) { display: none; }
 }
 @container pane (min-width: 960.02px) {
-  .ini-tab { --ini-cols: minmax(0, 282px) 134px minmax(0, 290px) 128px 32px; }
+  .ini-tab { --ini-cols: minmax(0, 280px) 134px 110px minmax(0, 252px) 32px; }
   .ini-tab .ini-c-name { grid-area: 1 / 1 / 3 / 2; }
   .ini-tab .ini-c-health { grid-area: 1 / 2; }
   .ini-tab .ini-c-slots { grid-area: 2 / 2; }
-  .ini-tab .ini-c-att { grid-area: 1 / 3; display: flex; flex-flow: column; align-items: flex-start; overflow-wrap: anywhere; white-space: normal; }
-  .ini-tab .ini-c-open { grid-area: 2 / 3; }
-  .ini-tab .ini-c-prog { grid-area: 1 / 4 / 3 / 5; }
+  .ini-tab tr[data-init] { max-width: 856px; }
+  .ini-tab .ini-c-att { grid-area: 1 / 4; display: flex; flex-flow: column; align-items: flex-start; overflow-wrap: anywhere; white-space: normal; }
+  .ini-tab .ini-c-open { grid-area: 1 / 4 / span 2 / 5; }
+  .ini-tab .ini-c-open:has(~ .ini-c-att :is(.ini-ask, .ini-launch, .ini-att:not([data-said]))) { grid-row: 2; }
+  .ini-tab .ini-c-prog { grid-area: 1 / 3 / 3 / 4; }
   .ini-tab .ini-prog { flex-direction: column; gap: 5px; align-items: flex-start; }
   .ini-tab .ini-bar { width: 86px; }
   .ini-tab td.ini-c-go { grid-area: 1 / 5 / 3 / 6; }
@@ -312,16 +314,22 @@
 
 @container pane (min-width: 900px) {
   .ini-pane:not([data-glance]) .ini-inv-list {
-    grid-template-columns: max-content minmax(126px, 230px) minmax(132px, 225px) 136px max-content;
+    grid-template-columns: max-content fit-content(190px) fit-content(190px) minmax(142px, max-content) max-content;
     justify-content: start;
   }
-  .ini-pane:not([data-glance]) .ini-inv-row { padding-block: 0; min-height: 32px; column-gap: 14px; }
+  .ini-pane:not([data-glance]) .ini-inv-row { padding-block: 0; min-height: 32px; column-gap: 12px; }
   .ini-pane:not([data-glance]) .ini-inv-acts { grid-column: 5; }
   .ini-inv-progress { grid-column: 4; }
   .ini-inv-progress .ini-txt { font-size: 13px; }
   .ini-pane:not([data-glance]) .ini-inv-work { line-height: 16px; }
   .ini-pane:not([data-glance]) .ini-inv-imp { display: block; }
   .ini-pane:not([data-glance]) .ini-inv-imp > span { display: none; }
+}
+
+@container pane (min-width: 640.02px) {
+  .phone-pane .ini-pane:not([data-glance]) .ini-inv-ask { grid-area: 3 / 1 / 4 / span 2; justify-self: start; min-height: 44px; }
+  .phone-pane .ini-pane:not([data-glance]) .ini-inv-acts { flex-wrap: wrap; max-width: 120px; }
+  .phone-pane .ini-pane:not([data-glance]) .ini-inv-btn { min-height: 44px; }
 }
 
 .phone-pane .ini-pane:not([data-glance]) .ini-inv { background: var(--surface-2); border-radius: var(--r-md); padding-top: 6px; }
