@@ -38,8 +38,9 @@ describe("Full message from the drawer", () => {
       </BoardStoreProvider>,
     );
     await act(async () => sources.last().emit("state", boardState({ tree: [ticket(12, { status: "idle" })], cards: [card({ ticket: "th-12" })] })));
+    await user.click(screen.getByRole("tab", { name: /^Dispatch/ }));
     await user.click(screen.getByRole("tab", { name: /^Issues in progress/ }));
-    expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: /^Dispatch, Issues/ })).toHaveAttribute("aria-selected", "true");
     await user.click(await screen.findByRole("button", { name: "Inspect widgets#12: Ticket 12" }));
     const drawer = screen.getByRole("dialog", { name: "Ticket 12" });
     await user.click(within(drawer).getByRole("button", { name: "Full message for card c1 widgets#12" }));
@@ -48,7 +49,7 @@ describe("Full message from the drawer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     const undo = await screen.findByRole("button", { name: "Undo reply “merge” to c1" });
     await vi.waitFor(() => expect(undo).toHaveFocus());
-    expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Dispatch, Needs you/ })).toHaveAttribute("aria-selected", "true");
     expect(answerCard).not.toHaveBeenCalled();
   });
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
@@ -10,6 +10,7 @@ import { createBoardStore } from "../store/store";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardLayouts, boardState, card, flowView, newIssue, pickedBuckets, pickedCache } from "../test/fixtures";
 import { ticket } from "../test/tickets";
+import { stubShowModal } from "../test/dialog";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { loadPrefs, PREF_KEYS, type PrefStorage, type Prefs } from "../theme/prefs";
 import { App } from "./App";
@@ -226,6 +227,40 @@ describe("App shell", () => {
     expect(data[PREF_KEYS.labels]).toBe("off");
   });
 
+  it("keeps all four views, live counts and the last Dispatch section in reach on phones", async () => {
+    const width = window.innerWidth;
+    const unstub = stubShowModal();
+    const user = userEvent.setup();
+    try {
+      window.innerWidth = 390;
+      const { sources } = renderApp();
+      await act(async () => sources.last().emit("state", boardState({ cards: [card()] })));
+      const views = within(screen.getByRole("tablist", { name: "Board views" }));
+      await user.click(views.getByRole("tab", { name: /^Dispatch/ }));
+      await user.click(screen.getByRole("tab", { name: /^PRs in progress/ }));
+      await user.click(views.getByRole("tab", { name: /^Triage/ }));
+      await user.click(views.getByRole("tab", { name: /^Queue/ }));
+      const queue = document.querySelector<HTMLElement>(".stack")!;
+      Object.defineProperty(queue, "clientHeight", { value: 400 });
+      fireEvent.scroll(queue, { target: { scrollTop: 172 } });
+      await user.click(views.getByRole("tab", { name: /^Activity/ }));
+      expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent("1 due");
+      await user.click(views.getByRole("tab", { name: /^Queue/ }));
+      await waitFor(() => expect(document.querySelector(".stack")?.scrollTop).toBe(172));
+      await user.click(views.getByRole("tab", { name: /^Dispatch/ }));
+      expect(document.querySelector(".phone-pane:not([hidden])")).toHaveAttribute("data-pane", "prs");
+      await user.keyboard("/");
+      const search = screen.getByRole("searchbox", { name: "Search the board" });
+      expect(search).toHaveFocus();
+      await user.type(search, "something{Enter}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("button", { name: /Search and filters, 1 on/ })).toBeVisible();
+    } finally {
+      unstub();
+      window.innerWidth = width;
+    }
+  });
+
   it("toggles Edit Layout from the top bar and drops it at phone width", async () => {
     const user = userEvent.setup();
     const { sources } = renderApp();
@@ -243,7 +278,7 @@ describe("App shell", () => {
       expect(screen.getByRole("menuitemcheckbox", { name: "Show text labels" })).toBeInTheDocument();
       await user.keyboard("{Escape}");
       expect(screen.queryByRole("toolbar", { name: "Edit layout" })).toBeNull();
-      expect(screen.getByRole("tablist", { name: "Board sections" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /Dispatch, Needs you/ })).toHaveAttribute("aria-haspopup", "dialog");
       window.innerWidth = width;
       await act(async () => window.dispatchEvent(new Event("resize")));
       expect(await menuItem(user, "Edit layout")).toHaveAttribute("aria-checked", "false");

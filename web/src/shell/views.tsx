@@ -1,4 +1,4 @@
-import type { ComponentType, KeyboardEvent, MouseEvent } from "react";
+import type { ComponentType, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { BoardState } from "../api/generated/BoardState";
 import { Icon, type IconName } from "../layout/icons";
 import { Tick } from "../layout/Lead";
@@ -197,7 +197,7 @@ const TAB_STEP: Readonly<Record<string, (i: number, n: number) => number>> = {
   End: (_i, n) => n - 1,
 };
 
-export function ViewTabs({ view, onPick }: { view: ViewId; onPick: (id: ViewId) => boolean }) {
+export function ViewTabs({ view, onPick, dispatch }: { view: ViewId; dispatch?: ReactNode; onPick: (id: ViewId) => boolean }) {
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = TAB_STEP[e.key];
     if (!step || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -210,7 +210,8 @@ export function ViewTabs({ view, onPick }: { view: ViewId; onPick: (id: ViewId) 
   };
   return (
     <div className="views" role="tablist" aria-label="Board views" onKeyDown={key}>
-      {VIEWS.map((v) => (
+      {dispatch}
+      {VIEWS.map((v) => v.id === "dispatch" && dispatch ? null : (
         <ViewTab
           key={v.id}
           v={v}

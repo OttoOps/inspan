@@ -88,7 +88,7 @@ describe("Activity pane", () => {
     await mount(feed(ev("q1", "widgets#9", "th-9", "waiting on review", 1), ev("q2", "widgets#12 PR 1/2", "th-12", long, 2), ev("q3", "widgets#12 PR 1/2", "th-12", "review started", 5)));
     const quiet = rows()[1]!;
     expect(quiet).toHaveAttribute("data-quiet");
-    expect(quiet.querySelector(".af-history")).toHaveAttribute("data-rest");
+    expect(quiet.querySelector(".af-lane .af-history")).not.toBeNull();
     expect(quiet.querySelector(".af-peek > .af-update")).toHaveAttribute("data-touch", "on");
   });
 

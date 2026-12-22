@@ -307,8 +307,8 @@ a.hbtn { text-decoration: none; }
   .t-end { flex: 1 1 100%; margin-left: 0; }
 }
 @media (max-width: 1799px) {
-  :root:not([data-labels="on"]) .top:has(.upd:not([data-empty])) :is(.hbtn:not(.ib):not(.is-go), .upd .hbtn.is-go) { width: 32px; padding: 0; }
-  :root:not([data-labels="on"]) .top:has(.upd:not([data-empty])) :is(.hbtn:not(.ib):not(.is-go), .upd .hbtn.is-go) .hl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :root:not([data-labels="on"]) .top:not([data-phone]):has(.upd:not([data-empty])) :is(.hbtn:not(.ib):not(.is-go), .upd .hbtn.is-go) { width: 32px; padding: 0; }
+  :root:not([data-labels="on"]) .top:not([data-phone]):has(.upd:not([data-empty])) :is(.hbtn:not(.ib):not(.is-go), .upd .hbtn.is-go) .hl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 1279px) {
   :root:not([data-labels="on"]) .hbtn:not(.ib):not(.is-go) { width: 32px; padding: 0; }
@@ -377,7 +377,7 @@ a.hbtn { text-decoration: none; }
   .tele .t-end:has(.fbar:is([data-open], [data-typed]), .fb-btn[data-on], .fb-new, .fb-miss) .fbar { justify-content: flex-start; }
 }
 @media (min-width: 360px) and (max-width: 640px) and (orientation: portrait) {
-  :root:not([data-labels="on"]) .top:not(:has(.upd:not([data-empty]))) {
+  :root:not([data-labels="on"]) .top:not([data-phone]):not(:has(.upd:not([data-empty]))) {
     h1 { position: static; width: auto; height: auto; clip-path: none; }
     .hbtn[data-composer] { width: auto; padding-inline: 10px; }
     .hbtn[data-composer] .icon-btn-text { display: inline; }
