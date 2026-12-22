@@ -60,7 +60,7 @@ export function HeaderMenu({ items, button, children }: { items: readonly Header
     const from = button.current;
     if (!el || !from) return;
     const r = from.getBoundingClientRect();
-    placeMenu(el, { x: r.right - el.getBoundingClientRect().width, y: r.bottom + GAP, above: r.top - GAP });
+    placeMenu(el, { x: r.right - el.offsetWidth, y: r.bottom + GAP, above: r.top - GAP });
   }, [button]);
 
   const land = useCallback((at: "first" | "last") => {
