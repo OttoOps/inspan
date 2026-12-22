@@ -283,8 +283,8 @@ test("names a failed first read, retries it, then marks a stale read that cannot
 
   await push({ ...FLOW_BOARD, rev: 2 });
   await expect(l).toHaveAttribute("data-read", "stale");
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Next at the last read, which may be out of date. Retry before you launch it.");
-  await expect(l.locator('[data-part="stale"]')).toHaveText(/^Could not read the flow queue from GitHub, so this is the read from \d{2}:\d{2}\.$/);
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Order unconfirmed. Retry before launching.");
+  await expect(l.locator('[data-part="stale"]')).toHaveText(/^GitHub read failed\. Last read \d{2}:\d{2}\.$/);
   await expect(l.getByRole("button", { name: "Retry" })).toBeVisible();
   await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "stale");
   await expect(flow.locator('[data-part="fresh"]')).toHaveText(/^Last read \d{2}:\d{2}\.$/);
@@ -299,14 +299,14 @@ test("tells a Flow with no queue from one whose automatic picks are off", async 
   await page.goto("#queue");
   const l = qlead(page);
   await expect(l).toHaveAttribute("data-read", "unconfigured");
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("The flow queue is off, so nothing starts on its own. Plan work launches an issue now.");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Flow is off. Launch manually with Plan work.");
   await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "unconfigured");
   await expect(l.getByRole("button", { name: /^Plan work/ })).toBeVisible();
 
   await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1], { launch: "off" }))]);
   await page.reload();
   await expect(l).toHaveAttribute("data-read", "manual");
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Ready, but launch is off, so nothing starts on its own. Plan work launches it now.");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Auto-launch off. Start from Plan work.");
   await l.getByRole("button", { name: /^Plan work/ }).click();
   await expect(page.getByRole("dialog", { name: "Plan work" })).toBeVisible();
 });
@@ -363,7 +363,7 @@ test("drops the slot claims of a read that turns stale under keyboard focus", as
   await second.focus();
   await push({ ...FLOW_BOARD, rev: 2 });
   await expect(l).toHaveAttribute("data-read", "stale");
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Next at the last read, which may be out of date. Retry before you launch it.");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Order unconfirmed. Retry before launching.");
   await expect(flow.locator('[data-part="slot"]')).toHaveCount(0);
   await expect(second).toBeFocused();
 });
@@ -409,7 +409,7 @@ test("keeps the focused Up next issue when the read then turns stale", async ({ 
   await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "ready");
   await push({ ...FLOW_BOARD, rev: 3 });
   await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "stale");
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Next at the last read, which may be out of date. Retry before you launch it.");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Order unconfirmed. Retry before launching.");
   await expect(inspect).toBeFocused();
 });
 

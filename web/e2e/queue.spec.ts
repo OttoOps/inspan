@@ -912,8 +912,8 @@ test("offers Retry on a stale read and says launch is off", async ({ page }) => 
   await serveQueue(page, busy({ extra: { stale: true, launch: "off" } }));
   await page.goto("#queue");
   const l = lead(page);
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Ready, but launch is off, so nothing starts on its own. Plan work launches it now.");
-  await expect(l.locator('[data-part="stale"]')).toHaveText("Could not read the flow queue from GitHub, so this is the last read.");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Auto-launch off. Start from Plan work.");
+  await expect(l.locator('[data-part="stale"]')).toHaveText("GitHub read failed. Showing the last queue.");
   await expect(l.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
@@ -982,7 +982,7 @@ test("explains a flow queue that is off and still offers Plan work", async ({ pa
   await serveBoard(page, boardState());
   await page.goto("#queue");
   const l = lead(page);
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("The flow queue is off, so nothing starts on its own. Plan work launches an issue now.");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Flow is off. Launch manually with Plan work.");
   await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("blocked issues: unknown");
   await expect(l.getByRole("button", { name: /waiting|open runs?/ })).toHaveCount(0);
   await expect(l.getByRole("button", { name: "Routing: go to Launch routing" })).toHaveCount(0);

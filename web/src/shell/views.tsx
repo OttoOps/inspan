@@ -298,10 +298,14 @@ function StackPane({ spec }: { spec: PaneSpec }) {
 }
 
 export function PaneStack({ panes, lead: Lead }: { panes: readonly PaneSpec[]; lead?: ComponentType | undefined }) {
+  const [first, ...rest] = panes;
   return (
     <div className="stack">
-      {Lead ? <Lead /> : null}
-      {panes.map((p) => (
+      <div className="stack-first">
+        {Lead ? <Lead /> : null}
+        {first ? <StackPane spec={first} /> : null}
+      </div>
+      {rest.map((p) => (
         <StackPane key={p.id} spec={p} />
       ))}
     </div>

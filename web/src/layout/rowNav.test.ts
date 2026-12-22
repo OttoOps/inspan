@@ -44,6 +44,26 @@ afterEach(() => {
 });
 
 describe("row navigation", () => {
+  it("stops at the outside work summary and only visits its rows when expanded", () => {
+    const root = mount(`
+      <section data-pane="flow"><div class="pane-body">
+        <ul>
+          <li class="fq-row" data-key="alpha">Primary</li>
+          <li class="fq-outside"><details>
+            <summary>Outside work</summary>
+            <ul><li class="fq-row" data-key="beta">External</li></ul>
+          </details></li>
+        </ul>
+      </div></section>
+    `);
+    const first = root.querySelector(".fq-row");
+    const summary = root.querySelector("summary")!;
+    expect(moveRow(root, first, 1)).toBe(summary);
+    expect(moveRow(root, summary, 1)).toBe(summary);
+    summary.click();
+    expect(moveRow(root, summary, 1)?.dataset.key).toBe("beta");
+  });
+
   it("orders panes Needs you first and skips hidden bodies", () => {
     const root = mount(BOARD);
     expect(paneBodies(root).map((b) => b.closest<HTMLElement>("[data-pane]")?.dataset.pane)).toEqual(["needs", "issues", "prs"]);

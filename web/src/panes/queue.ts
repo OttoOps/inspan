@@ -141,8 +141,8 @@ export function blockerSegs(b: BlockedIssue): Seg[] | null {
   return parts.flatMap((p, i) => (i ? ["; ", ...p] : p));
 }
 
-export function blockedFacts(b: BlockedIssue): Seg[][] {
-  const segs = blockerSegs(b);
+export function blockedFacts(b: BlockedIssue, shared = false): Seg[][] {
+  const segs = shared ? null : blockerSegs(b);
   return [...(segs ? [segs] : []), [`priority: ${b.priority || "none"}`]];
 }
 
@@ -286,8 +286,11 @@ export function readyWhy(queue: readonly Pick<FlowIssue, "wait">[]): string {
   if (!queue.length) return "";
   const tones = queue.map((i) => (i.wait ? waitTone(i.wait) : "hold"));
   const n = (t: WaitTone) => tones.filter((x) => x === t).length;
-  const why = [n("act") ? `${n("act")} need you` : "", n("next") ? `${n("next")} start next` : "", n("hold") ? `${n("hold")} wait` : ""].filter(Boolean);
-  return `${queue.length}${why.length ? ` · ${why.join(", ")}` : ""}`;
+  const act = n("act");
+  const next = n("next");
+  const hold = n("hold");
+  const why = [act ? `${act} ${act === 1 ? "needs" : "need"} you` : "", next ? `${next} ${next === 1 ? "starts" : "start"} next` : "", hold ? `${hold} waiting` : ""].filter(Boolean);
+  return why.length === 1 ? why[0]! : `${queue.length} · ${why.join(", ")}`;
 }
 
 export function capacityOf(v: Pick<FlowView, "capacity" | "free" | "maxTickets" | "active">): FlowCapacity {
