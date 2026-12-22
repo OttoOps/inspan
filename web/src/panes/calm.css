@@ -396,7 +396,7 @@
 
 .cm-virgin {
   justify-content: space-between;
-  padding: 4px 2px;
+  padding: 0 2px;
   border: 0;
   background: transparent;
 }

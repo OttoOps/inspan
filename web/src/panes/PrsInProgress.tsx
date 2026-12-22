@@ -620,7 +620,7 @@ export function PrsInProgress() {
             <Group key={g.id} g={g} name={projects?.get(g.id)?.short} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} stories={stories} />
           ))}
         </div>
-      ) : offline ? (
+      ) : offline && !(filter.on && v.totalPrs) ? (
         <CalmPlate
           kind="offline"
           size="inline"

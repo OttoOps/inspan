@@ -946,7 +946,7 @@ export function Initiatives() {
       ) : total === 0 ? (
         glance ? (
           <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
-        ) : offline ? (
+        ) : offline && !(shown.filter.on && shown.all.length) ? (
           <CalmPlate
             kind="offline"
             size="inline"
