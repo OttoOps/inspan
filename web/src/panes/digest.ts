@@ -3,8 +3,8 @@ import { feedGroups, feedKey, type FeedEntry, type FeedGroup } from "./activity"
 import { listsAll, type Movement } from "./movement";
 
 const HOUR = 3_600_000;
-const BRANCH_LAUNCH = /^Launched (\S+) on branch\b/;
-const POOL_LAUNCH = /^(.+?) launched on \S+(?: \(|$)/;
+const BRANCH_LAUNCH = /^Launched .+? on branch\b/;
+const POOL_LAUNCH = /^.+? launched on \S+(?: \(|$)/;
 const ROUTINE = [/^GitHub push (?:in progress|confirmed)\b/, BRANCH_LAUNCH, POOL_LAUNCH];
 
 export const isRoutine = (f: FeedEntry): boolean => f.label === "board" && !f.ticket && ROUTINE.some((r) => r.test(f.head ?? ""));
@@ -36,9 +36,7 @@ export const isFresh = (g: FeedGroup, since: Since): boolean => feedTime(g.rows[
 
 export function routineText(rows: readonly FeedEntry[]): string {
   const pushes = new Set(rows.flatMap((f) => /^GitHub push \w+(?: \w+)?\. (.+)$/.exec(f.head ?? "")?.[1] ?? [])).size;
-  const named = (r: RegExp) => rows.flatMap((f) => r.exec(f.head ?? "")?.[1] ?? []);
-  const branches = named(BRANCH_LAUNCH);
-  const launches = branches.length + named(POOL_LAUNCH).filter((what) => !branches.includes(what)).length;
+  const launches = rows.filter((f) => [BRANCH_LAUNCH, POOL_LAUNCH].some((r) => r.test(f.head ?? ""))).length;
   const count = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
   return [...count(pushes, "push", "pushes"), ...count(launches, "launch", "launches")].join(", ");
 }

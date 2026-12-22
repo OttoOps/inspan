@@ -61,8 +61,14 @@ describe("board log launches", () => {
     expect(routineText([board("Board question launched on claude-2"), board("Board question launched on claude-1 (weighted)")])).toBe("2 launches");
   });
 
-  it("counts a launch once when the pool and the branch both report it", () => {
-    expect(routineText([board("Launched widgets#4 on branch `fix/x` to Address review on acme/widgets#4."), board("widgets#4 launched on claude-2")])).toBe("1 launch");
+  it("counts a branch launch and a pool launch that reuse one label as two", () => {
+    expect(routineText([board("Launched widgets#4 on branch `fix/x` to Address review on acme/widgets#4."), board("widgets#4 launched on claude-2")])).toBe("2 launches");
+  });
+
+  it("folds a branch launch whose label was numbered to keep it unique", () => {
+    const second = board("Launched widgets#4 (2) on branch `fix/y` to Address review on acme/widgets#4.");
+    expect(isRoutine(second)).toBe(true);
+    expect(routineText([second])).toBe("1 launch");
   });
 });
 
