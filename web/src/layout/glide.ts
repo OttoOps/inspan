@@ -1,17 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { afterglow, turn } from "./beat";
+import { still, timing } from "./spring";
 
 const REACH = 160;
 const MANY = 12;
-const EASE = "cubic-bezier(0.2, 0.7, 0.18, 1)";
-
-export function still(): boolean {
-  return typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
+const LOUD = 3;
 
 interface Spot {
   x: number;
   y: number;
   says: string;
+  state: string;
 }
 
 export function shift(from: number, to: number): number {
@@ -48,6 +47,7 @@ export interface Glide {
   paused?: boolean;
   cue?: string;
   slide?: boolean;
+  push?: unknown;
 }
 
 function read(el: HTMLElement, rows: string, cue: string | undefined) {
@@ -56,14 +56,15 @@ function read(el: HTMLElement, rows: string, cue: string | undefined) {
   for (const row of el.querySelectorAll<HTMLElement>(rows)) {
     if (row.closest("[hidden]")) continue;
     const word = cue ? row.querySelector<HTMLElement>(cue) : null;
-    spots.set(keyOf(row), { x: row.offsetLeft, y: row.offsetTop, says: (word?.textContent ?? "").replace(/\d+/g, "") });
+    spots.set(keyOf(row), { x: row.offsetLeft, y: row.offsetTop, says: (word?.textContent ?? "").replace(/\d+/g, ""), state: word?.dataset.mark ?? "" });
     seen.set(keyOf(row), [row, word]);
   }
   return { spots, seen };
 }
 
-export function useGlide({ root, rows, signature, paused = false, cue, slide = true }: Glide): void {
+export function useGlide({ root, rows, signature, paused = false, cue, slide = true, push }: Glide): void {
   const was = useRef<Map<string, Spot> | null>(null);
+  const pushedBy = useRef(push);
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) {
@@ -71,24 +72,30 @@ export function useGlide({ root, rows, signature, paused = false, cue, slide = t
       return;
     }
     const before = was.current;
+    const pushed = pushedBy.current !== push;
+    pushedBy.current = push;
     const { spots: now, seen } = read(el, rows, cue);
     was.current = now;
     if (!before?.size || still()) return;
     const moved = movers([...before.keys()], [...now.keys()]);
     const added = [...now.keys()].filter((k) => !before.has(k));
     const calm = paused || moved.size > MANY;
+    const turned = [...now].filter(([k, s]) => seen.get(k)![1] && (before.get(k)?.says ?? s.says) !== s.says);
+    const travels = (key: string, old: Spot, spot: Spot) => (moved.has(key) && !calm) || (pushed && old.y !== spot.y);
     for (const [key, [row, word]] of seen) {
       if (typeof row.animate !== "function") return;
       const old = before.get(key);
       const spot = now.get(key)!;
       if (!old) {
-        if (!paused && added.length <= MANY) row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: "ease-out" });
+        if ((!paused || pushed) && added.length <= MANY) row.animate([{ opacity: 0 }, { opacity: 1 }], timing("tint"));
         continue;
       }
-      if (slide && !calm && moved.has(key)) row.animate([{ translate: `${shift(old.x, spot.x)}px ${shift(old.y, spot.y)}px` }, { translate: "0 0" }], { duration: 380, easing: EASE });
-      if (word && old.says !== spot.says && !row.matches(":hover, :focus-within")) word.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 620, easing: "ease-out" });
+      if (slide && travels(key, old, spot)) row.animate([{ translate: `${shift(old.x, spot.x)}px ${shift(old.y, spot.y)}px` }, { translate: "0 0" }], timing("move"));
+      if (!word || old.says === spot.says) continue;
+      if (!row.matches(":hover, :focus-within")) turn(word, old.state, spot.state);
+      if (turned.length <= LOUD) afterglow(row, word);
     }
-  }, [root, rows, signature, paused, cue, slide]);
+  }, [root, rows, signature, paused, cue, slide, push]);
   // A parent's ref is not attached yet when a child's first layout effect runs.
   useEffect(() => {
     if (!was.current && root.current) was.current = read(root.current, rows, cue).spots;
