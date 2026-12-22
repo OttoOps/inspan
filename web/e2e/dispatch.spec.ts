@@ -302,7 +302,7 @@ test.describe("desktop", () => {
     await open(page);
     const prs = pane(page, "prs");
     await expect(prs.locator(".pane-bar")).toContainText("1 merge gate");
-    await expect(prs.locator('[data-key="pr:https://github.com/acme/widgets/pull/82"]').locator(".ask-link")).toHaveText("View decision");
+    await expect(prs.locator('[data-key="pr:https://github.com/acme/widgets/pull/82"]').locator(".ask-link")).toHaveText("Merge?");
     await expect(prs.getByText("Recently merged")).toHaveCount(0);
     await prs.getByRole("button", { name: "Merged, 6 pull requests" }).click();
     await expect(prs.locator(".pr-list .pr-row")).toHaveCount(6);
@@ -1239,7 +1239,7 @@ test.describe("phone", () => {
 
     await phoneSection(page, /^PRs in progress/);
     const pr = page.locator('[data-key="pr:https://github.com/acme/widgets/pull/82"]');
-    await expect(pr.locator(".ask-link")).toHaveText("View decision");
+    await expect(pr.locator(".ask-link")).toHaveText("Merge?");
     await expect.poll(() => pr.locator(".pr-t").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });

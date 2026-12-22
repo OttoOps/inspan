@@ -193,7 +193,7 @@ for (const [by, epic] of [
     await expect(issue.getByText("Step 7/8")).toBeVisible();
     await expect(issue.locator(".ix-pr")).toContainText("acme/storefront#807");
     const fromIssue = issue.getByRole("button", { name: name("catalog#48") });
-    await expect(fromIssue).toHaveText("View decision");
+    await expect(fromIssue).toHaveText("Merge?");
 
     const pr = pane(page, "prs").locator('[data-key="pr:https://github.com/acme/storefront/pull/807"]');
     await expect(pr.locator(".pr-b")).toHaveText("PR acme/storefront#807");

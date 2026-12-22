@@ -513,6 +513,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
                 target={cards.length > 1 ? `${label} (${i + 1})` : label}
                 text={cards.length > 1 ? `View ${askWord(c)} ${i + 1}` : undefined}
                 className="ix-needs"
+                brief={cards.length === 1}
                 jump={ctx.jump}
               />
             ))}

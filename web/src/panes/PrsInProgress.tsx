@@ -202,7 +202,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
         ) : null}
       </div>
       <div className="pr-2">
-        {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" /> : null}
+        {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" brief /> : null}
         <Journey at={stage} tone={r.s.mark} />
         <span className="pr-when">
           <span className={`pr-stage s-${r.s.mark}`} aria-hidden="true">{said}</span>
