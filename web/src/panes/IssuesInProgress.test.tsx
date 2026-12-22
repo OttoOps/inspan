@@ -521,8 +521,8 @@ describe("Issues in progress pane", () => {
     expect(row("th-12")).toHaveAttribute("data-step");
     expect(within(row("th-41")).getByText("Holds 2/5")).toBeInTheDocument();
     expect(within(row("th-41")).getByText("Failed")).toBeInTheDocument();
-    const jump = within(row("th-40")).getByRole("button", { name: "View the blocker for ledger#40 in Needs you" });
-    expect(jump).toHaveTextContent("View blocker");
+    const jump = within(row("th-40")).getByRole("button", { name: /View the blocker for ledger#40 in Needs you$/ });
+    expect(jump).toHaveTextContent(/^Merge or hold\?$/);
     expect(jump).toHaveAttribute("data-tone", "fail");
     expect(row("th-40").querySelector(".mark.spill")).toBeNull();
   });
@@ -530,7 +530,7 @@ describe("Issues in progress pane", () => {
   it("gives each of two cards on one ticket its own numbered link", async () => {
     const gate = card({ id: "c8", token: "t8", ticket: "th-40", label: "ledger#40", text: "Merge https://github.com/acme/ledger/pull/95 at d4db97c?" });
     await mount({ tree: [ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger" })], cards: [blocker, gate] });
-    const links = within(row("th-40")).getAllByRole("button", { name: /^View the / });
+    const links = within(row("th-40")).getAllByRole("button", { name: /View the / });
     expect(links.map((b) => b.dataset.ask).sort()).toEqual(["c8", "c9"]);
     expect(new Set(links.map((b) => b.getAttribute("aria-label"))).size).toBe(2);
     expect(links.map((b) => b.textContent?.replace(/^View \w+ /, "")).sort()).toEqual(["1", "2"]);
@@ -679,7 +679,7 @@ describe("Issues in progress pane", () => {
     const tree = [ticket(12, { pr: pr(81) }), ticket(14, { last: { kind: "report", head: "Built the pane, see https://github.com/acme/widgets/pull/90" } })];
     await mount({ tree, cards: [gate] });
     expect(within(row("th-12")).getByRole("link", { name: /^PR #81/ })).toBeInTheDocument();
-    expect(within(row("th-12")).getByRole("button", { name: "View the decision for widgets#12 in Needs you" })).toHaveTextContent("View decision");
+    expect(within(row("th-12")).getByRole("button", { name: /View the decision for widgets#12 in Needs you$/ })).toHaveTextContent(/^Merge\?$/);
     expect(row("th-12")).not.toHaveTextContent("d4db97c");
     expect(within(row("th-14")).getByText("Built the pane, see #90")).toBeInTheDocument();
   });
@@ -749,7 +749,7 @@ describe("Issues in progress pane", () => {
     expect(within(r).getByRole("link", { name: /^PR acme\/storefront#807/ })).toHaveTextContent("acme/storefront#807");
     expect(within(r).getByText("Step 7/8")).toBeInTheDocument();
     expect(within(r).getByText("Running")).toBeInTheDocument();
-    expect(within(r).getByRole("button", { name: "View the decision for catalog#48 in Needs you" })).toBeInTheDocument();
+    expect(within(r).getByRole("button", { name: /View the decision for catalog#48 in Needs you$/ })).toBeInTheDocument();
   });
 
   it("keeps a group open under the focused row until focus leaves the list", async () => {
@@ -843,7 +843,7 @@ describe("Issues in progress pane", () => {
       const gate = card({ ticket: "th-12", at: minsAgo(7), text: "Merge https://github.com/acme/widgets/pull/42 at d4db97c?" });
       await mount({ tree: [quiet(fromWorker("w-1", "widgets#12 PR 1/2", "Tests green", 1, "note"))], cards: [gate] });
       expect(noteOfRow()).toBeNull();
-      expect(within(row("th-12")).getByRole("button", { name: "View the decision for widgets#12 in Needs you" })).toBeInTheDocument();
+      expect(within(row("th-12")).getByRole("button", { name: /View the decision for widgets#12 in Needs you$/ })).toBeInTheDocument();
       expect(ageOfRow()).toBe(minsAgo(7));
     });
 
@@ -1078,7 +1078,7 @@ describe("Issues in progress pane", () => {
     await mount({ tree, cards: [card({ id: "c12", kind: "gate", ticket: "th-12", label: "widgets#12" })] });
     const r12 = row("th-12");
     expect(r12.querySelector(".ix-activity")).toHaveTextContent("Review");
-    expect(r12.querySelector(".ix-needs")).toHaveTextContent("View decision");
+    expect(r12.querySelector(".ix-needs")).toHaveTextContent(/^Merge\?$/);
     expect(r12.querySelector(".ix-note")).toHaveTextContent("Tests passed, now reading review comments");
   });
 

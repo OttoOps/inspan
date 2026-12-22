@@ -176,7 +176,7 @@ describe("PRs in progress pane", () => {
     expect(document.querySelector(".pr-row[data-priority]")).toHaveTextContent("CI failing");
     const gated = document.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
     expect(within(gated).getByText("Ready", { selector: ".pr-stage" })).toBeInTheDocument();
-    expect(within(gated).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toHaveTextContent("View decision");
+    expect(within(gated).getByRole("button", { name: /View the decision for PR #81 in Needs you$/ })).toHaveTextContent(/^Merge\?$/);
     expect(within(gated).queryByText("Merge gate")).toBeNull();
     expect(gated).not.toHaveTextContent("d4db97c");
     expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 merge gate · 1 worker gate$/);
@@ -189,7 +189,7 @@ describe("PRs in progress pane", () => {
     const r = document.querySelector<HTMLElement>('[data-key="pr:https://github.com/acme/storefront/pull/807"]')!;
     expect(r.querySelector(".pr-b")).toHaveTextContent("PR acme/storefront#807");
     expect(r.querySelector(".pr-p")).toHaveTextContent("catalog#48");
-    expect(within(r).getByRole("button", { name: "View the decision for PR acme/storefront#807 in Needs you" })).toBeInTheDocument();
+    expect(within(r).getByRole("button", { name: /View the decision for PR acme\/storefront#807 in Needs you$/ })).toBeInTheDocument();
     await user.click(head("repo:acme/catalog"));
     expect(head("repo:acme/catalog")).toHaveAttribute("aria-label", expect.stringContaining("PR acme/storefront#807 (catalog#48)"));
   });
@@ -262,9 +262,9 @@ describe("PRs in progress pane", () => {
     const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
     const t = ticket(12, { workers: [worker("w", { pr: pr(81), otherPrs: [other] })] });
     await mount({ tree: [t], cards: [card({ ticket: "th-12", text })] });
-    const buttons = screen.queryAllByRole("button", { name: /^View the decision/ });
+    const buttons = screen.queryAllByRole("button", { name: /View the decision/ });
     expect(buttons).toHaveLength(targets.length);
-    targets.forEach((target, i) => expect(buttons[i]).toHaveAccessibleName(`View the decision for ${target} in Needs you`));
+    targets.forEach((target, i) => expect(buttons[i]).toHaveAccessibleName(expect.stringContaining(`View the decision for ${target} in Needs you`)));
     expect(screen.getByTestId("summary")).toHaveTextContent(targets.length ? /^2 1 merge gate gate$/ : /^2$/);
   });
 
@@ -272,16 +272,16 @@ describe("PRs in progress pane", () => {
     const dotted = pr(81, { url: "https://github.com/acme/widgets.js/pull/81" });
     const gate = card({ ticket: "th-12", text: "Merge PR #81 in acme/widgets.js." });
     await mount({ tree: [ticket(12, { pr: dotted })], cards: [gate] });
-    expect(screen.getByRole("button", { name: /^View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${dotted.url}`);
+    expect(screen.getByRole("button", { name: /View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${dotted.url}`);
   });
 
   it("uses the URL beside a merge number even when only another repository has that number on the ticket", async () => {
     const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
     const cards = [card({ ticket: "th-12", text: `Merge PR #81 (${other.url})?`, prUrl: other.url })];
     const { emit } = await mount({ tree: [ticket(12, { pr: pr(81) })], cards });
-    expect(screen.queryByRole("button", { name: /^View the decision/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
     await emit(boardState({ rev: 2, tree: [ticket(12, { pr: pr(81), otherPrs: [other] })], cards }));
-    expect(screen.getByRole("button", { name: /^View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${other.url}`);
+    expect(screen.getByRole("button", { name: /View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${other.url}`);
   });
 
   it("keeps a prerequisite URL inferred by the server from redirecting the decision", async () => {
@@ -289,7 +289,7 @@ describe("PRs in progress pane", () => {
     const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
     const gate = card({ ticket: "th-12", text: `Merge PR acme/widgets#81 after ${other.url} lands.`, prUrl: other.url });
     await mount({ tree, cards: [gate] });
-    expect(screen.getByRole("button", { name: /^View the decision/ })).toHaveAccessibleName("View the decision for PR #81 in Needs you");
+    expect(screen.getByRole("button", { name: /View the decision/ })).toHaveAccessibleName(/View the decision for PR #81 in Needs you$/);
   });
 
   it("requires the complete target when a card preview ends at the number sign", async () => {
@@ -300,7 +300,7 @@ describe("PRs in progress pane", () => {
     const { emit } = await mount({ tree, cards: [gate] });
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
     await emit(boardState({ rev: 2, tree, cards: [{ ...gate, glanceText: prefix + "81?" }] }));
-    expect(screen.getByRole("button", { name: /^View the decision/ })).toHaveAccessibleName("View the decision for PR #81 in Needs you");
+    expect(screen.getByRole("button", { name: /View the decision/ })).toHaveAccessibleName(/View the decision for PR #81 in Needs you$/);
   });
 
   it("counts a URL-free MR gate and leaves a dotted group ambiguous when it also names a host", async () => {
@@ -337,7 +337,7 @@ describe("PRs in progress pane", () => {
     const t = ticket(12, { pr: pr(81), workers: [worker("w", { pr: pr(81) })] });
     const other = ticket(13, { pr: pr(81, { url: "https://github.com/acme/gizmo/pull/81" }) });
     await mount({ tree: [t, other], cards: [card({ ticket: "th-12", text: "Merge #81?" })] });
-    expect(screen.getByRole("button", { name: /^View the decision/ })).toHaveAccessibleName("View the decision for PR #81 in Needs you");
+    expect(screen.getByRole("button", { name: /View the decision/ })).toHaveAccessibleName(/View the decision for PR #81 in Needs you$/);
   });
 
   it("leaves a ticketless gate unresolved when the same repository and number appear on two hosts", async () => {
@@ -349,7 +349,7 @@ describe("PRs in progress pane", () => {
     await emit(boardState({ rev: 2, tree, cards: [gate("Merge acme/widgets#81?")] }));
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
     await emit(boardState({ rev: 3, tree, cards: [gate("Merge forge.example/acme/widgets#81?")] }));
-    expect(screen.getByRole("button", { name: /^View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${mirror.url}`);
+    expect(screen.getByRole("button", { name: /View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${mirror.url}`);
   });
 
   it("names the pick and keeps the gate in the summary while another filter is picked", async () => {
@@ -368,7 +368,7 @@ describe("PRs in progress pane", () => {
   it("treats www.github.com and github.com as one forge", async () => {
     const gate = card({ ticket: "th-12", text: "Merge https://www.github.com/acme/widgets/pull/81 at d4db97c?" });
     await mount({ tree: tree(), cards: [gate] });
-    const gateRow = screen.getByRole("button", { name: "View the decision for PR #81 in Needs you" }).closest(".pr-row");
+    const gateRow = screen.getByRole("button", { name: /View the decision for PR #81 in Needs you$/ }).closest(".pr-row");
     expect(gateRow).toHaveAttribute("data-key", url(81));
     expect(gateRow).toHaveAttribute("data-priority", "repo:acme/widgets");
     expect(gateRow).toHaveTextContent("acme/widgets");
@@ -664,10 +664,10 @@ describe("PRs in progress pane", () => {
     const t = ticket(12, { workers: [worker("w-lab", { pr: lab }), worker("w-hub", { pr: hub })] });
     await mount({ tree: [t], cards: [card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" })] });
     const rows = group("repo:acme/widgets");
-    expect(within(rows.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /^View the decision/ })).toBeInTheDocument();
+    expect(within(rows.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /View the decision/ })).toBeInTheDocument();
     const other = rows.querySelector<HTMLElement>('[data-key="pr:https://gitlab.example/acme/widgets/-/merge_requests/81"]')!;
     expect(within(other).getByText("Ready", { selector: ".pr-stage" })).toBeInTheDocument();
-    expect(within(other).queryByRole("button", { name: /^View the decision/ })).toBeNull();
+    expect(within(other).queryByRole("button", { name: /View the decision/ })).toBeNull();
   });
 
   it("tells apart the states that share a glyph, and names a failure", async () => {
@@ -715,12 +715,12 @@ describe("PRs in progress pane", () => {
 
     it("resolves a short repository token to a unique standalone PR", async () => {
       await mount({ tree: [], loosePrs: [loose(605)], cards: [card({ ticket: null, text: "Merge [[pr:widgets#605]]?" })] });
-      expect(screen.getByRole("button", { name: /^View the decision/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /View the decision/ })).toBeInTheDocument();
     });
 
     it("keeps a ticketless number-only gate off a standalone PR", async () => {
       await mount({ tree: [], loosePrs: [loose(605)], cards: [card({ ticket: null, text: "Merge #605?" })] });
-      expect(screen.queryByRole("button", { name: /^View the decision/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
       expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
     });
 

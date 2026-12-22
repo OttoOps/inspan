@@ -226,6 +226,18 @@ function pendingChoice(card: PlacedCard) {
   return null;
 }
 
+const SHORT_CHOICE = 14;
+
+function briefChoice(card: PlacedCard): string | null {
+  const tone = askTone(card);
+  if (tone === "report") return null;
+  const full = pendingChoice(card);
+  if (full) return full.replace(/ or .*/, "?");
+  const [a, b, more] = card.options ?? [];
+  const pair = a && b && !more && !card.exception && !card.escalation && !card.loosePr ? `${a} or ${b}?` : "";
+  return pair && pair.length <= SHORT_CHOICE ? pair.charAt(0).toUpperCase() + pair.slice(1) : tone === "fail" ? "Unblock" : "Decide";
+}
+
 export function AskLink({
   card,
   target,
@@ -234,17 +246,19 @@ export function AskLink({
   jump,
   changed = false,
   showChoice = false,
+  brief = false,
 }: {
   card: PlacedCard;
   changed?: boolean;
   showChoice?: boolean;
+  brief?: boolean;
   target: string;
   text?: string;
   className?: string;
   jump: (card: PlacedCard, from: HTMLElement | null) => void;
 }) {
   const word = askWord(card);
-  const choice = showChoice ? pendingChoice(card) : null;
+  const choice = brief ? briefChoice(card) : showChoice ? pendingChoice(card) : null;
   const click = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (!changed) jump(card, e.currentTarget);

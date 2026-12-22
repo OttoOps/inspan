@@ -630,11 +630,12 @@ the same things.
 
   A ticket with an open card keeps its execution: its step, `Holds`, pull
   request pill and workers, and a status pill when its work is running, in
-  review, ready or failing. In place of the card's question it shows a link
-  back to it, `View decision`, `View blocker` or `View report`, one link
-  per card, numbered when there are two, such as `View decision 1` and
-  `View decision 2`. Selecting it moves focus to the card, and the
-  browser's Back returns to the row.
+  review, ready or failing. Beside the title it shows a link to the card that
+  asks its question in a word or two: `Merge?`, `Retry?`, both answers when
+  they are short, such as `100 or 500?`, or else `Decide`, `Unblock` or
+  `View report`. A ticket with two open cards gets one numbered link per card,
+  such as `View decision 1` and `View decision 2`. Selecting a link moves focus
+  to the card, and the browser's Back returns to the row.
   Other rows show the latest message from the ticket or any of its workers,
   with that message's age. When a worker sent it, the worker's name, such as
   `PR 1/2:`, comes first, so a worker's note or opened pull request shows
@@ -669,7 +670,7 @@ the same things.
   differs, and its age. The title is the worker's `humanTitle` or
   `issueTitle`, else the ticket's, so it names the issue the pull request
   closes. A pull request waiting on a merge gate keeps its readiness pill
-  and adds a `View decision` link back to the card. When three or more rows
+  and adds the same link back to the card, such as `Merge?`. When three or more rows
   of an open group of four or more share its most common state, the group's header counts
   them beside the state's mark, such as `5 ready`, and those rows show the
   mark alone. A pull request in
