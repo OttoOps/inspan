@@ -56,6 +56,13 @@ export function treePr(url: string | null, tree: readonly JsonValue[]): LivePr |
   return null;
 }
 
+export function askedPr(card: PlacedCard, t: Ticket): LivePr | null {
+  const prs = prsOf(t).flatMap((p) => livePr(p) ?? []);
+  if (new Set(prs.map((p) => prIdentity(p.url))).size < 2) return prs[0] ?? null;
+  const said = new Set(card.text.split(/\s+/).map(prIdentity));
+  return prs.find((p) => said.has(prIdentity(p.url))) ?? null;
+}
+
 export function mergeChecks(pr: LivePr | null, head: string | null): Check[] {
   const r = pr?.readiness;
   const out: Check[] = [];
