@@ -28,6 +28,8 @@ RELEASED = [INSTALLED, *OTHER_LINUX, MAC]
 INSTALLED_ON = {INSTALLED["target"]: INSTALLED["os"], MAC["target"]: "macos-15"}
 
 BUILD_PATHS = {
+    ".github/actions/install-rust/action.yml",
+    ".github/actions/install-rust/install.sh",
     ".github/workflows/release-build.yml",
     ".github/workflows/release.yml",
     ".github/scripts/release_scope.py",
