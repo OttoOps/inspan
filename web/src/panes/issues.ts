@@ -383,12 +383,14 @@ function prWord(pr: TreePr, exec: ReturnType<typeof prExec>): string {
   return "review";
 }
 
+const WORD_MARK: Readonly<Record<string, MarkState>> = { failing: "alert", "CI failing": "alert", changes: "alert", conflict: "alert", draft: "pr-open" };
+
 export function prChip(raw: TreePr | null | undefined): PrChip | null {
   const pr = livePr(raw);
   if (!pr) return null;
   const exec = prExec(pr);
   const word = prWord(pr, exec);
-  return { pr, mark: exec ?? (`pr-${prState(pr)}` as MarkState), word, said: PR_SAID[exec ?? ""] ?? word };
+  return { pr, mark: WORD_MARK[word] ?? exec ?? (`pr-${prState(pr)}` as MarkState), word, said: PR_SAID[exec ?? ""] ?? word };
 }
 
 export const WORKERS_SHOWN = 1;
