@@ -74,7 +74,7 @@ describe("Initiatives pane", () => {
     const flow = flowWith([rollup("run-1")], [node(12, "run-1"), node(13, "run-1")]);
     await mount({ flow: true, tree })({ flow });
     expect(cells("run-1")).toEqual([
-      "Initiative run-1run-1 · epic widgets#100",
+      "Initiative run-1run-1 · epic widgets#100Ticket 12",
       "Advancing",
       "2/5 done · 1 running · 1 idle · 2 ready",
       "widgets#12#13",
@@ -89,7 +89,7 @@ describe("Initiatives pane", () => {
       ["g-stall", "1"],
       ["g-wait", "2"],
     ]);
-    expect(cells("repo:acme/ledger").slice(0, 3)).toEqual(["acme/ledgerrepo", "Idle", "1 open · 1 idle"]);
+    expect(cells("repo:acme/ledger").slice(0, 3)).toEqual(["acme/ledgerrepoTicket 40 · idle 10m", "Idle", "1 open · 1 idle"]);
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
   });
 
@@ -118,7 +118,7 @@ describe("Initiatives pane", () => {
     expect(ask).toHaveTextContent("gizmo#30 blocker");
     expect(ask).toHaveAttribute("data-tone", "fail");
     expect(row("repo:acme/gizmo").querySelector(".ini-c-att")).not.toHaveTextContent("Sign in again");
-    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 needs you blocker");
+    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 blocked blocker");
   });
 
   it("links each ask on one initiative back to Needs you without repeating its prompt", async () => {
@@ -151,19 +151,21 @@ describe("Initiatives pane", () => {
     const tree = [ticket(12, { lastProgressAt: minsAgo(300) }), ticket(13, { lastProgressAt: minsAgo(320), parentIssue: "acme/widgets#12" })];
     await mount({ tree })();
     const r = row("epic:acme/widgets#12");
-    expect(within(r).getByText("Stalled 5h")).toBeInTheDocument();
+    expect(within(r).getByText("Stalled")).toBeInTheDocument();
+    expect(r.querySelector(".ini-c-health")).toHaveTextContent(/^Stalled 5h$/);
+    expect(r.querySelector(".ini-why")).toHaveTextContent("No progress in 5h. Cause unknown.");
     expect(r.querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#12/#13) · no card");
     expect(r.querySelector(".ini-att")).toHaveClass("a-stall");
     expect(screen.getByTestId("summary")).toHaveTextContent(/^1 \(folded: 1 to investigate\)$/);
   });
 
   it.each([
-    ["a waiting worker", { workers: [worker("w-12", { status: "waiting" })] }, "1 open · 1 waiting"],
-    ["a waiting ticket thread", { status: "waiting" }, "1 open · 1 waiting"],
-    ["a launching ticket thread", { status: "launching" }, "1 open · 1 running"],
-  ])("keeps %s advancing past the stall threshold", async (_, live, progress) => {
+    ["a waiting worker as waiting", { workers: [worker("w-12", { status: "waiting" })] }, "Waiting", "1 open · 1 waiting"],
+    ["a waiting ticket thread as waiting", { status: "waiting" }, "Waiting", "1 open · 1 waiting"],
+    ["a launching ticket thread as advancing", { status: "launching" }, "Advancing", "1 open · 1 running"],
+  ])("shows %s past the stall threshold", async (_, live, word, progress) => {
     await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(300), ...live })] })();
-    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Advancing", progress]);
+    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual([word, progress]);
   });
 
   it("takes health and ticket counts from the live tree when the cached rollup lags, counting a newly ticketed member once", async () => {
@@ -179,10 +181,10 @@ describe("Initiatives pane", () => {
     expect(d.groups.find((g) => g.id === "run-1")?.stall).toBeNull();
   });
 
-  it("counts a failed worker beside a live one as failed and keeps the initiative advancing", async () => {
+  it("counts a failed worker beside a live one as failed and blocks the initiative", async () => {
     const workers = [worker("w-1", { status: "failed" }), worker("w-2", { status: "running" })];
     await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(300), workers })] })();
-    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Advancing", "Step 2/2 · 1 failed"]);
+    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Blocked", "Step 2/2 · 1 failed"]);
   });
 
   it("leaves a live epic watcher out of both liveness and counts", async () => {
@@ -285,6 +287,42 @@ describe("Initiatives pane", () => {
     expect(row("epic:acme/widgets#20").querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#21) · no card");
   });
 
+  it.each([
+    ["blocker", "Blocked on you", "Schema conflict"],
+    ["gate", "Needs you", undefined],
+  ])("keeps a project's status and reason when a filter hides the %s they come from", async (kind, word, why) => {
+    const tree = [ticket(12), ticket(13)];
+    const cards = [card({ id: "b1", kind, text: "Which schema?", ticket: "th-12", label: "widgets#12", ...(why && { cause: why }) })];
+    const { user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar />
+        <Initiatives />
+      </FilterProvider>,
+      boardState({ tree, cards }),
+      {},
+    );
+    const said = () => [cells("repo:acme/widgets")[1], row("repo:acme/widgets").querySelector(".ini-why")?.textContent];
+    expect(said()).toEqual([word, why]);
+    await user.type(screen.getByRole("searchbox", { name: "Search the board" }), "widgets#13");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(row("repo:acme/widgets").querySelector(".ini-ask")).toBeNull();
+    expect(said()).toEqual([word, why]);
+  });
+
+  it("holds a project's reason with its status while focus is in the table", async () => {
+    const { emit } = await mount({ tree: [ticket(12, { status: "running" })] })();
+    const said = () => [cells("repo:acme/widgets")[1], row("repo:acme/widgets").querySelector(".ini-why")?.textContent];
+    const go = row("repo:acme/widgets").querySelector<HTMLButtonElement>(".ini-go")!;
+    const before = said();
+    expect(before).toEqual(["Advancing", "Ticket active · Ticket 12"]);
+    act(() => go.focus());
+    await emit(boardState({ rev: 2, tree: [ticket(12, { status: "running", workers: [worker("w-1", { status: "failed" })] })] }));
+    expect(said()).toEqual(before);
+    act(() => go.blur());
+    for (const ms of [0, 1000]) await act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    expect(said()).toEqual(["Blocked", "Worker failed · Ticket 12"]);
+  });
+
   it("judges a filtered group's stall by all of its tickets", () => {
     const tree = [ticket(12, { status: "running" }), ticket(13, { lastProgressAt: minsAgo(300) })];
     const d = dispatchOf(tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW, keep: (t) => t.label === "widgets#13" });
@@ -299,10 +337,10 @@ describe("Initiatives pane", () => {
     expect(cells("run-1")[2]).toBe("2/5 done · 1 running");
   });
 
-  it("keeps a stuck launch's open card in charge of its initiative's health", async () => {
+  it("blocks the initiative of a stuck launch with an open card", async () => {
     const cards = [card({ id: "r1", kind: "report", text: "never joined", ticket: "th-12", label: "widgets#12" })];
     await mount({ tree: [ticket(12, { status: "stuck", lastProgressAt: minsAgo(300) })], cards })();
-    expect(cells("repo:acme/widgets")[1]).toBe("Needs you");
+    expect(cells("repo:acme/widgets")[1]).toBe("Blocked");
   });
 
   it("leaves no stall badge on a filtered group whose hidden ticket failed", () => {
@@ -314,7 +352,7 @@ describe("Initiatives pane", () => {
   it("takes a threadless stuck launch's health from its report", async () => {
     const cards = [card({ id: "r1", kind: "report", text: "never joined", ticket: null, label: "widgets#12" })];
     await mount({ tree: [ticket(12, { thread: null, status: "stuck", lastProgressAt: minsAgo(300) })], cards })();
-    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Needs you", "1 open · 1 failed"]);
+    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Blocked", "1 open · 1 failed"]);
   });
 
   it("keeps an earlier attempt's report off a new launch of the same label", async () => {
@@ -541,7 +579,7 @@ describe("Needs investigation", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(2 * 3600_000)));
     expect(items()).toEqual([["silent:repo:acme/widgets", "Silent 5h", "acme/widgets", "widgets#12"]]);
     expect(within(group()!).getByText("Board offline · times as of 2h ago")).toBeInTheDocument();
-    expect(cells("repo:acme/widgets")[1]).toBe("Stalled 7h");
+    expect(cells("repo:acme/widgets")[1]).toBe("Stalled 5h");
   });
 
   it("lists an idle escalation with its ask, but not a recovered one or an agent's report", async () => {
@@ -713,7 +751,7 @@ describe("Needs investigation", () => {
     await user.type(box, "gizmo");
     await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
     expect(items().map((x) => x[0])).toEqual(["failed:th-30"]);
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^1\/2 \(folded: 1 to investigate\)$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1\/2 1 blocked blocker \(folded: 1 to investigate\)$/);
   });
 });
 
@@ -967,10 +1005,11 @@ describe("Initiatives in Glance", () => {
     expect(phases()).toEqual([]);
   });
 
-  it("keeps the full table as it was, with no phase", async () => {
+  it("puts the phase in the full table's reason, with no phase chip", async () => {
     await mount({ tree: [ticket(12, { status: "running", ...noted(12, "testing") })] })();
     expect(phases()).toEqual([]);
-    expect(row("repo:acme/widgets").querySelector(".ini-c-att")).toHaveTextContent(/^widgets#12 running$/);
+    expect(row("repo:acme/widgets").querySelector(".ini-why")).toHaveTextContent(/^Ticket active · Testing · Ticket 12$/);
+    expect(row("repo:acme/widgets").querySelector(".ini-att")).toHaveTextContent(/^widgets#12 running$/);
   });
 
   it("leaves order, health, counts, progress, capacity, asks, snoozes, investigations and actions alone with labels present or absent", async () => {
@@ -1121,10 +1160,10 @@ describe("Initiatives in Glance", () => {
     });
   });
 
-  it("keeps the full table as it was, with no wait", async () => {
+  it("puts the idle time in the full table's reason, with no wait chip", async () => {
     await mount({ tree: [ticket(12, { gate: "waiting_for_legal", ...inferred("external_approval") })] })();
     expect(waits()).toEqual([]);
-    expect(row("repo:acme/widgets").querySelector(".ini-c-att")).toHaveTextContent(/^widgets#12 idle 10m$/);
+    expect(row("repo:acme/widgets").querySelector(".ini-why")).toHaveTextContent(/^widgets#12 idle 10m$/);
   });
 
   it("leaves order, health, counts, progress, capacity, asks, snoozes, investigations and actions alone with waits present or absent", async () => {
@@ -1294,9 +1333,9 @@ describe("Initiatives with queued work and no ticket", () => {
   it("gives a track and an epic with queued work a row in the full table after the ticketed ones, counted once", async () => {
     const { user, inspected } = await mount({ flow: true, tree })({ flow: queuedFlow() });
     expect(ids()).toEqual(["run-1", "track:billing", "epic:acme/widgets#40"]);
-    expect(cells("track:billing")).toEqual(["Billingtrack billing", "Idle", "2 open · ? total · 2 ready", "", "0", "2 ready · execution slots full", "›"]);
-    expect(cells("epic:acme/widgets#40")).toEqual(["Export formatsepic widgets#40 · no run", "Idle", "1/3 done · 2 waiting", "", "0", "1 blocked · open blocker", "›"]);
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
+    expect(cells("track:billing")).toEqual(["Billingtrack billing2 ready · execution slots full", "Ready", "2 open · ? total · 2 ready", "", "0", "", "›"]);
+    expect(cells("epic:acme/widgets#40")).toEqual(["Export formatsepic widgets#40 · no runWaiting on Issue 12", "Blocked", "1/3 done · 2 waiting", "", "0", "1 blocked · open blocker", "›"]);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 blocked blocker$/);
     await user.click(screen.getByRole("button", { name: "Inspect Billing" }));
     expect(inspected).toEqual([{ kind: "init", key: "track:billing" }]);
   });
@@ -1652,7 +1691,7 @@ describe("Initiatives with queued work and no ticket", () => {
     await emit(boardState({ flow: true, tree: [...tree, ticket(30)], rev: 2 }));
     expect(ids()).toEqual(["run-1", "track:billing", "epic:acme/widgets#40"]);
     expect(cells("track:billing").slice(2, 4)).toEqual(["1 open · 1 idle · 1 ready", "widgets#30"]);
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 blocked blocker$/);
   });
 
   it("finds the row by its name and its queued issues under a search", async () => {

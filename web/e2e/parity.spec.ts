@@ -142,7 +142,7 @@ for (const [by, epic] of [
     await expect(page.locator('[data-pane]:not([data-pane="needs"])').getByText(/Merge PR|Merge gate/)).toHaveCount(0);
 
     const SUMS = [
-      ["initiatives", "Initiatives", "2", "2 need you"],
+      ["initiatives", "Initiatives", "2", "1 blocked"],
       ["issues", "Issues in progress", "4", "4 need you"],
       ["prs", "PRs in progress", "3", "2 merge gates"],
     ] as const;

@@ -224,6 +224,7 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 }
 .insp-ztag.insp-x { border-color: var(--fail); color: var(--fail); }
 
+.insp-zwhy { margin: 0; color: var(--fg); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .insp-zhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .insp-zprog { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .insp-zprog b { color: var(--fg); font-weight: 600; }

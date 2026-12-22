@@ -88,7 +88,6 @@ export interface IssueGroup {
   init: InitiativeRollup | null;
   rows: IssueRow[];
   attention: boolean;
-  stall: number | null;
   items: IssueItem[];
   quiet: IssueRow[];
   cards: string[];
@@ -217,10 +216,9 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
     chipHide: null,
     quiet: false,
   });
-  const base = (g: Omit<IssueGroup, "attention" | "stall" | "items" | "quiet" | "cards">): IssueGroup => ({
+  const base = (g: Omit<IssueGroup, "attention" | "items" | "quiet" | "cards">): IssueGroup => ({
     ...g,
     attention: g.rows.some((r) => failing(r) || r.st === "need"),
-    stall: null,
     items: [],
     quiet: [],
     cards: g.rows.flatMap((r) => r.cards.map(cardKey)),
@@ -229,7 +227,6 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   if (by === "initiative") {
     groups = d.groups.map((g) => ({
       ...base({ id: g.id, name: g.name, kind: g.kind, sub: g.sub, init: g.init, rows: g.rows.map(rowOf) }),
-      stall: g.stall,
       done: countsOf(g, null, d.held).done,
     }));
   } else {
@@ -288,10 +285,10 @@ export function tixTally(g: IssueGroup, by: TixBy, open = false): string {
   return out.join(" · ");
 }
 
-export function groupKeys(g: IssueGroup, now: number): string {
+export function groupKeys(g: IssueGroup, silentAt: number | null): string {
   return `(${g.rows
     .map((r) => {
-      const m = g.stall !== null && (r.st === "idle" || r.st === "pause") ? sinceMins(r.t, now) : null;
+      const m = silentAt !== null && (r.st === "idle" || r.st === "pause") ? sinceMins(r.t, silentAt) : null;
       return r.t.label + (m !== null ? ` ${TIX_STATE[r.st as OpenState]} ${minsText(m)}` : "");
     })
     .join(", ")})`;

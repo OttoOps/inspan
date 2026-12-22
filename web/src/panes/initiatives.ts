@@ -39,7 +39,7 @@ import {
 
 export type Mark = "fail" | "need" | "pause" | "adv" | "idle";
 
-export const HEALTH: Record<string, [Mark, string]> = {
+const HEALTH: Record<string, [Mark, string]> = {
   blocked_on_operator: ["fail", "Blocked on you"],
   needs_you: ["need", "Needs you"],
   stalled: ["pause", "Stalled"],
@@ -48,6 +48,8 @@ export const HEALTH: Record<string, [Mark, string]> = {
   idle: ["idle", "Idle"],
   done: ["idle", "Done"],
 };
+
+const UNCONFIRMED = "Status unconfirmed";
 
 const TALLY: Record<string, string> = { idle: "idle", pause: "paused" };
 
@@ -158,11 +160,13 @@ interface GroupStatus {
   dependency?: DependencyBlock;
   mark: Mark;
   word: string;
+  silent?: number | null;
   blocker?: string;
   queuedIssue?: GraphNode;
 }
 
 export interface InitRow extends GroupStatus {
+  silent: number | null;
   id: string;
   name: string;
   meta: string;
@@ -606,20 +610,20 @@ function workLink(t: Ticket, w?: TreeWorker): WorkLink {
 
 function healthLabel(health: Health): GroupStatus {
   const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
-  return { mark, word: health.state === "stalled" ? `${word} ${minsText(health.mins ?? 0)}` : word };
+  return { mark, word, silent: health.mins };
 }
 
 export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false): InitRow[] {
   const clash = clashes(d.open);
   const rowOf = (source: TicketGroup): InitRow => {
-    const g = includeRollups ? liveHealthGroup(source) : source;
+    const g = liveHealthGroup(source);
     const tag = trackerOf(g);
     const health = healthOf(g, ctx);
     const adHoc = g.kind === AD_HOC;
     const asks = asksOf(source);
     const offers = offersOf(g, ctx);
     const counts = countsOf(g, tag, d.held);
-    const status = includeRollups ? rollupStatus(g, ctx.fx, counts, d.held) : null;
+    const status = rollupStatus(g, ctx.fx, counts, d.held);
     let label = status ?? healthLabel(health);
     const progress = progressOf(g, counts, false);
     const n = g.rows.length;
@@ -629,22 +633,23 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     const snoozes = new Set([...snoozedOf(g), ...offersOf(g, ctx, ctx.snoozed ?? [])].map(cardKey));
     const waits = snoozes.size ? d.attention.waits.filter(w => snoozes.has(w.key)) : [];
     const delay = [
-      uncertain && [uncertain.t.label, "Status unconfirmed", last && `Last known · ${last.reason}`].filter(Boolean).join(" · "),
+      uncertain && [uncertain.t.label, UNCONFIRMED, last && `Last known · ${last.reason}`].filter(Boolean).join(" · "),
       ...source.rows.flatMap(r => r.watcher ? [] : knownWaits(r.t)),
       ...waits.map(w => [w.target, w.reason, `Wakes ${wakeText(w.wakes, ctx.now)}`].filter(Boolean).join(" · ")),
     ].filter(Boolean).join(" · ");
-    if (includeRollups && !n && label.mark !== "fail") {
+    if (!n && label.mark !== "fail") {
       if (offers.length) label = { mark: "need", word: "Needs you" };
       else if (waits.length) label = { mark: "idle", word: "Snoozed" };
     }
     const { motion, motionSource } = motionOf(g);
     const alone = work.length === 1 ? work[0] : null;
     const idleTitle = alone && quietRow(alone) && !motion && !delay && alone.st === "idle" && (titleOf(alone.t) || alone.n?.title);
-    if (includeRollups && !motion && (label.mark === "adv" ||
+    const launching = work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length;
+    if (!motion && ((label.mark === "adv" && !launching) ||
         (label.mark === "pause" && work.every(r => unread(r.t) || expectedWait(r.t) || !quietRow(r))))) {
-      label = { mark: "idle", word: uncertain ? "Status unconfirmed" : "Waiting" };
+      label = { mark: "idle", word: uncertain ? UNCONFIRMED : "Waiting" };
     }
-    if (includeRollups && label.mark !== "fail" && !offers.length && g.rows.some(r => busyStall(r.t, r.open)) &&
+    if (label.mark !== "fail" && !offers.length && g.rows.some(r => busyStall(r.t, r.open)) &&
         g.rows.every(r => r.cards.every(card => card.watch?.cause === "busyStall"))) {
       label = { mark: "pause", word: "Stalled" };
     }
@@ -654,6 +659,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       meta: adHoc ? `non-initiative${progress.lead.endsWith(" open") ? "" : ` · ${n} ${n === 1 ? "ticket" : "tickets"}`}` : g.kind === "milestone" ? "milestone" : g.sub,
       tag,
       ...label,
+      silent: label.silent ?? null,
       current: !adHoc && (n > 0 || !!source.queued),
       motion,
       motionSource,
@@ -677,7 +683,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       tickets: g.rows.map(({ t }) => workLink(t)),
       workers: g.rows.flatMap(({ t }) => (t.workers ?? []).filter(running).map((w) => workLink(t, w))),
       stale: !!uncertain,
-      launching: work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length,
+      launching,
       runId: g.init?.runId ?? null,
       phases: phasesOf(g),
       waits: waitsOf(g, health, ctx),

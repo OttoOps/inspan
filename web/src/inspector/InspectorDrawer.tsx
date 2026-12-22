@@ -22,6 +22,7 @@ import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
+import { ProjectStatus } from "../panes/ProjectStatus";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
 import { ticketState, titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
@@ -1119,9 +1120,10 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   return (
     <>
       <p className="insp-zhead">
-        <Mark state={x.mark} word={x.word} />
+        <ProjectStatus x={x} />
         <span className="num">{slotsText(x)}</span>
       </p>
+      {x.why ? <p className="insp-zwhy">{x.why}</p> : null}
       {x.dependency ? (
         <Sec uid={env.uid} name="zdeps" title={graphStale ? "Last known dependencies" : "What’s blocking this"}>
           <p className="insp-meta">{x.dependency.issue.id} · {x.dependency.issue.title || x.name}</p>
@@ -1431,7 +1433,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
 
   const flowData = useBoard((s) => s.flow.data);
   const graphFx = useMemo(() => new FlowIndex(flowData), [flowData]);
-  const ctx = useMemo(() => (view ? ctxOf(view.board, view.board.flow ? view.fx : graphFx, view.d, now) : null), [view, graphFx, now]);
+  const ctx = useMemo(() => (view ? ctxOf(view.board, view.board.flow ? view.fx : graphFx, view.d, now, view) : null), [view, graphFx, now]);
   const was = current && last.current?.key === subjectKey(current) && dropped.current !== subjectKey(current) ? last.current.hit : null;
   const bind = current && bound.current?.key === subjectKey(current) ? bound.current.launch : null;
   const sub = current && ctx ? (joinedTarget(current, was, ctx, bind) ?? resolve(current, ctx)) : current;

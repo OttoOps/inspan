@@ -7,12 +7,13 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardKey, cardThread, decisionOf } from "../api/board";
 import { changeNum, forgeLabel, gitlabIssueUrl, onForge } from "../forge";
 import { wakeAt } from "../panes/attention";
-import { initRows, investigations, rollupGroup, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
+import { investigations, rollupGroup, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
 import { issueLayout, markOf, noteBy, noteOf as noteText, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
 import { findNew } from "../panes/newIssues";
 import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, tidy, untok, type Ask, type FlowIndex } from "../panes/needs";
+import { projectsOf, type Project, type ProjectSource } from "../panes/projects";
 import { livePr, prExec, prRepoName, prRows, prState, routeOf, type LivePr, type PrRow } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
 import {
@@ -44,6 +45,7 @@ export interface Ctx {
   d: Dispatch;
   settled: Ticket[];
   now: number;
+  source: ProjectSource;
 }
 
 export type Hit =
@@ -53,8 +55,8 @@ export type Hit =
   | { kind: "issue"; n: GraphNode }
   | { kind: "new"; i: NewIssueView };
 
-export function ctxOf(board: BoardState, fx: FlowIndex, d: Dispatch, now: number): Ctx {
-  return { board, fx, d, settled: ticketsOf(board.settled.tickets), now };
+export function ctxOf(board: BoardState, fx: FlowIndex, d: Dispatch, now: number, source: ProjectSource = { board, d, fx, graph: fx, graphStale: fx.view?.stale === true, read: now }): Ctx {
+  return { board, fx, d, settled: ticketsOf(board.settled.tickets), now, source };
 }
 
 export function targetKey(t: InspectTarget): string {
@@ -720,10 +722,7 @@ export function hitLabel(h: Hit): string {
   return "";
 }
 
-export function initRowOf(hit: Hit & { kind: "init" }, c: Ctx): InitRow | null {
-  const ctx = healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now);
-  return initRows(c.d, ctx, hit.includeRollup).find((x) => x.id === hit.g.id) ?? null;
-}
+export const initRowOf = (hit: Hit & { kind: "init" }, c: Ctx): Project | null => projectsOf(c.source).get(hit.g.id) ?? null;
 
 export const slotsText = (x: InitRow) => `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
 

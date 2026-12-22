@@ -1,7 +1,7 @@
 import { useId, type KeyboardEvent } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { Ctx } from "../inspector/model";
-import { Mark } from "../panes/Mark";
+import { ProjectStatus } from "../panes/ProjectStatus";
 import { refKey, shortRef } from "../panes/needs";
 import type { RowMenuHandlers } from "../shell/RowMenu";
 import { zoomBanner, zoomName, zoomOpen, zoomTarget, zoomTile, type ZoomMode, type ZoomModel } from "./zoom";
@@ -159,11 +159,11 @@ export function GraphZoom({
             <button key={grp.id} type="button" className={cls} data-group={grp.id} aria-expanded={on} aria-label={said} title={compact ? said : undefined} onClick={() => onTile(grp.id)}>
               <span className="gz1">
                 <span className="iname">{t.name}</span>
-                {compact ? null : <Mark state={t.mark} word={t.word} />}
+                {compact ? null : <ProjectStatus x={t} />}
               </span>
               {compact ? (
                 <span className="gz3 num">
-                  <Mark state={t.mark} word={t.word} /> · <b>{t.facts[0]}</b>
+                  <ProjectStatus x={t} /> · <b>{t.facts[0]}</b>
                 </span>
               ) : (
                 <>
@@ -172,6 +172,7 @@ export function GraphZoom({
                     <b>{t.facts[0]}</b> · <span title={t.spoken[1]}>{t.facts[1]}</span>
                     {` · ${t.facts.slice(2).join(" · ")}`}
                   </span>
+                  {t.why ? <span className="gz-why">{t.why}</span> : null}
                   {t.note ? <span className={`gz4${t.tone ? ` ${t.tone}` : ""}`}>{t.note}</span> : null}
                 </>
               )}

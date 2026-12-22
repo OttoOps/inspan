@@ -43,7 +43,7 @@ export function useGraphModel(steady = false) {
   const failed = !!snap.error;
   const tickets = view?.d.tickets;
   const data = useMemo(() => graphData(snap.data, tickets ?? [], failed), [snap.data, tickets, failed]);
-  const ctx = useMemo(() => (view ? ctxOf(view.board, view.fx, view.d, now) : null), [view, now]);
+  const ctx = useMemo(() => (view ? ctxOf(view.board, view.fx, view.d, now, view) : null), [view, now]);
   const hits = useMemo(() => (ctx && filter.on ? new Set(data.nodes.filter((n) => nodeHit(n, ctx, filter)).map((n) => n.id)) : null), [ctx, data, filter]);
   return { board: view?.board ?? null, snap, data, ctx, hits, filter, now };
 }

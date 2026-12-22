@@ -199,11 +199,9 @@ neutral count and flag a decision with the diamond and words beside it in
 the pane header,
 while red still marks a blocker: an initiative with an open blocker, error or
 escalation card turns the Initiatives count red, and a failed or blocked
-ticket turns the Issues in progress count red. In Glance and on the phone
-section bar, a failed worker or a blocked dependency also turns the
-Initiatives count red. In other desktop presets, a failed
-worker without an open card appears under Needs investigation and leaves
-the Initiatives count neutral. PRs in progress
+ticket turns the Issues in progress count red. A failed worker or a blocked
+dependency also turns the Initiatives count red, in every preset and on the
+phone section bar. PRs in progress
 counts stay neutral, since a failing PR shows on its row. The phone section bar and the
 Workspace sidebar count the same way and add no mark of their own: the
 Needs you count already says a decision waits. A folded pane's header also says what its hidden body would
@@ -236,6 +234,17 @@ line's `11/24 execution slots · 4 workers running`, and healthy work sits
 below, quiet. The
 [verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
 records these layouts at each reference size.
+
+An initiative has one status and one reason wherever the board shows them:
+[Glance](#glance), the Initiatives table, the Issues in progress headers, the
+grouped graph on Queue and the inspector. The words are `Blocked`,
+`Blocked on you`, `Stalled`, `Needs you`, `Advancing`, `Ready`, `Waiting`,
+`Snoozed`, `Idle`, `Status unconfirmed` and `Completed`. Stopped
+work comes first, so an initiative with a failed worker beside a running one
+reads `Blocked`. How long a stalled initiative has been silent is a detail
+beside the word, such as `Stalled` with `6h`. The status covers all of the
+initiative's work, so a filter that hides a ticket or a card doesn't change
+it.
 
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
   become a tile, blockers first. Tiles fill as many columns at least 340 px
@@ -538,9 +547,10 @@ records these layouts at each reference size.
   paused, idle.
   A group with an open card or a failed ticket starts open. Healthy and quiet
   groups start folded, and a folded header still names the initiative, its
-  ticket count, the state tally, done of total when the flow knows it,
-  `Stalled 6h` with pause bars for a silent initiative, and the tickets it
-  holds. An open
+  ticket count, the state tally, done of total when the flow knows it, and
+  the tickets it holds. Open or folded, the header ends with the initiative's
+  status, such as `Advancing`, or `Stalled` with `6h`; point at it for the
+  reason. An open
   header leaves the state tally to its rows, except for tickets whose pull
   request's pill, such as In review, stands in for their state: `1 idle`
   stays. An open flow run's header
@@ -5058,8 +5068,8 @@ once you pick Grouped or All issues, this browser keeps that choice.
 
 - **Grouped.** One summary node per initiative, in the order the Initiatives
   table uses, then initiatives with no open ticket, then finished epics
-  (`Done`), and Standalone last.
-  Together they hold every graph node: each shows its name, derived health,
+  (`Completed`), and Standalone last.
+  Together they hold every graph node: each shows its name, status and reason,
   scope and graph node count, progress, the execution slots its tickets hold
   (`+w`, titled `+ watcher`, when an epic watcher is among them, which holds
   none), running and waiting counts with any blocked, failed, needs-you,
@@ -5403,6 +5413,7 @@ The top level gains:
     on one ticket are numbered, `widgets#12 decision 1` and `widgets#12
     decision 2`. It shows two
     links and counts the rest, then one more fact such as a silence. The
+    reason for the initiative's status sits under its name. The
     progress text leaves the asks to this column. The
     graph's initiative notes keep naming the cards.
   - A **Needs investigation** group above the Initiatives table lists the

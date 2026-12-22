@@ -313,6 +313,19 @@ describe("Issues in progress pane", () => {
     expect(seen()).toEqual(was);
   });
 
+  it("stops a folded header's silent times at the last read while the board is offline", async () => {
+    const { sources } = await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(300) }), ticket(40, { repo: "acme/ledger", lastProgressAt: minsAgo(180) })] });
+    const said = () => ["repo:acme/widgets", "repo:acme/ledger"].map((id) => [head(id).querySelector(".ix-hd-s")?.textContent, head(id).querySelector(".ix-hd-keys")?.textContent]);
+    const was = [["Stalled 5h", "(widgets#12 Idle 5h)"], ["Idle", "(widgets#40)"]];
+    expect(said()).toEqual(was);
+    await act(async () => {
+      sources.last().fail();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2 * 3600_000)));
+    expect(said()).toEqual(was);
+  });
+
   it("keeps a folded group's ticket sequence while a held arrival waits and after it is shown", async () => {
     const tree = (later: boolean) => [
       ticket(13, { parentIssue: "acme/widgets#100" }),
