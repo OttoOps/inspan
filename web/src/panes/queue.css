@@ -148,6 +148,7 @@ button.fq-h:hover { background: var(--surface-hover); }
 .fq-outside summary:hover { color: var(--accent); }
 .fq-outside .fq-row { grid-template-columns: 0 minmax(0, 1fr) auto; padding-inline: 0; }
 @media (pointer: coarse) { .fq-outside summary { min-height: 44px; padding-block: 4px; } }
+.fq-enable { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .fq-empty { padding: 2px 12px 4px; margin: 0; }
 .fq-limits { display: contents; }
 .fq-limits summary { cursor: pointer; font: 550 13px/28px var(--sans); color: var(--fg-2); }

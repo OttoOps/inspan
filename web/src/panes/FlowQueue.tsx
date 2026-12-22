@@ -44,6 +44,7 @@ import {
   readyFacts,
   readyWhy,
   refText,
+  runOpen,
   SETTING_NAME,
   slotsLine,
   slotsShort,
@@ -61,7 +62,7 @@ import "./queue.css";
 export const FLOW_OPEN_KEY = "flow:open";
 export const FLOW_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
 
-export const FLOW_OFF = `${FLOW_FORGE.name} queue off. Set the ${SETTING_NAME["flow.maxTickets"]} in Settings → Flow queue, or use Launch.`;
+export const FLOW_OFF = `To enable the ${FLOW_FORGE.name} queue, set the ${SETTING_NAME["flow.maxTickets"]} in Settings → Flow queue.`;
 
 function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: readonly RefLike[] }) {
   const text = refText(r, home, near);
@@ -545,11 +546,13 @@ const PRESS_ONLY = { press: true } as const;
 
 function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
+  const open = (v.runs ?? []).filter(runOpen).length;
   return (
     <details className="fq-limits">
       <summary>{v.running.length ? "Tickets & limits" : "Slot limits"}</summary>
       <div className="fq-limit-data">
         <p className="fq-cap-line num">{!live ? "Last read · " : ""}{slotsLine(v)}</p>
+        <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
         <p>{LAUNCH_SAYS[v.launch || "ask"]}</p>
         {cap.heldBy !== "execution" && cap.heldBy !== "tickets" ? <p>{heldSays(cap)}</p> : null}
         <p>Flow tickets and launches use flow slots. Paused tickets free theirs. Workers also need execution slots.</p>
@@ -623,14 +626,13 @@ export function FlowQueue() {
   }, [v, waitOf]);
   const canSet = !!settings && settings.access !== "models";
   const show = settings?.show;
+  const openSetting = useCallback((key: WaitSetting, from: HTMLElement) => {
+    if (!canSet || !show) return;
+    show(null, from, "flow");
+    focusSetting(key);
+  }, [canSet, show]);
   const acts = useMemo<WaitAct | null>(() => {
     if (!v) return null;
-    const setting = canSet && show
-      ? (key: WaitSetting, from: HTMLElement) => {
-          show(null, from, "flow");
-          focusSetting(key);
-        }
-      : null;
     const mark = (el: HTMLElement) => {
       from.current = el.closest<HTMLElement>("[data-key]")?.dataset.key ?? null;
       setRefused(null);
@@ -640,11 +642,11 @@ export function FlowQueue() {
       cards: cards ?? [],
       card: (c, el) => (mark(el), askJump(c, el)),
       run: (id, el) => (mark(el), runJump(id, el)),
-      setting,
+      setting: canSet ? openSetting : null,
       issue: (node, el) => inspect(targetOf(node), el),
       refused,
     };
-  }, [v, cards, askJump, runJump, canSet, show, inspect, targetOf, refused]);
+  }, [v, cards, askJump, runJump, canSet, openSetting, inspect, targetOf, refused]);
 
   const build = useCallback(
     (row: HTMLElement): MenuSpec | null => {
@@ -731,7 +733,14 @@ export function FlowQueue() {
     return (
       <div ref={pane} className="fq-pane" data-read={read.kind}>
         {status}
-        <p className="pane-note">{FLOW_OFF}</p>
+        {canSet ? (
+          <p className="pane-note fq-enable">
+            Enable the {FLOW_FORGE.name} queue
+            <button type="button" className="ni-btn fq-go" data-quiet="" data-setting="flow.maxTickets" onClick={(e) => openSetting("flow.maxTickets", e.currentTarget)}>
+              Set the flow ticket limit
+            </button>
+          </p>
+        ) : <p className="pane-note">{FLOW_OFF}</p>}
       </div>
     );
   }

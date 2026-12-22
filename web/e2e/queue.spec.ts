@@ -1002,10 +1002,12 @@ test("opens the tickets behind the flow limit and keeps shared settings in one p
   await page.goto("#queue");
   const flow = pane(page, "flow");
   await expect(flow.locator('[data-setting="flow.maxTickets"]')).toHaveCount(1);
+  await expect(lead(page).locator(".ql-stat")).toHaveText(["3 ready", "19 blocked issues", "3 open runs"]);
   await expect(flow.locator(".fq-cap-line")).toBeHidden();
   await lead(page).getByRole("button", { name: "View flow tickets" }).click();
   await expect(flow.locator(".fq-limits summary")).toBeFocused();
   await expect(flow.locator(".fq-cap-line")).toBeVisible();
+  await expect(flow.locator(".fq-limit-data")).toContainText("3 ready · 19 blocked");
   const tickets = flow.getByRole("list", { name: "Flow tickets, including paused" });
   await expect(tickets.getByRole("link", { name: "Open thread acme/widgets#9" })).toHaveAttribute("href", running[0]!.link!);
   await expect(tickets.getByRole("link", { name: /Open issue acme.*10/ })).toHaveAttribute("href", running[1]!.url);
@@ -1018,7 +1020,7 @@ test("shows how to begin on an empty board", async ({ page }) => {
   await page.goto("#queue");
   const l = lead(page);
   await expect(l.locator('[data-part="outcome"]')).toHaveText(
-    "The queue is empty. Open issues in the covered repositories join it when they match the flow's opt-in. Plan work launches one now.",
+    "The queue is empty. Matching open issues in covered repositories join automatically.",
   );
   await expect(l.locator(".ql-stat")).toHaveText(["0 ready", "0 blocked issues", "0 open runs"]);
   await expect(l.getByRole("button", { name: /waiting/ })).toHaveCount(0);
@@ -1046,11 +1048,11 @@ test("explains a flow queue that is off and still offers Plan work", async ({ pa
   await serveBoard(page, boardState());
   await page.goto("#queue");
   const l = lead(page);
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Flow is off. Launch manually with Plan work.");
-  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("blocked issues: unknown");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Flow is off");
+  await expect(l.getByRole("list", { name: "Queue counts" })).toHaveCount(0);
   await expect(l.getByRole("button", { name: /waiting|open runs?/ })).toHaveCount(0);
   await expect(l.getByRole("button", { name: "Routing: go to Launch routing" })).toHaveCount(0);
-  await l.getByRole("button", { name: /^Plan work/ }).click();
+  await l.getByRole("button", { name: "Plan a manual launch" }).click();
   const dlg = page.getByRole("dialog", { name: "Plan work" });
   await expect(dlg.getByRole("region", { name: "How work starts" })).toHaveText(/The flow queue is off, so there is no queue to add to/);
 });
@@ -1193,6 +1195,20 @@ test.describe("Wait rows", () => {
     await expect(off).toBeChecked();
     await page.keyboard.press("Escape");
     await expect(go).toBeFocused();
+  });
+
+  test("opens the queue setting from an unconfigured flow and restores focus without saving", async ({ page }) => {
+    await serveBoard(page, boardState());
+    const file = { maxTicketsTotal: 4, maxActiveWork: 4 };
+    await page.route(/\/api\/settings$/, (route) => route.fulfill({ status: 200, json: { ...SETTINGS, file, values: file } }));
+    await page.route(/\/api\/settings\/(pools|workflow)/, (route) => route.fulfill({ status: 200, json: { pools: [] } }));
+    await page.goto("#queue");
+    const setup = pane(page, "flow").getByRole("button", { name: "Set the flow ticket limit" });
+    await setup.click();
+    const dlg = page.getByRole("dialog", { name: "Settings" });
+    await expect(dlg.locator('[data-uid$="|flow.maxTickets"]')).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(setup).toBeFocused();
   });
 
   test("opens a full cap's setting at its field, and closing Settings returns to the row", async ({ page, isMobile }) => {

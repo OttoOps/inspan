@@ -64,7 +64,7 @@ const BLANK: Omit<Lead, "kind" | "line"> = {
   fresh: null,
 };
 
-export const LEAD_OFF = `Flow is off. Launch manually with Plan work.`;
+export const LEAD_OFF = "Flow is off";
 
 function waitLine(blocked: number, runs: number): string {
   const held = `${plural(blocked, "issue waits", "issues wait")} on other work`;
@@ -218,7 +218,7 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
   return {
     ...base,
     kind: "empty",
-    line: `The queue is empty. Open issues in the covered repositories join it when they match the flow's opt-in.${v.launch === "off" ? " Launch is off, so none would start on its own." : ""} Plan work launches one now.`,
+    line: `The queue is empty. Matching open issues in covered repositories join automatically.${v.launch === "off" ? " Auto-launch is off." : ""}`,
   };
 }
 

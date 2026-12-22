@@ -161,10 +161,10 @@ describe("queue landing summary", () => {
     expect(lead(flowView({ runs: [run("r1", "active")] }))).toMatchObject({ kind: "runs", line: "Nothing is queued, and 1 run is open." });
     const empty = lead(flowView({ runs: [run("r1", "done")] }));
     expect(empty.kind).toBe("empty");
-    expect(empty.line).toMatch(/^The queue is empty\. .* Plan work launches one now\.$/);
+    expect(empty.line).toBe("The queue is empty. Matching open issues in covered repositories join automatically.");
     expect(empty).toMatchObject({ waiting: 0, openRuns: 0, runs: 1 });
-    expect(empty.line).not.toContain("Launch is off");
-    expect(lead(flowView({ launch: "off" })).line).toContain("Launch is off, so none would start on its own.");
+    expect(empty.line).not.toContain("Auto-launch is off");
+    expect(lead(flowView({ launch: "off" })).line).toContain("Auto-launch is off.");
   });
 
   it("tells a filter with no ready match from an empty queue", () => {
