@@ -1462,7 +1462,10 @@ export function NewIssues() {
         </div>
       ) : (
         <div className="ni-empty">
-          <p className="pane-note">{empty}</p>
+          <p className="pane-note" data-sorted={clearShortcuts ? "" : undefined}>
+            {clearShortcuts ? <Icon name="clear" /> : null}
+            {empty}
+          </p>
           {clearShortcuts && globalCounts.routed ? (
             <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("routed")}>
               Routed <span className="num">{globalCounts.routed}</span>
