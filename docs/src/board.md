@@ -2224,7 +2224,8 @@ The voice routes are in [HTTP routes](#http-routes).
 ## Settings
 
 Open **Menu** and choose **Settings**. On a wide screen, **Overview** shows
-your browser preferences, the shared launch models and common board settings.
+the shared launch models and whether each can run now, your browser
+preferences and common board settings.
 Choose a row to go straight to its controls. Use the sidebar to browse all
 sections. Up and Down move between sections, Home and End go to the first
 and last.
@@ -2331,9 +2332,19 @@ one thread, [snooze its open card](#snoozing-a-card) from the **More** menu.
 explicit list. **Label & milestone filters** narrows which issues can enter
 the queue. Issues that don’t match still appear in the dependency graph.
 
-**Launches** shows the saved models for Ticket, Worker and Ask. On a phone,
-tap a row to edit it. Opening a different row folds the first one and keeps
-its unsaved choices until you close Settings. Each model saves
+**Launches** opens with one line that counts which jobs can run, then a row
+each for Ticket, Worker and Ask with the saved model and whether it can run
+now, such as **Ready**, **At reserve**, **Over limit**, **Signed out** or
+**Not set**. A model at its reserve still launches. A pool never spends a
+reserve, so it says how many of its members are ready and **Cannot run** once
+none is. **Usage unknown** means T3 has no usage reading for the instance.
+The bar shows the usage left on an instance, with a tick at its
+[reserve](config.md#instance-reserves). When a job cannot run, its row gives
+the reason.
+
+Choose **Change** to edit a row in place. After an edit, **Unsaved** shows
+the old and the new choice with **Discard** and the Save button, and the row
+stays open until you use one of them. Each model saves
 separately and applies on the next launch or question. Ticket and Worker
 write `models.ticket` and `models.worker` in the workflow config. Ask writes
 `config.json`, so its Save waits until you save or discard pending service
@@ -2345,8 +2356,9 @@ change. A model's Save button only saves that model. To decide when work
 starts, follow **Choose when Flow launches issues** to **Launch mode**.
 
 **Worker launches** sets the model a ticket launches its pull request workers
-with, as a specific model or a pool, like the ticket picker. The saved choice
-shows `user config` when set and `default` when `models.worker` is unset. The default is the same one `wf.slot("models")`
+with, as a specific model or a pool, like the ticket picker. The open row
+names where the saved choice comes from: `user config` when set and `default`
+when `models.worker` is unset. The default is the same one `wf.slot("models")`
 gives workers: `claude-opus-5-5` at high effort when T3 offers it on Claude,
 and otherwise the provider's default model, shown as "provider default".
 **Use workflow default** removes `models.worker` from the user config, as

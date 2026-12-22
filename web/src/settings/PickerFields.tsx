@@ -21,7 +21,7 @@ export function LineText({ line }: { line: Pick<Line, "text" | "warn"> }) {
   return (
     <>
       {line.text}
-      {" · "}
+      <span className="md-sep"> · </span>
       <span className="rwarn" data-part="reserve">
         <span className="rdot" data-status="reserve" aria-hidden="true" />
         {line.warn}

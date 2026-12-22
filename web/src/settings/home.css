@@ -41,7 +41,13 @@
 .conf-launch-row:is([data-health="broken"], [data-health="limited"]) .conf-launch-name { font-weight: 650; }
 .conf-launch-model { color: var(--fg); font-weight: 500; text-align: left; }
 .conf-launch-row[data-health="unset"] .conf-launch-model { color: var(--fg-2); font-weight: 400; }
-.conf-launch-meter { display: grid; gap: 3px; justify-items: end; }
+.conf-launch-meter { display: grid; gap: 1px; }
+.conf-launch-meter > span {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; line-height: 15px; font-variant-numeric: tabular-nums; color: var(--fg-2);
+}
+.conf-launch-meter > [data-kind="reserve"] { color: var(--need); }
+.conf-launch-meter > :is([data-kind="limited"], [data-kind="broken"]) { color: var(--fail); }
 .conf-launch-pill { justify-self: end; }
 
 .conf-personal-strip {
@@ -58,7 +64,8 @@
 }
 .conf-personal-tile:first-child { border-left: 0; }
 .conf-personal-k { color: var(--fg-2); font-size: 13px; }
-.conf-personal-v { color: var(--fg); font-weight: 600; font-size: 13px; }
+.conf-personal-v { margin-left: auto; color: var(--fg); font-weight: 600; font-size: 13px; }
+.conf-personal-tile > .ico { flex: none; align-self: center; transform: rotate(-90deg); color: var(--fg-2); }
 
 @media (hover: hover) {
   .conf-destination:hover { background: var(--surface-hover); }
