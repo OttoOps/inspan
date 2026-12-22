@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cardKey, launchAgainFailed, type IssueLaunchConfirm, type IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
@@ -10,7 +10,9 @@ import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { sameTarget, useInspector, type InspectTarget } from "../panes/inspect";
-import { markOf, pendingActs, stateWord, WORDS } from "../panes/issues";
+import { pendingActs, WORDS } from "../panes/issues";
+import { ticketStage } from "../panes/journey";
+import { Journey } from "../panes/Journey";
 import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
@@ -20,13 +22,13 @@ import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
-import { age, choiceMeanings, reviewChoices, FlowIndex, safeUrl, shortRef } from "../panes/needs";
+import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { ProgressMeter } from "../panes/ProgressMeter";
 import { ProjectStatus } from "../panes/ProjectStatus";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
-import { ticketState, titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
+import { titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
 import { useBoard, useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
@@ -77,9 +79,12 @@ import {
   targetKey,
   ticketCards,
   ticketIds,
+  ticketJourney,
+  ticketStory,
   noteOf,
   prExact,
   prPart,
+  requestedChanges,
   prPathRef,
   refNamer,
   stepOf,
@@ -88,6 +93,7 @@ import {
   ticketRef,
   workerIds,
   workerKey,
+  workerMins,
   zoomName,
   zoomPrs,
   zoomTickets,
@@ -102,11 +108,14 @@ import {
 import { epicRef } from "../graph/model";
 import { useOpenRun } from "../graph/RunDialog";
 import { useTraceOnGraph } from "../graph/trace";
+import { DecisionCard, FullMsgBtn } from "./DecisionPanel";
 import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
 import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, RefuseContext, Sec, T3Link, type Disclosure } from "./parts";
+import { FlowArrow, JourneyStrip, StoryTimeline } from "./StoryTrack";
 import { growFrom, settleIn } from "../layout/grow";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
+import { still, timing } from "../layout/spring";
 import "./inspector.css";
 
 export interface InspectorDrawerProps {
@@ -302,38 +311,10 @@ function FullBtn({ c }: { c: PlacedCard }) {
   );
 }
 
-function choiceWord(word: string) {
-  return /^(retry|drop|merge|hold)$/.test(word) ? word[0]!.toUpperCase() + word.slice(1) : word;
-}
-
 function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; env: Env }) {
-  const k = cardView(c);
-  const pair = !c.escalation && !c.exception && !c.loosePr ? choiceMeanings(c, k.ask.detail, null) : null;
-  const review = reviewChoices(c);
-  const choices = review ?? (pair && pair.note !== k.ask.detail ? pair : null);
-  const why = review?.issue ?? pair?.note ?? k.ask.detail;
-  const jump = choices ? "Review choices for card" : "Go to card";
   return (
-    <li className="insp-card insp-request" data-inspected={inspected ? "true" : undefined} data-tone={k.mark}>
-      {choices && c.kind === "blocker" ? <span className="sr">{k.word}</span> : <Mark state={k.mark} word={k.word} pill />}
-      <span className="insp-dq">{review?.question ?? k.ask.ask}</span>
-      {why ? <span className="insp-meta">{why}</span> : null}
-      {choices ? (
-        <dl className="insp-choices">
-          {choices.meanings.map((meaning, i) => (
-            <Fragment key={c.options[i]}>
-              <dt>{choiceWord(c.options[i]!)}</dt>
-              <dd>{meaning}</dd>
-            </Fragment>
-          ))}
-        </dl>
-      ) : null}
-      <span className="insp-cacts">
-        <Btn className="insp-btn insp-review" label={`${jump} ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
-          {choices ? "Review choices" : "Go to card"}
-        </Btn>
-        <FullBtn c={c} />
-      </span>
+    <li className="insp-card-li" data-inspected={inspected ? "true" : undefined}>
+      <DecisionCard c={c} inspected={inspected} ctx={env.ctx} goCard={env.goCard} say={env.say} />
     </li>
   );
 }
@@ -526,10 +507,12 @@ function SuggestedLinks({ n, s, env }: { n: GraphNode; s: Suggested; env: Env })
   );
 }
 
-function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
+function DepsSec({ n, env, extra }: { n: GraphNode; env: Env; extra?: ReactNode }) {
   const deps = depsOf(n, env.ctx);
+  const canEdit = !!(n.repo && typeof n.number === "number" && (env.ctx.fx.view?.graph?.nodes.length ?? 0) > 0);
+  const quietEmpty = !deps.rows.length && !deps.warnings.length && !deps.suggested.total && !deps.lane;
   return (
-    <Sec uid={env.uid} name="deps" title="Dependencies">
+    <Sec uid={env.uid} name="deps" title="Dependencies" quietHead={quietEmpty}>
       {deps.lane ? <p className="insp-lane">{deps.lane}</p> : null}
       {deps.warnings.length ? (
         <div className="insp-warns" role="status">
@@ -542,11 +525,18 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
           </ul>
         </div>
       ) : null}
-      <div className="insp-deps">
-        {deps.rows.length ? (
-          deps.rows.map((r) => (
+      {deps.rows.length || deps.suggested.total ? (
+        <div className="insp-deps">
+          {deps.rows.map((r) => (
             <div key={r.key} className="insp-dep" data-dep={r.key} role="group" aria-label={`${r.name}, ${plural(r.list.length, "issue")}`}>
-              <span>{r.name}</span>
+              <span className="insp-dep-k">
+                {r.key === "blockedBy" || r.key === "parent" || r.key === "prStack" || r.key === "fileConflict" ? (
+                  <FlowArrow dir="in" />
+                ) : (
+                  <FlowArrow dir="out" />
+                )}
+                <span>{r.name}</span>
+              </span>
               <ul>
                 {r.list.map((e) => (
                   <li key={`${e.id}|${e.detail}`}>
@@ -560,13 +550,22 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
                 ) : null}
               </ul>
             </div>
-          ))
-        ) : (
-          <p className="insp-meta">No dependencies recorded.</p>
-        )}
-        <SuggestedLinks key={n.id} n={n} s={deps.suggested} env={env} />
-      </div>
-      {n.repo && typeof n.number === "number" && (env.ctx.fx.view?.graph?.nodes.length ?? 0) > 0 ? <DepEdit key={n.id} n={n} say={env.say} /> : null}
+          ))}
+          <SuggestedLinks key={n.id} n={n} s={deps.suggested} env={env} />
+        </div>
+      ) : null}
+      {quietEmpty ? (
+        <div className="insp-deps-foot">
+          <p className="insp-meta">No dependencies</p>
+          {extra}
+          {canEdit ? <DepEdit key={n.id} n={n} say={env.say} /> : null}
+        </div>
+      ) : (
+        <>
+          {extra}
+          {canEdit ? <DepEdit key={n.id} n={n} say={env.say} /> : null}
+        </>
+      )}
     </Sec>
   );
 }
@@ -607,96 +606,166 @@ function DownSec({ n, env }: { n: GraphNode | null; env: Env }) {
   );
 }
 
-function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; left: string; env: Env }) {
+function TicketHead({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; env: Env }) {
   const { ctx } = env;
   const cards = ticketCards(t, ctx, settled);
-  const st = settled ? "done" : ticketState(t, cards);
   const workers = sortedWorkers(t, cards);
   const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
   const pr = ticketPr(t, fw, sub.pr);
-  const gn = flowNodeOf({ kind: "ticket", t, settled }, ctx);
+  const journey = ticketJourney(t, cards, settled, pr, ctx.now);
   const ext = !settled && !t.done && !!t.thread && externalThreads(ctx).has(t.thread);
+  const paused = !settled && !t.done && !!t.paused;
+  const prPill = !cards.length || requestedChanges(pr);
+  const prInline = prPill || paused || ext ? (
+    <>
+      {prPill ? <PrPill pr={pr} owner={t.label} scope="top" panel={`${env.uid}-rc-top`} dis={env.dis} /> : null}
+      {paused ? <Mark state="pause" word="paused" pill /> : null}
+      {ext ? (
+        <span title={EXTERNAL_TIP}>
+          <Mark state="external" word="external" pill />
+        </span>
+      ) : null}
+    </>
+  ) : null;
+  return (
+    <div className="insp-head-station">
+      <JourneyStrip journey={journey} prSlot={prInline} now={ctx.now} hasDecision={cards.length > 0} />
+      <RcPanel pr={pr} scope="top" id={`${env.uid}-rc-top`} dis={env.dis} />
+    </div>
+  );
+}
+
+function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; left: string; env: Env }) {
+  const { ctx } = env;
+  const cards = ticketCards(t, ctx, settled);
+  const workers = sortedWorkers(t, cards);
+  const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
+  const pr = ticketPr(t, fw, sub.pr);
+  const story = ticketStory(t, cards, settled, ctx);
+  const gn = flowNodeOf({ kind: "ticket", t, settled }, ctx);
   const prl = livePr(pr);
   const gh = ticketIssueUrl(t);
   const link = safeUrl(t.link);
   const last = t.last as Last | null | undefined;
-  const cut = isCut(last);
-  const handle = cut ? (last?.handle ?? null) : null;
-  const lastWord = last ? (LAST_WORD[last.kind ?? ""] ?? "Latest message") + (last.kind === "gate" && (last.dismissed || last.answered) ? (last.dismissed ? ", dismissed" : ", answered") : "") : "";
+  const latest = (t.latest && t.latest !== t.last ? t.latest : null) as Last | null;
+  const primaryMsg = latest?.head ? latest : last;
+  const cut = isCut(primaryMsg);
+  const handle = cut ? (primaryMsg?.handle ?? null) : null;
+  const lastWord = primaryMsg
+    ? (LAST_WORD[primaryMsg.kind ?? ""] ?? "Latest message") +
+      (primaryMsg.kind === "gate" && (primaryMsg.dismissed || primaryMsg.answered) ? (primaryMsg.dismissed ? ", dismissed" : ", answered") : "")
+    : "Activity";
+  const hasStory = story.steps.length > 0 || !!primaryMsg;
+  const grp = hitGroup({ kind: "ticket", t, settled }, ctx);
+  const grpRow = grp ? initRowOf({ kind: "init", g: grp }, ctx) : null;
+
+  const actionsBar = (
+    <div className="insp-acts" role="group" aria-label="Actions">
+      {gh ? <IssueLink href={gh} label={t.label} tracker={t.tracker} /> : null}
+      {prl ? (
+        <ExtLink className="insp-btn" href={prl.url} label={`Open ${changeRef(prl)} for ${t.label} ${onForge(prl.url)}`} title={`${changeRef(prl)} ${onForge(prl.url)}`}>
+          {changeRef(prl) + forgeTag(prl.url)}
+          <Icon name="open" small />
+        </ExtLink>
+      ) : null}
+      {link ? (
+        <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${t.label}`}>
+          T3 thread
+          <Icon name="open" small />
+        </T3Link>
+      ) : null}
+      {!settled && !t.done && t.thread && t.joined !== false ? <PauseBtn thread={t.thread} paused={!!t.paused} label={t.label} env={env} /> : null}
+      {!settled ? <LaunchBtns t={t} label={t.label} env={env} /> : null}
+      {!settled && t.done && t.thread ? <ActBtn action={{ kind: "settle", thread: t.thread }} text="Settle" label={`Settle ${t.label}`} env={env} /> : null}
+      {settled && t.thread ? <ActBtn action={{ kind: "restore", thread: t.thread }} text="Restore" label={`Restore ${t.label}`} env={env} /> : null}
+    </div>
+  );
+
+  const workersSec = workers.length ? (
+    <Sec uid={env.uid} name="workers" title="Workers" n={workers.length}>
+      <ul className="insp-list insp-crew">
+        {workers.map((w, i) => (
+          <WorkerItem key={workerKey(w) || i} w={w} t={t} cards={cards} inspected={!!sub.worker && sub.worker === workerKey(w)} alone={workers.length === 1} panel={`${env.uid}-rc-w${i}`} env={env} />
+        ))}
+      </ul>
+    </Sec>
+  ) : null;
+
+  const timelineSec = hasStory ? (
+    <Sec uid={env.uid} name="latest" title={primaryMsg ? lastWord : "Timeline"} n={story.steps.length > 1 ? story.steps.length : undefined}>
+      <StoryTimeline
+        story={story}
+        now={ctx.now}
+        latestBody={
+          primaryMsg ? (
+            <MsgBody head={primaryMsg.head ?? ""} handle={handle} at={primaryMsg.iso} env={env} />
+          ) : story.entries[0]?.text ? (
+            <MsgBody head={story.entries[0].text} handle={null} at={story.entries[0].iso} env={env} />
+          ) : null
+        }
+        latestMeta={
+          primaryMsg ? (
+            <Meta parts={[<Age key="a" iso={primaryMsg.iso} local={primaryMsg.at} now={ctx.now} />, msgSaid(handle ? env.msg(handle) : undefined)]} />
+          ) : story.entries[0] ? (
+            <Meta
+              parts={[
+                story.entries[0].stage,
+                <Age key="a" iso={story.entries[0].iso} local={story.entries[0].local} now={ctx.now} />,
+                t.activeSlots && t.activeSlots > 1 ? `${t.activeSlots} slots` : null,
+              ]}
+            />
+          ) : null
+        }
+      />
+    </Sec>
+  ) : null;
+
   return (
     <>
-      <Pills
-        mark={markOf(st, cards)}
-        word={settled ? "settled" : stateWord(t, st)}
-        pr={pr}
-        owner={t.label}
-        paused={!settled && !t.done && !!t.paused}
-        ext={ext}
-        place={placeOf(t.repo, t.project)}
-        node={gn}
-        env={env}
-      />
-      <RcPanel pr={pr} scope="top" id={`${env.uid}-rc-top`} dis={env.dis} />
-      <div className="insp-acts" role="group" aria-label="Actions">
-        {gh ? <IssueLink href={gh} label={t.label} tracker={t.tracker} /> : null}
-        {prl ? (
-          <ExtLink className="insp-btn" href={prl.url} label={`Open ${changeRef(prl)} for ${t.label} ${onForge(prl.url)}`} title={`${changeRef(prl)} ${onForge(prl.url)}`}>
-            {changeRef(prl) + forgeTag(prl.url)}
-            <Icon name="open" small />
-          </ExtLink>
-        ) : null}
-        {link ? (
-          <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${t.label}`}>
-            T3 thread
-            <Icon name="open" small />
-          </T3Link>
-        ) : null}
-        {!settled && !t.done && t.thread && t.joined !== false ? <PauseBtn thread={t.thread} paused={!!t.paused} label={t.label} env={env} /> : null}
-        {!settled ? <LaunchBtns t={t} label={t.label} env={env} /> : null}
-        {!settled && t.done && t.thread ? <ActBtn action={{ kind: "settle", thread: t.thread }} text="Settle" label={`Settle ${t.label}`} env={env} /> : null}
-        {settled && t.thread ? <ActBtn action={{ kind: "restore", thread: t.thread }} text="Restore" label={`Restore ${t.label}`} env={env} /> : null}
-      </div>
       {left ? <p className="insp-gone">{left}</p> : null}
+
       {cards.length ? (
-        <Sec uid={env.uid} name="needs" title="Needs you" n={cards.length}>
-          <ul className="insp-list">
+        <Sec uid={env.uid} name="needs" title="Needs you" n={cards.length} quietHead={cards.length === 1}>
+          <ul className="insp-list insp-dc-list">
             {cards.map((c) => (
               <CardItem key={c.id} c={c} inspected={sub.card === c.id && isTargetCard(sub, c)} env={env} />
             ))}
           </ul>
         </Sec>
       ) : null}
+
+      {actionsBar}
+
       {t.plan?.id || cards.some((c) => c.plan) ? <PlanSec brief={t.plan?.id ? t.plan : null} cards={cards} label={t.label} env={env} /> : null}
+
+      {fw ? workersSec : timelineSec}
+      {fw ? timelineSec : workersSec}
+
+      {!cards.length && grp && grpRow ? (
+        <div className="insp-ctx-bar">
+          <Btn className="insp-link insp-ctx-name" label={`Inspect initiative ${zoomName(grp)}`} onClick={() => env.go({ kind: "init", key: grp.id })}>
+            {zoomName(grp)}
+          </Btn>
+          <ProgressMeter x={grpRow} />
+        </div>
+      ) : null}
+
       <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
-      {last ? (
-        <Sec uid={env.uid} name="latest" title={lastWord}>
-          <MsgBody head={last.head ?? ""} handle={handle} at={last.iso} env={env} />
-          <Meta parts={[<Age key="a" iso={last.iso} local={last.at} now={ctx.now} />, msgSaid(handle ? env.msg(handle) : undefined)]} />
-        </Sec>
-      ) : null}
-      {workers.length ? (
-        <Sec uid={env.uid} name="workers" title="Workers" n={workers.length}>
-          <ul className="insp-list">
-            {workers.map((w, i) => (
-              <WorkerItem key={workerKey(w) || i} w={w} t={t} cards={cards} inspected={!!sub.worker && sub.worker === workerKey(w)} panel={`${env.uid}-rc-w${i}`} env={env} />
-            ))}
-          </ul>
-        </Sec>
-      ) : null}
-      {gn && !settled ? <OptInSwitch n={gn} say={env.say} /> : null}
-      {gn ? <DepsSec n={gn} env={env} /> : null}
+      {gn ? <DepsSec n={gn} env={env} extra={!settled ? <OptInSwitch n={gn} say={env.say} /> : null} /> : null}
     </>
   );
 }
 
-function WorkerItem({ w, t, cards, inspected, panel, env }: { w: Worker; t: Ticket; cards: readonly PlacedCard[]; inspected: boolean; panel: string; env: Env }) {
+function WorkerItem({ w, t, cards, inspected, alone, panel, env }: { w: Worker; t: Ticket; cards: readonly PlacedCard[]; inspected: boolean; alone: boolean; panel: string; env: Env }) {
   const st = workerState(w, cards);
+  const mins = workerMins(w, st, env.ctx.now);
   const name = shortLabel(w, t);
   const link = safeUrl(w.link);
   const scope = `w:${workerKey(w)}`;
+  const up = w.upAt && Date.parse(w.upAt) ? age(w.upAt, env.ctx.now) : (w.lastUp ?? "");
   return (
-    <li className="insp-w" data-worker={workerKey(w)} data-inspected={inspected ? "true" : undefined}>
-      <Mark state={st} word={WORDS[st]} pill />
+    <li className="insp-w" data-worker={workerKey(w)} data-inspected={inspected ? "true" : undefined} data-state={st}>
+      <Mark state={st} word={WORDS[st]} mins={mins} pill />
       <span className="insp-wn" title={w.label}>
         {link ? (
           <T3Link href={link} label={`Open worker thread ${w.label ?? name}, ${WORDS[st]}`}>
@@ -705,6 +774,8 @@ function WorkerItem({ w, t, cards, inspected, panel, env }: { w: Worker; t: Tick
         ) : (
           name
         )}
+        {inspected && !alone ? <span className="insp-w-focus">selected</span> : null}
+        {up ? <span className="insp-w-age num">{up}</span> : null}
       </span>
       <span className="insp-wa">
         <PrPill pr={w.pr} owner={w.label ?? name} scope={scope} panel={panel} dis={env.dis} />
@@ -723,6 +794,7 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
   return (
     <>
       <Pills mark={k.mark} word={k.word} pr={null} owner={c.label ?? c.id} paused={false} ext={false} place={placeOf(c.repo, c.project)} node={null} env={env} />
+      <DecisionCard c={c} standalone ctx={env.ctx} goCard={env.goCard} say={env.say} />
       <div className="insp-acts" role="group" aria-label="Actions">
         {l && href ? (
           <ExtLink className="insp-btn" href={href} label={`${l.text} for card ${cardLabel(c)}`}>
@@ -1083,11 +1155,40 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
   const node = thread ? null : graphNode(env.ctx, a.ref);
   const filter = useBoardFilter();
   const wakes = until !== null ? `Snoozed, wakes ${wakeText(until, env.ctx.now)}` : a.snoozed ? "Snoozed" : "";
+  const goTo = (id: string) => (filter.on && !filter.card(a.c) ? env.say(`${a.c.id} is hidden by the filter. Clear the filter to reach it.`) : env.goCard(id));
+  if (!a.snoozed) {
+    const refEl = thread ? (
+      <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go({ kind: "ticket", key: thread, worker: null, card: a.c.id })}>
+        {ref}
+      </Btn>
+    ) : node ? (
+      <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go(graphTarget(node, env.ctx))}>
+        {ref}
+      </Btn>
+    ) : (
+      <span className="insp-zk">{ref}</span>
+    );
+    const foot = (
+      <>
+        <FullMsgBtn c={a.c} />
+        <Btn className="insp-btn insp-quiet" label={`Go to card ${cardLabel(a.c)} in Needs you`} onClick={() => goTo(a.c.id)}>
+          {`Go to card ${a.c.id}`}
+        </Btn>
+      </>
+    );
+    return (
+      <li className="insp-card-li insp-init-ask" data-ask-item={a.c.id} data-gone={k.gone ? "" : undefined}>
+        <Held gone={k.gone} said={`${a.c.id} for ${ref} is no longer waiting.`} env={env}>
+          <DecisionCard c={a.c} standalone within refSlot={refEl} footerSlot={foot} ctx={env.ctx} goCard={goTo} say={env.say} />
+        </Held>
+      </li>
+    );
+  }
   return (
-    <li className="insp-card" data-ask-item={a.c.id} data-snoozed={a.snoozed ? "" : undefined} data-gone={k.gone ? "" : undefined}>
+    <li className="insp-card insp-snoozed-card" data-ask-item={a.c.id} data-snoozed="" data-gone={k.gone ? "" : undefined}>
       <Held gone={k.gone} said={`${a.c.id} for ${ref} is no longer waiting.`} env={env}>
         <span className="insp-cask">
-          <Mark state={a.snoozed ? "wait" : v.mark} word={a.snoozed ? "snoozed" : v.word} pill />
+          <Mark state="wait" word="snoozed" pill />
           {thread ? (
             <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go({ kind: "ticket", key: thread, worker: null, card: a.c.id })}>
               {ref}
@@ -1103,8 +1204,7 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
         <span className="insp-dq">{v.ask.ask}</span>
         {wakes || a.c.readyWhen ? <span className="insp-meta">{[wakes, a.c.readyWhen ? `ready when ${a.c.readyWhen}` : ""].filter(Boolean).join(" · ")}</span> : null}
         <span className="insp-cacts">
-          {a.snoozed ? null : <FullBtn c={a.c} />}
-          <Btn label={`Go to card ${cardLabel(a.c)} in Needs you`} onClick={() => (filter.on && !filter.card(a.c) ? env.say(`${a.c.id} is hidden by the filter. Clear the filter to reach it.`) : env.goCard(a.c.id))}>
+          <Btn className="insp-btn insp-quiet" label={`Go to card ${cardLabel(a.c)} in Needs you`} onClick={() => goTo(a.c.id)}>
             {`Go to card ${a.c.id}`}
           </Btn>
         </span>
@@ -1146,11 +1246,18 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const ticket = (r: { t: Ticket }, worker: string | null = null, pr: string | null = null): InspectTarget => ({ kind: "ticket", key: r.t.thread ?? "", worker, ...(pr ? { pr } : {}) });
   return (
     <>
-      <p className="insp-zhead">
-        <ProjectStatus x={x} />
-        <span className="num">{slotsText(x)}</span>
-      </p>
-      {x.why ? <p className="insp-zwhy">{x.why}</p> : null}
+      <div className="insp-init-hero">
+        <p className="insp-zhead">
+          <ProjectStatus x={x} />
+          <span className="num">{slotsText(x)}</span>
+        </p>
+        {x.why ? <p className="insp-zwhy">{x.why}</p> : null}
+        <Sec uid={env.uid} name="zprog" title={g.init?.runId ? "Run progress" : "Progress"}>
+          <div className="insp-zprog">
+            <ProgressMeter x={x} expanded />
+          </div>
+        </Sec>
+      </div>
       {x.dependency ? (
         <Sec uid={env.uid} name="zdeps" title={graphStale ? "Last known dependencies" : "What’s blocking this"}>
           <p className="insp-meta">{x.dependency.issue.id} · {x.dependency.issue.title || x.name}</p>
@@ -1169,14 +1276,9 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
           {x.dependency.unlisted ? <p className="insp-meta">More dependencies are not listed.</p> : null}
         </Sec>
       ) : null}
-      <Sec uid={env.uid} name="zprog" title={g.init?.runId ? "Run progress" : "Progress"}>
-        <div className="insp-zprog">
-          <ProgressMeter x={x} expanded />
-        </div>
-      </Sec>
       {asks.length ? (
         <Sec uid={env.uid} name="zasks" title="Needs you" n={[due ? `${due} due` : "", later ? `${later} snoozed` : ""].filter(Boolean).join(" · ")}>
-          <ul className="insp-list">
+          <ul className="insp-list insp-dc-list">
             {asks.map((k) => (
               <AskItem key={k.key} k={k} name={name} env={env} />
             ))}
@@ -1277,6 +1379,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                       {it.r.watcher ? <span className="insp-zw">epic watcher</span> : null}
                     </Btn>
                     <span className="insp-zr">
+                      <Journey at={ticketStage(it.r.t)} tone={it.pill[0]} />
                       {step ? <span className="num">{step}</span> : null}
                       <Mark state={it.pill[0]} word={it.pill[1]} pill />
                     </span>
@@ -1297,7 +1400,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
       ) : null}
       {prs.length ? (
         <Sec uid={env.uid} name="zprs" title="PR chain" n={prs.filter((k) => !k.gone).length}>
-          <ul className="insp-zl">
+          <ul className="insp-zl insp-zpr-list">
             {prs.map(({ key, x: r, gone }) => {
               const src = r.w ?? r.t;
               const exact = r.pr ? prExact(r.pr, name) : "";
@@ -1317,9 +1420,9 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                         <span className="insp-zt">{prTitle(r)}</span>
                       </Btn>
                     </span>
-                    <span className="insp-zr">
+                    <span className="insp-zr insp-zpr-meta">
                       {part ? <span className="num">{part}</span> : null}
-                      <span>{name(ticketRef(r.t))}</span>
+                      <span className="insp-zk">{name(ticketRef(r.t))}</span>
                       <Mark state={r.s.mark} word={cap(r.s.word)} pill />
                       <Age iso={src.upAt} local={src.lastUp} now={ctx.now} />
                     </span>
@@ -1508,8 +1611,16 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
     if (!fresh || !opened) return;
     const from = rose.current;
     rose.current = null;
-    if (from && dialog.current && !wasOpen.current && !dockedRef.current) growFrom(dialog.current, from);
-    else if (from) settleIn(body.current);
+    const isPhoneSheet = !!document.querySelector(".phone-bar");
+    if (from && dialog.current && !wasOpen.current && !dockedRef.current && !isPhoneSheet) {
+      growFrom(dialog.current, from);
+      if (body.current && !still() && typeof body.current.animate === "function") {
+        body.current.animate(
+          [{ opacity: 0, translate: "0 8px" }, { opacity: 0, offset: 0.2 }, { opacity: 1, translate: "0 0" }],
+          timing("move"),
+        );
+      }
+    } else if (from) settleIn(body.current);
     wasOpen.current = true;
     setErr(null);
     for (const [k, v] of msgs.current) if (v.state === "error") msgs.current.delete(k);
@@ -1733,6 +1844,16 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
     }
   };
 
+  const ticketMeta =
+    shownHit.kind === "ticket"
+      ? (() => {
+          const pl = placeOf(shownHit.t.repo, shownHit.t.project);
+          const gn = flowNodeOf(shownHit, shownCtx);
+          const ms = gn?.milestone?.title ? gn.milestone : null;
+          return { pl, priority: gn?.priority ?? null, ms };
+        })()
+      : null;
+
   return (
     <>
       {region}
@@ -1779,10 +1900,37 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
               </span>
               {head.tag ? <span className="insp-tag">{head.tag}</span> : null}
               <IdChips ids={head.ids} owner={head.id} repo={shownHit.kind === "ticket" ? shownHit.t.repo : null} />
+              {ticketMeta ? (
+                <span className="insp-facts">
+                  {ticketMeta.pl.repo ? (
+                    <span className="insp-fact" title={`Repository ${ticketMeta.pl.repo}`}>
+                      {ticketMeta.pl.repo}
+                    </span>
+                  ) : null}
+                  {ticketMeta.pl.project ? (
+                    <span className="insp-fact" title={`Project ${ticketMeta.pl.project}`}>
+                      {ticketMeta.pl.project}
+                    </span>
+                  ) : null}
+                  {ticketMeta.priority ? (
+                    <span className="insp-fact" title="Priority from its priority: label">
+                      {`priority: ${ticketMeta.priority}`}
+                    </span>
+                  ) : null}
+                  {ticketMeta.ms ? (
+                    <span className="insp-fact" title={`Milestone ${ticketMeta.ms.title}${ticketMeta.ms.dueOn ? `, due ${ticketMeta.ms.dueOn.slice(0, 10)}` : ""}`}>
+                      {ticketMeta.ms.title}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
             </p>
             <h2 id={titleId} ref={title} tabIndex={-1}>
               {heading}
             </h2>
+            {shownHit.kind === "ticket" && sub.kind === "ticket" ? (
+              <TicketHead t={shownHit.t} settled={shownHit.settled} sub={sub} env={env} />
+            ) : null}
           </div>
           <div ref={body} className="insp-body">
             {gone ? (

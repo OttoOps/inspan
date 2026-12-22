@@ -6,16 +6,20 @@ import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardKey, cardThread, decisionOf } from "../api/board";
 import { changeNum, forgeLabel, gitlabIssueUrl, onForge } from "../forge";
+import { feedHead, feedKey, feedOf, type FeedEntry } from "../panes/activity";
 import { wakeAt } from "../panes/attention";
+import { feedTime } from "../panes/digest";
 import { investigations, rollupGroup, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
-import { issueLayout, markOf, noteBy, noteOf as noteText, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
+import { issueLayout, lastAt, markOf, noteBy, noteOf as noteText, prChip, runningAt, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
+import { prChecks, silentAt, stageWord, ticketStage } from "../panes/journey";
 import type { MarkState } from "../panes/Mark";
 import { findNew } from "../panes/newIssues";
 import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, tidy, untok, type Ask, type FlowIndex } from "../panes/needs";
 import { projectsOf, type Project, type ProjectSource } from "../panes/projects";
 import { livePr, prExec, prRepoName, prRows, prState, routeOf, type LivePr, type PrRow } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
+import { entryTone, HOUR_MS, markToTone, stepStage, type StoryStep, type StoryTone } from "../panes/story";
 import {
   AD_HOC,
   offersOf,
@@ -179,8 +183,10 @@ export function ticketIssueUrl(t: Pick<Ticket, "issue" | "label" | "repo" | "tra
 
 export function partTag(t: Ticket, w: Worker | null): string {
   const tagOf = (x: Worker) => {
-    const m = /\bPR \d+\/\d+\b/.exec(x.label ?? "");
-    return m ? m[0] : /^\d+\/\d+$/.test(x.part ?? "") ? `PR ${x.part}` : "";
+    const m = /\bPR (\d+)\/(\d+)\b/.exec(x.label ?? "");
+    if (m && Number(m[2]) > 1) return m[0];
+    const p = /^(\d+)\/(\d+)$/.exec(x.part ?? "");
+    return p && Number(p[2]) > 1 ? `PR ${p[0]}` : "";
   };
   const ws = ((t.workers ?? []) as Worker[]).filter(tagOf);
   const pick = w ?? ws.filter((x) => !x.done).pop() ?? ws[ws.length - 1];
@@ -225,7 +231,175 @@ export function requestedChanges(raw: TreePr | null | undefined): Rc | null {
 export const rcCount = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function splitTone(pr: TreePr): MarkState {
-  return prExec(pr) ?? "pr-review";
+  const chip = prChip(pr);
+  return chip?.mark ?? prExec(pr) ?? "pr-review";
+}
+
+export function workerMins(w: Pick<Worker, "upAt">, state: TicketState, now: number): number | null {
+  if (state !== "run" || !w.upAt) return null;
+  const t = Date.parse(w.upAt);
+  return Number.isFinite(t) ? Math.max(0, Math.round((now - t) / 60_000)) : null;
+}
+
+export interface TicketJourney {
+  stage: number;
+  stageLabel: string;
+  tone: MarkState;
+  word: string;
+  mins: number | null;
+  ageIso: string | null;
+  ageLocal: string | null;
+  silent: boolean;
+  checks: [MarkState, string][];
+}
+
+export function ticketJourney(t: Ticket, cards: readonly PlacedCard[], settled: boolean, pr: TreePr | null, now: number): TicketJourney {
+  const st = settled ? "done" : ticketState(t, cards);
+  const stage = settled ? 4 : ticketStage(t);
+  const tone: MarkState = settled ? "done" : markOf(st, cards);
+  const word = settled ? "settled" : stateWord(t, st);
+  const runAt = st === "run" ? runningAt(t) : null;
+  const at = lastAt(t, cards);
+  const refIso = runAt ?? at.iso;
+  const refMs = refIso ? Date.parse(refIso) : NaN;
+  const mins = Number.isFinite(refMs) ? Math.max(0, Math.round((now - refMs) / 60_000)) : null;
+  const silent = !settled && silentAt(stage, st, mins, cards);
+  const checks = pr ? prChecks(pr) : [];
+  return {
+    stage,
+    stageLabel: stageWord(stage),
+    tone,
+    word,
+    mins: st === "run" ? mins : null,
+    ageIso: at.iso,
+    ageLocal: at.local,
+    silent,
+    checks,
+  };
+}
+
+export interface TimelineEntry {
+  key: string;
+  at: number;
+  iso: string | null;
+  local: string | null;
+  stage: string;
+  text: string;
+  tone: StoryTone;
+  sub: string;
+  handle: string | null;
+}
+
+export interface TicketStory {
+  steps: StoryStep[];
+  entries: TimelineEntry[];
+  windowStart: number;
+  windowEnd: number;
+}
+
+export function ticketStory(t: Ticket, cards: readonly PlacedCard[], settled: boolean, c: Ctx): TicketStory {
+  const windowEnd = c.now;
+  const windowStart = c.now - HOUR_MS;
+  const st = settled ? "done" : ticketState(t, cards);
+  const headTone = markToTone(settled ? "done" : markOf(st, cards));
+  const feed = feedOf(c.board);
+  const matched = t.thread ? feed.filter((f) => f.ticket === t.thread) : [];
+  const entries: TimelineEntry[] = matched.map((f, idx) => {
+    const at = feedTime(f);
+    const sub = f.label && f.label !== t.label ? f.label.replace(new RegExp(`^${t.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`), "") : "";
+    const tone: StoryTone = idx === 0 && !settled ? headTone : entryTone(f);
+    return {
+      key: feedKey(f),
+      at,
+      iso: f.iso ?? null,
+      local: f.at ?? null,
+      stage: stepStage(f, sub),
+      text: feedHead(f.head, sub),
+      tone,
+      sub,
+      handle: f.handle ?? null,
+    };
+  });
+
+  const last = (t.latest ?? t.last) as Last | null | undefined;
+  const fallbackLast = t.last && t.last !== last ? (t.last as Last) : null;
+  for (const msg of [last, fallbackLast]) {
+    if (!msg?.head) continue;
+    const msgMs = msg.iso ? Date.parse(msg.iso) : 0;
+    const dup = entries.some(
+      (e) =>
+        (msg.handle && e.handle === msg.handle) ||
+        (msgMs > 0 && e.at > 0 && Math.abs(e.at - msgMs) < 90_000 && e.text.slice(0, 28).toLowerCase() === tidy(msg.head ?? "").slice(0, 28).toLowerCase()),
+    );
+    if (!dup) {
+      const fEntry: FeedEntry = { head: msg.head, kind: msg.kind, iso: msg.iso, at: msg.at, handle: msg.handle };
+      entries.push({
+        key: msg.handle || `msg:${msg.iso ?? msg.at ?? entries.length}`,
+        at: Number.isFinite(msgMs) ? msgMs : 0,
+        iso: msg.iso ?? null,
+        local: msg.at ?? null,
+        stage: LAST_WORD[msg.kind ?? ""] ?? stepStage(fEntry, ""),
+        text: tidy(msg.head),
+        tone: entries.length === 0 ? headTone : entryTone(fEntry),
+        sub: "",
+        handle: msg.handle ?? null,
+      });
+    }
+  }
+
+  if (!entries.length) {
+    const upMs = t.upAt ? Date.parse(t.upAt) : NaN;
+    const progMs = t.lastProgressAt ? Date.parse(t.lastProgressAt) : NaN;
+    const wMs = (t.workers ?? [])
+      .map((w) => (w.upAt ? Date.parse(w.upAt) : NaN))
+      .filter(Number.isFinite)
+      .sort((a, b) => b - a)[0];
+    if (Number.isFinite(upMs)) {
+      entries.push({
+        key: `up:${t.upAt}`,
+        at: upMs,
+        iso: t.upAt ?? null,
+        local: null,
+        stage: "Active",
+        text: "",
+        tone: "move",
+        sub: "",
+        handle: null,
+      });
+    }
+    const latestMs: number = Number.isFinite(progMs) ? progMs : typeof wMs === "number" && Number.isFinite(wMs) ? wMs : NaN;
+    const latestIso = Number.isFinite(progMs) ? (t.lastProgressAt ?? null) : (t.workers ?? []).find((w) => w.upAt && Date.parse(w.upAt) === wMs)?.upAt ?? null;
+    if (Number.isFinite(latestMs) && (!Number.isFinite(upMs) || Math.abs(latestMs - upMs) >= 60_000)) {
+      entries.push({
+        key: `prog:${latestIso ?? latestMs}`,
+        at: latestMs,
+        iso: latestIso,
+        local: null,
+        stage: "Last report",
+        text: "",
+        tone: headTone,
+        sub: "",
+        handle: null,
+      });
+    }
+  }
+
+  entries.sort((a, b) => b.at - a.at);
+
+  const steps: StoryStep[] = [...entries]
+    .filter((e) => e.at > 0)
+    .sort((a, b) => a.at - b.at)
+    .map((e) => ({
+      key: e.key,
+      at: e.at,
+      iso: e.iso,
+      label: e.stage,
+      tone: e.tone,
+      source: "feed",
+      inHour: e.at >= windowStart,
+    }));
+
+  return { steps, entries, windowStart, windowEnd };
 }
 
 export interface CardView {
@@ -252,7 +426,12 @@ export function placeOf(repo: unknown, project: unknown): { repo: string; projec
 }
 
 export function ticketCards(t: Ticket, c: Ctx, settled: boolean): PlacedCard[] {
-  return settled || !t.thread ? [] : (c.d.needs.get(t.thread) ?? []);
+  if (settled || !t.thread) return [];
+  const due = c.d.needs.get(t.thread) ?? [];
+  const pend = c.d.attention.pending.filter((x) => cardThread(x) === t.thread);
+  if (!pend.length) return due;
+  const seen = new Set(due.map(cardKey));
+  return [...due, ...pend.filter((x) => !seen.has(cardKey(x)))];
 }
 
 const ORDER: readonly TicketState[] = ["need", "fail", "run", "launch", "wait", "idle", "pause", "done"];
@@ -886,7 +1065,7 @@ export function initAsks(g: TicketGroup, x: InitRow, c: Ctx): InitAskItem[] {
   const dueLoose = loose((r) => r.cards, h.cards);
   const laterLoose = loose((r) => r.snoozed, h.snoozed ?? []);
   const own = new Map<string, TicketRow>();
-  for (const r of g.rows) for (const card of [...r.cards, ...r.snoozed]) if (!own.has(cardKey(card))) own.set(cardKey(card), r);
+  for (const r of g.rows) for (const card of [...r.cards, ...r.pending, ...r.snoozed]) if (!own.has(cardKey(card))) own.set(cardKey(card), r);
   for (const [card, r] of [...dueLoose, ...laterLoose]) if (!own.has(cardKey(card))) own.set(cardKey(card), r);
   const item = (card: PlacedCard, snoozed: boolean): InitAskItem => {
     const r = own.get(cardKey(card));
@@ -895,7 +1074,8 @@ export function initAsks(g: TicketGroup, x: InitRow, c: Ctx): InitAskItem[] {
   };
   const seen = new Set<string>();
   const once = (card: PlacedCard) => !seen.has(cardKey(card)) && !!seen.add(cardKey(card));
-  const due = [...x.asks.map((a) => a.card), ...dueLoose.map(([card]) => card), ...x.offers.map((a) => a.card)].filter(once).map((card) => item(card, false));
+  const pending = g.rows.flatMap((r) => r.pending);
+  const due = [...x.asks.map((a) => a.card), ...pending, ...dueLoose.map(([card]) => card), ...x.offers.map((a) => a.card)].filter(once).map((card) => item(card, false));
   const later = [...snoozedOf(g), ...laterLoose.map(([card]) => card), ...offersOf(g, h, h.snoozed ?? [])]
     .filter(once)
     .sort((a, b) => (wakeAt(a) ?? Infinity) - (wakeAt(b) ?? Infinity))

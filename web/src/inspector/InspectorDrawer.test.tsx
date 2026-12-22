@@ -768,7 +768,7 @@ describe("Inspector drawer", () => {
     expect(announced()).toContain("Card c1 moved to another ticket.");
   });
 
-  it("shows the same specific review and both consequences on the ticket", async () => {
+  it("shows the same specific review and both consequences as answerable choices on the ticket", async () => {
     const text = "decide each open review finding: fix it, or ship as is";
     const c = card({ ticket: "th-12", text, options: ["fix it", "ship as is"],
       glanceText: `**ACTION NEEDED:** ${text}\n**Decide:** Handle the duplicate?\n- "fix it": retry safely\n- "ship as is": risk repeated writes`,
@@ -778,27 +778,60 @@ describe("Inspector drawer", () => {
     const needs = within(within(drawer()).getByRole("region", { name: /Needs you/ }));
     expect(needs.getByText("Handle the duplicate?")).toBeVisible();
     expect(needs.getByText("acme/widgets#12")).toBeVisible();
-    expect(needs.getByText("fix it").nextElementSibling).toHaveTextContent("retry safely");
-    expect(needs.getByText("ship as is").nextElementSibling).toHaveTextContent("risk repeated writes");
-    expect(needs.queryByRole("button", { name: "fix it" })).toBeNull();
+    expect(needs.getByRole("button", { name: /fix it, reply/i })).toHaveTextContent("retry safely");
+    expect(needs.getByRole("button", { name: /ship as is, reply/i })).toHaveTextContent("risk repeated writes");
   });
 
-  it("keeps the exact consequence of each option and only navigates to the live card", async () => {
+  it("keeps the exact consequence of each option, answers with undo, and navigates to the live card", async () => {
     const tree = [ticket(12, { status: "failed" })];
     const c = card({
       id: "c1", ticket: "th-12", label: "widgets#12", kind: "blocker", options: ["retry", "drop"],
       text: 'The worker failed. Retry, or drop the ticket?\n\n- "retry": relaunches the worker\n- "drop": closes widgets#12',
     });
-    const { user } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    const { user, api } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
     await user.click(screen.getByRole("button", { name: "card c1" }));
     const needs = within(within(drawer()).getByRole("region", { name: /Needs you/ }));
     expect(needs.getByText("The worker failed.")).toBeVisible();
-    expect(needs.getByText("Retry").nextElementSibling).toHaveTextContent("relaunches the worker");
-    expect(needs.getByText("Drop").nextElementSibling).toHaveTextContent("closes widgets#12");
+    const retryBtn = needs.getByRole("button", { name: /Retry, reply/i });
+    const dropBtn = needs.getByRole("button", { name: /Drop ticket, reply/i });
+    expect(retryBtn).toHaveTextContent("relaunches the worker");
+    expect(dropBtn).toHaveTextContent("closes widgets#12");
     expect(needs.getByRole("button", { name: "Full message for card c1 widgets#12" })).toHaveTextContent("Full message");
-    await user.click(needs.getByRole("button", { name: "Review choices for card c1 widgets#12 in Needs you" }));
+
+    await user.click(retryBtn);
+    const undo = needs.getByRole("button", { name: /Undo reply .*retry.* to c1/i });
+    expect(undo).toHaveFocus();
+    await user.click(undo);
+    expect(api.answerCard).not.toHaveBeenCalled();
+
+    await user.click(needs.getByRole("button", { name: "Go to card c1 widgets#12 in Needs you" }));
     expect(goToCard).toHaveBeenCalledWith("c1");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("marks a failing pull request as alert rather than review and renders the four-stop journey", async () => {
+    const failing = pr(410, {
+      url: "https://github.com/acme/widgets/pull/410",
+      verdict: "checksFailing",
+      readiness: { isDraft: false, mergeStateStatus: "BLOCKED", reviewDecision: null, checks: "failing" },
+    });
+    const tree = [
+      ticket(12, {
+        status: "idle",
+        pr: failing,
+        workers: [worker("w-12", { status: "failed", label: "widgets#12 PR 1/1", pr: failing })],
+      }),
+    ];
+    const { user } = await mount({ tree }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open ticket 12"]] });
+    await user.click(screen.getByRole("button", { name: "open ticket 12" }));
+    const d = drawer();
+    const prMarks = [...d.querySelectorAll<HTMLElement>(".insp-prl .mark")];
+    expect(prMarks.length).toBeGreaterThan(0);
+    for (const m of prMarks) {
+      expect(m).toHaveAttribute("data-mark", "alert");
+      expect(m).toHaveTextContent("#410 CI failing");
+    }
+    expect(d.querySelector(".insp-route .jr")).toHaveAttribute("data-at", "2");
   });
 
   describe("Full message", () => {
