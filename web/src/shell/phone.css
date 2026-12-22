@@ -1,6 +1,6 @@
 :root .app:has(> .top[data-phone]) {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr); overflow-x: clip;
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   & > .top { display: contents; }
   & > .tele { grid-row: 1; }
