@@ -20,6 +20,7 @@ interface Start {
 interface Watched {
   starts: Start[];
   paths: Step[][];
+  returns: Step[];
 }
 
 type Hooks = { __watched: Watched; __hold: boolean };
@@ -121,7 +122,7 @@ function board() {
   return {
     ...boardState([{ ...first, label: "widgets#5", run: { epic: id(5) } }, ...rest]),
     flow: true,
-    feed: [news("m3", "checks green", 2), news("m2", "review started", 5)],
+    feed: [news("m3", "checks green", 2), news("m2", "review started", 5), { ...news("m1", "GitHub push confirmed. acme/widgets main", 8), label: "board", ticket: null }],
     service: {
       version: "0.35.0",
       t3: { connected: true, lastError: null },
@@ -180,6 +181,7 @@ interface Surface {
   says: string | RegExp;
   way: "fades" | "right" | "down";
   backdrop?: boolean;
+  grows?: boolean;
   ready?: (page: Page, isMobile: boolean) => Promise<void>;
   opener: (page: Page) => Locator;
   show?: (page: Page) => Promise<void>;
@@ -252,7 +254,7 @@ const SURFACES: Record<string, Surface> = {
     opener: (page) => page.getByRole("button", { name: /^Search and filters/ }),
     hide: (page) => page.getByRole("dialog", { name: "Search and filters" }).getByRole("button", { name: "Done" }).click(),
   },
-  "the header menu": { layer: ".hmenu-pop", says: "Settings", way: "fades", opener: menuButton },
+  "the header menu": { layer: ".hmenu-pop", says: "Settings", way: "fades", grows: true, opener: menuButton },
   "a card's menu": {
     layer: ".rmenu:not(.hmenu-pop)",
     says: "Full message",
@@ -261,17 +263,30 @@ const SURFACES: Record<string, Surface> = {
     opener: (page) => card(page, "c0").locator('a[href], button:not([disabled]), [tabindex="0"]').first(),
     show: (page) => card(page, "c0").click({ button: "right", position: { x: 5, y: 5 } }),
   },
-  "the routing popover": { layer: ".route-pop", says: "claude-b", way: "fades", opener: (page) => page.getByRole("button", { name: /^Launch routing/ }) },
-  "the capacity popover": { layer: ".cap-pop", says: "Room for", way: "fades", opener: (page) => page.getByRole("button", { name: /^Capacity:/ }) },
-  "the update popover": { layer: ".upd-pop:not(.drift-pop)", says: "0.36.0", way: "fades", opener: (page) => page.getByRole("button", { name: "Update to 0.36.0" }) },
-  "the skills popover": { layer: ".drift-pop", says: "inspan skills update", way: "fades", opener: (page) => page.getByRole("button", { name: /^Skills out of date/ }) },
-  "the version popover": { only: "desktop", layer: ".ver-pop", says: "0.35.0", way: "fades", opener: (page) => page.getByRole("button", { name: "Inspan version" }) },
+  "the routing popover": { layer: ".route-pop", says: "claude-b", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: /^Launch routing/ }) },
+  "the capacity popover": { layer: ".cap-pop", says: "Room for", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: /^Capacity:/ }) },
+  "the update popover": { layer: ".upd-pop:not(.drift-pop)", says: "0.36.0", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: "Update to 0.36.0" }) },
+  "the skills popover": { layer: ".drift-pop", says: "inspan skills update", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: /^Skills out of date/ }) },
+  "the version popover": { only: "desktop", layer: ".ver-pop", says: "0.35.0", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: "Inspan version" }) },
   "the theme picker": {
     layer: ".tp-pop:not(.te)",
     says: QUAY.name,
     way: "fades",
+    grows: true,
     opener: menuButton,
     show: (page) => fromMenu(page, "Themes"),
+  },
+  "the theme editor": {
+    layer: ".te",
+    says: "Cancel",
+    way: "fades",
+    grows: true,
+    opener: menuButton,
+    async show(page) {
+      await fromMenu(page, "Themes");
+      await page.locator(".tp-pop:not(.te, [data-leaving])").getByRole("button", { name: /^(Customize|Edit) .*…$/ }).click();
+    },
+    hide: (page) => page.locator(".te:not([data-leaving])").getByRole("button", { name: "Cancel" }).click(),
   },
   "a filter's options": {
     layer: ".fb-pop[aria-label='Card kind filter']",
@@ -318,6 +333,14 @@ const SURFACES: Record<string, Surface> = {
     opener: (page) => pane(page, "activity").locator(".af-row").first().getByRole("button", { name: /^(Show|Hide) .*earlier/ }),
     hide: (page) => pane(page, "activity").locator(".af-row").first().getByRole("button", { name: /^Hide .*earlier/ }).click(),
   },
+  "the board log": {
+    at: "#activity",
+    layer: ".af-log .af-earlier",
+    says: /push confirmed/i,
+    way: "fades",
+    opener: (page) => pane(page, "activity").getByRole("button", { name: /^(Show|Hide) board log/ }),
+    hide: (page) => pane(page, "activity").getByRole("button", { name: /^Hide board log/ }).click(),
+  },
   "a model's settings": {
     layer: ".md-drawer",
     says: "Effort",
@@ -339,7 +362,7 @@ const SURFACES: Record<string, Surface> = {
 async function watch(page: Page, layer: string) {
   await page.evaluate((sel) => {
     const w = window as unknown as Hooks;
-    const watched: Watched = { starts: [], paths: [] };
+    const watched: Watched = { starts: [], paths: [], returns: [] };
     w.__watched = watched;
     w.__hold = false;
     const seen = new WeakSet<Element>();
@@ -351,7 +374,7 @@ async function watch(page: Page, layer: string) {
       for (const { target } of changes) {
         if (!(target instanceof HTMLElement) || !target.matches(sel)) continue;
         if (!target.matches("[data-leaving]")) {
-          seen.delete(target);
+          if (seen.delete(target) && target.matches("[open]")) watched.returns.push(look(target));
           continue;
         }
         if (seen.has(target)) continue;
@@ -406,6 +429,16 @@ const focused = (page: Page) =>
     return `${el.tagName} ${el.id && !/^[_«:]/.test(el.id) ? el.id : ""} ${el.className} ${el.getAttribute("aria-label") ?? el.textContent?.slice(0, 40)}`;
   });
 
+const reach = async (page: Page, s: Surface) => {
+  const from = (await s.opener(page).boundingBox())!;
+  const at = await up(page, s).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const [x, y] = getComputedStyle(el).transformOrigin.split(" ").map(parseFloat);
+    return { x: r.left + x!, y: r.top + y! };
+  });
+  return Math.max(from.x - at.x, at.x - from.x - from.width, from.y - at.y, at.y - from.y - from.height);
+};
+
 const falls = (values: number[]) => values.every((v, i) => i === 0 || v <= values[i - 1]! + 0.02);
 
 function moves(path: Step[], s: Surface) {
@@ -441,6 +474,7 @@ for (const [name, s] of Object.entries(SURFACES)) {
       await s.ready?.(page, isMobile);
       await show(page);
       await settled(page, s);
+      if (s.grows) expect(await reach(page, s)).toBeLessThanOrEqual(10);
       const first = await focused(page);
       await watch(page, s.layer);
       await hide(page);
@@ -476,6 +510,7 @@ for (const [name, s] of Object.entries(SURFACES)) {
         await gone(page, s);
         await expect(s.opener(page)).toBeFocused();
       }
+      for (const back of (await watched(page)).returns) expect(back.dim).toBeGreaterThan(0.3);
     });
 
     test("closes at once under reduced motion", async ({ page, isMobile }) => {
@@ -491,7 +526,7 @@ for (const [name, s] of Object.entries(SURFACES)) {
         await gone(page, s);
         await expect(s.opener(page)).toBeFocused();
       }
-      expect(await watched(page)).toEqual({ starts: [], paths: [] });
+      expect(await watched(page)).toEqual({ starts: [], paths: [], returns: [] });
     });
   });
 }
@@ -538,7 +573,7 @@ test("a dismissed notice goes at once under reduced motion", async ({ page, isMo
   await expect(page.locator(".nc-toast")).toHaveCount(1);
   await toasts(page).getByRole("button", { name: "Dismiss this notice" }).press("Enter");
   await expect(page.locator(".done-dock")).toHaveCount(0);
-  expect(await watched(page)).toEqual({ starts: [], paths: [] });
+  expect(await watched(page)).toEqual({ starts: [], paths: [], returns: [] });
 });
 
 test("the theme editor takes the picker's place, and both leave", async ({ page }) => {
@@ -593,34 +628,54 @@ test("a filter's options give way to the next filter's", async ({ page, isMobile
   expect((await button("Card kind").boundingBox())!.y).toBeCloseTo(top, 0);
 });
 
-test("a dialog closed while it opens turns back from where it is", async ({ page }) => {
-  await open(page);
-  await menuButton(page).click();
-  await watch(page, ".settings-dlg");
-  await page.evaluate(() => {
-    new MutationObserver((_, me) => {
-      const d = document.querySelector<HTMLDialogElement>(".settings-dlg[open]");
-      if (!d) return;
-      me.disconnect();
-      requestAnimationFrame(() => {
-        for (const a of d.getAnimations({ subtree: true })) if (a instanceof CSSTransition && (a.effect as KeyframeEffect).target === d) {
-          a.pause();
-          a.currentTime = 40;
-        }
-        d.dataset.paused = "";
-      });
-    }).observe(document.body, { subtree: true, attributeFilter: ["open"] });
+const EARLY: Record<string, { layer: string; way: (isMobile: boolean) => "fades" | "right" | "down"; only?: "phone"; show: (page: Page) => Promise<void>; opener: (page: Page) => Locator; backdrop?: boolean }> = {
+  "a dialog": { layer: ".settings-dlg", way: () => "fades", backdrop: true, show: (page) => fromMenu(page, "Settings"), opener: menuButton },
+  "a phone sheet": { layer: ".phone-sheet[aria-label='Dispatch']", way: () => "down", only: "phone", backdrop: true, show: (page) => page.locator("#vtab-dispatch").click({ noWaitAfter: true }), opener: (page) => page.locator("#vtab-dispatch") },
+  "the Launch drawer": { layer: ".cmp", way: (isMobile) => (isMobile ? "down" : "right"), show: (page) => page.locator('.top [data-composer="launch"]').click(), opener: (page) => page.locator('.top [data-composer="launch"]') },
+};
+
+for (const [name, s] of Object.entries(EARLY)) {
+  test(`${name} closed while it opens turns back from where it is`, async ({ page, isMobile }) => {
+    test.skip(s.only === "phone" && !isMobile, "this surface belongs to the other screen size");
+    await open(page);
+    await watch(page, s.layer);
+    await page.evaluate((sel) => {
+      new MutationObserver((_, me) => {
+        const el = document.querySelector<HTMLElement>(`${sel}:not([hidden], dialog:not([open]))`);
+        if (!el) return;
+        me.disconnect();
+        requestAnimationFrame(() => {
+          const moving = el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition && (a.effect as KeyframeEffect).target === el);
+          for (const a of moving) {
+            a.pause();
+            a.currentTime = Number(a.effect!.getComputedTiming().endTime) / 4;
+          }
+          const r = el.getBoundingClientRect();
+          el.dataset.paused = JSON.stringify({ left: r.left, top: r.top, opacity: Number(getComputedStyle(el).opacity), dim: Number(getComputedStyle(el, "::backdrop").opacity) });
+        });
+      }).observe(document.body, { subtree: true, childList: true, attributeFilter: ["open", "hidden"] });
+    }, s.layer);
+    await s.show(page);
+    const layer = page.locator(`${s.layer}[data-paused]`);
+    await expect(layer).toBeVisible();
+    const from = JSON.parse((await layer.getAttribute("data-paused"))!) as Step;
+    await escape(page);
+    await expect(page.locator(s.layer)).toBeHidden();
+    await expect(s.opener(page)).toBeFocused();
+    const [path] = (await watched(page)).paths;
+    const part = s.way(isMobile) === "fades" ? "opacity" : s.way(isMobile) === "right" ? "left" : "top";
+    const at = path!.map((p) => (part === "opacity" ? p.opacity : -p[part]));
+    expect(falls(at)).toBe(true);
+    expect(path![0]![part]).toBeCloseTo(from[part], 0);
+    expect(at[0]! - at.at(-1)!).toBeGreaterThan(part === "opacity" ? 0.05 : 50);
+    if (part === "opacity") expect(from.opacity).toBeLessThan(0.95);
+    if (!s.backdrop) return;
+    expect(from.dim).toBeGreaterThan(0.02);
+    expect(from.dim).toBeLessThan(0.95);
+    expect(path![0]!.dim).toBeCloseTo(from.dim, 1);
+    expect(falls(path!.map((p) => p.dim))).toBe(true);
   });
-  await fromMenu(page, "Settings");
-  await expect(page.locator(".settings-dlg[data-paused]")).toBeVisible();
-  await escape(page);
-  await expect(page.locator(".settings-dlg")).toBeHidden();
-  await expect(menuButton(page)).toBeFocused();
-  const [path] = (await watched(page)).paths;
-  expect(path![0]!.opacity).toBeGreaterThan(0.05);
-  expect(path![0]!.opacity).toBeLessThan(0.95);
-  expect(falls(path!.map((p) => p.opacity))).toBe(true);
-});
+}
 
 test("leaving Focus shows the inspector in place without a slide", async ({ page, isMobile }) => {
   test.skip(isMobile, "Focus needs a wide window");

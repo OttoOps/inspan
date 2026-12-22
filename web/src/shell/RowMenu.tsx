@@ -28,6 +28,7 @@ export interface At {
   x: number;
   y: number;
   above: number;
+  from?: number;
 }
 
 interface Open {
@@ -90,7 +91,7 @@ export function placeMenu(el: HTMLElement, at: At, floor = Infinity) {
   const y = fits(Math.min(floor, vh)) || (!roomAbove && fits(vh)) ? at.y : Math.max(EDGE, at.above - r.height);
   el.style.left = `${x}px`;
   el.style.top = `${y}px`;
-  el.style.setProperty("--from-x", `${Math.round(Math.max(0, Math.min(at.x - x, r.width)))}px`);
+  el.style.setProperty("--from-x", `${Math.round(Math.max(0, Math.min((at.from ?? at.x) - x, r.width)))}px`);
   el.style.setProperty("--from-y", y < at.y ? "100%" : "0%");
 }
 

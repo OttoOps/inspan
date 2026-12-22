@@ -25,6 +25,7 @@ function shut(dialog: HTMLDialogElement) {
 // As a manual popover it keeps its place in the top layer with the page live under it.
 function release(dialog: HTMLDialogElement) {
   if (!dialog.open || !dialog.isConnected || typeof dialog.showPopover !== "function") return shut(dialog);
+  dialog.style.setProperty("--dim", getComputedStyle(dialog, "::backdrop").opacity);
   dialog.setAttribute("popover", "manual");
   dialog.close();
   dialog.showPopover();

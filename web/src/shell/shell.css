@@ -495,7 +495,7 @@ a.hbtn { text-decoration: none; }
   .vtab, .hbtn, .t-btn, .fb-btn, .pbtn { transition: background-color .16s ease-out, color .16s ease-out, border-color .16s ease-out; }
   .main > :is(.solo, .stack, .pair) { animation: arrive .28s ease-out; }
   .fb-pop { transition: opacity .18s var(--ease-out); }
-  .pop { transform-origin: 24px 0; transition: opacity var(--spring-move), scale var(--spring-move); }
+  .pop { transform-origin: var(--from-x, 24px) 0; transition: opacity var(--spring-move), scale var(--spring-move); }
   .upd-pop { transform-origin: calc(100% - 24px) 0; }
   .pop[data-leaving] { transition: opacity var(--spring-tint), scale var(--spring-tint); }
   dialog { transition: opacity .18s var(--ease-out), translate .18s var(--ease-out); }
@@ -514,5 +514,5 @@ dialog[data-leaving]::backdrop { opacity: 0; }
   .pop { opacity: 0; scale: .94; }
   dialog[open] { opacity: 0; translate: 0 8px; }
   dialog[open]::backdrop { opacity: 0; }
-  dialog[data-leaving]::backdrop { opacity: 1; }
+  dialog[data-leaving]::backdrop { opacity: var(--dim, 1); }
 }
