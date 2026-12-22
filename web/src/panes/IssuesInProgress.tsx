@@ -60,6 +60,7 @@ import { prChecks, silentAt, stageWord, ticketStage } from "./journey";
 import { Glyph, Mark, type MarkState } from "./Mark";
 import { minsSince } from "./initiatives";
 import { usePaneMemory } from "./memory";
+import { askedPr } from "./decisionFacts";
 import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
@@ -514,6 +515,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
                 text={cards.length > 1 ? `View ${askWord(c)} ${i + 1}` : undefined}
                 className="ix-needs"
                 brief={cards.length === 1}
+                pr={askedPr(c, t)}
                 jump={ctx.jump}
               />
             ))}

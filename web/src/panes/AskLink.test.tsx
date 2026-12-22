@@ -22,6 +22,12 @@ describe("the short question on a row", () => {
     expect(link).toHaveAccessibleName(/ View the (decision|blocker) for widgets#12 in Needs you$/);
   });
 
+  it.each([["Merge early?", "pending"], ["Merge anyway?", "failing"], ["Merge?", "passing"]])("says %s while checks are %s", (text, checks) => {
+    const [, gate] = cases[0]!;
+    render(<AskLink card={card(gate)} target="widgets#12" jump={vi.fn()} brief pr={{ url: "https://github.com/acme/widgets/pull/81", number: 81, readiness: { checks } }} />);
+    expect(screen.getByRole("button")).toHaveTextContent(text);
+  });
+
   it("names a report for what it is", () => {
     render(<AskLink card={card({ kind: "report", options: [] })} target="widgets#12" jump={vi.fn()} brief />);
     expect(screen.getByRole("button")).toHaveTextContent("View report");

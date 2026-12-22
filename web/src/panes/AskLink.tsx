@@ -9,6 +9,7 @@ import { BACK_MARK } from "../shell/backStep";
 import { focusFirst, rowAt, rowIn } from "./focusBack";
 import { FAIL_KINDS, isMergeGate } from "./needs";
 import { showAllFor, snoozedHeadFor } from "./NeedsYou";
+import type { TreePr } from "./tickets";
 import "./askLink.css";
 
 const JUMP_FRAMES = 30;
@@ -227,11 +228,13 @@ function pendingChoice(card: PlacedCard) {
 }
 
 const SHORT_CHOICE = 14;
+const MERGE_ASK: Readonly<Record<string, string>> = { pending: "Merge early?", failing: "Merge anyway?" };
 
-function briefChoice(card: PlacedCard): string | null {
+function briefChoice(card: PlacedCard, pr: TreePr | null | undefined): string | null {
   const tone = askTone(card);
   if (tone === "report") return null;
   const full = pendingChoice(card);
+  if (full === "Merge or hold?") return MERGE_ASK[pr?.readiness?.checks ?? ""] ?? "Merge?";
   if (full) return full.replace(/ or .*/, "?");
   const [a, b, more] = card.options ?? [];
   const pair = a && b && !more && !card.exception && !card.escalation && !card.loosePr ? `${a} or ${b}?` : "";
@@ -247,18 +250,20 @@ export function AskLink({
   changed = false,
   showChoice = false,
   brief = false,
+  pr,
 }: {
   card: PlacedCard;
   changed?: boolean;
   showChoice?: boolean;
   brief?: boolean;
+  pr?: TreePr | null;
   target: string;
   text?: string;
   className?: string;
   jump: (card: PlacedCard, from: HTMLElement | null) => void;
 }) {
   const word = askWord(card);
-  const choice = brief ? briefChoice(card) : showChoice ? pendingChoice(card) : null;
+  const choice = brief ? briefChoice(card, pr) : showChoice ? pendingChoice(card) : null;
   const click = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (!changed) jump(card, e.currentTarget);
