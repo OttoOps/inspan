@@ -402,6 +402,7 @@ interface TileProps {
   behind?: Behind | null;
   longest?: boolean;
   onSent: (card: PlacedCard, answer: Answered) => void;
+  onUndone: (key: string) => void;
 }
 
 interface Answered {
@@ -837,7 +838,7 @@ function runAria(run: RunCard, label: string | null | undefined): string {
     : `Preview the run over ${label || "the epic"}'s sub-issues`;
 }
 
-function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false, group = null, behind = null, longest = false, onSent }: TileProps) {
+function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false, group = null, behind = null, longest = false, onSent, onUndone }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
   const dictSnap = useOptionalDictSnapshot();
@@ -1002,6 +1003,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const undo = () => {
     if (!store.undo(key)) return;
+    onUndone(key);
     refocus.current = "act";
     announce(`Cancelled. Nothing was sent for ${card.id}.`);
   };
@@ -2863,6 +2865,7 @@ export function NeedsYou() {
                       behind={glance ? null : behindOf(card, fx, tree)}
                       longest={key === longest}
                       onSent={onSent}
+                      onUndone={setPick}
                     />
                   </li>
                 );
