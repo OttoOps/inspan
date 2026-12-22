@@ -1965,7 +1965,7 @@ export function NewIssues() {
               />
               {keysOn ? (
                 <p className="ni-keys-hint" aria-hidden="true">
-                  <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>s</kbd> launch · <kbd>e</kbd> dismiss · <kbd>u</kbd> undo · <kbd>x</kbd> select
+                  <kbd>x</kbd> select · <kbd>u</kbd> undo
                 </p>
               ) : null}
             </div>

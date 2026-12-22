@@ -115,7 +115,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
   const pt = titleOf(r.t);
   const subject = pt && title !== pt ? pt : undefined;
   const src = r.w ?? r.t;
-  const at = src.upAt && Date.parse(src.upAt) ? src.upAt : null;
+  const at = r.s.card?.at ?? (src.upAt && Date.parse(src.upAt) ? src.upAt : null);
   const url = r.pr ? safeUrl(r.pr.url) : null;
   const sopen = stories.open(r.key);
   const pinned = stories.loose(r.key) ? undefined : pin(r.key);
@@ -204,8 +204,8 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
         <Journey at={stage} tone={r.s.mark} />
         <span className="pr-when">
           <span className={`pr-stage s-${r.s.mark}`} aria-hidden="true">{said}</span>
-          <span className="pr-age num" title={at ?? src.lastUp ?? undefined}>
-            {at ? age(at, now) : (src.lastUp ?? "")}
+          <span className="pr-age num" title={at ?? r.s.card?.atLocal ?? src.lastUp ?? undefined}>
+            {at ? age(at, now) : (r.s.card?.atLocal ?? src.lastUp ?? "")}
           </span>
         </span>
         <StoryToggle className="pr-open" open={sopen} id={sid} name={`${badge}${tag}`} onToggle={flip} />
