@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
@@ -12,6 +12,9 @@ import type { ContextBody } from "../api/generated/ContextBody";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { defaultPresetFor, STACKED_DISPATCH, type Bucket, type LayoutClient } from "../api/layouts";
 import { DISPATCH_PANES, DOCKABLE_PANES } from "../panes";
+import { PaneMemoryProvider } from "../panes/memory";
+import { PhoneBar } from "../shell/PhoneBar";
+import { stubShowModal } from "../test/dialog";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { fakeEventSources } from "../test/fakeEventSource";
@@ -60,7 +63,12 @@ function Harness({ initial, lost, ...props }: Omit<WorkbenchProps, "editing" | "
         Start editing
       </button>
       <button type="button" data-testid="focus-toggle" onClick={focus.toggle} />
-      <Workbench {...props} editing={editing} onEditingChange={setEditing} />
+      {props.bucket === "phone" ? (
+        <PaneMemoryProvider>
+          <PhoneBar view="dispatch" onPick={() => true} storage={props.storage} unread={false}>{null}</PhoneBar>
+          <Workbench {...props} editing={editing} onEditingChange={setEditing} />
+        </PaneMemoryProvider>
+      ) : <Workbench {...props} editing={editing} onEditingChange={setEditing} />}
     </TriageFocusContext.Provider>
   );
 }
@@ -1078,28 +1086,35 @@ describe("docking panes from other views", () => {
 });
 
 describe("phone tab bar", () => {
+  beforeEach(() => stubShowModal());
+  const dispatch = () => screen.getByRole("tab", { name: /^Dispatch/ });
   it("shows one pane at a time under a tab bar and saves nothing", async () => {
     const user = userEvent.setup();
     const { emit, layouts } = renderWorkbench({ bucket: "phone" });
     await emit([card(), card({ id: "c2" })]);
     expect(document.querySelector(".dv-dockview")).toBeNull();
-    const needs = screen.getByRole("tab", { name: /Needs you/ });
+    await user.click(dispatch());
+    const needs = screen.getByRole("tab", { name: /^Needs you/ });
     expect(needs).toHaveAttribute("aria-selected", "true");
-    expect(within(needs).getByText("2")).toHaveAttribute("data-urgency", "gate");
+    expect(needs).toHaveAccessibleName(/Needs you, 2/);
     expect(screen.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
 
     await user.click(screen.getByRole("tab", { name: /Issues in progress/ }));
     expect(screen.getByRole("tabpanel")).toHaveAttribute("data-pane", "issues");
-    await user.keyboard("{ArrowRight}");
+    await user.click(dispatch());
+    await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("tab", { name: /PRs in progress/ })).toHaveFocus();
     await user.keyboard("{Home}");
     expect(screen.getByRole("tab", { name: "Glance" })).toHaveFocus();
+    await user.keyboard("{Enter}");
     const glance = within(screen.getByRole("tabpanel", { name: "Glance" }));
     expect(glance.getByRole("region", { name: /Needs you/ })).toBe(pane("needs"));
     expect(glance.getByRole("region", { name: /Initiatives/ })).toBe(pane("initiatives"));
     expect(pane("needs").querySelector(".nc-glance")).toHaveTextContent("2 due");
-    await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: /Needs you/ })).toHaveFocus();
+    await user.click(dispatch());
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveFocus();
+    await user.keyboard("{Enter}");
     expect(pane("needs").querySelector(".nc-glance")).toBeNull();
     expect(layouts.saveBucket).not.toHaveBeenCalled();
   });
@@ -1108,6 +1123,7 @@ describe("phone tab bar", () => {
     const user = userEvent.setup();
     const { emit } = renderWorkbench({ bucket: "phone" });
     await emit([card()], [ticket(12, { thread: "thread-1" })]);
+    await user.click(dispatch());
     await user.click(screen.getByRole("tab", { name: /Issues in progress/ }));
     await user.click(screen.getByRole("button", { name: "View the decision for widgets#12 in Needs you" }));
     expect(screen.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");

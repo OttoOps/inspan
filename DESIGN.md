@@ -253,6 +253,10 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Tint on a Needs you card, fading over `4s` | It just arrived: amber for a decision, red for a blocker, grey for a report |
 | Row slides | Its place changed, or a group above it opened or closed |
 | Row fades in | It is new |
+| Phone view slides in from the right or left | You went forward or back in the order of the tabs. The line follows the selected view |
+| Sheet rises from the phone bar | The board stays in place underneath. Pull the handle down to return to it |
+| Phone bar totals | Decisions due, initiatives blocked or stalled, and workers running across the whole board |
+| Dot on the phone section or Menu | New items in that section or an answer waiting in Ask |
 | Drawer grows out of a row | The drawer belongs to that row |
 | The same ticket lights up in every pane | These rows are one piece of work |
 | Lines meeting at Flow slots | Each ticket uses one slot. The heavier line traces the ticket selected for details. |

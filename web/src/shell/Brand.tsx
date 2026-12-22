@@ -20,9 +20,14 @@ function versionLine(version: string | undefined, offline: boolean): string {
   return offline ? `Last seen running Inspan ${version}` : `Running Inspan ${version}`;
 }
 
-export function BrandVersion() {
+export function useVersionLine(): string {
   const version = useBoard((s) => s.board?.service?.version);
   const offline = useBoard((s) => s.connection === "offline");
+  return versionLine(version, offline);
+}
+
+export function BrandVersion() {
+  const line = useVersionLine();
   const [shown, setShown] = useState<"tip" | "pop" | null>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -83,7 +88,7 @@ export function BrandVersion() {
     >
       <button ref={btn} type="button" className="ver-btn" aria-label="Inspan version" aria-describedby={id} aria-expanded={pop} aria-controls={id} onClick={toggle} />
       <span id={id} className="pop ver-pop" role="tooltip" data-tip={tip ? "" : undefined} tabIndex={-1} hidden={!shown}>
-        {versionLine(version, offline)}
+        {line}
       </span>
     </span>
   );
