@@ -1653,6 +1653,7 @@ is set to.
 | `replies` | `false` | Separate opt-in that checks a free-text card reply before it answers a card or relaunches a finished ticket, as [Ambiguous card replies](board.md#ambiguous-card-replies) describes. Off by default, even when `typesafe.enabled` is `true`. |
 | `ask` | `false` | Separate opt-in that answers common read-only [Ask](board.md#settings) questions from the board's own data, with no T3 thread. See [Local Ask answers](#local-ask-answers). Off by default, even when `typesafe.enabled` is `true`. |
 | `launch` | `false` | Separate opt-in that asks the provider which project a Launch line names before the line goes to the board model's thread. Off by default, even when `typesafe.enabled` is `true`. See [Launch suggestions](#launch-suggestions). |
+| `glance` | `false` | Separate opt-in that asks the provider what kind of work a new issue is, what a free-text card wants from you, and which words name a long title. The answers change only what the page shows. Off by default, even when `typesafe.enabled` is `true`. See [Glance judgments](#glance-judgments). |
 
 | Provider | Does |
 |---|---|
@@ -1772,6 +1773,76 @@ nothing goes to TypeSafe.
 [Glance](board.md#glance) shows a sure answer beside the idle fact as an
 inferred reason. The board's state, counts, priority, health, snoozes,
 routing and actions never depend on it.
+
+#### Glance judgments
+
+When `decisions.glance` is `true` and a provider is active, inspan asks the
+provider three kinds of question about words already on the board:
+
+| Asked about | Question | Answers |
+|---|---|---|
+| The title of each new issue that is open and not dismissed | What kind of work is it? | `broken`, `experience` or `upkeep` |
+| The short ask of each open card you answer in your own words | What does it want from you? | `approve`, `choose`, `provide` or `unblock` |
+| Each title longer than 28 characters | Which words name the work? | One of up to 8 phrases copied from the title |
+
+Every question also has the answer `unclear`. Inspan doesn't ask about a card
+whose kind or buttons already say what it wants, such as a merge, an
+approval, a launch offer or a card with options.
+
+The titles are the initiatives in the flow view, the open tickets, the open
+issues that block another open issue, and the new issues, up to 200 in that
+order. Inspan reads nothing from GitHub for this. It knows the flow view's
+titles once a page has loaded the view since inspan started.
+
+Inspan picks the phrases itself. It drops a leading `Epic:` or a prefix such
+as `feat(x):`, then splits the title at punctuation and at joining words such
+as `for`, `with` and `after`. A phrase has 1 to 6 words and at most 32
+characters. The provider chooses among the keys `c1`, `c2` and so on, and
+inspan looks up the phrase for the key, so a name never holds a word that
+isn't in the title. A title with fewer than two phrases isn't asked about.
+
+Each request holds one title or one ask, the fixed question, and for a title
+its phrases. It holds no other text from the board, no issue number and no
+thread. The text is cut to 300 characters, and long opaque tokens are
+replaced. Text goes whole or not at all: inspan never sends text that its
+redaction would change, such as text with a configured secret or a URL query,
+text with a credential field such as `password:`, or text that holds the
+start of a known credential, such as `ghp_` or `sk-`. That list covers common
+shapes and will miss others, so keep credentials out of titles and asks.
+Inspan never logs the text.
+
+Only the HTTP board server asks. It looks for new text every 5 seconds and
+sends up to four hosted requests at a time, beside the activity labels' and
+wait reasons' own four each. With `unridden`, the local model answers one
+request at a time across all of them. A Glance request starts only when no
+activity label or wait reason is queued. A card reply, an Ask question or a
+Launch line that arrives while the local model answers one waits for it, within its own
+time limit. Refreshing the board or opening another browser never starts a
+request.
+
+Inspan asks about each text once and keeps the answer in memory for the
+provider, model and question that gave it. It asks again after a restart,
+after a change to the provider, model or its settings, after you replace a
+managed TypeSafe key, and after the local model is installed, switched or
+started from Settings. Text that changes or leaves the board loses its
+answer, and is asked about again if it comes back. A timeout or an error is not
+retried until one of the events above, even if the text comes back. With
+Hosted selected, each of these requests can be billed.
+
+Inspan checks the saved settings just before each request and checks the
+settings and the text again before it keeps an answer. An unsure or `unclear`
+answer counts as no answer, and the page shows what it would show with the
+setting off. With `unridden` selected and no model installed, nothing is
+asked and nothing goes to TypeSafe.
+
+The page uses the answers in three places. Triage groups reports by kind. The
+reply button on a card says what to send, such as **Reply with a yes or no**.
+A long title that has no topic of its own, such as `Search: ...`, shows its
+short name instead, with the whole title in the tooltip.
+
+The answers reach the page in the `sense` field of the board state, which is
+absent when there is nothing to show. Counts, status, order, health, wakes,
+routing and capacity never depend on it.
 
 #### Launch suggestions
 

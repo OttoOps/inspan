@@ -425,8 +425,9 @@ async fn serve_within(
     let port = listener.local_addr()?.port();
     let activity = start_activity(Some(app.clone()));
     let waits = app.wf.clone().follow_waits();
+    let sense = app.wf.clone().follow_sense();
     let activity = async move {
-        tokio::join!(activity, waits);
+        tokio::join!(activity, waits, sense);
     };
     let open = Open::default();
     let (closing, mut close_by) = tokio::sync::oneshot::channel::<Instant>();

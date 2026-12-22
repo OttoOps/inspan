@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,7 @@ const STOP_GRACE: Duration = Duration::from_secs(10);
 const HEALTH_EVERY: Duration = Duration::from_millis(200);
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 const BACKEND_EVERY: Duration = Duration::from_millis(500);
+const SERVE_LAST_EVERY: Duration = Duration::from_millis(50);
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_STARTUP_SECS: u64 = 600;
 const WORKER_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR"];
@@ -520,6 +521,7 @@ struct Process {
     limits: watch::Sender<Option<WorkerLimits>>,
     rubrics: Rubrics,
     serving: Arc<tokio::sync::Mutex<()>>,
+    glancing: Arc<AtomicBool>,
     prepared: Option<PreparedActivity>,
     worker: String,
     stop: watch::Sender<bool>,
@@ -561,7 +563,7 @@ pub struct Runtime {
     ops: tokio::sync::Mutex<()>,
     launches: AtomicU64,
     last_dir: Mutex<Option<Arc<LaunchDir>>>,
-    closing: std::sync::atomic::AtomicBool,
+    closing: AtomicBool,
 }
 
 impl Runtime {
@@ -644,6 +646,33 @@ pub(crate) enum WorkerUse {
     Test(BTreeMap<String, Query>),
     Decision(BTreeMap<String, Query>),
     Fixed(FixedRubric),
+    Glance(BTreeMap<String, Query>),
+}
+
+/// The worker's serving lock. A Glance judgment holds it with its flag up, so a caller that would refuse to wait
+/// behind other work waits behind that one instead.
+struct Serving {
+    glancing: Option<Arc<AtomicBool>>,
+    _held: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Serving {
+    fn work(held: tokio::sync::OwnedMutexGuard<()>) -> Serving {
+        Serving { glancing: None, _held: held }
+    }
+
+    fn glance(held: tokio::sync::OwnedMutexGuard<()>, flag: &Arc<AtomicBool>) -> Serving {
+        flag.store(true, Ordering::SeqCst);
+        Serving { glancing: Some(flag.clone()), _held: held }
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.glancing {
+            flag.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 enum Spawned {
@@ -945,6 +974,7 @@ impl Manager {
             limits: watch::channel(None).0,
             rubrics: Rubrics::default(),
             serving: Arc::default(),
+            glancing: Arc::default(),
             worker: spec.worker.clone(),
             prepared,
             stop: watch::channel(false).0,
@@ -1034,15 +1064,34 @@ impl Manager {
             return Asked::refused(DecideError::unavailable("the local model is still starting"));
         };
         let launched = Duration::from_secs(p.timeout_secs);
-        let (serving, start) = if matches!(usage, WorkerUse::Fixed(FixedRubric::Activity | FixedRubric::Wait)) {
-            let held = p.serving.clone().lock_owned().await;
+        let background = match &usage {
+            WorkerUse::Fixed(FixedRubric::Activity | FixedRubric::Wait) => {
+                Some(Serving::work(p.serving.clone().lock_owned().await))
+            }
+            WorkerUse::Glance(_) => match self.serve_last(&p).await {
+                Some(serving) => Some(serving),
+                None => return Asked::refused(DecideError::Stale),
+            },
+            _ => None,
+        };
+        let (serving, start) = if let Some(serving) = background {
             if self.runtime().current_launch() != Some(p.launch_id) || gate.is_some_and(|still| !still()) {
                 return Asked::refused(DecideError::Stale);
             }
-            (held, tokio::time::Instant::now())
+            (serving, tokio::time::Instant::now())
         } else {
-            let Ok(held) = p.serving.clone().try_lock_owned() else { return Asked::refused(DecideError::Busy) };
-            (held, start)
+            let held = match p.serving.clone().try_lock_owned() {
+                Ok(held) => held,
+                Err(_) if p.glancing.load(Ordering::SeqCst) => {
+                    let until = start + budget.map_or(launched, |b| b.min(launched));
+                    match tokio::time::timeout_at(until, p.serving.clone().lock_owned()).await {
+                        Ok(held) => held,
+                        Err(_) => return Asked::refused(DecideError::Busy),
+                    }
+                }
+                Err(_) => return Asked::refused(DecideError::Busy),
+            };
+            (Serving::work(held), start)
         };
         let deadline = start + budget.map_or(launched, |b| b.min(launched));
         if tokio::time::Instant::now() >= deadline {
@@ -1059,7 +1108,7 @@ impl Manager {
         let dynamic;
         let compiled = match usage {
             WorkerUse::Fixed(fixed) => p.rubrics.get(fixed, &limits, &p.api_model),
-            WorkerUse::Test(questions) | WorkerUse::Decision(questions) => {
+            WorkerUse::Test(questions) | WorkerUse::Decision(questions) | WorkerUse::Glance(questions) => {
                 dynamic = CompiledRubric::new(questions, &limits, &p.api_model);
                 dynamic.as_ref()
             }
@@ -1129,6 +1178,17 @@ impl Manager {
             deadline,
         };
         Asked { result: answered.map(|a| (a.model, a.answers)), sent: Some(sent) }
+    }
+
+    /// Takes the serving lock only while nothing else waits for it, or `None` once the worker was replaced.
+    async fn serve_last(&self, p: &Process) -> Option<Serving> {
+        while self.runtime().current_launch() == Some(p.launch_id) {
+            if let Ok(held) = p.serving.clone().try_lock_owned() {
+                return Some(Serving::glance(held, &p.glancing));
+            }
+            tokio::time::sleep(SERVE_LAST_EVERY).await;
+        }
+        None
     }
 
     async fn fail_if(self: Arc<Self>, launch_id: u64, why: String) {

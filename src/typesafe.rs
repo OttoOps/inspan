@@ -8,6 +8,7 @@ use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use crate::activity::OptIn;
 use crate::clock::iso;
 use crate::field::invalid;
 use crate::upstream::config::{resolve_reference, sole_reference};
@@ -718,7 +719,7 @@ impl Client {
         &self,
         config: &TypesafeConfig,
         ask: &Ask,
-        activity: Option<&Wf>,
+        opt_in: Option<(&Wf, OptIn)>,
         gate: Option<Gate<'_>>,
     ) -> Call {
         #[cfg(any(test, feature = "test-faults"))]
@@ -727,7 +728,7 @@ impl Client {
         let model = ask.model.clone().unwrap_or_else(|| config.model.clone());
         let mut progress = Progress::default();
         let result = if config.enabled {
-            self.send(config, ask, &model, started, &mut progress, activity, gate).await
+            self.send(config, ask, &model, started, &mut progress, opt_in, gate).await
         } else {
             Err(TypesafeError::Disabled)
         };
@@ -769,7 +770,7 @@ impl Client {
         model: &str,
         started: Instant,
         progress: &mut Progress,
-        activity: Option<&Wf>,
+        opt_in: Option<(&Wf, OptIn)>,
         gate: Option<Gate<'_>>,
     ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = started + budget(config, ask);
@@ -790,9 +791,9 @@ impl Client {
         let (request, body, key) = prepared?;
         let mut failures = 0u32;
         loop {
-            let (attempt_seq, mut permit) = match activity {
-                Some(wf) => {
-                    let (seq, guard) = tokio::time::timeout_at(deadline.into(), wf.activity_attempt(config))
+            let (attempt_seq, mut permit) = match opt_in {
+                Some((wf, opt_in)) => {
+                    let (seq, guard) = tokio::time::timeout_at(deadline.into(), wf.opted_in_attempt(opt_in, config))
                         .await
                         .map_err(|_| TypesafeError::Timeout)??;
                     (seq, Some(guard))
@@ -1314,17 +1315,7 @@ impl Wf {
         config: TypesafeConfig,
         ask: Ask,
     ) -> Result<SystemOneResponse, TypesafeError> {
-        self.typesafe_call(config, ask, None, false).await
-    }
-
-    pub(crate) async fn typesafe_call(
-        &self,
-        config: TypesafeConfig,
-        ask: Ask,
-        rubric: Option<&str>,
-        activity: bool,
-    ) -> Result<SystemOneResponse, TypesafeError> {
-        self.typesafe_call_gated(config, ask, rubric, activity, None).await
+        self.typesafe_call_gated(config, ask, None, None, None).await
     }
 
     /// `gate` runs before every attempt, retries included, so a caller can stop a send its opt-in no longer allows.
@@ -1333,11 +1324,11 @@ impl Wf {
         config: TypesafeConfig,
         ask: Ask,
         rubric: Option<&str>,
-        activity: bool,
+        opt_in: Option<OptIn>,
         gate: Option<Gate<'_>>,
     ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = Instant::now() + budget(&config, &ask);
-        let call = self.typesafe_client().ask_with(&config, &ask, activity.then_some(self), gate).await;
+        let call = self.typesafe_client().ask_with(&config, &ask, opt_in.map(|o| (self, o)), gate).await;
         if call.sent() {
             let usage = call.usage.unwrap_or_default();
             let record = ApiCall {

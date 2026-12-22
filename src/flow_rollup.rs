@@ -1208,6 +1208,7 @@ impl Wf {
         let tree = self.tree()?;
         let cards = self.cards()?;
         annotate(&mut view, &tree, &cards, &self.repo_identities(), self.clock.now());
+        self.note_flow_titles(&view);
         view.rollups.synced_at = Some(synced_at);
         view.rollups.stale = Some(stale);
         Ok(serde_json::to_value(view)?)

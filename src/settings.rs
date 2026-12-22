@@ -55,7 +55,8 @@ impl Wf {
             Err(rejected) => (None, None, rejected.errors),
         };
         let mut defaults = effective(&Config::default());
-        defaults["decisions"] = json!({ "activity": false, "replies": false, "ask": false, "launch": false });
+        defaults["decisions"] =
+            json!({ "activity": false, "replies": false, "ask": false, "launch": false, "glance": false });
         Ok(SettingsView {
             path: path.to_string_lossy().into_owned(),
             revision: file.revision().clone(),

@@ -28,6 +28,7 @@ fn local(keys: &std::path::Path, run: UnriddenRunConfig, activity: bool) -> Conf
             replies: false,
             ask: false,
             launch: false,
+            glance: false,
             unridden: run,
         },
         ..Config::default()
@@ -852,6 +853,124 @@ async fn a_wait_that_changes_while_the_local_worker_is_busy_is_never_sent() {
     assert_eq!(b.f.h.app.wf.wait_metrics().stale_discarded, 1);
     assert_eq!(client.asked(), 0);
     assert_eq!(mock.requests(), 0);
+    b.f.manager.shutdown_worker().await;
+}
+
+async fn glancing(l: Local, activity: bool) -> (Board, Arc<Mock>, Arc<Client>, tempfile::TempDir) {
+    let wf = &l.f.h.app.wf;
+    let decisions = json!({ "provider": "unridden", "activity": activity, "glance": true });
+    std::fs::write(l.f.h.dir.path().join("inspan-config.json"), json!({ "decisions": decisions }).to_string()).unwrap();
+    wf.reload_config().await.unwrap();
+    wf.set_wait_scan_every(Some(Duration::from_secs(3600)));
+    wf.set_sense_scan_every(Some(Duration::from_secs(3600)));
+    let Local { f, mock, client, _keys } = l;
+    let b = Board::on(f).await;
+    b.send("GET", "/api/state", None).await;
+    (b, mock, client, _keys)
+}
+
+async fn file_report(f: &Fixture, number: u64, title: &str) {
+    let args = json!({ "url": format!("https://github.com/acme/widgets/issues/{number}"), "title": title });
+    crate::common::result(&f.h.exec_as("filer", &format!("async () => wf.issue({args})")).await);
+}
+
+fn asked_for(f: &Fixture) -> Vec<String> {
+    lines(f, "requests.jsonl").iter().map(|r| r["questions"][0].as_str().unwrap().to_string()).collect()
+}
+
+async fn glance_idle(f: &Fixture) {
+    tokio::time::timeout(Duration::from_secs(20), f.h.app.wf.sense_idle()).await.unwrap();
+}
+
+#[tokio::test]
+async fn glance_judgments_from_the_local_model_show_with_no_hosted_request() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    ready(&l).await;
+    let (b, mock, client, _keys) = glancing(l, false).await;
+    file_report(&b.f, 41, "Import crashes").await;
+    file_report(&b.f, 42, "Show van positions on the parcel map").await;
+    let warm = lines(&b.f, "requests.jsonl").len();
+    b.f.h.app.wf.scan_sense();
+    glance_idle(&b.f).await;
+    let state = b.send("GET", "/api/state", None).await.1;
+    assert_eq!(state["sense"]["provider"], "unridden", "{state}");
+    assert_eq!(state["sense"]["reports"].as_object().unwrap().len(), 2, "{state}");
+    assert_eq!(
+        state["sense"]["names"],
+        json!({ "Show van positions on the parcel map": "Show van positions" }),
+        "{state}"
+    );
+    b.f.h.app.wf.scan_sense();
+    glance_idle(&b.f).await;
+    assert_eq!(asked_for(&b.f)[warm..], ["report", "report", "name"], "one request each");
+    let metrics = b.f.h.app.wf.sense_metrics();
+    assert_eq!((metrics.calls, metrics.answered, metrics.errors), (3, 3, 0), "the worker was never found busy");
+    assert_eq!((client.asked(), mock.requests()), (0, 0));
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn activity_and_waits_go_before_queued_glance_judgments_on_the_local_worker() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    ready(&l).await;
+    let (b, mock, client, _keys) = glancing(l, true).await;
+    let wf = &b.f.h.app.wf;
+    for n in 1..=3 {
+        file_report(&b.f, 40 + n, &format!("Import {n} crashes")).await;
+    }
+    crate::board::join_board(&b.f.h, "t1", "widgets#12").await;
+    b.f.h.fake.put(inspan::fake::thread("t2", "idle", "2026-11-17T12:00:00Z"));
+    b.f.h.wf("t2", "join", json!({ "parent": "board", "label": "widgets#13", "role": "ticket" })).await;
+    b.f.h.wf("t2", "gate", json!({ "open": "waiting for the security team to sign off" })).await;
+    wf.wait_activity_idle().await;
+    let before = lines(&b.f, "requests.jsonl").len();
+    control(&b.f, json!({ "delayMs": 400 }));
+    wf.scan_sense();
+    until_requests(&b.f, before + 1).await;
+    let handle = b.f.h.app.store.msg_new("t1", "board", "note", "Running the tests", crate::common::T0).unwrap();
+    wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
+    wf.scan_waits();
+    until_requests(&b.f, before + 2).await;
+    control(&b.f, json!({}));
+    wf.wait_activity_idle().await;
+    glance_idle(&b.f).await;
+    let asked = asked_for(&b.f)[before..].to_vec();
+    assert_eq!(asked.len(), 5, "{asked:?}");
+    assert_eq!(asked[0], "report");
+    assert_eq!(asked[3..], ["report", "report"], "the note and the wait went ahead of the queued titles: {asked:?}");
+    assert_eq!(wf.sense_metrics().answered, 3);
+    assert_eq!(wf.activity_metrics().labeled, 1);
+    assert_eq!(wf.wait_metrics().labeled, 1);
+    assert_eq!((client.asked(), mock.requests()), (0, 0));
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_direct_question_waits_for_a_glance_judgment_instead_of_failing_busy() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    ready(&l).await;
+    let (b, _mock, client, _keys) = glancing(l, false).await;
+    let wf = &b.f.h.app.wf;
+    file_report(&b.f, 41, "Import crashes").await;
+    let before = lines(&b.f, "requests.jsonl").len();
+    control(&b.f, json!({ "delayMs": 600 }));
+    wf.scan_sense();
+    until_requests(&b.f, before + 1).await;
+    control(&b.f, json!({}));
+    wf.decide(ask()).await.unwrap();
+    assert_eq!(asked_for(&b.f)[before..], ["report", "route"]);
+    glance_idle(&b.f).await;
+    assert_eq!(wf.sense_metrics().answered, 1);
+
+    file_report(&b.f, 42, "Export crashes").await;
+    control(&b.f, json!({ "delayMs": 900 }));
+    wf.scan_sense();
+    until_requests(&b.f, before + 3).await;
+    let short = Decide { deadline: Some(Duration::from_millis(150)), ..ask() };
+    assert_eq!(wf.decide(short).await.unwrap_err(), DecideError::Busy, "its own budget still bounds the wait");
+    control(&b.f, json!({}));
+    glance_idle(&b.f).await;
+    assert_eq!(client.asked(), 0);
     b.f.manager.shutdown_worker().await;
 }
 

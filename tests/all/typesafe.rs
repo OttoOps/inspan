@@ -44,6 +44,7 @@ pub(crate) enum Reply {
     StalledBody(u16, Vec<(&'static str, String)>),
     Redirect,
     After(Arc<tokio::sync::Notify>, Box<Reply>),
+    To(fn(&Value) -> Reply),
 }
 
 #[derive(Default)]
@@ -62,6 +63,10 @@ impl Mock {
         self.seen.lock().unwrap()[0].clone()
     }
 
+    pub(crate) fn bodies(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().iter().map(|(_, body)| body.clone()).collect()
+    }
+
     pub(crate) fn seen_model(&self, at: usize) -> Value {
         self.seen.lock().unwrap()[at].1["model"].clone()
     }
@@ -72,18 +77,25 @@ impl Mock {
 }
 
 async fn answer(State(mock): State<Arc<Mock>>, headers: HeaderMap, body: Bytes) -> Response {
-    mock.seen.lock().unwrap().push((headers, serde_json::from_slice(&body).unwrap_or(Value::Null)));
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    mock.seen.lock().unwrap().push((headers, body.clone()));
     let reply = {
         let mut replies = mock.replies.lock().unwrap();
         if replies.len() > 1 { replies.pop_front() } else { replies.front().cloned() }
     };
-    let mut reply = reply.expect("the mock has a reply");
-    while let Reply::After(release, then) = reply {
-        release.notified().await;
-        reply = *then;
-    }
+    let mut next = reply.expect("the mock has a reply");
+    let reply = loop {
+        next = match next {
+            Reply::After(release, then) => {
+                release.notified().await;
+                *then
+            }
+            Reply::To(answer) => answer(&body),
+            ready => break ready,
+        };
+    };
     match reply {
-        Reply::After(..) => unreachable!("unwrapped above"),
+        Reply::After(..) | Reply::To(_) => unreachable!("unwrapped above"),
         Reply::Json(status, body, headers) => {
             let mut response = (StatusCode::from_u16(status).unwrap(), body.to_string()).into_response();
             response.headers_mut().insert("content-type", "application/json".parse().unwrap());

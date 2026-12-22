@@ -565,6 +565,7 @@ pub struct Wf {
     pub(crate) review_dups: crate::review_duplicates::Cache,
     pub(crate) activity: crate::activity::ActivityRunner,
     pub(crate) waits: crate::wait_label::WaitRunner,
+    pub(crate) sense: crate::board_sense::SenseRunner,
     pub(crate) reply_checks: Mutex<crate::reply_check::ReplyCheckMetrics>,
     pub(crate) launch_suggest: crate::launch_suggest::LaunchSuggestState,
     pub(crate) ids: Mutex<Arc<dyn crate::board::IdSource>>,
@@ -788,6 +789,7 @@ impl Wf {
             review_dups: Default::default(),
             activity: crate::activity::ActivityRunner::default(),
             waits: crate::wait_label::WaitRunner::default(),
+            sense: crate::board_sense::SenseRunner::default(),
             reply_checks: Mutex::default(),
             launch_suggest: crate::launch_suggest::LaunchSuggestState::default(),
             ids: Mutex::new(Arc::new(crate::board::RandomIds)),
@@ -878,8 +880,10 @@ impl Wf {
     }
 
     pub(crate) fn publish_config_locked(&self, _pub: &tokio::sync::MutexGuard<'_, ()>, next: Arc<Config>) {
-        if self.activity.apply_config_change(&self.config(), &next, || {
+        let prev = self.config();
+        if self.activity.apply_config_change(&prev, &next, || {
             self.config.send_replace(next.clone());
+            self.sense.apply_config_change(&prev, &next);
         }) {
             self.backfill_activity();
         }

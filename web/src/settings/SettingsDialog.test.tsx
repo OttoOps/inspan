@@ -127,7 +127,7 @@ it("preserves an unrecognized layout alongside the supported options", async () 
 });
 
 describe("SettingsDialog Decisions section", () => {
-  const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false, ask: false, launch: false } };
+  const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false, ask: false, launch: false, glance: false } };
 
   async function provider(user: ReturnType<typeof userEvent.setup>, file: JsonObj) {
     const { saveSettings } = renderDialog({ settings: vi.fn(async () => view(file, { defaults: DEC_DEFAULTS })) });
@@ -178,7 +178,7 @@ describe("SettingsDialog Decisions section", () => {
     await user.click(screen.getByRole("tab", { name: /^All keys/ }));
     await user.click(screen.getByText("Every key, with defaults"));
     const shown = JSON.parse(screen.getByLabelText("Every key, with defaults").textContent ?? "") as JsonObj;
-    expect(shown.decisions).toEqual({ provider: "typesafe", activity: false, ask: false, launch: false });
+    expect(shown.decisions).toEqual({ provider: "typesafe", activity: false, ask: false, launch: false, glance: false });
   });
 
   it("returns a set provider to following TypeSafe", async () => {
@@ -250,6 +250,20 @@ describe("SettingsDialog Decisions section", () => {
     expect(screen.getByText(/Hosted can bill for each eligible note without a saved decision for the selected model version and rubric/)).toBeVisible();
     await user.click(toggle);
     expect((await sent(user, saveSettings)).decisions).toEqual({ activity: true });
+  });
+
+  it("saves the default-off Glance opt-in apart from activity labels", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = await provider(user, {});
+    expect(screen.getByText("Activity, replies, Ask, Launch and Glance · All off")).toBeVisible();
+    await user.click(screen.getByText("What the model can do"));
+    const toggle = screen.getByLabelText("Judge titles and asks for Glance") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    await user.click(screen.getByText("What Glance sends"));
+    expect(screen.getByText(/Each request holds one title or one card's short ask/)).toBeVisible();
+    await user.click(toggle);
+    expect(screen.getByLabelText("Label current activity")).not.toBeChecked();
+    expect((await sent(user, saveSettings)).decisions).toEqual({ glance: true });
   });
 
   it("saves the default-off card reply check opt-in", async () => {
@@ -754,6 +768,19 @@ describe("SettingsDialog navigation", () => {
     const layout = screen.getByLabelText("Layout");
     expect(layout).toHaveFocus();
     expect(layout).toHaveAccessibleDescription(/open Dispatch and select Glance/);
+  });
+
+  it("finds the Glance judgments switch by its key and by what it does", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    for (const query of ["decisions.glance", "short names", "judge titles"]) {
+      await user.clear(search);
+      await user.type(search, `${query}{Enter}`);
+      expect(screen.getByLabelText("Judge titles and asks for Glance")).toHaveFocus();
+    }
   });
 
   it("navigates search matches and dismisses search before closing the dialog", async () => {

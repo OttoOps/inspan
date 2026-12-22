@@ -648,12 +648,12 @@ function decisions(m: ConfModel): Item[] {
   const hosted = followedProvider(m.draft ?? undefined) === "typesafe";
   const provider = getAt(m.draft ?? undefined, ["decisions", "provider"]);
   const selected = provider ?? (hosted ? "typesafe" : "off");
-  const features = [["activity", "Activity"], ["replies", "Replies"], ["ask", "Ask"], ["launch", "Launch"]] as const;
+  const features = [["activity", "Activity"], ["replies", "Replies"], ["ask", "Ask"], ["launch", "Launch"], ["glance", "Glance"]] as const;
   const enabled = features.filter(([key]) => m.shown([sec, key]) === true).map(([, name]) => name);
   const available = selected === "unridden" || (selected === "typesafe" && hosted);
   const summary = enabled.length
     ? together(enabled.join(", "), available ? "" : "Inactive")
-    : "Activity, replies, Ask and Launch · All off";
+    : "Activity, replies, Ask, Launch and Glance · All off";
   const hint: Item = selected === "unridden"
     ? { t: "meta", part: "local", text: "Local uses a model on the Inspan host. If unavailable, the board uses its own rules." }
     : selected === "typesafe"
@@ -676,6 +676,15 @@ function decisions(m: ConfModel): Item[] {
         more: {
           label: "What gets sent and billed",
           text: "Activity and Issues in progress use these labels. For an unexplained wait, only the words of the open wait are sent. Glance marks the answer as inferred. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric, and once per open wait after each restart or settings change.",
+        },
+      }),
+      toggle(sec, ["decisions", "glance"], {
+        label: "Judge titles and asks for Glance",
+        preset: false,
+        help: "Pick a short name for long titles, sort new issues, and say what a card wants from you. Hosted bills each title and ask, and again after a restart or settings change.",
+        more: {
+          label: "What Glance sends",
+          text: "Each request holds one title or one card's short ask, up to 300 characters. Text that redaction would change is not sent. A short name is always words copied from the title. These answers change only what the page shows, never counts, order or status.",
         },
       }),
       toggle(sec, ["decisions", "replies"], {

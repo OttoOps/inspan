@@ -4,6 +4,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::activity::OptIn;
 use crate::t3::BoxFut;
 use crate::typesafe::{Answer, Ask, NoulCriteria, Question, TypesafeConfig, TypesafeError};
 use crate::unridden_run::{UnriddenRunConfig, WorkerUse};
@@ -32,10 +33,10 @@ impl DecisionProvider {
 }
 
 /// `provider` unset follows `typesafe.enabled`, so a config from before the setting keeps its behavior.
-/// `activity`, `replies`, `ask` and `launch` are separate default-off opt-ins: labeling current activity from
-/// progress notes, checking ambiguous board card replies before they resolve a card or relaunch a ticket,
-/// answering common read-only Ask questions from board data with no thread, and suggesting a Launch line's
-/// project before the shared resolver thread.
+/// `activity`, `replies`, `ask`, `launch` and `glance` are separate default-off opt-ins: labeling current activity
+/// from progress notes, checking ambiguous board card replies before they resolve a card or relaunch a ticket,
+/// answering common read-only Ask questions from board data with no thread, suggesting a Launch line's project
+/// before the shared resolver thread, and judging new issues, card asks and long titles for the board page.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecisionsConfig {
@@ -49,6 +50,8 @@ pub struct DecisionsConfig {
     pub ask: bool,
     #[serde(default)]
     pub launch: bool,
+    #[serde(default)]
+    pub glance: bool,
     #[serde(default, skip_serializing_if = "UnriddenRunConfig::is_default")]
     pub unridden: UnriddenRunConfig,
 }
@@ -246,7 +249,7 @@ impl Decider for Off {
 struct Typesafe<'w> {
     wf: &'w Wf,
     config: TypesafeConfig,
-    activity: bool,
+    opt_in: Option<OptIn>,
     model: Option<String>,
     gate: Option<crate::typesafe::Gate<'w>>,
 }
@@ -275,7 +278,7 @@ impl Decider for Typesafe<'_> {
             };
             let answered = self
                 .wf
-                .typesafe_call_gated(self.config.clone(), ask, Some(&rubric), self.activity, self.gate)
+                .typesafe_call_gated(self.config.clone(), ask, Some(&rubric), self.opt_in, self.gate)
                 .await
                 .map_err(DecideError::Typesafe)?;
             let answers =
@@ -289,6 +292,7 @@ impl Decider for Typesafe<'_> {
 /// can't answer returns to the caller's own rules.
 struct Unridden<'w> {
     wf: &'w Wf,
+    opt_in: Option<OptIn>,
     gate: Option<crate::typesafe::Gate<'w>>,
 }
 
@@ -298,7 +302,10 @@ impl Decider for Unridden<'_> {
     }
 
     fn decide(&self, ask: Decide) -> BoxFut<'_, Result<Decision, DecideError>> {
-        let usage = WorkerUse::Decision(ask.questions);
+        let usage = match self.opt_in {
+            Some(OptIn::Glance) => WorkerUse::Glance(ask.questions),
+            _ => WorkerUse::Decision(ask.questions),
+        };
         Box::pin(self.wf.unridden_decide(ask.state, usage, ask.rubric, ask.deadline, self.gate))
     }
 
@@ -331,16 +338,16 @@ impl Wf {
     fn decider_for<'a>(
         &'a self,
         config: &crate::config::Config,
-        activity: bool,
+        opt_in: Option<OptIn>,
         model: Option<String>,
         gate: Option<crate::typesafe::Gate<'a>>,
     ) -> Box<dyn Decider + 'a> {
         match config.decision_provider() {
             DecisionProvider::Off => Box::new(Off),
             DecisionProvider::Typesafe => {
-                Box::new(Typesafe { wf: self, config: config.typesafe.clone(), activity, model, gate })
+                Box::new(Typesafe { wf: self, config: config.typesafe.clone(), opt_in, model, gate })
             }
-            DecisionProvider::Unridden => Box::new(Unridden { wf: self, gate }),
+            DecisionProvider::Unridden => Box::new(Unridden { wf: self, opt_in, gate }),
         }
     }
 
@@ -348,14 +355,14 @@ impl Wf {
     pub async fn decide(&self, ask: Decide) -> Result<Decision, DecideError> {
         let config = self.config();
         check_rubric(&ask.rubric)?;
-        self.decider_for(&config, false, None, None).decide(ask).await
+        self.decider_for(&config, None, None, None).decide(ask).await
     }
 
     /// Asks the provider a caller's config snapshot selects, so the caller's opt-in check and the provider it
     /// reaches read the same configuration.
     pub(crate) async fn decide_in(&self, config: &crate::config::Config, ask: Decide) -> Result<Decision, DecideError> {
         check_rubric(&ask.rubric)?;
-        self.decider_for(config, false, None, None).decide(ask).await
+        self.decider_for(config, None, None, None).decide(ask).await
     }
 
     /// Asks the provider selected by a caller-supplied config snapshot so opt-in checks and provider
@@ -370,7 +377,7 @@ impl Wf {
         model: Option<String>,
     ) -> Result<Decision, DecideError> {
         check_rubric(rubric)?;
-        self.decider_for(config, fixed == FixedRubric::Activity, model, None)
+        self.decider_for(config, (fixed == FixedRubric::Activity).then_some(OptIn::Activity), model, None)
             .decide_fixed(fixed, state, rubric.into(), deadline)
             .await
     }
@@ -385,9 +392,21 @@ impl Wf {
         model: Option<String>,
         gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Result<Decision, DecideError> {
-        self.decider_for(config, true, model, gate)
+        self.decider_for(config, Some(OptIn::Activity), model, gate)
             .decide_fixed(FixedRubric::Wait, excerpt, crate::wait_label::RUBRIC.into(), deadline)
             .await
+    }
+
+    /// Asks one Glance judgment under its own opt-in. A `gate` runs before every hosted attempt, and on the local
+    /// worker once nothing else waits for it.
+    pub(crate) async fn decide_glance(
+        &self,
+        config: &crate::config::Config,
+        ask: Decide,
+        gate: crate::typesafe::Gate<'_>,
+    ) -> Result<Decision, DecideError> {
+        check_rubric(&ask.rubric)?;
+        self.decider_for(config, Some(OptIn::Glance), None, Some(gate)).decide(ask).await
     }
 }
 

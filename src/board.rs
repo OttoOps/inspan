@@ -2364,6 +2364,9 @@ pub struct BoardState {
     pub routing: Value,
     pub theme_sessions: Vec<crate::board_theme_sessions::ThemeSession>,
     pub history: crate::dispatch_history::DispatchHistory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub sense: Option<crate::board_sense::BoardSense>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -2910,10 +2913,30 @@ impl Wf {
         Ok(changed)
     }
 
-    fn titled(&self, mut v: Value, label: &str, issue: Option<&str>, part: Option<&str>) -> Value {
+    fn titles(&self, live: &Value, label: &str, issue: Option<&str>) -> (Option<String>, Option<String>) {
         let issue_title = issue.and_then(|i| self.issue_title(i));
-        let human = v["title"].as_str().and_then(|t| human_title(t, label)).map(String::from);
-        v["humanTitle"] = json!(human.or_else(|| issue_title.clone()));
+        let human = live["title"].as_str().and_then(|t| human_title(t, label)).map(String::from);
+        (human.or_else(|| issue_title.clone()), issue_title)
+    }
+
+    /// The title each open ticket's row shows, launches still on their way included.
+    pub(crate) fn open_ticket_titles(&self) -> Result<Vec<String>> {
+        let open = self.store.children(BOARD, true)?.into_iter().filter(|l| l.settled_at.is_none());
+        let open = open.map(|l| (Some(l.child), l.label, l.identity.issue));
+        let pending = self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD);
+        let pending = pending.map(|p| (p.thread, p.label, p.identity.issue));
+        Ok(open
+            .chain(pending)
+            .filter_map(|(thread, label, issue)| {
+                let live = thread.and_then(|t| self.live_of(&t)).unwrap_or(Value::Null);
+                self.titles(&live, &label, issue.as_deref()).0
+            })
+            .collect())
+    }
+
+    fn titled(&self, mut v: Value, label: &str, issue: Option<&str>, part: Option<&str>) -> Value {
+        let (human, issue_title) = self.titles(&v, label, issue);
+        v["humanTitle"] = json!(human);
         v["issueTitle"] = json!(issue_title);
         v["step"] = step_of(part);
         v
@@ -10162,6 +10185,7 @@ impl Wf {
         let (settled, settled_total) = self.settled()?;
         let contexts = self.contexts()?;
         let (new_issues, dismissed_issues) = self.new_issues()?;
+        let sense = self.board_sense(&raw_cards, &new_issues, redact);
         let open = tree.iter().filter(|t| t["done"] == false).count();
         let running = tree.iter().filter(|t| t["status"] == "running").count();
         let flow_cfg = self.config().flow.clone();
@@ -10198,6 +10222,7 @@ impl Wf {
             routing: self.routing_view(),
             theme_sessions: self.theme_sessions()?,
             history: self.dispatch_history(),
+            sense,
         })
     }
 
@@ -11390,6 +11415,23 @@ fn is_command_card(card: &Card) -> bool {
         || card.loose_pr.is_some()
         || card.approval.is_some()
         || card.pr.as_ref().is_some_and(|p| p.ready)
+}
+
+/// The words of an open card whose ask is free text, or `None` when its kind, options or offer already say what it
+/// wants.
+pub(crate) fn free_text_ask(card: &Card) -> Option<String> {
+    let structured = card.resolved.is_some()
+        || is_command_card(card)
+        || card.pr.as_ref().is_some_and(|p| p.merge_gate)
+        || card.exception.is_some()
+        || card.plan_id.is_some()
+        || card.watch.is_some()
+        || !card.options.is_empty();
+    if structured {
+        return None;
+    }
+    let ask = card.ask.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(String::from);
+    Some(ask.unwrap_or_else(|| card_text(&card.text))).filter(|a| !a.is_empty())
 }
 
 fn options_digest(shown: &[String]) -> String {

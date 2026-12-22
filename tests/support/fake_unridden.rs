@@ -165,7 +165,12 @@ mod fake {
         append(
             &fake.dir,
             "requests.jsonl",
-            json!({ "pid": std::process::id(), "bytes": body.len(), "model": request["model"] }),
+            json!({
+                "pid": std::process::id(),
+                "bytes": body.len(),
+                "model": request["model"],
+                "questions": request["questions"].as_object().map(|q| q.keys().collect::<Vec<_>>()),
+            }),
         );
         let model = fake.model();
         if request["model"].as_str().is_some_and(|asked| asked != model) {
