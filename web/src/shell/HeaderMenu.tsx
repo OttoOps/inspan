@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Exits, Layer } from "../layout/Exits";
 import { IconButton } from "../layout/IconButton";
 import { Icon, type IconName } from "../layout/icons";
 import { Keys } from "./Keys";
@@ -144,9 +145,10 @@ export function HeaderMenu({ items, button, children }: { items: readonly Header
         onClick={() => (open ? close(true) : setOpen("first"))}
       />
       {children}
-      {open
-        ? createPortal(
-            <div ref={box} id={id} className="rmenu hmenu-pop" role="menu" aria-label="Menu" onKeyDown={key} onContextMenu={(e) => e.preventDefault()}>
+      {createPortal(
+        <Exits>
+          {open ? (
+            <Layer key="menu" ref={box} id={id} className="rmenu hmenu-pop" role="menu" aria-label="Menu" onKeyDown={key} onContextMenu={(e) => e.preventDefault()}>
               {shown.map((it, n) => {
                 if (it === "sep") return <div key={`s${n}`} className="rmenu-sep" role="separator" />;
                 const check = it.checked !== undefined;
@@ -177,10 +179,11 @@ export function HeaderMenu({ items, button, children }: { items: readonly Header
                   </button>
                 );
               })}
-            </div>,
-            document.body,
-          )
-        : null}
+            </Layer>
+          ) : null}
+        </Exits>,
+        document.body,
+      )}
     </span>
   );
 }

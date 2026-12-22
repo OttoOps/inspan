@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { BoardState } from "../api/generated/BoardState";
 import { cramped } from "../filter/cramped";
 import { useNeedsYouCount } from "../filter/useNeedsYouCount";
+import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { useInspector } from "../panes/inspect";
@@ -143,6 +144,7 @@ interface DetailsProps {
 
 function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   const pop = useRef<HTMLDivElement>(null);
+  const exit = useExit(pop);
   useKeepInView(pop);
   const tickets = useMemo(() => ticketsOf(board.tree), [board.tree]);
   const merged = useMemo(() => prRows(tickets, board.cards).filter((r) => r.merged).length, [tickets, board.cards]);
@@ -163,7 +165,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   const stuck = Math.min(waiting.person, (due ?? []).filter(isFail).length);
   const nothing = !waiting.person && !waiting.dep && !waiting.slot && !waiting.flowUnknown;
   return (
-    <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details">
+    <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details" {...exit}>
       <div className="lead">
         <h2 className="lead-h">{room ? `Room for ${room} more ${room === 1 ? "ticket" : "tickets"}` : "No room for a new ticket"}</h2>
         {capFull ? <p className="lead-s">The ticket cap is full, so new launches are refused.</p> : execFull ? <p className="lead-s">Every execution slot is in use.</p> : null}
@@ -346,7 +348,7 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
       <span id={said} hidden>
         {s.label}
       </span>
-      {open ? <CapacityDetails board={board} s={s} routing={routing} id={id} onGo={go} /> : null}
+      <Exits>{open ? <CapacityDetails key="cap" board={board} s={s} routing={routing} id={id} onGo={go} /> : null}</Exits>
     </span>
   );
 }

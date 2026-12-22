@@ -3,6 +3,7 @@ import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { ThemeClient } from "../api/themes";
 import type { Ask } from "../panes/activity";
+import { Exits, Layer } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useOutside } from "../shell/popover";
@@ -147,7 +148,8 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   const { themes: library, active, loadError, loaded } = useSyncExternalStore(store.subscribe, store.snapshot);
   const dark = resolveDark(prefs.theme, useSystemDark());
   const [target, setTarget] = useState<PickTarget>("both");
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const [editing, setEditing] = useState<(Editing & { n: number }) | null>(null);
+  const edits = useRef(0);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -342,7 +344,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   const customize = () => {
     if (!lit) return;
     const mode = targetMode(target, dark);
-    setEditing({ target: editTarget(lit, mode), mode, pick: target, from: lit.id });
+    setEditing({ target: editTarget(lit, mode), mode, pick: target, from: lit.id, n: ++edits.current });
   };
 
   const ask = async (text: string, basedOn: string | null, file: ThemeFile): Promise<boolean> => {
@@ -637,106 +639,110 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
         onClick={() => (!open ? onOpenChange(true) : editorBusy.current ? undefined : close(true))}
         />
       )}
-      {open && editing ? (
-        <ThemeEditor
-          target={editing.target}
-          startMode={editing.mode}
-          takenIds={(library ?? []).map((t) => t.id)}
-          themes={store.writer}
-          painter={painter}
-          onCancel={cancelEdit}
-          onSaved={(saved) => void editorSaved(saved, editing)}
-          onDeleted={(deleted, file) => void editorDeleted(deleted, file, editing)}
-          onBusy={(b) => {
-            editorBusy.current = b;
-          }}
-          onTouch={() => {
-            editorTouched.current += 1;
-          }}
-          onWriting={editorWrites}
-          locked={busy}
-          describe={(file, mode) => describeBox(editing.from, () => file, mode)}
-        />
-      ) : open ? (
-        <div
-          className="pop tp-pop"
-          id={popId}
-          ref={pop}
-          role="dialog"
-          aria-label="Themes"
-          tabIndex={-1}
-          onKeyDown={onKeyDown}
-          onBlur={(e) => {
-            const to = e.relatedTarget;
-            if (to === null || (to instanceof Node && pop.current?.contains(to))) return;
-            close(false);
-          }}
-        >
-          <div className="tp-modes">
-            <Segmented legend="Mode" options={MODE_OPTIONS} value={prefs.theme} onChange={(theme) => setPrefs({ theme })} />
-            <Segmented
-              legend="Theme for"
-              options={TARGET_OPTIONS}
-              value={target}
-              onChange={(next) => {
-                setTarget(next);
-                setHighlight(null);
-                setChosen({});
-              }}
-            />
-          </div>
-          <input
-            ref={search}
-            className="tp-search"
-            type="search"
-            role="combobox"
-            aria-label="Search themes"
-            aria-expanded="true"
-            aria-controls={listId}
-            aria-autocomplete="list"
-            aria-activedescendant={activeDescendant}
-            placeholder="Search themes"
-            autoComplete="off"
-            spellCheck={false}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+      <Exits>
+        {open && editing ? (
+          <ThemeEditor
+            key={`edit${editing.n}`}
+            target={editing.target}
+            startMode={editing.mode}
+            takenIds={(library ?? []).map((t) => t.id)}
+            themes={store.writer}
+            painter={painter}
+            onCancel={cancelEdit}
+            onSaved={(saved) => void editorSaved(saved, editing)}
+            onDeleted={(deleted, file) => void editorDeleted(deleted, file, editing)}
+            onBusy={(b) => {
+              editorBusy.current = b;
+            }}
+            onTouch={() => {
+              editorTouched.current += 1;
+            }}
+            onWriting={editorWrites}
+            locked={busy}
+            describe={(file, mode) => describeBox(editing.from, () => file, mode)}
           />
-          <div className="tp-list" id={listId} ref={list} role="listbox" aria-label="Themes" tabIndex={-1} aria-activedescendant={activeDescendant}>
-            {shown.filter((e) => e.key === DEFAULT_KEY).map(option)}
-            {group("Built-in", builtins)}
-            {group("Your themes", mine, query.trim() && !loadError ? null : libraryNote)}
-            {shown.length === 0 ? (
-              <div role="presentation" className="tp-note">
-                No theme matches “{query.trim()}”.
-              </div>
-            ) : null}
-          </div>
-          {describeBox(base?.id ?? null, () => (base ? (base.file ?? seedFile(base.baseName, base.theme, targetMode(target, dark))) : null), targetMode(target, dark), describeFocus, noBase)}
-          <div className="tp-foot">
-            {onImport ? (
-              <button
-                type="button"
-                className="pbtn quiet tp-import"
-                title="Import a theme…"
-                onClick={() => {
-                  close(false);
-                  onImport(back.current, target);
+        ) : open ? (
+          <Layer
+            key="pick"
+            className="pop tp-pop"
+            id={popId}
+            ref={pop}
+            role="dialog"
+            aria-label="Themes"
+            tabIndex={-1}
+            onKeyDown={onKeyDown}
+            onBlur={(e) => {
+              const to = e.relatedTarget;
+              if (to === null || (to instanceof Node && pop.current?.contains(to))) return;
+              close(false);
+            }}
+          >
+            <div className="tp-modes">
+              <Segmented legend="Mode" options={MODE_OPTIONS} value={prefs.theme} onChange={(theme) => setPrefs({ theme })} />
+              <Segmented
+                legend="Theme for"
+                options={TARGET_OPTIONS}
+                value={target}
+                onChange={(next) => {
+                  setTarget(next);
+                  setHighlight(null);
+                  setChosen({});
                 }}
-              >
-                <span className="tp-foot-label">Import a theme…</span>
+              />
+            </div>
+            <input
+              ref={search}
+              className="tp-search"
+              type="search"
+              role="combobox"
+              aria-label="Search themes"
+              aria-expanded="true"
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={activeDescendant}
+              placeholder="Search themes"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="tp-list" id={listId} ref={list} role="listbox" aria-label="Themes" tabIndex={-1} aria-activedescendant={activeDescendant}>
+              {shown.filter((e) => e.key === DEFAULT_KEY).map(option)}
+              {group("Built-in", builtins)}
+              {group("Your themes", mine, query.trim() && !loadError ? null : libraryNote)}
+              {shown.length === 0 ? (
+                <div role="presentation" className="tp-note">
+                  No theme matches “{query.trim()}”.
+                </div>
+              ) : null}
+            </div>
+            {describeBox(base?.id ?? null, () => (base ? (base.file ?? seedFile(base.baseName, base.theme, targetMode(target, dark))) : null), targetMode(target, dark), describeFocus, noBase)}
+            <div className="tp-foot">
+              {onImport ? (
+                <button
+                  type="button"
+                  className="pbtn quiet tp-import"
+                  title="Import a theme…"
+                  onClick={() => {
+                    close(false);
+                    onImport(back.current, target);
+                  }}
+                >
+                  <span className="tp-foot-label">Import a theme…</span>
+                </button>
+              ) : null}
+              {litNext && lit?.pack ? (
+                <button type="button" className="pbtn quiet tp-next" aria-label={`Show the next palette of ${lit.pack.label}: ${litNext.name}`} title="Next palette" onClick={() => moveTo(litNext)}>
+                  <span className="tp-foot-label">Next palette</span>
+                </button>
+              ) : null}
+              <button type="button" className="pbtn tp-edit" title={editLabel} disabled={!lit || busy} onClick={customize}>
+                <span className="tp-foot-label">{editLabel}</span>
               </button>
-            ) : null}
-            {litNext && lit?.pack ? (
-              <button type="button" className="pbtn quiet tp-next" aria-label={`Show the next palette of ${lit.pack.label}: ${litNext.name}`} title="Next palette" onClick={() => moveTo(litNext)}>
-                <span className="tp-foot-label">Next palette</span>
-              </button>
-            ) : null}
-            <button type="button" className="pbtn tp-edit" title={editLabel} disabled={!lit || busy} onClick={customize}>
-              <span className="tp-foot-label">{editLabel}</span>
-            </button>
-          </div>
-        </div>
-      ) : null}
+            </div>
+          </Layer>
+        ) : null}
+      </Exits>
       {toast ? (
         <span className="tp-toast-dock">
           <span
