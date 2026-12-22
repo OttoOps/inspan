@@ -100,6 +100,7 @@ export function capacity(over: Partial<FlowCapacity> = {}): FlowCapacity {
     offers: 0,
     eligible: 2,
     runs: [],
+    idleReleaseMinutes: 120,
     ...over,
   };
 }

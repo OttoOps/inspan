@@ -335,7 +335,7 @@ export function capacityOf(v: Pick<FlowView, "capacity" | "free" | "maxTickets" 
   if (v.capacity) return v.capacity;
   const flow = { used: Math.max(0, v.active), cap: v.maxTickets, free: Math.max(0, v.maxTickets - v.active) };
   const none = { used: 0, cap: 0, free: v.free };
-  return { flow, tickets: none, execution: none, room: v.free, free: Math.min(flow.free, v.free), heldBy: null, runningWorkers: 0, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 0, runs: [] };
+  return { flow, tickets: none, execution: none, room: v.free, free: Math.min(flow.free, v.free), heldBy: null, runningWorkers: 0, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 0, runs: [], idleReleaseMinutes: 0 };
 }
 
 const slotWord = (n: number) => `flow slot${n === 1 ? "" : "s"}`;

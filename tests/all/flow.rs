@@ -719,7 +719,7 @@ async fn with_no_flow_block_the_flow_is_off_and_reads_nothing() {
         json!({"enabled": false, "launch": null, "maxTickets": 0, "maxTicketsTotal": 8, "active": 0, "free": 0, "running": [], "queue": [], "blocked": [],
                "skipped": [], "capacity": {"flow": {"used": 0, "cap": 0, "free": 0}, "tickets": {"used": 0, "cap": 8, "free": 8},
                "execution": {"used": 0, "cap": 8, "free": 8}, "room": 8, "free": 0, "heldBy": null, "runningWorkers": 0,
-               "pendingLaunches": 0, "watchers": 0, "offers": 0, "eligible": 0, "runs": []}})
+               "pendingLaunches": 0, "watchers": 0, "offers": 0, "eligible": 0, "runs": [], "idleReleaseMinutes": 120}})
     );
     assert_eq!(graph(&h).await["graph"], json!({"nodes": [], "edges": [], "warnings": []}));
     assert!(h.github.calls().is_empty());
@@ -15430,6 +15430,24 @@ mod idle_slots {
 
             let used = if released { 0 } else { 2 };
             assert_slots(&h, used, used, &format!("{limit:?} at {last} minutes")).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_capacity_names_the_idle_limit_the_waits_use() {
+        for (limit, minutes, frees) in [
+            (Some(0), 0, "finishes or is paused:"),
+            (Some(1), 1, "finishes, is paused or stays idle for 1 minute:"),
+            (None, 120, "finishes, is paused or stays idle for 120 minutes:"),
+        ] {
+            let h = two_tickets(limit).await;
+
+            let f = flow(&h).await;
+
+            assert_eq!(f["capacity"]["idleReleaseMinutes"], minutes, "{limit:?}: {f}");
+            let next = f["queue"][0]["wait"]["next"].as_str().unwrap();
+            assert!(next.contains(frees), "{limit:?}: {next}");
+            assert_eq!(graph(&h).await["capacity"], f["capacity"], "{limit:?}");
         }
     }
 
