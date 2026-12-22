@@ -251,7 +251,7 @@ function joinHolds(v: FlowView): (node: GraphNode) => JoinHold | null {
   const conflicts = new Map<string, string>();
   for (const e of v.graph?.edges ?? []) {
     const [from, to] = [refKey(e.from), refKey(e.to)];
-    if (e.kind === "prStack" && byKey.get(to)?.state !== "closed") stacked.set(from, e.to);
+    if (e.kind === "prStack") stacked.set(from, e.to);
     if (e.kind !== "fileConflict") continue;
     if (byKey.get(to)?.ticket) conflicts.set(from, e.to);
     if (byKey.get(from)?.ticket) conflicts.set(to, e.from);

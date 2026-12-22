@@ -342,6 +342,9 @@ describe("forecast and placement", () => {
       expect(got).toMatchObject({ at: undefined, hold: text, row: text });
       expect(got.says).toBe(`Adds opt-in label (${text.charAt(0).toLowerCase()}${text.slice(1)}) · once ready, asks in Needs you`);
     }
+    const closedBase = view();
+    const stackedOnClosed = { ...closedBase, graph: { ...closedBase.graph!, nodes: [...closedBase.graph!.nodes, open(30), open(32, { state: "closed" })], edges: [edge("prStack", 30, 32)] } };
+    expect(planItem("acme/widgets#30", ctx(stackedOnClosed))).toMatchObject({ hold: { text: "Stacked on widgets#32" } });
     const m = { title: "M1", dueOn: null };
     const dated = { queue: [issue(1, { milestone: m }), issue(2, { milestone: m })], blocked: [], skipped: [] };
     expect(joins({}, dated).hold).toBe("May also need milestone M1");
