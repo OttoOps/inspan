@@ -1056,3 +1056,36 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
   ]);
   expect(hosted).toEqual([]);
 });
+
+test("components show the host, compatibility and stale checks without opting in", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  const stamp = "2026-12-22T18:04:27Z";
+  const common = { checkedAt: stamp, required: null, running: null, error: null, reason: null, automatic: false };
+  const components = [
+    { ...common, id: "inspan", installed: "1.6.0", running: "1.6.0", latest: "1.6.1", action: "update" },
+    { ...common, id: "sidepull", installed: "0.6.1", required: "0.6.1", running: "0.6.1", latest: "0.10.2", action: "paired", reason: "Waiting for a compatible Inspan release." },
+    { ...common, id: "drawbar", installed: "0.36.2", latest: "0.36.3", action: "blocked", reason: "This version is read-only." },
+  ];
+  const view = { machine: "lab-box", checksEnabled: true, components, routes: ["git", "cargo"] };
+  await page.route("**/api/settings/components", (route) => route.fulfill({ json: view }));
+  await page.route("**/api/settings/components/check", (route) => {
+    record(sent, route.request());
+    return route.fulfill({ json: { ...view, components: components.map((item) => item.id === "drawbar"
+      ? { ...item, action: "unavailable", error: "Drawbar could not be reached.", reason: null } : item) } });
+  });
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  await section(page, isMobile, "Components & updates", "components");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog.getByText(/lab-box/)).toBeVisible();
+  await expect(dialog.getByText("Waiting for a compatible Inspan release.")).toBeVisible();
+  await expect(dialog.getByText("This version is read-only.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /update sidepull/i })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /update drawbar/i })).toHaveCount(0);
+  expect(sent).toEqual([]);
+  await dialog.getByRole("button", { name: "Check all" }).click();
+  await expect(dialog.getByText(/Drawbar could not be reached/)).toBeVisible();
+  await expect(dialog.getByText(/0\.36\.3/)).toBeVisible();
+  expect(sent.map(({ path }) => path)).toEqual(["/api/settings/components/check"]);
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+});
