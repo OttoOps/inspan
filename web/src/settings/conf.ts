@@ -31,6 +31,7 @@ export const CONF_GROUPS = [
     sections: [
       ["decisions", "Decisions & provider"],
       ["typesafe", "TypeSafe & API key"],
+      ["components", "Components & updates"],
       ["runtime", "Runtime"],
       ["upstreams", "Tools & upstreams"],
       ["json", "All keys (JSON)"],

@@ -17,6 +17,7 @@ export const ICONS: Record<Section, IconName> = {
   flow: "queue",
   workflow: "graph",
   links: "discuss",
+  components: "update",
   runtime: "activity",
   upstreams: "plug",
   json: "braces",

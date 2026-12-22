@@ -25,6 +25,7 @@ export const PANEL_TITLES: Record<Section, string> = {
   flow: "Flow queue",
   workflow: "Worker workflow",
   links: "Messages & nudges",
+  components: "Components & updates",
   runtime: "Runtime",
   upstreams: "Tools & upstreams",
   json: "All keys (JSON)",
@@ -92,7 +93,7 @@ export interface SearchFeatures {
 }
 
 export function destinations(fields: readonly SectionField[], features: SearchFeatures): Destination[] {
-  const entries: Destination[] = CONF_SECTIONS.map(([sec, label]) => ({ sec, label: PANEL_TITLES[sec], keywords: label }));
+  const entries: Destination[] = CONF_SECTIONS.map(([sec, label]) => ({ sec, label: PANEL_TITLES[sec], keywords: sec === "components" ? "versions upgrades dependencies Sidepull Drawbar Git Cargo worker release" : label }));
   entries.push(...CUSTOM);
   if (features.themes) {
     for (const [label, selector, keywords] of THEME_LINKS) {

@@ -1,0 +1,18 @@
+.components { display: grid; gap: var(--sp-md); min-width: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.components :is(h3, h4, p, ul, dl, dd) { margin: 0; }
+.component-head, .component-row header, .component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-sm); }
+.component-head, .component-row header { justify-content: space-between; }
+.component-head h3, .component-row h4 { font-size: 14px; font-weight: 600; }
+.components ul { list-style: none; padding: 0; }
+.component-row { display: grid; gap: var(--sp-xs); padding: var(--sp-md) 0; border-top: 1px solid var(--border); }
+.component-status { color: var(--fg-2); font-size: 12px; font-weight: 500; }
+.component-status[data-state="current"] { color: var(--done); }
+.component-status[data-state="update"], .components a { color: var(--accent); }
+.component-status[data-state="blocked"] { color: var(--ochre-text); }
+.component-status[data-state="error"], .component-error { color: var(--fail); }
+.component-row dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(85px, 1fr)); gap: var(--sp-sm); padding-block: var(--sp-sm); }
+.component-row dt { color: var(--fg-2); font-size: 12px; }
+.component-row dd { font-variant-numeric: tabular-nums; font-weight: 500; }
+.component-actions { margin-block: var(--sp-xs); }
+.component-review { display: grid; gap: var(--sp-xs); padding: var(--sp-sm); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); }
+.components .pbtn { max-width: 100%; white-space: normal; min-height: 30px; height: auto; }

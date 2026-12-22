@@ -38,6 +38,9 @@ export function settingsFakes(): Pick<
   | "putTypesafeKey"
   | "clearTypesafeKey"
   | "testTypesafeKey"
+  | "components"
+  | "checkComponents"
+  | "updateInspan"
   | "unridden"
   | "installUnridden"
   | "cancelUnridden"
@@ -83,6 +86,9 @@ export function settingsFakes(): Pick<
     putTypesafeKey: vi.fn(async () => ({ state: "set" as const, source: "managed" as const, editable: true, enabled: false, problem: null })),
     clearTypesafeKey: vi.fn(async () => ({ state: "notSet" as const, source: null, editable: true, enabled: false, problem: null })),
     testTypesafeKey: vi.fn(async () => ({ ok: false, code: "disabled", message: "TypeSafe is not enabled (typesafe.enabled is false)", model: null, latencyMs: 0 })),
+    components: vi.fn(() => new Promise<never>(() => {})),
+    checkComponents: vi.fn(() => new Promise<never>(() => {})),
+    updateInspan: vi.fn(() => new Promise<never>(() => {})),
     unridden: vi.fn(() => new Promise<never>(() => {})),
     installUnridden: vi.fn(() => new Promise<never>(() => {})),
     cancelUnridden: vi.fn(() => new Promise<never>(() => {})),

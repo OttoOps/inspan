@@ -406,6 +406,7 @@ describe("SettingsDialog modes", () => {
       "Messages & nudges",
       "Decisions & provider",
       "TypeSafe & API key",
+      "Components & updates",
       "Runtime",
       "Tools & upstreams",
       "All keys (JSON)",
