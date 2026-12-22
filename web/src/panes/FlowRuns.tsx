@@ -19,7 +19,7 @@ import { usePaneMemory } from "./memory";
 import { ThreadLink } from "./NeedsYou";
 import { runStarts } from "./queueLead";
 import { refKey } from "./needs";
-import { cancelSays, childWait, issueId, memberNote, memberWait, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, SETTING_NAME, runCounts, runLeft, runName, runNames, runConflicted, runNeed, runNext, runOpen, runStuck, sortRuns, watcherAsks, type MemberWait, type MemberWaitKind, type WaitPart } from "./queue";
+import { cancelSays, childWait, issueId, memberNote, memberWait, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, SETTING_NAME, runCounts, runLeft, runName, runNames, runConflicted, runDecision, runPrompt, runOpen, runStuck, sortRuns, watcherAsks, type MemberWait, type MemberWaitKind, type WaitPart } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const NO_RUNS: readonly RunView[] = [];
@@ -281,7 +281,8 @@ function RunRow({
   const open = runOpen(r);
   const said = `flow run ${r.id} for ${name}`;
   const memId = `run-mem-${r.id}`;
-  const need = open ? runNeed(r) : null;
+  const cue = open ? runPrompt(r, launch, starts, shared, runConflicted(r, v, fresh)) : null;
+  const decision = cue?.need && !shown ? runDecision(r, { v, cards, live: fresh }) : null;
   const left = runLeft(r);
   const what = r.map ? "children" : "issues";
   const btn = (act: string, text: string, label: string, run: () => void, quiet = false, tone?: string) => (
@@ -307,32 +308,36 @@ function RunRow({
         <RunTitle r={r} v={v} full={name !== runName(r.target, v)} />
         <span className="meta num">{`${r.id} · ${r.slots} slot${r.slots === 1 ? "" : "s"}`}</span>
       </div>
-      <div className="run-bar" role="img" aria-label={runCounts(p)}>
-        {p.total
-          ? RUN_BAR.filter((k) => p[k]).map((k) => <span key={k} className={`b-${k}`} style={{ width: `${((p[k] / p.total) * 100).toFixed(1)}%` }} />)
-          : null}
+      <div className="run-progress">
+        <div className="run-bar" role="img" aria-label={runCounts(p)}>
+          {p.total
+            ? RUN_BAR.filter((k) => p[k]).map((k) => <span key={k} className={`b-${k}`} style={{ width: `${((p[k] / p.total) * 100).toFixed(1)}%` }} />)
+            : null}
+        </div>
+        <p className="meta num" aria-hidden="true">
+          {runCounts(p)
+            .replace(" of ", "/")
+            .split(" · ")
+            .map((part, k) => (
+              <span key={k} className={k && part.startsWith("0 ") ? "sr" : undefined}>
+                {k ? " · " : null}
+                {part}
+              </span>
+            ))}
+        </p>
       </div>
-      <p className="meta num">
-        {runCounts(p)
-          .split(" · ")
-          .map((part, k) => (
-            <span key={k} className={k && part.startsWith("0 ") ? "sr" : undefined}>
-              {k ? " · " : null}
-              {part}
-            </span>
-          ))}
-      </p>
-      <Watchers r={r} said={said} cards={cards} jump={jump} />
-      {open ? (
-        <p className="run-next" data-part="next">
-          <span className="run-k">Next</span> {runNext(r, launch, starts, shared, runConflicted(r, v, fresh))}
-        </p>
-      ) : null}
-      {need ? (
+      {cue?.need ? (
         <p className="run-need" data-part="need">
-          <Mark state="need" word="needs you" pill /> {need}
+          <Mark state="need" word={decision ? "Reply due" : "Needs you"} pill />
+          {decision ? <AskLink {...decision} jump={jump} text={`View ${askWord(decision.card)} for ${decision.target}`} /> : cue.need}
         </p>
       ) : null}
+      {cue?.next ? (
+        <p className="run-next" data-part="next">
+          <span className="run-k">Next</span> {cue.next}
+        </p>
+      ) : null}
+      <Watchers r={r} said={said} cards={cards} jump={jump} />
       {left.length ? (
         <p className="run-need" data-part="cleanup">
           <Mark state="need" word="cleanup" pill /> {`The opt-in label is still on ${listOf(left)}, so ${left.length === 1 ? "it stays" : "they stay"} out of the picks.`}
@@ -341,11 +346,11 @@ function RunRow({
       <div className="run-acts" role="group" aria-label={`Actions for ${said}`}>
         {r.state === "active" ? btn("pause", "Pause", `Pause ${said}`, () => onAct("pause")) : null}
         {r.state === "paused" ? btn("resume", "Resume", `Resume ${said}`, () => onAct("resume")) : null}
-        {open && !confirming ? btn("cancel", "Cancel…", `Cancel ${said}`, () => onConfirm(true), true) : null}
         {!open && (retry || left.length) ? btn("cancel", "Retry label removal", `Retry removing the opt-in label for ${said}`, () => onAct("cancel")) : null}
         <button type="button" className="ni-btn" data-quiet="" data-act="members" aria-expanded={shown} aria-controls={memId} aria-label={`${shown ? "Hide" : "Show"} the ${what} of ${said}`} onClick={onFold}>
           {shown ? `Hide ${what}` : `Show ${what}`}
         </button>
+        {open && !confirming ? btn("cancel", "Cancel…", `Cancel ${said}`, () => onConfirm(true), true) : null}
       </div>
       {confirming ? (
         <div className="run-confirm" role="group" aria-label={`Cancel ${said}?`}>
@@ -425,8 +430,9 @@ export function FlowRuns() {
     const row = rowOf(f.run);
     const at = f.issue ? row?.querySelector<HTMLElement>(`[data-issue="${CSS.escape(f.issue)}"]`) : null;
     const issue = (f.ask ? at?.querySelector<HTMLElement>(`[data-ask="${CSS.escape(f.ask)}"]`) : null) ?? at?.querySelector<HTMLElement>(":is(a, button)");
+    const direct = f.ask && !f.issue ? row?.querySelector<HTMLElement>(`.run-need [data-ask="${CSS.escape(f.ask)}"]`) : null;
     const title = f.act === "title" ? row?.querySelector<HTMLElement>(".run-t a") : null;
-    return issue ?? title ?? row?.querySelector<HTMLElement>(`[data-act="${f.act}"]`) ?? row?.querySelector<HTMLElement>('[data-act="members"]');
+    return issue ?? direct ?? title ?? row?.querySelector<HTMLElement>(`[data-act="${f.act}"]`) ?? row?.querySelector<HTMLElement>('[data-act="members"]');
   };
   const errBack: Back = () => {
     const at = err ? { run: err.run, act: err.act } : null;
@@ -517,7 +523,7 @@ export function FlowRuns() {
     const run = el.closest<HTMLElement>("[data-run]")?.dataset.run;
     held.current = run ? el : null;
     const issue = run ? el.closest<HTMLElement>("[data-issue]")?.dataset.issue : undefined;
-    const ask = issue ? el.dataset.ask : undefined;
+    const ask = issue || el.closest(".run-need") ? el.dataset.ask : undefined;
     const at = run ? { run, act: el.dataset.act ?? (el.closest(".run-t") ? "title" : "members"), issue, ask } : null;
     if (at?.run !== sel?.run || at?.act !== sel?.act || at?.issue !== sel?.issue || at?.ask !== sel?.ask) setSel(at);
   };
@@ -611,7 +617,7 @@ export function FlowRuns() {
       </p>
       {err ? <ErrStrip text={errLine} back={errBack} onClose={() => setErr(null)} /> : null}
       <section className="fq-col runs-sec" data-part="open" aria-labelledby="runs-open-h">
-        <h3 className="fq-h" id="runs-open-h">
+        <h3 className="sr" id="runs-open-h">
           <Mark state="run" word="Open runs" />
           <span className="fq-hn num">{open.length}</span>
         </h3>
@@ -661,6 +667,6 @@ export function useRunsSummary(): PaneSummary {
   return useMemo(() => {
     const open = runs.filter(runOpen).length;
     const done = runs.length - open;
-    return { count: open || null, text: [open ? `${open} open` : "", done ? `${done} finished` : ""].filter(Boolean).join(" · ") || "None", urgency: null };
+    return { count: null, text: [open ? `${open} open` : "", done ? `${done} finished` : ""].filter(Boolean).join(" · ") || "None", urgency: null };
   }, [runs]);
 }

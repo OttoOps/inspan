@@ -419,43 +419,65 @@ interface Entry {
 
 const entriesOf = (r: RunView): readonly Entry[] => (r.map ? r.map.children.map((c) => ({ status: c.status, label: c.key, on: c.on, why: c.why })) : r.members);
 
-export function runNext(r: RunView, launch: string | null, starts: readonly Pick<RefLike, "label">[], shared = false, conflict = false): string {
-  if (r.state === "paused") return "Launches nothing until you resume it.";
-  const of = (status: string) => entriesOf(r).filter((m) => m.status === status);
-  const next = r.map ? of("start") : starts;
-  const ready = [...of("start"), ...of("ready")];
-  const running = of("running");
-  const waiting = of("waiting");
-  if (ready.length) {
-    if (launch === "off") return "Launch is off, so nothing starts until it is turned back on.";
-    if (shared && (next.length || running.length < r.slots)) return "The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.";
-    if (next.length) return `The next pick launches ${listed(next.map((m) => m.label))}.`;
-    if (running.length >= r.slots) return `A running ticket finishes, and a ready issue takes its slot.`;
-    if (conflict) return "A launch that changes the same files goes first, then a ready issue launches.";
-    return "The ticket caps have room again, and a ready issue launches.";
-  }
-  if (running.length && !r.progress.running && r.progress.blocked) {
-    return `An answer in Needs you lets ${running.length === 1 ? `the ticket for ${running[0]!.label}` : "its tickets"} carry on.`;
-  }
-  if (running.length === 1) return `The ticket for ${running[0]!.label} finishes.`;
-  if (running.length) return `One of ${running.length} running tickets finishes.`;
-  const w = waiting.find((m) => m.on?.length) ?? waiting[0];
-  if (w) return w.on?.length ? `${w.label} can start once ${listed(w.on)} no longer ${w.on.length === 1 ? "holds" : "hold"} it.` : `The hold on ${w.label} clears (${w.why}).`;
-  if (of("stalled").length) return "Nothing more starts until the stalled issues are launched again or closed.";
-  const skipped = of("skipped");
-  if (skipped.length) return `Nothing more starts: ${count(skipped.length, "issue is", "issues are")} left skipped.`;
-  if (launch === "off") return "Every issue is done. Launch is off, so the run stays open until it is turned back on.";
-  return "Every issue is done. A later pick closes the run once nothing it tracks is still open.";
+export interface RunPrompt {
+  next: string | null;
+  need: string | null;
 }
 
-export function runNeed(r: RunView): string | null {
-  const p = r.progress;
-  const need = [
-    r.state === "paused" ? "Paused: resume it to launch more." : "",
-    p.blocked ? `${count(p.blocked, "running ticket waits", "running tickets wait")} on an answer in Needs you.` : "",
-    p.stalled ? `${count(p.stalled, "issue")} stalled: the ticket closed while the issue is still open.` : "",
-  ].filter(Boolean);
-  return need.length ? need.join(" ") : null;
+export function runPrompt(r: RunView, launch: string | null, starts: readonly Pick<RefLike, "label">[], shared = false, conflict = false): RunPrompt {
+  const entries = entriesOf(r);
+  const of = (status: string) => entries.filter((m) => m.status === status);
+  const next = r.map ? of("start") : starts;
+  const ready = of("start").length + of("ready").length;
+  const running = of("running");
+  const waiting = of("waiting");
+  const stalled = of("stalled");
+  const skipped = of("skipped");
+  const { blocked, running: busy } = r.progress;
+  const needs: string[] = [];
+  if (r.state === "paused") needs.push(launch === "off" ? "Enable launches and resume." : "Resume to launch more.");
+  if (blocked) {
+    const which = !busy && running.length === blocked ? listed(running.map((m) => m.label)) : count(blocked, "ticket");
+    needs.push(`Answer for ${which}.`);
+  }
+  const n = r.progress.stalled || stalled.length;
+  if (n) {
+    const which = stalled.length === n ? listed(stalled.map((m) => m.label)) : count(n, "issue");
+    needs.push(`${n === 1 ? "Ticket closed" : "Tickets closed"}. ${which} still open. Relaunch or close.`);
+  }
+  const need = needs.join(" ") || null;
+  const step = (next: string | null): RunPrompt => ({ next, need });
+  if (r.state === "paused") return step(null);
+  if (ready) {
+    if (launch === "off") return step("Launch is off. Enable it to start.");
+    if (shared && (next.length || running.length < r.slots)) return step("Queue order as slots free up. File conflicts may delay launches.");
+    if (next.length) return step(`${listed(next.map((m) => m.label))} ${next.length === 1 ? "launches" : "launch"}.`);
+    if (running.length >= r.slots) return step("A ready issue takes the next free run slot.");
+    if (conflict) return step("A ready issue starts after the conflicting launch.");
+    return step("A ready issue starts when ticket limits allow.");
+  }
+  if (running.length && !busy && blocked) return step(null);
+  if (running.length === 1) return step(`${running[0]!.label} finishes.`);
+  if (running.length) return step(`One of ${running.length} tickets finishes.`);
+  const w = waiting.find((m) => m.on?.length) ?? waiting[0];
+  if (w) return step(w.on?.length ? `${w.label} waits on ${listed(w.on)}.` : `${w.label} waits for the hold to clear${w.why ? " (" + w.why + ")" : ""}.`);
+  if (need) return step(null);
+  if (skipped.length) return step(`No launches. ${count(skipped.length, "issue")} skipped.`);
+  if (r.progress.done < r.progress.total) return step("Waiting for an updated run.");
+  if (launch === "off") return step("Done. Enable launches to finish the run.");
+  return step("Done. The next pick closes the run if nothing remains open.");
+}
+
+export function runDecision(r: RunView, input: WaitInput) {
+  if (!input.live || r.state !== "active" || r.progress.blocked !== 1 || r.progress.running || r.progress.stalled) return null;
+  if (entriesOf(r).some(m => m.status === "stalled")) return null;
+  const held = r.map
+    ? r.map.children.filter(c => c.status === "running").map(c => ({ target: c.key, wait: childWait(r, c, input.cards) }))
+    : r.members.filter(m => m.status === "running").map(m => ({ target: m.label, wait: memberWait(r, m, input) }));
+  const member = held.length === 1 && held[0];
+  if (!member || member.wait?.kind !== "person") return null;
+  const asks = member.wait.parts.flatMap(p => typeof p !== "string" && "card" in p ? [p.card] : []);
+  return asks.length === 1 && asks[0] ? { card: asks[0], target: member.target } : null;
 }
 
 export type MemberWaitKind = "person" | "dependency" | "slot" | "paused" | "stalled";

@@ -29,7 +29,8 @@ import {
   runLeft,
   runName,
   runNames,
-  runNext,
+  runPrompt,
+  runDecision,
   runStuck,
   slotsLine,
   slotsShort,
@@ -215,25 +216,26 @@ describe("flow run helpers", () => {
 
   it("names the next event a run waits for", () => {
     const m = (n: number, status: string, over: Record<string, unknown> = {}) => ({ ...ref(n), id: `acme/widgets#${n}`, title: "", status, why: "", ...over });
-    const at = (members: ReturnType<typeof m>[], slots = 1, starts: ReturnType<typeof ref>[] = []) => runNext(run("r", "active", { slots, members }), "ask", starts);
-    expect(runNext(run("r", "paused", { members: [m(1, "ready")] }), "ask", [])).toBe("Launches nothing until you resume it.");
-    expect(at([m(1, "ready"), m(2, "ready"), m(3, "ready")], 2, [ref(3), ref(1)])).toBe("The next pick launches widgets#3 and widgets#1.");
-    expect(at([m(1, "running"), m(2, "ready")])).toBe("A running ticket finishes, and a ready issue takes its slot.");
-    expect(runNext(run("r", "active", { slots: 2, members: [m(1, "ready"), m(2, "ready")] }), "ask", [ref(1), ref(2)], true)).toBe("The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.");
-    expect(runNext(run("r", "active", { slots: 1, members: [m(1, "ready")] }), "ask", [], true)).toBe("The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.");
-    expect(runNext(run("r", "active", { slots: 1, members: [m(1, "running"), m(2, "ready")] }), "ask", [], true)).toBe("A running ticket finishes, and a ready issue takes its slot.");
-    expect(at([m(2, "ready")], 2)).toBe("The ticket caps have room again, and a ready issue launches.");
-    expect(runNext(run("r", "active", { members: [m(2, "ready")] }), "off", [ref(2)])).toBe("Launch is off, so nothing starts until it is turned back on.");
-    expect(at([m(1, "running"), m(2, "running")], 3)).toBe("One of 2 running tickets finishes.");
-    const held = (n: number) => runNext(run("r", "active", { slots: 3, progress: { total: n, running: 0, blocked: n, ready: 0, waiting: 0, skipped: 0, stalled: 0, done: 0 }, members: [m(1, "running"), m(2, "running")].slice(0, n) }), "ask", []);
-    expect(held(1)).toBe("An answer in Needs you lets the ticket for widgets#1 carry on.");
-    expect(held(2)).toBe("An answer in Needs you lets its tickets carry on.");
-    expect(at([m(2, "waiting", { on: ["widgets#5", "Phase 9"] })])).toBe("widgets#2 can start once widgets#5 and Phase 9 no longer hold it.");
-    expect(at([m(2, "waiting", { why: "Labelled blocked" })])).toBe("The hold on widgets#2 clears (Labelled blocked).");
-    expect(at([m(2, "stalled"), m(3, "done")])).toBe("Nothing more starts until the stalled issues are launched again or closed.");
-    expect(at([m(2, "skipped")])).toBe("Nothing more starts: 1 issue is left skipped.");
-    expect(at([m(2, "done")])).toBe("Every issue is done. A later pick closes the run once nothing it tracks is still open.");
-    expect(runNext(run("r", "active", { members: [m(2, "done")] }), "off", [])).toBe("Every issue is done. Launch is off, so the run stays open until it is turned back on.");
+    const at = (members: ReturnType<typeof m>[], slots = 1, starts: ReturnType<typeof ref>[] = []) => runPrompt(run("r", "active", { slots, members }), "ask", starts);
+    expect(runPrompt(run("r", "paused", { members: [m(1, "ready")] }), "ask", [])).toEqual({ next: null, need: "Resume to launch more." });
+    expect(runPrompt(run("r", "paused", { members: [m(1, "ready")] }), "off", [])).toEqual({ next: null, need: "Enable launches and resume." });
+    expect(at([m(1, "ready"), m(2, "ready"), m(3, "ready")], 2, [ref(3), ref(1)]).next).toBe("widgets#3 and widgets#1 launch.");
+    expect(at([m(1, "running"), m(2, "ready")]).next).toBe("A ready issue takes the next free run slot.");
+    expect(runPrompt(run("r", "active", { slots: 2, members: [m(1, "ready"), m(2, "ready")] }), "ask", [ref(1), ref(2)], true).next).toBe("Queue order as slots free up. File conflicts may delay launches.");
+    expect(runPrompt(run("r", "active", { slots: 1, members: [m(1, "ready")] }), "ask", [], true).next).toBe("Queue order as slots free up. File conflicts may delay launches.");
+    expect(runPrompt(run("r", "active", { slots: 1, members: [m(1, "running"), m(2, "ready")] }), "ask", [], true).next).toBe("A ready issue takes the next free run slot.");
+    expect(at([m(2, "ready")], 2).next).toBe("A ready issue starts when ticket limits allow.");
+    expect(runPrompt(run("r", "active", { members: [m(2, "ready")] }), "off", [ref(2)]).next).toBe("Launch is off. Enable it to start.");
+    expect(at([m(1, "running"), m(2, "running")], 3).next).toBe("One of 2 tickets finishes.");
+    const held = (n: number) => runPrompt(run("r", "active", { slots: 3, progress: { total: n, running: 0, blocked: n, ready: 0, waiting: 0, skipped: 0, stalled: 0, done: 0 }, members: [m(1, "running"), m(2, "running")].slice(0, n) }), "ask", []);
+    expect(held(1).need).toBe("Answer for widgets#1.");
+    expect(held(2).need).toBe("Answer for widgets#1 and widgets#2.");
+    expect(at([m(2, "waiting", { on: ["widgets#5", "Phase 9"] })]).next).toBe("widgets#2 waits on widgets#5 and Phase 9.");
+    expect(at([m(2, "waiting", { why: "Labelled blocked" })]).next).toBe("widgets#2 waits for the hold to clear (Labelled blocked).");
+    expect(at([m(2, "stalled"), m(3, "done")]).need).toBe("Ticket closed. widgets#2 still open. Relaunch or close.");
+    expect(at([m(2, "skipped")]).next).toBe("No launches. 1 issue skipped.");
+    expect(at([m(2, "done")]).next).toBe("Done. The next pick closes the run if nothing remains open.");
+    expect(runPrompt(run("r", "active", { members: [m(2, "done")] }), "off", []).next).toBe("Done. Enable launches to finish the run.");
   });
 
   it("names a map child's file conflict as what its run waits on", () => {
@@ -241,10 +243,10 @@ describe("flow run helpers", () => {
     const mapped = (children: ReturnType<typeof kid>[]) => run("m", "active", { slots: 2, target: { kind: "map", site: "jira.acme.example", key: "PROJ-1" }, map: { url: "https://jira.acme.example/browse/PROJ-1", watchers: [], children } });
     const held = mapped([kid("PROJ-2", "running"), kid("PROJ-3", "ready", "fileConflict")]);
     expect(runConflicted(held, null)).toBe(true);
-    expect(runNext(held, "auto", [], false, runConflicted(held, null))).toBe("A launch that changes the same files goes first, then a ready issue launches.");
+    expect(runPrompt(held, "auto", [], false, runConflicted(held, null)).next).toBe("A ready issue starts after the conflicting launch.");
     const capped = mapped([kid("PROJ-2", "running"), kid("PROJ-3", "ready")]);
     expect(runConflicted(capped, null)).toBe(false);
-    expect(runNext(capped, "auto", [], false, runConflicted(capped, null))).toBe("The ticket caps have room again, and a ready issue launches.");
+    expect(runPrompt(capped, "auto", [], false, runConflicted(capped, null)).next).toBe("A ready issue starts when ticket limits allow.");
   });
 
   it("says what a cancel does to running tickets and labels", () => {
@@ -283,6 +285,24 @@ describe("run member waits", () => {
           .join("")}`
       : null;
   const none = { cards: [] };
+
+  it("offers a direct reply only for one current request on the blocked member", () => {
+    const active = run("r", "active", { members: [member(4, "running")] });
+    const r = { ...active, progress: { ...active.progress, blocked: 1, total: 1 } };
+    const target = tk(4, "th-4");
+    const v = flowView({ running: [target, tk(4, "other", "beta/widgets")] });
+    const ask = card({ id: "b7", ticket: "th-4", kind: "blocker" });
+    const other = card({ id: "b6", ticket: "other", kind: "blocker" });
+    const input = { v, cards: [ask, other], live: true };
+    expect(runDecision(r, input)).toEqual({ card: ask, target: "widgets#4" });
+    expect(runDecision(r, { ...input, live: false })).toBeNull();
+    expect(runDecision(r, { ...input, cards: [other] })).toBeNull();
+    expect(runDecision(r, { ...input, cards: [{ ...ask, resolved: "yes" }] })).toBeNull();
+    expect(runDecision(r, { ...input, cards: [ask, { ...ask, id: "b8" }] })).toBeNull();
+    expect(runDecision({ ...r, state: "paused" }, input)).toBeNull();
+    expect(runDecision({ ...r, members: [...r.members, member(5, "running")] }, input)).toBeNull();
+    expect(runDecision({ ...r, progress: { ...r.progress, stalled: 1 } }, input)).toBeNull();
+  });
 
   it("names the open blockers and gates on the running ticket", () => {
     const r = run("r", "active", { slots: 2, members: [member(4, "running"), member(5, "running")] });
@@ -381,8 +401,8 @@ describe("run member waits", () => {
     const v = flowView({ queue: [issue(2, { wait: wait("conflict", [at.issue(1)]) })] });
     expect(runConflicted(r, v)).toBe(true);
     expect(runConflicted(r, v, false)).toBe(false);
-    expect(runNext(r, "auto", [], false, true)).toBe("A launch that changes the same files goes first, then a ready issue launches.");
-    expect(runNext(r, "auto", [])).toBe("The ticket caps have room again, and a ready issue launches.");
+    expect(runPrompt(r, "auto", [], false, true).next).toBe("A ready issue starts after the conflicting launch.");
+    expect(runPrompt(r, "auto", []).next).toBe("A ready issue starts when ticket limits allow.");
   });
 
   it("points a paused run's ready members at Resume, and keeps their holds", () => {
