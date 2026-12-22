@@ -23,12 +23,15 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import { rowIn, useFocusBack, type Back } from "./focusBack";
 import { usePaneMemory } from "./memory";
-import { MAP_FOCUS } from "./queueMap";
+import { MAP_FOCUS, occupants, type Occupant } from "./queueMap";
 import { useNodeTarget } from "./nodeTarget";
 import { ThreadLink } from "./NeedsYou";
 import { CalmPlate, useClearFilterAction } from "./Calm";
-import { safeUrl } from "./needs";
+import { refKey, safeUrl } from "./needs";
 import { useSteady } from "./steady";
+import { AGE_TICK_MS, useNow } from "./hooks";
+import { useDispatch } from "./useDispatch";
+import { nextUp } from "./queueLead";
 import {
   ACTOR_SAYS,
   blockedFacts,
@@ -44,6 +47,7 @@ import {
   nodeOf,
   openPrMeta,
   prLinkLabel,
+  priorityWord,
   readyFacts,
   readyWhy,
   refText,
@@ -70,13 +74,22 @@ export const FLOW_OFF = `To enable the ${FLOW_FORGE.name} queue, set the ${SETTI
 function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: readonly RefLike[] }) {
   const text = refText(r, home, near);
   const u = safeUrl(r.url);
-  return u ? (
+  const slot = useContext(WaitActs)?.slots.get(refKey(issueId(r)));
+  const link = u ? (
     <a href={u} target="_blank" rel="noopener noreferrer" title={r.title ?? undefined}>
       {text}
     </a>
   ) : (
     <span>{text}</span>
   );
+  return slot ? (
+    <span className="fq-ref">
+      {link}{" "}
+      <span className={`fq-live s-${slot.markState}`}>
+        <Mark state={slot.markState} word={[slot.shortState, slot.state === "run" ? slot.age : ""].filter(Boolean).join(" ")} mins={slot.state === "run" ? slot.mins : null} />
+      </span>
+    </span>
+  ) : link;
 }
 
 function PrLink({ pr, home }: { pr: OpenPrBlock; home: string | null }) {
@@ -111,6 +124,7 @@ interface RowIssue extends RefLike {
 interface WaitAct {
   v: FlowView;
   cards: readonly PlacedCard[];
+  slots: ReadonlyMap<string, Occupant>;
   card: (card: PlacedCard, from: HTMLElement) => void;
   run: (id: string, from: HTMLElement) => void;
   setting: ((key: WaitSetting, from: HTMLElement) => void) | null;
@@ -236,10 +250,10 @@ function WaitGo({ l, row, near, group, source }: { l: WaitLink; row: RowIssue; n
   );
 }
 
-function WaitLine({ w, row, said, sharedAction, closures }: { w: WaitReason | null | undefined; row: RowIssue; said: boolean; sharedAction: boolean; closures: boolean }) {
+function WaitLine({ w, row, said, sharedAction, closures, hasReasonFact = false }: { w: WaitReason | null | undefined; row: RowIssue; said: boolean; sharedAction: boolean; closures: boolean; hasReasonFact?: boolean }) {
   const refused = useContext(WaitActs)?.refused;
   if (!w) {
-    if (said) return null;
+    if (said || hasReasonFact) return null;
     return (
       <span className="fq-3" data-part="wait">
         <span className="fq-next">Wait reason unknown.</span>
@@ -300,10 +314,12 @@ interface RowProps {
   said?: boolean;
   sharedAction?: boolean;
   closures?: boolean;
+  hasReasonFact?: boolean;
+  first?: boolean;
   target: InspectTarget | null;
 }
 
-const NO_PRIORITY = "priority: none";
+const NO_PRIORITY = "No priority";
 
 export const waitKey = (w: WaitReason | null | undefined): string => {
   if (!w) return "";
@@ -334,7 +350,7 @@ export function sharedSetting(waits: readonly (WaitReason | null | undefined)[])
     : undefined;
 }
 
-function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedAction = false, closures = false, target }: RowProps) {
+function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedAction = false, closures = false, hasReasonFact = false, first = false, target }: RowProps) {
   const { current, inspect } = useInspector();
   const [focus, setFocus] = usePaneMemory<string | null>(MAP_FOCUS, null);
   const id = issueId(i);
@@ -349,12 +365,15 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
   const link = wait?.kind === "external" && said && wait.targets.length === 1 ? wait.targets[0] : null;
   const own = !!gh && link?.kind === "issue" && issueId(link) === id && safeUrl(link.url) === gh;
   const shown = facts.filter((f) => f.length);
+  const priority = priorityWord(i.priority);
+  const tone = wait ? waitTone(wait) : "hold";
   return (
     <li
       className="fq-row peeks"
       data-key={id}
       data-issue={node?.id ?? id}
       data-hot={hot ? "" : undefined}
+      data-first={first ? tone : undefined}
       data-said={said ? "" : undefined}
       data-closures={closures ? "" : undefined}
       data-shared={sharedAction && wait?.kind === "blocker" ? "" : undefined}
@@ -375,20 +394,23 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
         }}><Icon name="graph" /></button>
       ) : null}
       <span className="fq-1">
-        <span className="fq-l" title={id}>
-          {gh ? (
-            <a
-              href={gh}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-go={own ? "issue" : undefined}
-              aria-label={own ? `Open ${id} ${onForge(gh)}` : `Open issue ${i.label} ${onForge(gh)}`}
-            >
-              {i.label}{own ? <Icon name="open" small /> : null}
-            </a>
-          ) : (
-            i.label
-          )}
+        <span className="fq-id">
+          <span className="fq-l" title={id}>
+            {gh ? (
+              <a
+                href={gh}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-go={own ? "issue" : undefined}
+                aria-label={own ? `Open ${id} ${onForge(gh)}` : `Open issue ${i.label} ${onForge(gh)}`}
+              >
+                {i.label}{own ? <Icon name="open" small /> : null}
+              </a>
+            ) : (
+              i.label
+            )}
+          </span>
+          <span className={priority ? "fq-priority" : "sr"} data-priority={priority?.toLowerCase()}>{priority ? <>{priority}<span className="sr"> priority</span></> : NO_PRIORITY}</span>
         </span>
         {target ? (
           <button type="button" className="fq-t" title={i.title || undefined} aria-label={`Inspect ${i.label}${i.title ? `: ${i.title}` : ""}`} onClick={(e) => inspect(target, e.currentTarget)}>
@@ -399,14 +421,14 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
             {i.title}
           </span>
         )}
-        {closures ? <span className={i.priority ? "fq-priority" : "sr"} data-priority={i.priority}>{i.priority ? `${i.priority} priority` : NO_PRIORITY}</span> : null}
+        {first ? <span className="fq-first" data-tone={tone}>{wait && tone !== "hold" ? WAIT_WORD[wait.kind] : "Up next"}</span> : null}
         {external ? (
           <span className={`fq-pill${said ? " sr" : ""}`}>
             <Mark state="external" word="external" pill />
           </span>
         ) : null}
         {wait ? (
-          <span className={`fq-slot${said || closures || (external && wait.kind === "external") ? " sr" : ""}`} data-tone={waitTone(wait)} data-offer={wait.kind === "offered" ? "" : undefined} data-part="slot">
+          <span className={`fq-slot${said || closures || first || wait.kind === "blocker" || (external && wait.kind === "external") ? " sr" : ""}`} data-tone={waitTone(wait)} data-offer={wait.kind === "offered" ? "" : undefined} data-part="slot">
             {WAIT_WORD[wait.kind]}
           </span>
         ) : null}
@@ -414,7 +436,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
       {shown.length ? (
         <span className="fq-2" data-part="why">
           {shown.map((f, k) => {
-            const quiet = f[0] === NO_PRIORITY || (k === 0 && wait?.kind === "external" && f.length === 1 && shown.length > 1);
+            const quiet = k === 0 && wait?.kind === "external" && f.length === 1 && shown.length > 1;
             return (
               <span key={k} className={quiet ? "sr" : "fq-fact"}>
                 {k ? <span className="fq-sep" aria-hidden="true"> · </span> : null}
@@ -424,7 +446,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
           })}
         </span>
       ) : null}
-      <WaitLine w={wait} row={i} said={said} sharedAction={sharedAction || own} closures={closures} />
+      <WaitLine w={wait} row={i} said={said} sharedAction={sharedAction || own} closures={closures} hasReasonFact={hasReasonFact} />
     </li>
   );
 }
@@ -459,7 +481,8 @@ function outsideBatch(blocked: readonly Block[], share: ReturnType<typeof shared
   for (const { b, hot } of same) {
     const action = b.wait?.targets[0];
     if (hot || !b.external || b.blockers.length || moreConditions(b)) return [];
-    if (action?.kind !== "issue" || b.wait?.targets.length !== 1 || issueId(action) !== issueId(b) || !safeUrl(b.url) || safeUrl(action.url) !== safeUrl(b.url)) return [];
+    if (!action) continue;
+    if (action.kind !== "issue" || b.wait?.targets.length !== 1 || issueId(action) !== issueId(b) || !safeUrl(b.url) || safeUrl(action.url) !== safeUrl(b.url)) return [];
   }
   return same;
 }
@@ -561,9 +584,14 @@ const PRESS_ONLY = { press: true } as const;
 function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
   const open = (v.runs ?? []).filter(runOpen).length;
+  const bits = [
+    `Flow ${cap.flow.used}/${cap.flow.cap}`,
+    cap.tickets.cap ? `Tickets ${cap.tickets.used}/${cap.tickets.cap}` : "",
+    cap.execution.cap ? `Exec ${cap.execution.used}/${cap.execution.cap}` : "",
+  ].filter(Boolean);
   return (
     <details className="fq-limits">
-      <summary>{v.running.length ? "Tickets & limits" : "Slot limits"}</summary>
+      <summary className="num"><span className="sr">Tickets and limits: </span>{bits.join(" · ")}</summary>
       <div className="fq-limit-data">
         <p className="fq-cap-line num">{!live ? "Last read · " : ""}{slotsLine(v)}</p>
         <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
@@ -622,6 +650,7 @@ export function FlowQueue() {
   const askJump = useAskJump(say);
   const runJump = useRunJump(say);
   const settings = useOptionalSettings();
+  const view = useDispatch(useNow(AGE_TICK_MS));
   const pane = useRef<HTMLDivElement>(null);
   const refreshBtn = useRef<HTMLButtonElement>(null);
   const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
@@ -639,6 +668,8 @@ export function FlowQueue() {
     const skipped = v.skipped.map((i) => ({ i, node: nodeOf(v, i), external: isExternal(v, i), phase: flowPhase(v, i, []) }));
     return { ready, blocked, skipped };
   }, [v, waitOf]);
+  const live = useSteady(read.live, PRESS_ONLY);
+  const slots = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live]);
   const canSet = !!settings && settings.access !== "models";
   const show = settings?.show;
   const openSetting = useCallback((key: WaitSetting, from: HTMLElement) => {
@@ -655,13 +686,14 @@ export function FlowQueue() {
     return {
       v,
       cards: cards ?? [],
+      slots,
       card: (c, el) => (mark(el), askJump(c, el)),
       run: (id, el) => (mark(el), runJump(id, el)),
       setting: canSet ? openSetting : null,
       issue: (node, el) => inspect(targetOf(node), el),
       refused,
     };
-  }, [v, cards, askJump, runJump, canSet, openSetting, inspect, targetOf, refused]);
+  }, [v, cards, slots, askJump, runJump, canSet, openSetting, inspect, targetOf, refused]);
 
   const build = useCallback(
     (row: HTMLElement): MenuSpec | null => {
@@ -786,6 +818,7 @@ export function FlowQueue() {
   const toggle = (k: "blocked" | "skipped") => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const cap = capacityOf(v);
   const waits = readyRows.map((r) => r.wait);
+  const upNext = live ? nextUp(v.queue) : null;
   const readyShare = sharedWait(waits);
   const unknown = waits.length >= SHARE_MIN && waits.every(w => !w);
   const setting = sharedSetting(waits);
@@ -806,6 +839,7 @@ export function FlowQueue() {
         n={0}
         facts={closures ? [] : blockedFacts(b, shared)}
         closures={closures}
+        hasReasonFact={!closures && !shared && blockedFacts(b, shared).length > 0}
         node={node}
         external={external}
         wait={b.wait}
@@ -853,11 +887,8 @@ export function FlowQueue() {
               <p className="fq-share">Wait reasons unknown for all {waits.length}.</p>
             ) : readyShare && setting && readyRows[0] ? (
               <div className="fq-common">
-                <details>
-                  <summary>Why they wait</summary>
-                  <p className="fq-share">{readyShare.line}</p>
-                  <WaitGo l={{ kind: "setting", key: setting }} row={readyRows[0].i} near={[]} />
-                </details>
+                <p className="fq-share">{readyShare.line}</p>
+                <WaitGo l={{ kind: "setting", key: setting }} row={readyRows[0].i} near={[]} />
               </div>
             ) : readyShare ? (
               <p className="fq-share">{readyShare.line}</p>
@@ -866,7 +897,7 @@ export function FlowQueue() {
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (
-                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
+                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} first={r.i === upNext} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
           ) : filter.on && v.queue.length ? (

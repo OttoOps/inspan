@@ -101,7 +101,7 @@ function flow(extra: Record<string, unknown> = {}) {
     maxTicketsTotal: 4,
     active: 1,
     free: 1,
-    running: [],
+    running: [] as Array<ReturnType<typeof ref> & { thread: string | null; link: string | null }>,
     queue: [
       issue(1, { priority: "high", unblockedBy: [ref(9)], wait: why("offerNext", "planner", "the next flow pass offers it on a launch card while a slot stays free", [to.issue(1)]) }),
       issue(2, { wait: why("queued", "work", "the issues picked ahead of it take the free slots: widgets#1", [to.issue(1)]) }),
@@ -236,39 +236,41 @@ test("switches to Queue by tab, digit, g key and hash", async ({ page }) => {
 
 test("fills and frees only the changed flow slot, with no motion on refresh or reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const state = flow();
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      if (this instanceof HTMLElement && this.matches(".qm-cell")) document.documentElement.dataset.slotMoves = `${document.documentElement.dataset.slotMoves ?? ""}${this.dataset.key} `;
+      return animate.apply(this, args);
+    };
+  });
+  const held = [8, 9].map((n) => ({ ...ref(n), thread: null, link: null }));
+  const state = { ...flow(), running: held.slice(0, 1) };
   const { forcedReads } = await serveQueue(page, state);
   await page.goto("#queue");
-  const meter = page.locator(".ql-slots");
-  await expect(meter.locator("[data-busy]")).toHaveCount(1);
-  await meter.evaluate((bar) => {
-    bar.addEventListener("transitionrun", (e) => {
-      const cell = e.target as HTMLElement;
-      if ((e as TransitionEvent).propertyName !== "transform") return;
-      bar.dataset.changes = (bar.dataset.changes ?? "") + (cell.hasAttribute("data-busy") ? "+" : "-") + [...bar.children].indexOf(cell);
-    });
-  });
+  const cells = page.locator(".qm-cell");
+  const moves = () => page.evaluate(() => document.documentElement.dataset.slotMoves?.trim() ?? "");
+  await expect(cells).toHaveCount(1);
+  await expect(page.locator(".ql-used")).toHaveText("1/2 1 free");
+  expect(await moves()).toBe("");
   const set = async (used: number) => {
+    state.running = held.slice(0, used);
     state.active = state.capacity.flow.used = used;
     state.free = state.capacity.flow.free = state.capacity.free = 2 - used;
     const before = forcedReads();
     await pane(page, "flow").getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
     await expect.poll(forcedReads).toBe(before + 1);
-    await expect(meter.locator("[data-busy]")).toHaveCount(used);
-    await expect(page.locator(".ql-used")).toHaveText(used === 2 ? "2/2 full" : `${used}/2 used`);
-    await meter.evaluate(async (bar) => {
-      await new Promise(requestAnimationFrame);
-      await Promise.allSettled(bar.getAnimations({ subtree: true }).map((a) => a.finished));
-    });
+    await expect(cells).toHaveCount(used);
+    await expect(page.locator(".qm-open")).toHaveCount(2 - used);
+    await expect(page.locator(".ql-used")).toHaveText(used === 2 ? "2/2 full" : "1/2 1 free");
   };
   await set(2);
-  await expect(meter).toHaveAttribute("data-changes", "+1");
+  await expect.poll(moves).toBe("acme/widgets#9");
   await set(2);
   await set(1);
-  await expect(meter).toHaveAttribute("data-changes", "+1-1");
+  expect(await moves()).toBe("acme/widgets#9");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await set(2);
-  await expect(meter).toHaveAttribute("data-changes", "+1-1");
+  expect(await moves()).toBe("acme/widgets#9");
 });
 
 test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
@@ -277,7 +279,9 @@ test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
   const p = pane(page, "flow");
   await expect(p.locator('[data-col="ready"] .fq-row')).toHaveCount(2);
   await expect(p.locator('[data-col="ready"] [data-part="slot"]')).toHaveText(["Offered next", "Queued"]);
-  await expect(p.locator('[data-key="acme/widgets#1"] [data-part="why"]')).toHaveText("priority: high · unblocked by #9");
+  await expect(p.locator('[data-key="acme/widgets#1"] [data-part="why"]')).toHaveText("unblocked by #9");
+  await expect(p.locator('[data-key="acme/widgets#1"] .fq-priority')).toHaveText("High priority");
+  await expect(p.locator('[data-key="acme/widgets#1"] .fq-first')).toHaveText("Offered next");
   await expect(p.locator('[data-key="acme/widgets#4"] [data-part="wait"]')).toContainText("Waits until widgets#5 closes.");
   await expect(p.locator('[data-key="acme/widgets#4"] .fq-closure')).toHaveText("Must close first");
   await expect(page.locator('[data-pane="flow"] .pane-summary-text')).toHaveText("1 of 2 free");
@@ -1005,8 +1009,9 @@ test("opens the tickets behind the flow limit and keeps shared settings in one p
   await expect(flow.locator('[data-setting="flow.maxTickets"]')).toHaveCount(1);
   await expect(lead(page).locator(".ql-stat")).toHaveText(["19 blocked issues", "3 open runs"]);
   await expect(flow.locator(".fq-cap-line")).toBeHidden();
-  await lead(page).getByRole("button", { name: "View flow tickets" }).click();
-  await expect(flow.locator(".fq-limits summary")).toBeFocused();
+  const limits = flow.locator(".fq-limits summary");
+  await expect(limits).toHaveText("Tickets and limits: Flow 3/3 · Tickets 2/4 · Exec 2/4");
+  await limits.click();
   await expect(flow.locator(".fq-cap-line")).toBeVisible();
   await expect(flow.locator(".fq-limit-data")).toContainText("3 ready · 19 blocked");
   const tickets = flow.getByRole("list", { name: "Flow tickets, including paused" });

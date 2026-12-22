@@ -134,6 +134,10 @@ const RUN_HOLDS: ReadonlySet<WaitKind> = new Set(["runPaused", "runHeld", "runSt
 
 export const runHeld = (i: FlowIssue) => !!i.wait && RUN_HOLDS.has(i.wait.kind);
 
+export function nextUp(queue: readonly FlowIssue[]): FlowIssue | null {
+  return startOrder(queue).find((i) => !runHeld(i)) ?? null;
+}
+
 function nextLine(i: FlowIssue): string {
   const w = i.wait;
   if (!w) return "Ready. Wait reason unknown.";

@@ -24,7 +24,7 @@
 .ico.ico-solid { fill: currentColor; stroke: none; }
 
 @supports (color: oklch(from red l c h)) {
-  :root[data-theme="light"] :is(.mark-ico, .ico-solid, .jr > i, .af-chrono-node > *, .af-lane-pt > *, .af-key > *, .ql-slots > span) {
+  :root[data-theme="light"] :is(.mark-ico, .ico-solid, .jr > i, .af-chrono-node > *, .af-lane-pt > *, .af-key > *) {
     color: oklch(from currentColor max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
   }
 }

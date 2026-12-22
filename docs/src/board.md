@@ -888,10 +888,20 @@ the pointer on the row. A grey dot marks a report filed in the last 24 hours. Th
 point at the row or start selecting.
 [Triage](#triage) covers what each button does.
 
-**Queue & Graph** opens on a short **Up next** summary above its panels. It
-fits the first screen at every window size, phone included, however many
-issues, initiatives or runs the board holds:
+**Queue & Graph** opens on the flow slots and a short **Up next** summary
+above its panels. They fit the first screen at every window size, phone
+included, however many issues, initiatives or runs the board holds:
 
+- **Flow slots.** The heading reads used/limit, then "full", "N free" or
+  "N over", and counts the tickets by state. Under it, each ticket that holds
+  a slot is a tile with its state, its age and, on a wide screen, its title.
+  Blocked tickets and the ones that need you come first, then the ones idle
+  past the stall threshold, and dashed tiles stand for free slots. Press a
+  tile and the line below names the ticket, says what it asks of you with a
+  link to that decision, and lists the issues it holds up. Until you press
+  one, the line shows the issue that unblocks the most.
+- **Plan work,** beside the launch mode, which opens
+  [the planner](#planning-work).
 - **What comes next.** The ready issue the flow moves on next, read from
   each issue's `wait` in `GET /api/flow` rather than worked out in the page:
   an issue whose launch card holds a slot first, then one a flow run starts
@@ -903,7 +913,9 @@ issues, initiatives or runs the board holds:
   finishes or is paused: 3 of 3 flow slots are in use.", and names no start
   time. An issue held by a paused or cancelled run, or a stalled run member,
   is passed over, and with launch off the summary says nothing starts on its
-  own. With nothing ready, it says why:
+  own. When the Flow queue's first row already marks this issue as next, the
+  summary leaves it to that row and keeps it for screen readers. With
+  nothing ready, it says why:
   every ready issue is held by a flow run (marked Paused when paused runs
   hold them all, Held otherwise), every issue waits on other work
   (with the open runs and a button that says what the top bottleneck holds up), the flow skipped
@@ -926,8 +938,7 @@ issues, initiatives or runs the board holds:
   the open flow runs, a button that moves focus to Flow runs. While the filter
   is on, the waiting count reads visible/total, as the column does. A count
   with nothing to go to is plain text.
-- **Plan work,** which opens [the planner](#planning-work), and
-  **Dependencies** and **Routing**, which move focus to the Dependency graph
+- **Dependencies** and **Routing,** which move focus to the Dependency graph
   and open Launch routing.
 
 Until the first `/api/flow` read answers, the summary and panels keep the
@@ -4556,8 +4567,10 @@ what [`wf.flow()`](globals.md#wfflow) returns. Reading the panel never records
 a skip, raises a card or launches anything.
 
 - The heading counts the ready issues and shows the flow slots free now,
-  such as "1 of 3 free". Under the Refresh button the panel spells the slots
-  out: "1 of 3 flow slots free · launch: ask", which limit holds the queue
+  such as "1 of 3 free". A closed line above the list gives each limit as
+  used/limit, such as "Flow 2/3 · Tickets 4/30 · Exec 6/40". Open it for the
+  slots in words, "1 of 3 flow slots free · launch: ask", the tickets that
+  hold them, which limit holds the queue
   when it is not the flow limit itself (the ticket cap or execution slots,
   when they leave less than the flow limit would), what the launch mode does with a free slot,
   and the scope of the rows. Flow slots are `flow.maxTickets`, apart from
@@ -4570,12 +4583,16 @@ a skip, raises a card or launches anything.
   count by who acts, such as `Ready (13 · 1 need you, 2 start next, 10
   wait)`.
 - Each ready issue is a numbered row in queue order: its `repo#n` linked to
-  GitHub, its title, its priority (`none` without a priority label), the
+  GitHub, its title, its priority when it has a priority label, the
   blockers that closed (unblocked by #115), and its milestone and due date.
-  A blocker in another repository shows as `repo#n`.
+  A blocker in another repository shows as `repo#n`. The issue that starts
+  next is tinted and tagged: **Offered next** or **Starts next** in green
+  when a slot is free for it, **Offered** in amber when its launch card waits
+  on you, and **Up next** while it waits for a slot.
 - **Blocked by dependency** lists the opted-in issues that still wait on
   something. Each issue the top bottleneck holds is marked in red. Each row
-  names its open blockers from GitHub links or parsed issue bodies, adds "and
+  names its open blockers from GitHub links or parsed issue bodies, with the
+  live state of a blocker that holds a flow slot now, adds "and
   more" when GitHub lists more than 100, notes PR stack holds (with the base
   PR, branch or part), file conflicts with running tickets when
   `flow.serializeFileConflicts` is enabled, unresolved dependency references

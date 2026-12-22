@@ -20,7 +20,7 @@ import { CardGo } from "./RefChip";
 import { useSteady } from "./steady";
 import { useRevealRouting } from "./routingReveal";
 import "./queue.css";
-import { QueueMap } from "./QueueMap";
+import { QueueMap, SlotsUnread } from "./QueueMap";
 
 const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
   loading: ["idle", "Reading"],
@@ -193,24 +193,6 @@ export function QueueLead() {
       </button>,
     );
   }
-  if (lead.kind === "next" && lead.next?.wait?.kind === "flowFull" && lead.slots?.free === 0 && v?.running.length) {
-    acts.push(
-      <button
-        key="tickets"
-        type="button"
-        className="ni-btn"
-        data-go=""
-        data-act="tickets"
-        onClick={() => {
-          const details = document.querySelector<HTMLDetailsElement>(".fq-limits");
-          if (details) details.open = true;
-          land(".fq-limits summary");
-        }}
-      >
-        View flow tickets
-      </button>,
-    );
-  }
   if (lead.kind === "skipped") {
     acts.push(
       <button
@@ -279,6 +261,18 @@ export function QueueLead() {
   const jumps = filter.on || lead.stale || !(next || links.length) ? counts : links;
   const [head, gap, tail] = next || loading ? ["", "", ""] : splitLine(lead.line);
   const hold = lead.kind === "blocked" && v && !filter.on ? holdLine(v.blocked) : "";
+  const full = confirmed && lead.next?.wait?.kind === "flowFull";
+  const leadTone: LeadTone | undefined = lead.card ? "needs" : full ? "waiting" : TONE[lead.kind];
+  const leadMark: MarkState = lead.card ? "need" : full ? "wait" : confirmed ? "pr-green" : mark;
+  const leadWord = lead.card ? "Offered" : full ? "Waiting for slot" : confirmed ? "Up next" : word;
+  const hasMap = !!(lead.slots && fresh);
+  const unread = !hasMap && (loading || lead.kind === "error" || !!lead.stale);
+  const echo = hasMap && confirmed && !lead.card && !filter.on && !!next && !!v?.queue[0] && issueId(next) === issueId(v.queue[0]);
+  const planning = plan ? (
+    <button type="button" className="ni-btn ql-plan-btn" data-go={acts.length ? undefined : ""} data-quiet={acts.length ? "" : undefined} data-act="plan" aria-label={manual ? "Plan a manual launch" : "Plan work: queue or launch issues, or run an epic or lane"} onClick={(e) => plan.show(e.currentTarget)}>
+      {manual ? "Plan a manual launch" : "Plan work"}
+    </button>
+  ) : null;
 
   return (
     <section
@@ -286,7 +280,8 @@ export function QueueLead() {
       className="ql"
       data-lead=""
       data-ask-home="flow"
-      data-map={loading || (lead.slots && v) ? "" : undefined}
+      data-map={unread || hasMap ? "" : undefined}
+      data-full={full ? "" : undefined}
       data-kind={lead.kind}
       data-read={read.kind}
       data-refreshing={read.refreshing ? "" : undefined}
@@ -297,10 +292,11 @@ export function QueueLead() {
       onFocus={onFocus}
       onBlur={onBlur}
     >
-      <div className="ql-answer">
-        <div className="ql-main" data-state={TONE[lead.kind]}>
+      {hasMap && lead.slots && fresh ? <QueueMap slots={lead.slots} v={fresh} full={full} actions={planning} /> : unread ? <SlotsUnread loading={loading} actions={planning} /> : null}
+      <div className="ql-answer" data-echo={echo ? "" : undefined}>
+        <div className={echo ? "ql-main sr" : "ql-main"} data-state={leadTone}>
           <h2 className={`ql-h${next ? "" : " sr"}`} id="ql-h">
-            {confirmed ? <Mark state="pr-green" word="Up next" /> : <span className="ql-k">Up next</span>}
+            {next ? <Mark state={leadMark} word={leadWord} /> : <span className="ql-k">Up next</span>}
             <span className="sr">
               <Mark state={mark} word={word} pill />
             </span>
@@ -308,7 +304,7 @@ export function QueueLead() {
           {next ? (
             <p key={issueId(next)} className="ql-item" data-key={issueId(next)}>
               <span className="fq-l">
-                {gh ? (
+                {gh && !echo ? (
                   <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${next.label} ${onForge(gh)}`}>
                     {next.label}
                   </a>
@@ -316,7 +312,7 @@ export function QueueLead() {
                   next.label
                 )}
               </span>
-              {node ? (
+              {node && !echo ? (
                 <button type="button" className="ql-t lead-h" title={next.title} aria-label={`Inspect ${next.label}: ${next.title}`} onClick={(e) => inspect(targetOf(node), e.currentTarget)}>
                   {next.title}
                 </button>
@@ -367,11 +363,7 @@ export function QueueLead() {
         </div>
         <div className="ql-plan">
           {acts}
-          {plan ? (
-            <button type="button" className="ni-btn ql-plan-btn" data-go={acts.length ? undefined : ""} data-quiet={acts.length ? "" : undefined} data-act="plan" aria-label={manual ? "Plan a manual launch" : "Plan work: queue or launch issues, or run an epic or lane"} onClick={(e) => plan.show(e.currentTarget)}>
-              {manual ? "Plan a manual launch" : "Plan work"}
-            </button>
-          ) : null}
+          {hasMap || unread ? null : planning}
           <span className="ql-more">
             <button type="button" className="ni-btn" data-quiet="" data-act="graph" aria-label="Dependencies: go to the Dependency graph" onClick={() => land("#pane-graph-title")}>
               Dependencies
@@ -385,7 +377,6 @@ export function QueueLead() {
         </div>
         {manual || !jumps.length ? null : <JumpCounts className="ql-stats" itemClass="ql-stat" label="Queue counts" rows={jumps} />}
       </div>
-      {lead.slots && fresh ? <QueueMap slots={lead.slots} v={fresh} full={confirmed && lead.next?.wait?.kind === "flowFull" && lead.slots.free === 0} /> : null}
     </section>
   );
 }
