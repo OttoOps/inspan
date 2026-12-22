@@ -877,7 +877,7 @@ async fn lock_updates_patiently(state_dir: &Path) -> Result<UpdateLock> {
     }
 }
 
-fn sibling(exe: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sibling(exe: &Path, suffix: &str) -> PathBuf {
     let mut s = exe.as_os_str().to_owned();
     s.push(suffix);
     PathBuf::from(s)

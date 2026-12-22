@@ -610,6 +610,11 @@ impl Wf {
                 let settled =
                     |p: &Option<UpdateProgress>| p.as_ref().is_none_or(|p| p.stage.finished()) && !wf.update_running();
                 if settled(&now) {
+                    if let Some(u) = wf.updater()
+                        && let Err(error) = crate::unridden::pair::settle(&u.state_dir, &u.exe).await
+                    {
+                        tracing::error!("could not settle the Local update: {error:#}");
+                    }
                     wf.drain.release();
                     wf.update_watch.store(false, Ordering::Release);
                     let again = wf.update_progress();
