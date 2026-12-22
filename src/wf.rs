@@ -1495,7 +1495,7 @@ impl Wf {
         if a.parent != BOARD {
             return;
         }
-        let slugs = match a.issue.as_deref() {
+        let slugs = match a.issue.as_deref().map(str::trim).filter(|issue| !issue.is_empty()) {
             Some(issue) => crate::board::parse_github_issue_only(issue).map(|i| i.scope).into_iter().collect(),
             None if self.epic_preview_on() => {
                 self.label_slugs(me, &a.label, thread.and_then(|t| t["projectId"].as_str()))

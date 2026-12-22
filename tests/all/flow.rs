@@ -13286,6 +13286,16 @@ async fn a_ticket_joining_by_label_on_a_recreated_slug_is_not_flagged_as_the_mov
 }
 
 #[tokio::test]
+async fn a_ticket_joining_by_label_with_a_blank_issue_is_not_flagged_as_the_moved_runs_watcher() {
+    let h = moved_run_cached_on_a_recreated_slug().await;
+    h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
+    h.wf("mcp:u10", "join", json!({"parent": BOARD, "label": "acme/widgets#10", "role": "ticket", "issue": "  "}))
+        .await;
+
+    assert_ne!(tree_row(&h, "mcp:u10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:u10"));
+}
+
+#[tokio::test]
 async fn a_ticket_joining_by_short_label_on_a_recreated_slug_is_not_flagged_as_the_moved_runs_watcher() {
     let h = moved_run_cached_on_a_recreated_slug().await;
     let mut th = inspan::fake::thread("mcp:u10", "running", T0);
@@ -13452,8 +13462,13 @@ async fn a_run_pick_held_on_a_name_github_cannot_find_says_so() {
     h.app.wf.board_tick().await.unwrap();
     h.github.close_issue(REPO, 9);
 
+    let view = flow(&h).await;
     let picked = next(&h).await;
 
+    let wait = &view["queue"][0]["wait"];
+    assert_ne!(wait["kind"], "launching", "{view}");
+    assert_eq!(wait["hold"], "enforced", "{view}");
+    assert!(wait["next"].as_str().unwrap_or_default().contains("GitHub confirms"), "{view}");
     let reason = picked["picked"][0]["reason"].as_str().unwrap_or_default();
     assert!(reason.contains("GitHub could not confirm"), "{picked}");
 }

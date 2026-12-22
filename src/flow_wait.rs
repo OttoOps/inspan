@@ -872,6 +872,7 @@ impl Wf {
         let config = self.config();
         let runs = self.flow_runs()?;
         let mut launching = HashSet::new();
+        let mut unconfirmed = HashSet::new();
         let mut cards: Vec<(String, FlowPick)> = Vec::new();
         for (c, p) in self.flow_cards()? {
             if self.flow_card_claim(c.seq).is_some() {
@@ -881,9 +882,11 @@ impl Wf {
             }
         }
         for i in &view.queue {
-            if self.launch_taken(&i.url, i.node.as_deref()) {
-                launching.insert(node_key(&i.repo, i.number));
-            }
+            match self.launch_deferral(&i.url, i.node.as_deref()) {
+                Some(crate::board::UNCONFIRMED_HOLD) => unconfirmed.insert(node_key(&i.repo, i.number)),
+                Some(_) => launching.insert(node_key(&i.repo, i.number)),
+                None => false,
+            };
         }
         let slots = self.slot_counts()?;
         let tree = self.tree()?;
@@ -915,6 +918,12 @@ impl Wf {
         if let Some(waits) = waits {
             let serialize = config.flow.as_ref().is_some_and(|f: &FlowConfig| f.serialize_file_conflicts);
             explain(view, waits, &launching, serialize);
+        }
+        for i in view.queue.iter_mut().filter(|i| unconfirmed.contains(&node_key(&i.repo, i.number))) {
+            if let Some(w) = i.wait.as_mut().filter(|w| w.hold == WaitHold::None) {
+                w.hold = WaitHold::Enforced;
+                w.next = "GitHub confirms that the board does not already hold it".into();
+            }
         }
         view.capacity = Some(cap);
         Ok(())
