@@ -1656,8 +1656,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             app.wf.set_usage_source(Some(Arc::new(T3Usage::production())));
             let (listener, addr) =
                 server::bind(port.port).await.with_context(|| format!("binding 127.0.0.1:{}", port.port))?;
-            if let Some(manager) = app.wf.unridden() {
-                manager.resume_pair().await?;
+            if let Some(manager) = app.wf.unridden()
+                && let Err(error) = manager.resume_pair().await
+            {
+                manager.recover_pair().await?;
+                return Err(error);
             }
             tracing::info!(%addr, store = %app.store.path().display(), "inspan serving MCP at /mcp");
             tokio::spawn(warm_up(app.clone()));
