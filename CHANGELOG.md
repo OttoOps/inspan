@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0](https://github.com/OttoOps/inspan/compare/v1.4.0...v1.5.0) - 2026-12-22
+
+### Added
+
+- *(models)* report each pool member's state
+- *(settings)* line launch models up, say less
+- *(settings)* answer-first launch models
+- *(board)* preview what Plan work will start
+
+### Fixed
+
+- *(settings)* count the jobs that can run
+- *(plan)* keep stack holds on closed issues
+- *(board)* show both picks and where lists go on
+
+### Other
+
+- describe the new planner
+
 ## [1.4.0](https://github.com/OttoOps/inspan/compare/v1.3.0...v1.4.0) - 2026-12-22
 
 ### Added
