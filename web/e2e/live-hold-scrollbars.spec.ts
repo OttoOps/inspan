@@ -79,6 +79,12 @@ test("the scrollbar below held PRs leaves the filters still", async ({ page }) =
   await page.getByRole("tab", { name: /^PRs/ }).click();
   const box = pane(page, "prs");
   const overflow = () => box.locator(".pane-body").evaluate((el) => el.scrollHeight > el.clientHeight);
+  const spare = await box.locator(".pane-body").evaluate((el) => {
+    const bottom = el.querySelector(".pr-pane")!.getBoundingClientRect().bottom;
+    return Math.floor(el.getBoundingClientRect().bottom - bottom - parseFloat(getComputedStyle(el).paddingBottom));
+  });
+  await page.setViewportSize({ width: 390, height: 420 - spare + 3 });
+  await frames(page, 5);
   const filters = () => box.locator(".pr-seg-btn").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
   await box.locator(".pr-row").first().hover();
   await frames(page, 5);
