@@ -27,7 +27,7 @@ function useFacts(): { starters: Starter[]; reads: string } {
     const tickets = ticketsOf(board.tree).filter((t) => !t.done);
     const prs = prRows(ticketsOf(board.tree), board.cards, loosePrs(board.loosePrs)).filter((r) => r.pr && !r.merged && !r.closed);
     const failing = prs.filter((r) => r.pr?.readiness?.checks === "failing").length;
-    const read = !prs.length || prs.some((r) => r.pr?.readiness?.checks);
+    const read = prs.every((r) => r.pr?.readiness?.checks);
     const ready = flow?.enabled ? flow.queue.length : 0;
     const merged = board.history?.merges.total ?? 0;
     const free = board.capacity?.slotsFree ?? 0;

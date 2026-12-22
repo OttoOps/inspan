@@ -250,6 +250,7 @@ test("the update button never shows once the board needs a sign-in", async ({ pa
   const svc = await open(page, new FakeService(), REMOTE);
   svc.reply = { status: 401, json: { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } } };
   const pop = await confirm(page);
+  await pop.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   svc.refusedAuth = true;
   await pop.getByRole("button", { name: "Update and restart" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Session expired or revoked" })).toBeVisible();

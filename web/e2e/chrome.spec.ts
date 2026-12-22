@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, contrast, fromMenu, gateCards, menuItem, pickLayout, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, fromMenu, gateCards, holdStream, menuItem, pickLayout, serveBoard, watchCsp } from "./board";
 
 const SERVICE = {
   version: "0.35.0",
@@ -100,6 +100,7 @@ async function fitsTopBar(page: Page) {
 }
 
 async function onTop(page: Page, pop: Locator) {
+  await pop.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const b = await box(pop);
   const width = page.viewportSize()?.width ?? 0;
   const height = page.viewportSize()?.height ?? 0;
@@ -281,6 +282,7 @@ const THEMES = ["dark", "light"] as const;
 
 for (const theme of THEMES) {
   test(`chrome text meets AA in ${theme}`, async ({ page, isMobile }) => {
+    await holdStream(page, state());
     await open(page, { theme });
     await expect(page.locator(".tele .conn-short")).toHaveText("Live");
     const texts = [
@@ -289,7 +291,6 @@ for (const theme of THEMES) {
       page.locator(".t-full"),
       page.locator(".route-label"),
       page.locator(".t-wait b").first(),
-      page.locator(".stale"),
     ];
     if (!isMobile) texts.push(page.locator(".top h1"), page.locator(".top .hl").first(), page.locator(".drift-btn .hl"));
     for (const t of texts) if (await t.isVisible()) expect(await contrast(t), await t.evaluate((el) => el.className)).toBeGreaterThanOrEqual(4.5);

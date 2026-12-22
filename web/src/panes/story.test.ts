@@ -114,6 +114,10 @@ describe("story model", () => {
     expect(story.visitX).not.toBeNull();
     expect(story.visitX!).toBeGreaterThan(AXIS_START);
     expect(story.visitX!).toBeLessThan(AXIS_END);
+
+    const settled = [ev("f1", "widgets#12", "th-12", "Settled the ticket", 10)];
+    const quiet = build({ entries: settled, board: { ...board, cards: [], feed: settled as unknown as JsonValue[] }, lookMinsAgo: 20 });
+    expect(quiet.verdict.headline).toBe("1 ticket changed");
   });
 
   it("handles empty, single-item, and 40-item feeds cleanly", () => {

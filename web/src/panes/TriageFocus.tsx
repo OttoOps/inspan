@@ -45,6 +45,24 @@ export interface TriageFocusProps {
   onClearUndo: () => void;
 }
 
+export function UndoBar({ undo, keyed, onUndo, onClose }: { undo: UndoEntry; keyed: boolean; onUndo: (u: UndoEntry) => void; onClose: () => void }) {
+  return (
+    <div className="nf-undo" role="status">
+      <span className="nf-undo-t">
+        Dismissed <b className="num">{undo.label}</b> locally
+      </span>
+      <span className="nf-undo-acts">
+        <button type="button" className="nf-mini nf-mini-go" onClick={() => onUndo(undo)}>
+          Undo{keyed ? " (u)" : ""}
+        </button>
+        <button type="button" className="nf-mini" aria-label="Close undo bar" onClick={onClose}>
+          <Icon name="dismiss" small />
+        </button>
+      </span>
+    </div>
+  );
+}
+
 export function TriageFocus({
   item: i,
   index,
@@ -357,21 +375,7 @@ export function TriageFocus({
             </button>
           ) : null}
         </div>
-        {undo ? (
-          <div className="nf-undo" role="status">
-            <span className="nf-undo-t">
-              Dismissed <b className="num">{undo.label}</b> locally
-            </span>
-            <span className="nf-undo-acts">
-              <button type="button" className="nf-mini nf-mini-go" onClick={() => onUndo(undo)}>
-                Undo{keysOn && !inline ? " (u)" : ""}
-              </button>
-              <button type="button" className="nf-mini" aria-label="Close undo bar" onClick={onClearUndo}>
-                <Icon name="dismiss" small />
-              </button>
-            </span>
-          </div>
-        ) : null}
+        {undo ? <UndoBar undo={undo} keyed={keysOn && !inline} onUndo={onUndo} onClose={onClearUndo} /> : null}
       </div>
     </aside>
   );

@@ -373,7 +373,7 @@ export function buildActivityStory(opts: {
   });
 
   const broken = brokenTickets.size + brokenCount;
-  const merged = moves ? moves.merges.length : groups.filter((g) => isFresh(g, since) && rows.get(g.key)?.tone === "done").length;
+  const merged = moves ? moves.merges.length : groups.filter((g) => g.rows.some((f) => feedTime(f) > since.from && MERGE_RE.test(f.head ?? ""))).length;
   const started = moves ? moves.starts.length : 0;
   const changed = freshTickets.size || freshUngrouped;
 

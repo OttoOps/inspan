@@ -8,6 +8,7 @@ import { useInspector } from "./inspect";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { decisionOf, isFail, isMergeGate, parseAsk, refKey, tilePr } from "./needs";
+import { boardPrUrl } from "./NeedsYou";
 import { useNodeTarget } from "./nodeTarget";
 import type { Lead } from "./queueLead";
 import { firstSlot, MAP_FOCUS, occupants, releases, type Occupant } from "./queueMap";
@@ -105,7 +106,10 @@ export function QueueMap({ v, slots, full }: { v: FlowView; slots: Slots; full: 
   const { best } = map;
   const chosen = picked ?? rows.find(r => refKey(r.id) === refKey(best?.id)) ?? firstSlot(rows);
   const card = chosen?.card;
-  const decision = view && card && isMergeGate(card) ? decisionOf(card, tilePr(card), view.board.tree) : null;
+  const pill = card ? tilePr(card) : null;
+  const decision = view && card && isMergeGate(card)
+    ? decisionOf(card, pill, view.board.tree, pill?.tok && !pill.url ? boardPrUrl(view.board, { ...pill, tok: pill.tok }) : null)
+    : null;
   const ask = card && (isFail(card) || card.kind === "question")
     ? parseAsk({ ...card, text: card.text.split(/\r?\n\s*\r?\n/, 1)[0] ?? "" })
     : null;

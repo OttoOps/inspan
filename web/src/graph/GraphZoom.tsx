@@ -183,7 +183,7 @@ export function GraphZoom({
           <span className="gz-slots" title={slotNames}>
             {used}
             {slots.slice(0, 5).map(s => (
-              <span key={s.key} className={`s-${s.state}`} data-focus={s.key === focus || s.id === focus || undefined}>
+              <span key={s.key} className={`s-${s.state}`} data-focus={s.key === focus || refKey(s.id) === refKey(focus) || undefined}>
                 <Glyph state={s.state} mins={s.mins} />
               </span>
             ))}
