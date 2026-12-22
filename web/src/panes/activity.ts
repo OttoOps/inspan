@@ -143,6 +143,8 @@ const PLAIN_VERB: readonly (readonly [RegExp, string])[] = [
 ];
 
 export function eventVerb(event: string | null): string | null {
+  const merged = /^Merged \[\[pr:[^\]]*(#\d+)\]\]/.exec(event ?? "");
+  if (merged) return `Merged ${merged[1]}`;
   return PLAIN_VERB.find(([re]) => event !== null && re.test(event))?.[1] ?? null;
 }
 

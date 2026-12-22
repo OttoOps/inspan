@@ -2,8 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, us
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { changeRef, forgeTag, onForge } from "../forge";
-import { Cue } from "../layout/Cue";
-import { Icon, type IconName } from "../layout/icons";
+import { Icon } from "../layout/icons";
 import { issueUrl, ticketIds } from "../inspector/model";
 import { IdChips } from "../inspector/parts";
 import { useRevealPane } from "../layout/nav";
@@ -82,7 +81,7 @@ interface Ctx {
   archive: (key: string, a: ArchiveAction, done: Said, aria: string) => void;
 }
 
-function Busy({ k, ctx, text, aria, icon, onGo }: { k: string; ctx: Ctx; text: string; aria: string; icon?: IconName; onGo: () => void }) {
+function Busy({ k, ctx, text, aria, onGo }: { k: string; ctx: Ctx; text: string; aria: string; onGo: () => void }) {
   const busy = ctx.busy.has(k);
   return (
     <button
@@ -96,7 +95,7 @@ function Busy({ k, ctx, text, aria, icon, onGo }: { k: string; ctx: Ctx; text: s
         if (!busy) onGo();
       }}
     >
-      {icon ? <Cue icon={icon} word={text} /> : text}
+      {text}
     </button>
   );
 }
@@ -115,7 +114,7 @@ function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
 function Label({ t }: { t: Ticket }) {
   const link = safeUrl(t.link);
   return (
-    <span className="fin-l peek">
+    <span className="fin-l">
       {link ? (
         <ThreadLink href={link} label={`Open thread ${t.label}`}>
           {t.label}
@@ -204,7 +203,6 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
           k={`settle:${t.thread}`}
           ctx={ctx}
           text="Settle"
-          icon="finished"
           aria={`Settle ${t.label}`}
           onGo={() => ctx.act(`settle:${t.thread}`, { kind: "settle", thread: t.thread as string }, `Settled ${t.label}.`, `Settle ${t.label}`)}
         />
@@ -246,7 +244,6 @@ function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
           k={`restore:${t.thread}`}
           ctx={ctx}
           text="Restore"
-          icon="restore"
           aria={`Restore ${t.label}`}
           onGo={() => ctx.act(`restore:${t.thread}`, { kind: "restore", thread: t.thread as string }, `Restored ${t.label}.`, `Restore ${t.label}`)}
         />
