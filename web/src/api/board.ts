@@ -226,6 +226,20 @@ export interface RunStartReply {
   reused?: boolean;
 }
 
+export interface PoolHealth {
+  instanceId: string;
+  model?: string | null;
+  effort?: string | null;
+  status?: string | null;
+  reason?: string | null;
+  reserve?: number | null;
+  usageLeft?: number | null;
+  usageResetsAt?: string | null;
+  usageResetsAtLocal?: string | null;
+  limitedUntil?: string | null;
+  limitedUntilLocal?: string | null;
+}
+
 export interface ModelChoice {
   mode?: string | null;
   pool?: string | null;
@@ -238,6 +252,11 @@ export interface ModelChoice {
   error?: string | null;
   status?: string | null;
   usageLeft?: number | null;
+  usageResetsAt?: string | null;
+  usageResetsAtLocal?: string | null;
+  limitedUntil?: string | null;
+  limitedUntilLocal?: string | null;
+  members?: PoolHealth[] | null;
   reserve?: number | null;
 }
 

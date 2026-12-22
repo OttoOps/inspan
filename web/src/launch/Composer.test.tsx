@@ -567,6 +567,7 @@ describe("Launch and Ask drawer", () => {
     await user.click(top("launch"));
     await user.click(within(drawer()).getByRole("button", { name: "Change the launch model in Settings" }));
     const sec = await screen.findByRole("region", { name: "Worker launches" });
+    await user.click(within(sec).getByRole("button", { name: "Change" }));
     await user.click(within(sec).getByRole("button", { name: "Specific model" }));
     await user.selectOptions(within(sec).getByLabelText("Instance"), "codex-1");
     await user.click(within(sec).getByRole("button", { name: "Save worker model" }));
@@ -613,6 +614,7 @@ describe("Launch and Ask drawer", () => {
     await user.click(top("launch"));
     await user.click(within(drawer()).getByRole("button", { name: "Change the launch model in Settings" }));
     const sec = await screen.findByRole("region", { name: "Worker launches" });
+    await user.click(within(sec).getByRole("button", { name: "Change" }));
     await user.click(within(sec).getByRole("button", { name: "Specific model" }));
     await user.selectOptions(within(sec).getByLabelText("Instance"), "codex-1");
     await user.click(within(sec).getByRole("button", { name: "Save worker model" }));

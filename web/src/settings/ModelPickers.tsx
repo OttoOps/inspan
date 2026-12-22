@@ -3,7 +3,6 @@ import type { ModelSlot } from "../api/board";
 import { settleIn } from "../layout/grow";
 import { formatModelChoice } from "../launch/refs";
 import { Glyph } from "../panes/Mark";
-import { routingOf, type Routing } from "../shell/routing";
 import { useBoard, useBoardStore } from "../store/react";
 import {
   asModelsData,
@@ -63,13 +62,11 @@ export function ModelPickers({
 }: ModelPickersProps) {
   const store = useBoardStore();
   const snap = useBoard((s) => s.models);
-  const rawRouting = useBoard((s) => s.board?.routing);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [said, setSaid] = useState("");
   const [dirtyMap, setDirtyMap] = useState<Partial<Record<ModelSlot, boolean>>>({});
   const overrides = useRef<HTMLDetailsElement>(null);
   const data = latestModels(snap.data, snap.at, overlay);
-  const routing = routingOf(rawRouting, data?.instanceLabels);
   const refreshErr = snap.error ? `Could not refresh models: ${snap.error.message}` : null;
   const errs = modelsErrors(data, refreshErr);
 
@@ -109,7 +106,7 @@ export function ModelPickers({
     [store],
   );
 
-  const readinessList = SLOTS.map((slot) => slotReadiness(data, slot, routing));
+  const readinessList = SLOTS.map((slot) => slotReadiness(data, slot));
   const lead = launchLead(readinessList, data);
   const unsavedCount = Object.values(dirtyMap).filter(Boolean).length;
   const shouldExpand = expand ?? focus !== null;
@@ -151,7 +148,6 @@ export function ModelPickers({
             key={slot}
             slot={slot}
             data={data}
-            routing={routing}
             readiness={readinessList[i]!}
             revealOverrides={full && data?.launchOverrides ? revealOverrides : null}
             focus={focus === slot}
@@ -175,7 +171,6 @@ export function ModelPickers({
 interface SectionProps {
   slot: ModelSlot;
   data: ModelsData | null;
-  routing: Routing | null;
   readiness: SlotReadiness;
   revealOverrides: ((target?: string) => void) | null;
   focus: boolean;
@@ -282,6 +277,13 @@ function PickerSection({
     };
   }, [focus, autoOpen, opened]);
 
+  const settling = useRef(false);
+  useLayoutEffect(() => {
+    if (!settling.current || busy) return;
+    settling.current = false;
+    if (!cur.dirty && !document.activeElement?.closest("button, input, select, textarea, a")) toggleBtn.current?.focus({ preventScroll: true });
+  }, [cur.dirty, busy]);
+
   const wasExpanded = useRef(expanded);
   useLayoutEffect(() => {
     const justOpened = expanded && !wasExpanded.current;
@@ -301,6 +303,7 @@ function PickerSection({
   };
   const discard = () => {
     if (!data || busy) return;
+    settling.current = true;
     setSt({ seen: data, form: syncForm(data, slot, BLANK_FORM, false), dirty: false });
     setMsg({ text: "", tone: "" });
   };
@@ -322,6 +325,7 @@ function PickerSection({
 
   async function save() {
     if (saveOff) return;
+    settling.current = true;
     setBusy(true);
     onSaving?.();
     setMsg({ text: "Saving...", tone: "" });
@@ -343,6 +347,7 @@ function PickerSection({
 
   async function clear() {
     if (clearOff) return;
+    settling.current = true;
     setBusy(true);
     setMsg({ text: "Clearing...", tone: "" });
     const before = JSON.stringify(savePayload(form));
@@ -364,6 +369,7 @@ function PickerSection({
     if (busy) return;
     if (expanded) {
       if (cur.dirty) return;
+      if (msg.tone === "bad") setMsg({ text: "", tone: "" });
       setOpen(false);
     } else {
       setOpen(true);
@@ -411,7 +417,7 @@ function PickerSection({
             </p>
           )}
 
-          {!readiness.cause && readiness.isPool && readiness.poolPips.length > 0 && (
+          {readiness.poolPips.length > 0 && (
             <div className="md-pips" aria-label="Pool members">
               {readiness.poolPips.map((pip) => (
                 <span className="md-pip" key={pip.id} data-kind={pip.kind}>
@@ -458,6 +464,7 @@ function PickerSection({
             className={expanded ? "pbtn quiet md-change-btn" : "pbtn md-change-btn"}
             data-picker-toggle=""
             aria-expanded={expanded}
+            aria-describedby={id("h")}
             aria-controls={id("drawer")}
             disabled={busy || (expanded ? cur.dirty : nothingToPick)}
             onClick={toggle}
