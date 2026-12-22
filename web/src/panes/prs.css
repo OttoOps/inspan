@@ -96,7 +96,7 @@
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
 .pr-b {
-  position: relative; grid-area: 1 / 4; justify-self: end; min-width: 0; max-width: 22cqw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  position: relative; grid-area: 1 / 4; justify-self: end; max-width: 22cqw; overflow: clip; text-overflow: ellipsis; white-space: nowrap;
   color: var(--fg-2); font: 500 12.5px/20px var(--sans);
 }
 .pr-b a { color: var(--accent); font-weight: 600; }
@@ -131,7 +131,7 @@
   .pr-v .mark-ico { align-self: start; margin-block: 4px; }
   .pr-tt { display: contents; }
   .pr-row .pr-t { grid-area: 1 / 2 / 2 / 5; place-self: start; }
-  .pr-p { grid-area: 2 / 2; }
+  .pr-p { grid-area: 2 / 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .pr-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .pr-row[data-pinned] .pr-t { -webkit-line-clamp: var(--pin-lines); line-clamp: var(--pin-lines); }
   .pr-row > .pr-2 > .jr { grid-area: 2 / 3; }
