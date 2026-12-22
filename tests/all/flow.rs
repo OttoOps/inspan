@@ -13403,6 +13403,28 @@ async fn a_launch_stays_held_after_another_check_found_no_repository_under_its_n
 }
 
 #[tokio::test]
+async fn a_launch_through_two_renames_is_not_held_once_github_answers_for_the_middle_name() {
+    let h = flowing(4);
+    epic(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    saved_run(&h, json!({"kind": "epic", "epic": "acme/tools#1"}), vec![]);
+    h.app.wf.flow(true).await.unwrap();
+    join_moved_epic(&h).await;
+    h.github.alias_repo("acme/legacy", REPO);
+    issue(&h, REPO, 20, &[], 20);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/legacy#20', project: 'p-widgets' })").await);
+    h.github.remove_repo(REPO);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#999' })").await);
+    recreate_old_slug(&h);
+    let before = h.github.calls().len();
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/legacy#10', project: 'p-widgets' })").await);
+
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(repo_checks(&h, before), ["acme/legacy", REPO]);
+}
+
+#[tokio::test]
 async fn a_launch_held_on_a_name_github_cannot_find_goes_through_once_no_run_is_held() {
     let h = moved_run_with_its_ticket_on_the_board().await;
     h.github.fault(Rule::on("repoCanonical").fail(Failure::typed("NOT_FOUND", "Repository not visible")));
