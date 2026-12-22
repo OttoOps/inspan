@@ -353,9 +353,11 @@ To install new releases without being asked, set `autoUpdate` to `true`, or
 turn on **Install new releases automatically** in the board's Runtime
 settings. The service then runs the same update by itself once no tool calls
 are running, and restarts. It needs an install that `inspan update` can
-restart; a build from a checkout only shows the offer. Going back with
-`--version` keeps the release you left from installing itself again, but a
-later release still installs, so turn the setting off to stay on an old one.
+restart, and `gh` 2.49 or later signed in with `gh auth login`, so it can check
+each release's build provenance. Without them the board only shows the offer.
+Going back with `--version` keeps the release you left from installing itself
+again, but a later release still installs, so turn the setting off to stay on
+an old one.
 See [Automatic updates](board.md#automatic-updates).
 
 ## Commands

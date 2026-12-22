@@ -345,7 +345,7 @@ impl UpdateJob {
             id.to_string(),
         ];
         let mut args = args;
-        if ["GH_TOKEN", "GITHUB_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())) {
+        if automatic || crate::upgrade::token_in_env() {
             args.push("--strict-provenance".to_string());
         }
         let env = PASSED_ENV
@@ -366,6 +366,10 @@ pub trait Launcher: Send + Sync {
     fn unavailable<'a>(&'a self, _exe: &'a Path, _port: u16) -> BoxFuture<'a, Option<String>> {
         Box::pin(std::future::ready(None))
     }
+
+    fn cannot_verify(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(None))
+    }
 }
 
 pub struct Detached;
@@ -377,6 +381,10 @@ impl Launcher for Detached {
 
     fn unavailable<'a>(&'a self, exe: &'a Path, port: u16) -> BoxFuture<'a, Option<String>> {
         Box::pin(crate::upgrade::cannot_update(exe, port))
+    }
+
+    fn cannot_verify(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(crate::upgrade::cannot_verify())
     }
 }
 

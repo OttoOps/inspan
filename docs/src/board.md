@@ -3067,8 +3067,9 @@ every local user; the provenance check uses `gh`'s own login and the
 [GitHub App](github-app.md) instead. When the service had such a token, the
 job gets a hidden `--strict-provenance` flag, and when neither of those can run
 the check, the board update stops before it installs anything and asks for a
-terminal `inspan update`, rather than skip the check. On Windows the task runs
-with the user's own environment, as the service task does. An
+terminal `inspan update`, rather than skip the check. An
+[automatic update](#automatic-updates) always gets the flag. On Windows the
+task runs with the user's own environment, as the service task does. An
 `INSPAN_RELEASES_URL` the update would refuse is refused by the route first,
 so it never reaches the job's arguments. On Windows the board must
 be on the port the `inspan` task serves (`INSPAN_PORT`, or 47731). A service started with `--port 0`
@@ -3122,6 +3123,16 @@ waits until no tool calls are running, however long that takes, then starts
 the same update as **Update now** and restarts. It never installs an older
 release.
 
+An automatic update installs a release only after `gh attestation verify`
+confirms that `OttoOps/inspan` built it. **Update now** and `inspan update` skip
+that check when `gh` can't run it, and an automatic update never does. It needs
+`gh` 2.49 or later with its own login, from `gh auth login` or the
+[GitHub App](github-app.md). A `GH_TOKEN` or `GITHUB_TOKEN` in the service's
+environment doesn't count, because the update doesn't receive it. Until `gh`
+can run the check, the panel says what is missing and the release stays an
+offer. The service looks again every five minutes, so automatic updates start
+soon after you sign in.
+
 While it waits, the header reads **Waiting to update to X.Y.Z**, even in a
 browser that hid that release, and the panel counts the running calls.
 **Update now** skips the wait after its usual question. Turning off the
@@ -3152,8 +3163,10 @@ directory, pass the same `--state-dir` to `inspan update` so the service sees
 that. A cancelled update does not count.
 
 An install that can't update itself keeps the offer, and the panel says why.
-That covers a build from a checkout, a platform without a release build, and
-a board that systemd, launchd or the Windows task doesn't run.
+That covers a build from a checkout, a platform without a release build, a
+board that systemd, launchd or the Windows task doesn't run, and a machine
+where `gh` can't check a release's build provenance. None of these counts as
+the release's one attempt. A release that `gh` checks and refuses does.
 
 While the setting is on and the service has checked whether it can install the
 newer release, `service.update` carries `automatic`, whose `state` is `ready`,

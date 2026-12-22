@@ -135,7 +135,8 @@ code cannot call the route directly.
 under [`autoUpdate`](config.md#updates): go ahead, wait, or cancel. It takes
 only the id of that running update and refuses any other. On "go ahead" the
 service refuses new tool calls until the restart, or until the update ends
-without one. The route can't start an update or choose a release.
+without one. The route can't start an update or choose a release. The updater
+installs a release this way only when `gh` verifies its build provenance.
 
 ## Capabilities
 

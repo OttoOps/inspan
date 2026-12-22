@@ -45,6 +45,15 @@ admitting calls in the same step as it answers `go`, so none can start
 between the answer and the restart. It admits calls again if the update ends
 without a restart.
 
+An automatic update installs nothing unless `gh attestation verify` confirms
+the release's build provenance. The checksums come from the same place as the
+archive, so on their own they don't stop someone who can change a published
+release, and nobody is there to notice. **Update now** keeps skipping the check
+when `gh` can't run it. The service looks for a usable `gh` before it starts an
+update and every five minutes while there is none, and the updater looks again
+before the download. Whenever `gh` can't run the check, the release stays an
+offer and keeps its attempt. A check that runs and fails uses it.
+
 Each release gets one automatic attempt. The service writes the version to
 `auto-update.json` before it launches the updater, so an attempt that dies
 before it reports anything still counts. When the updater finds a newer
@@ -70,6 +79,9 @@ shows that it is waiting, and **Update now** skips the wait.
 A network failure uses up a release's one attempt, the same as a bad release
 does, because the updater can't always tell the two apart. That machine stays
 on its old release until someone updates it or the next release comes out.
+
+Automatic updates don't work on a machine without a signed-in `gh` 2.49 or
+later. The board says so, and **Update now** still works there.
 
 Turning the setting off has no effect once the updater is replacing the
 binary.

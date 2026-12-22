@@ -182,12 +182,13 @@ async fn update_replaces_the_binary_in_place() {
 }
 
 fn fake_gh(env: &Env, attestation: &str) {
-    let gh = env.path().join("gh");
-    let script = format!(
-        "#!/bin/sh\ncase \"$1\" in\n  auth) exit 0 ;;\n  attestation) echo '{attestation}' >&2; exit 1 ;;\nesac\nexit 1\n"
-    );
-    std::fs::write(&gh, script).unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_gh(env, &format!("echo '{attestation}' >&2; exit 1"));
+}
+
+fn write_gh(env: &Env, attestation: &str) {
+    let script =
+        format!("#!/bin/sh\ncase \"$1\" in\n  auth) exit 0 ;;\n  attestation) {attestation} ;;\nesac\nexit 1\n");
+    inspan::fake::write_executable(&env.path().join("gh"), &script);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1608,8 +1609,19 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         (Env { dir, bin, url }, releases)
     }
 
+    const NOT_ATTESTED: &str =
+        r#"case "$*" in *--help) exit 0 ;; esac; echo 'no attestations found for the subject' >&2; exit 1"#;
+    const TOO_OLD: &str = r#"echo 'unknown command "attestation" for "gh"' >&2; exit 1"#;
+
     async fn self_updating(version: &str, script: &str) -> (Service, Releases) {
+        self_updating_with(Some("exit 0"), version, script).await
+    }
+
+    async fn self_updating_with(gh: Option<&str>, version: &str, script: &str) -> (Service, Releases) {
         let (env, releases) = publishing(version, script).await;
+        if let Some(attestation) = gh {
+            write_gh(&env, attestation);
+        }
         let svc = fake_systemd(env, "inspan.service");
         let (home, fake, path) = (svc.env.dir.path().display(), svc.fake(), svc.env.path());
         let fake = fake.display();
@@ -1739,6 +1751,70 @@ done
         svc.until("the next release", |s| healthz(s.port).as_deref() == Some(NEW)).await;
         assert_eq!(svc.runs(), 2);
         svc.until_stage(UpdateStage::Done).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_machine_that_cannot_verify_a_release_keeps_the_offer_until_gh_is_signed_in() {
+        for (gh, why) in [(None, "gh is missing or not signed in"), (Some(TOO_OLD), "gh has no attestation command")] {
+            let (svc, _releases) = self_updating_with(gh, NEW, STUB).await;
+            svc.until_shown("unavailable").await;
+            let update = tokio::task::block_in_place(|| health(svc.port)).unwrap()["update"].clone();
+            assert!(update["automatic"]["reason"].as_str().unwrap().contains(why), "{update}");
+            assert_eq!((&update["available"], &update["latest"]), (&true.into(), &NEW.into()), "{update}");
+            assert!(!svc.tried(NEW), "no attempt was made");
+            assert_eq!(svc.runs(), 0);
+            write_gh(&svc.env, "exit 0");
+            svc.restart();
+            svc.until("installed once gh can verify it", |s| healthz(s.port).as_deref() == Some(NEW)).await;
+            assert_eq!(svc.runs(), 1);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_release_without_a_valid_attestation_uses_its_one_automatic_attempt() {
+        let (svc, releases) = self_updating_with(Some(NOT_ATTESTED), BAD, STUB).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        svc.until_stage(UpdateStage::Failed).await;
+        let p = svc.progress().unwrap();
+        assert!(p.error.as_deref().unwrap_or_default().contains("gh attestation verify failed"), "{p:?}");
+        svc.until_shown("tried").await;
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        write_gh(&svc.env, "exit 0");
+        let next = tempfile::tempdir().unwrap();
+        releases.publish(next.path(), NEW, STUB);
+        svc.restart();
+        svc.until("the next release", |s| healthz(s.port).as_deref() == Some(NEW)).await;
+        assert_eq!(svc.runs(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_automatic_update_that_loses_the_provenance_check_installs_nothing_and_is_not_an_attempt() {
+        let only_help = format!(r#"case "$*" in *--help) exit 0 ;; esac; {TOO_OLD}"#);
+        for (gh, downloads) in [(None, false), (Some(only_help.as_str()), true)] {
+            let (svc, _releases) = self_updating_with(None, NEW, STUB).await;
+            let before = std::fs::read(&svc.env.bin).unwrap();
+            svc.until_shown("unavailable").await;
+            if let Some(attestation) = gh {
+                write_gh(&svc.env, attestation);
+            }
+            board_started(&svc.env, "a1");
+            let mut p = recorded(&svc.env);
+            (p.to, p.automatic) = (Some(NEW.into()), true);
+            inspan::board_update::write_progress(&svc.env.state(), &p).unwrap();
+            std::fs::write(inspan::auto_update::tried_path(&svc.env.state()), format!("{{\"tried\":[\"{NEW}\"]}}"))
+                .unwrap();
+            let args = ["update", "--port", &svc.port.to_string(), "--progress", "a1"];
+            let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
+            let t = text(&out);
+            assert!(out.status.success(), "{t}");
+            assert_eq!(t.contains("Checksum OK"), downloads, "{t}");
+            let p = recorded(&svc.env);
+            assert_eq!(p.stage, UpdateStage::Cancelled, "{p:?}");
+            assert!(p.note.as_deref().unwrap_or_default().contains("provenance cannot be checked"), "{p:?}");
+            assert!(!svc.tried(NEW), "{t}");
+            assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
