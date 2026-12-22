@@ -966,9 +966,6 @@ impl Manager {
     }
 
     async fn spawn_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig, spec: &LaunchSpec) -> Spawned {
-        if let Err(why) = self.verify_worker(&spec.runtime, &spec.worker).await {
-            return Spawned::Refused(format!("Sidepull worker mismatch: {why:#}. Repair Local in Settings."));
-        }
         cfg.warn_if_linked_unavailable();
         let server = cfg.effective_server();
         if server == UnriddenServer::Python && !spec.python().is_file() {
@@ -980,6 +977,9 @@ impl Manager {
             Ok(probe) => probe,
             Err(why) => return Spawned::Refused(why),
         };
+        if let Err(why) = self.verify_worker(&spec.runtime, &spec.worker).await {
+            return Spawned::Refused(format!("Sidepull worker mismatch: {why:#}. Repair Local in Settings."));
+        }
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
         let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
         let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
