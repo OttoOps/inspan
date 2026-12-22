@@ -305,7 +305,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .ix-1 .ix-l { grid-area: 2 / 2; }
   .ix-1 .ix-t-bare + .ix-l { display: none; }
   .ix-row > .jr { grid-area: 2 / 3; }
-  .ix-when { grid-area: 2 / 4; }
+  .ix-when { grid-area: 2 / 4 / 3 / 6; }
   .ix-when > .ix-age { margin-inline-start: 0; }
   .ix-1 > .ix-asks { grid-area: 1 / 5; align-self: start; flex-direction: column; align-items: flex-end; margin-block: 0; }
   .ix-1 > .ix-state { grid-area: 3 / 2 / 4 / 6; flex-wrap: wrap; margin: 2px 0; }

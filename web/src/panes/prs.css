@@ -146,7 +146,7 @@
     .pr-open { margin-inline: -10px; }
   }
 }
-@container pane (max-width: 480px) {
+@container pane (max-width: 340px) {
   .pr-ask { grid-area: 3 / 2 / 4 / -2; justify-self: start; }
   .pr-row > .story { grid-area: 4 / 2 / 5 / -1; }
   @media (pointer: coarse) { .pr-ask { margin-block: -12px -4px; } }
