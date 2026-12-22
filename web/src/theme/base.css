@@ -5,7 +5,10 @@ html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg);
   color: var(--fg);
-  font: 400 14px/1.45 var(--sans);
+  font: var(--w-text) var(--fs-title)/1.45 var(--sans);
+  font-variant-numeric: tabular-nums;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
   caret-color: var(--blue-text);
 }
 ::selection { background: var(--blue); color: var(--blue-ink); }

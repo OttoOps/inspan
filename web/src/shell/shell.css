@@ -46,7 +46,7 @@
 }
 .vtab-n { padding: 0 6px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--header-veil) 10%, transparent); font: 700 11.5px/18px var(--sans); }
 :root[data-layout="workspace"] .vtab-n { background: var(--code-bg); color: var(--code-fg); }
-.vtab-n[data-hot] { background: var(--go); color: var(--go-ink); }
+.vtab-n[data-hot] { background: var(--need-fill); color: var(--need-fill-ink); }
 
 .solo { height: 100%; min-height: 0; padding: var(--sp-sm) 12px 12px; box-sizing: border-box; --pane-inset: 0px; }
 .solo-pane { width: 100%; max-width: var(--workspace-max); margin-inline: auto; height: 100%; }
@@ -95,8 +95,8 @@ a.hbtn { text-decoration: none; }
 }
 .hbtn[aria-disabled="true"] { cursor: default; opacity: 0.55; }
 .hbtn[aria-disabled="true"]:hover { background: color-mix(in srgb, var(--header-veil) 4%, transparent); }
-.hbtn.is-go { background: color-mix(in srgb, var(--go) 15%, transparent); border-color: color-mix(in srgb, var(--go) 42%, transparent); color: var(--header-interrupt); }
-.hbtn.is-go:hover { background: var(--go); border-color: var(--go); color: var(--go-ink); }
+.hbtn.is-go { background: color-mix(in srgb, var(--header-veil) 12%, transparent); border-color: color-mix(in srgb, var(--header-veil) 30%, transparent); color: var(--header-fg); }
+.hbtn.is-go:hover { background: color-mix(in srgb, var(--header-veil) 22%, transparent); border-color: color-mix(in srgb, var(--header-veil) 42%, transparent); }
 .hbtn.drift-btn { border-color: var(--ochre); color: var(--header-interrupt); }
 .top :focus-visible { outline-color: var(--header-focus); }
 :root[data-layout="workspace"] .hbtn { color: var(--header-fg); background: transparent; border-color: var(--header-border); border-radius: 6px; }
@@ -104,8 +104,8 @@ a.hbtn { text-decoration: none; }
 :root[data-layout="workspace"] .hbtn:hover, :root[data-layout="workspace"] .hbtn.ib:hover { background: var(--header-hover); color: var(--header-fg); }
 :root[data-layout="workspace"] .hbtn[aria-pressed="true"], :root[data-layout="workspace"] .hbtn[aria-expanded="true"] { background: var(--header-hover); color: var(--header-fg); }
 :root[data-layout="workspace"] .hbtn.ib[aria-disabled="true"]:hover { background: transparent; color: var(--header-muted); }
-:root[data-layout="workspace"] .hbtn.is-go { background: color-mix(in srgb, var(--go) 15%, transparent); border-color: color-mix(in srgb, var(--go) 42%, transparent); color: var(--need); }
-:root[data-layout="workspace"] .hbtn.is-go:hover { background: var(--go); border-color: var(--go); color: var(--go-ink); }
+:root[data-layout="workspace"] .hbtn.is-go { background: var(--go); border-color: var(--go); color: var(--go-ink); }
+:root[data-layout="workspace"] .hbtn.is-go:hover { background: var(--go-hover); border-color: var(--go-hover); }
 :root[data-layout="workspace"] .hbtn.drift-btn { border-color: var(--ochre); color: var(--header-interrupt); }
 
 .hmenu { position: relative; display: inline-flex; }

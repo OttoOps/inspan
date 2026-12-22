@@ -31,6 +31,8 @@
   --s4: var(--theme-series-4);
   --shadow-pop: 0 12px 32px var(--theme-shadow-pop);
   --flash: var(--theme-flash);
+  --lift: inset 0 1px 0 color-mix(in srgb, var(--theme-text) 7%, transparent), 0 1px 2px var(--theme-shadow-pop), 0 8px 24px -12px var(--theme-shadow-pop);
+  --hairline: color-mix(in srgb, var(--theme-text) 8%, transparent);
   --brand: var(--theme-brand);
   --ochre: var(--theme-interrupt-fill);
   --ochre-ink: var(--theme-interrupt-ink);

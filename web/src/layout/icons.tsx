@@ -7,7 +7,7 @@ const PATHS = {
   plug: "M5.5 2v3.5 M10.5 2v3.5 M3 5.5h10 M4 5.5v2a4 4 0 0 0 8 0v-2 M8 11.5V14",
   key: "M13.75 5.75a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z M7.75 8.25 2 14 M3.5 12.5 5 14 M5.5 10.5 7 12",
   gate: "M8 1.8 14.2 8 8 14.2 1.8 8Z",
-  blocker: "M8 2 14.5 13.5H1.5Z M8 6.5v3.2 M8 11.6v.1",
+  blocker: "M8 1.3a1.3 1.3 0 0 1 1.14.66l5.9 10.6A1.3 1.3 0 0 1 13.9 14.5H2.1a1.3 1.3 0 0 1-1.14-1.94l5.9-10.6A1.3 1.3 0 0 1 8 1.3Z M7.1 5.6v4h1.8v-4Z M7.1 10.9v1.8h1.8v-1.8Z",
   clear: "M3 8.5 6.5 12 13 4.5",
   initiatives: "M3.5 14V2.5 M3.5 3h8l-1.8 2.8 1.8 2.7h-8",
   issues: "M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2Z M8 7v2",
@@ -33,7 +33,7 @@ const PATHS = {
   bell: "M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3Z M6.5 14h3",
   keyboard: "M3 4h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 12H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 4Z M4.5 7h1 M7.5 7h1 M10.5 7h1 M5 9.5h6",
   update: "M8 1.75a6.25 6.25 0 1 0 0 12.5a6.25 6.25 0 1 0 0-12.5Z M8 11V5 M5.5 7.5 8 5l2.5 2.5",
-  warning: "M8 1.75 14.75 13.5H1.25Z M8 6v3.5 M8 11.25v.5",
+  warning: "M8 1.3a1.3 1.3 0 0 1 1.14.66l5.9 10.6A1.3 1.3 0 0 1 13.9 14.5H2.1a1.3 1.3 0 0 1-1.14-1.94l5.9-10.6A1.3 1.3 0 0 1 8 1.3Z M7.1 5.6v4h1.8v-4Z M7.1 10.9v1.8h1.8v-1.8Z",
   editLayout: "M2.5 2.5h11v11h-11Z M2.5 6.5h11 M7 6.5v7",
   chevron: "M4 6l4 4 4-4",
   queue: "M2.5 3.5h11 M2.5 8h11 M2.5 12.5h7",
@@ -60,10 +60,12 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
+const SOLID: ReadonlySet<IconName> = new Set(["gate", "blocker", "warning"]);
+
 export function Icon({ name, small = false }: { name: IconName; small?: boolean }) {
   return (
-    <svg className={small ? "ico ico-sm" : "ico"} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d={PATHS[name]} />
+    <svg className={`ico${small ? " ico-sm" : ""}${SOLID.has(name) ? " ico-solid" : ""}`} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d={PATHS[name]} fillRule="evenodd" />
     </svg>
   );
 }

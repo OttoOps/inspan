@@ -73,9 +73,9 @@ describe("built-in themes", () => {
     ]);
   });
 
-  it("keeps every built-in inside the signal bands, with the dispatch ochre brand mark as the one named exception", () => {
+  it("keeps every built-in inside the signal bands, with no exception", () => {
     const bands = (id: string) => (["dark", "light"] as const).flatMap((mode) => refusals(builtinTheme(id)!.theme).filter((r) => r.mode === mode && !r.pair).map((r) => `${mode}: ${r.role}`));
-    expect(bands("dispatch")).toEqual(["dark: brand", "light: brand"]);
+    expect(bands("dispatch")).toEqual([]);
     expect(bands("workspace")).toEqual([]);
   });
 

@@ -32,9 +32,11 @@ const PR_BRANCH = (
   </g>
 );
 
+const BROKEN = <path d="M6 .9a1 1 0 0 1 .87.5l4.5 8.1a1 1 0 0 1-.87 1.5h-9a1 1 0 0 1-.87-1.5l4.5-8.1A1 1 0 0 1 6 .9zM5.25 4.2v3h1.5v-3zM5.25 8.2v1.4h1.5V8.2z" fill="currentColor" fillRule="evenodd" />;
+
 const SHAPES: Record<MarkState, ReactNode> = {
   need: <path d="M6 .8 11.2 6 6 11.2.8 6z" fill="currentColor" />,
-  fail: <path d="M2 2l8 8M10 2l-8 8" {...S} strokeWidth="2.2" {...round} />,
+  fail: BROKEN,
   run: (
     <>
       <circle cx="6" cy="6" r="4.6" {...S} strokeWidth="1.6" />
@@ -51,7 +53,7 @@ const SHAPES: Record<MarkState, ReactNode> = {
   pause: <path d="M3.75 2v8M8.25 2v8" {...S} strokeWidth="2.4" {...round} />,
   idle: <circle cx="6" cy="6" r="4.4" {...S} strokeWidth="1.4" />,
   done: <path d="M1.5 6.5l3 3 6-7" {...S} strokeWidth="2" {...round} />,
-  adv: <circle cx="6" cy="6" r="4.2" fill="currentColor" />,
+  adv: <circle cx="6" cy="6" r="3" fill="currentColor" />,
   "pr-open": PR_BRANCH,
   "pr-queued": PR_BRANCH,
   "pr-closed": PR_BRANCH,
@@ -75,12 +77,7 @@ const SHAPES: Record<MarkState, ReactNode> = {
       <path d="M6 3.4V6l1.8 1.3" {...round} />
     </g>
   ),
-  alert: (
-    <g {...S}>
-      <path d="M6 1.4 11 10.4H1z" strokeWidth="1.4" strokeLinejoin="round" />
-      <path d="M6 4.6v2.6M6 8.7v.1" strokeWidth="1.5" strokeLinecap="round" />
-    </g>
-  ),
+  alert: BROKEN,
   external: (
     <g {...S} strokeWidth="1.4" {...round}>
       <path d="M6.8 1.6h3.6v3.6M10.4 1.6 5.6 6.4" />
