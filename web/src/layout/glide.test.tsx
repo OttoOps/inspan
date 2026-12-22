@@ -82,6 +82,20 @@ describe("Glide", () => {
     expect(moved).toEqual(["I:b", "P:b"]);
   });
 
+  it("settles a burst on Dispatch without sliding rows over the live ticket", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const animate = vi.fn();
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    const { container, rerender } = render(<List rows={[["a", "Running"], ["b", "Running"]]} />);
+    container.firstElementChild!.classList.add("ix-pane");
+    rerender(<List rows={[["b", "Running"], ["a", "Blocked"], ["c", "Running"], ["d", "Running"]]} />);
+    expect(animate).not.toHaveBeenCalled();
+    rerender(<List rows={[["a", "Blocked"], ["b", "Running"], ["c", "Running"], ["d", "Running"]]} />);
+    expect(animate).toHaveBeenCalledOnce();
+    rerender(<List rows={[["b", "Running"], ["a", "Running"]]} />);
+    expect(animate).toHaveBeenCalledOnce();
+  });
+
   it("slides the rows a fold pushed, and only then", () => {
     const moved: (string | undefined)[] = [];
     vi.stubGlobal("matchMedia", () => ({ matches: false }));

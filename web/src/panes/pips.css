@@ -1,3 +1,8 @@
 .pips { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-2); font: 600 12px/16px var(--sans); }
 .pip { display: inline-flex; flex: none; }
 .pip.s-idle, .pip.s-wait { color: color-mix(in srgb, var(--fg-2) 72%, transparent); }
+
+.ix-hd-l[data-change]::after {
+  content: attr(data-change); color: var(--change); font: 650 13px/20px var(--sans);
+  flex: 1 0 0; white-space: pre; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}

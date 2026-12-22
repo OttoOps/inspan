@@ -1147,7 +1147,7 @@ export function IssuesInProgress() {
   return (
     <div
       ref={pane}
-      className="ix-pane"
+      className="ix-pane" data-motion-held={!edge.live ? "" : undefined}
       data-fit=""
       data-by={by}
       data-short={short ? "" : undefined}

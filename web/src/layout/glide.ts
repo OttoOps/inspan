@@ -81,6 +81,7 @@ export function useGlide({ root, rows, signature, paused = false, cue, slide = t
     const added = [...now.keys()].filter((k) => !before.has(k));
     const calm = paused || moved.size > MANY;
     const turned = [...now].filter(([k, s]) => seen.get(k)![1] && (before.get(k)?.says ?? s.says) !== s.says);
+    if (!pushed && el.matches(".ix-pane, .pr-pane, .ini-pane:not([data-glance])") && (document.hidden || added.length + Math.max(0, before.size - now.size) + moved.size + turned.length > LOUD)) return;
     const travels = (key: string, old: Spot, spot: Spot) => (moved.has(key) && !calm) || (pushed && old.y !== spot.y);
     for (const [key, [row, word]] of seen) {
       if (typeof row.animate !== "function") return;

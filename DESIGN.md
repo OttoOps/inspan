@@ -261,6 +261,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | The same ticket lights up in every pane | These rows are one piece of work |
 | Cells beside the Flow slots count | One per slot: a used slot takes its ticket's state color, in the order of the list; a faint cell is free |
 | Branch before a pull request | Open or draft with no check or review running; a clock means one is running |
+| A line joins rows in the margin or points from a ticket to its crew | Follow one live change from source to result. A filled stop marks the destination. A folded ticket names its old and new states. |
 | Lines meeting at Flow slots | Each ticket uses one slot. The heavier line traces the ticket selected for details. |
 | Row of cells behind the slots button | One cell per execution slot, in the state color of the ticket that holds it. The words under it name each color with its count. A faint cell is free |
 | Crossed-out key | That shortcut is off |
@@ -277,7 +278,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Glyph on an answer | Where the work goes: branch is main, pause is on hold, arrow is back to a worker, bin is dropped |
 | Token flies from a card to the title bar | Your answer was sent, and that is where the work went |
 | Card rises from Up next | The next decision takes the place of the one you answered |
-| Four dots on a line in an issue or pull request row | The stages Launch, Build, Review and Merge. Filled dots are behind it, the large dot is where it is, in its state's color, and the stage's word follows |
+| Four dots on a line in an issue or pull request row | The stages Launch, Build, Review and Merge. Filled dots are behind it, the large dot is where it is, in its state's color, and the stage's word follows. The dot travels the distance the ticket advanced |
 | Named stops at the top of a ticket's drawer | The same four stages, with the current one in the ticket's state color |
 | `silent` before a row's age | No progress for more than 10 minutes while launching, or an hour while building, in review or merging. Never said of work that waits on you or has failed |
 | Small glyphs and a number before a row's state | One glyph per live worker on the ticket, each in its own state |
