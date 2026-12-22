@@ -110,8 +110,19 @@ impl Wf {
                             warnings.join("\n")
                         );
                         let _g = self.lock.lock().await;
-                        let settles = only_settle.then_some(offer.thread.as_str());
-                        let id = self.report_move(&label, new, fork, &body, settles)?;
+                        let handle = self.store.msg_new(WATCHER, BOARD, "report", &body, &self.now())?;
+                        if only_settle {
+                            let left = UnfinishedMove {
+                                fork: new.into(),
+                                link: fork.map(String::from),
+                                resumed: true,
+                                report: Some(handle.clone()),
+                            };
+                            if let Err(e) = self.store.unfinished_move_put(thread, &left) {
+                                tracing::warn!("the report on {label} will stay open after {thread} settles: {e:#}");
+                            }
+                        }
+                        let id = self.report_move(&label, new, fork, &body, Some(&handle))?;
                         action.push_str(&format!("; {}, so reported it as {id}", warnings.join("; ")));
                     }
                     return Ok(Some(action));
@@ -168,27 +179,15 @@ impl Wf {
         fork: &str,
         link: Option<&str>,
         body: &str,
-        settles: Option<&str>,
+        handle: Option<&str>,
     ) -> Result<String> {
-        let handle = self.store.msg_new(WATCHER, BOARD, "report", body, &self.now())?;
-        if let Some(old) = settles {
-            let left = UnfinishedMove {
-                fork: fork.into(),
-                link: link.map(String::from),
-                resumed: true,
-                report: Some(handle.clone()),
-            };
-            if let Err(e) = self.store.unfinished_move_put(old, &left) {
-                tracing::warn!("the report that {old} did not settle will stay open after it settles: {e:#}");
-            }
-        }
         self.card_add(NewCard {
             kind: "report",
             label: Some(label),
             ticket: Some(fork),
             link,
             body,
-            handle: Some(&handle),
+            handle,
             options: None,
             pr: None,
             approval: None,
@@ -219,36 +218,45 @@ impl Wf {
     }
 
     async fn finish_move(&self, old: &str, mut left: UnfinishedMove, actions: &mut Vec<String>) -> Result<()> {
-        if !left.resumed {
-            let label = self.store.link_get(&left.fork)?.map_or_else(|| left.fork.clone(), |l| l.label);
-            let here = left.link.as_deref().map(|u| format!(", here: {u}")).unwrap_or_default();
-            let body = format!(
-                "**ACTION NEEDED:** check {label}: its move to {} was cut off, so the fork may not have been \
-                 resumed{here}\n\nSend the fork a message if it has not carried on.",
-                left.fork
-            );
-            let id = self.report_move(&label, &left.fork, left.link.as_deref(), &body, None)?;
-            left.resumed = true;
-            self.store.unfinished_move_put(old, &left)?;
-            actions.push(format!("the move of {old} to {} was cut off, so reported it as {id}", left.fork));
-        }
-        let done = match self.harness().read_thread(&ReadThread::latest(old)).await.map(|r| r.thread) {
-            Ok(th) if th.archived == Some(true) => "the old thread was archived",
-            Ok(th) if th.settled == Some(true) => "the old thread settled",
-            Ok(th) if ACTIVE.contains(&th.status.as_str()) || th.status == "waiting" => return Ok(()),
-            Ok(_) => {
-                self.harness().organize(old, Organize::Settle).await?;
-                "the old thread settled"
-            }
-            Err(e) if e.is_not_found() => "the old thread is gone",
-            Err(e) => return Err(e.into()),
-        };
+        let reported = if left.resumed { Ok(()) } else { self.report_cut_off(old, &mut left, actions) };
+        let settled = self.settle_moved(old).await;
+        reported?;
+        let Some(done) = settled? else { return Ok(()) };
         if let Some(report) = &left.report {
             self.resolve_cards(|c| c.handle.as_ref() == Some(report), done)?;
         }
         self.store.unfinished_move_drop(old)?;
         actions.push(format!("finished moving {old} to {}: {done}", left.fork));
         Ok(())
+    }
+
+    fn report_cut_off(&self, old: &str, left: &mut UnfinishedMove, actions: &mut Vec<String>) -> Result<()> {
+        let label = self.store.link_get(&left.fork)?.map_or_else(|| left.fork.clone(), |l| l.label);
+        let here = left.link.as_deref().map(|u| format!(", here: {u}")).unwrap_or_default();
+        let body = format!(
+            "**ACTION NEEDED:** check {label}: its move to {} was cut off, so the fork may not have been resumed. \
+             Send it a message if it has not carried on{here}",
+            left.fork
+        );
+        let id = self.report_move(&label, &left.fork, left.link.as_deref(), &body, None)?;
+        left.resumed = true;
+        self.store.unfinished_move_put(old, left)?;
+        actions.push(format!("the move of {old} to {} was cut off, so reported it as {id}", left.fork));
+        Ok(())
+    }
+
+    async fn settle_moved(&self, old: &str) -> Result<Option<&'static str>> {
+        Ok(Some(match self.harness().read_thread(&ReadThread::latest(old)).await.map(|r| r.thread) {
+            Ok(th) if th.archived == Some(true) => "the old thread was archived",
+            Ok(th) if th.settled == Some(true) => "the old thread settled",
+            Ok(th) if ACTIVE.contains(&th.status.as_str()) || th.status == "waiting" => return Ok(None),
+            Ok(_) => {
+                self.harness().organize(old, Organize::Settle).await?;
+                "the old thread settled"
+            }
+            Err(e) if e.is_not_found() => "the old thread is gone",
+            Err(e) => return Err(e.into()),
+        }))
     }
 
     pub(crate) async fn answer_offer(&self, card: &Card, offer: &Offer, text: &str) -> Result<Value> {
