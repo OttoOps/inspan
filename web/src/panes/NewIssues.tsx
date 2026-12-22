@@ -16,6 +16,7 @@ import { ErrStrip } from "./FlowQueue";
 import { activeEl, rowIn, type Back } from "./focusBack";
 import { Mark } from "./Mark";
 import { usePaneMemory, usePaneScroll } from "./memory";
+import { minsSince } from "./initiatives";
 import { age, safeUrl } from "./needs";
 import { CardGo } from "./RefChip";
 import { clock, stamp } from "../shell/time";
@@ -54,6 +55,7 @@ import { ThreadLink } from "./NeedsYou";
 import { useSense } from "./sense";
 import { TriageLead, type Lane } from "./TriageLead";
 import { useGlide } from "../layout/glide";
+import { Cue } from "../layout/Cue";
 import { Icon } from "../layout/icons";
 import { Ago, TaskTitle } from "../layout/TaskTitle";
 import "./newIssues.css";
@@ -100,6 +102,7 @@ export function useNewShow(): [NewShow, (next: NewShow) => void] {
 }
 
 const SEEK_FRAMES = 20;
+const DAY = 24 * 60;
 
 function landOn(selector: string): void {
   let left = SEEK_FRAMES;
@@ -402,6 +405,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
   const th = safeUrl(i.threadLink);
   const when = i.dismissed ? i.dismissedAt : i.at;
   const ago = when ? age(when, now) : "";
+  const filed = minsSince(i.at, now);
   const local = i.dismissed ? i.dismissedAtLocal : i.atLocal;
   const launching = busy.includes(actKey(i.id, "launch"));
   const flipping = busy.includes(actKey(i.id, L.flipStep));
@@ -416,7 +420,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
   return (
     <div
       role="listitem"
-      className="ni-row"
+      className="ni-row peeks"
       data-key={i.id}
       data-covered={covers.length ? "" : undefined}
       data-disposition={i.disposition}
@@ -425,6 +429,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
       data-live={live ? "" : undefined}
       data-stale={stale ? "" : undefined}
       data-arrive={arrive ? "" : undefined}
+      data-new={!i.dismissed && filed !== null && filed < DAY ? "" : undefined}
       data-selected={checked ? "true" : undefined}
       data-failed={failed ? "" : undefined}
       data-inspected={isInspected(current, target) ? "true" : undefined}
@@ -439,7 +444,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
           onChange={() => onToggle(i.id)}
         />
       </label>
-      <div className="ni-2">
+      <div className="ni-2 peek">
         <span className="ni-l" title={refOf(i)}>
           {gh ? (
             <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
@@ -521,7 +526,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
               if (!launching && !stale) act(i, "launch", L.launchSaid);
             }}
           >
-            {launching ? "Launching..." : L.launch}
+            {launching ? "Launching..." : <Cue icon="resume" word={L.launch} />}
           </button>
         ) : null}
         <button
@@ -534,7 +539,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
             if (!flipping) act(i, L.flipStep, L.flipSaid);
           }}
         >
-          {L.flip}
+          <Cue icon={i.dismissed ? "restore" : "dismiss"} word={L.flip} />
         </button>
       </div>
     </div>

@@ -259,8 +259,8 @@ test("reports each hierarchy regression the audits guard against", async ({ page
   expect(hid).toBe(true);
   await settle(page);
   const after = await run();
-  expect(after.borders.map((x) => x.where)).toContain("div.ix-row");
-  expect(after.amber.map((x) => `${x.where} ${x.what}`)).toContain("div.pr-row background-image");
+  expect(after.borders.map((x) => x.where)).toContain("div.ix-row.peeks");
+  expect(after.amber.map((x) => `${x.where} ${x.what}`)).toContain("div.pr-row.peeks background-image");
   expect(after.alarms.map((x) => x.what)).toContain("a pill without its shape and word");
   expect(after.answers.length).toBeGreaterThan(0);
   await page.evaluate(() => {
@@ -310,7 +310,7 @@ test("holds an answer and a row action in place while live updates arrive", asyn
 
   const issues = pane(page, "issues");
   const act = issues.locator('.ix-row[data-key="th-relay-51"] .ix-act').first();
-  await act.scrollIntoViewIfNeeded();
+  await issues.locator('.ix-row[data-key="th-relay-51"]').hover();
   await act.hover();
   const at = await act.boundingBox();
   const order = () => issues.locator(".ix-group").evaluateAll((els) => els.map((el) => el.getAttribute("data-group")));

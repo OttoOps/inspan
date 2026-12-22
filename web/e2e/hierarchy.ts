@@ -239,7 +239,8 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
       if (!tinted.length) continue;
       const marks = [...row.querySelectorAll(".mark:is(.s-fail, .s-alert, .s-pause)")];
       const shape = marks.some((m) => drawn(m.querySelector(".mark-ico")));
-      const word = marks.some((m) => { const w = m.querySelector(".mark-w"); return !!w && seen(w) && (w.textContent ?? "").trim().length > 1; });
+      const word = marks.some((m) => { const w = m.querySelector(".mark-w"); return !!w && seen(w) && (w.textContent ?? "").trim().length > 1; })
+        || [...row.querySelectorAll(".ix-hd-w")].some((w) => seen(w) && (w.textContent ?? "").trim().length > 1);
       const half = marks.filter((m) => {
         if (!m.matches(".spill") || !seen(m)) return false;
         const ico = m.querySelector(".mark-ico");
