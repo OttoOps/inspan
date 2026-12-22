@@ -229,3 +229,34 @@ test("a merge request points only at its own PR when two belong to the same tick
   await expect(decision).not.toHaveAttribute("data-tracked");
   await expect(page.locator(".ix-row[data-tracked]")).toContainText("ledger#103");
 });
+
+test("a phone swaps only the intervening decisions, leaving every answer ready on its own card", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "one decision at a time");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 390, height: 844 });
+  const jumps = page.locator(".nc-jump");
+  const card = page.locator("article.nc");
+  await expect(jumps).toHaveCount(5);
+  const order = () => jumps.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-jump-card")));
+  const before = await order();
+  const was = await card.getAttribute("data-card");
+  await forget(page);
+  await jumps.last().tap();
+  await expect(card).toBeFocused();
+  await expect(card).toHaveAttribute("data-card", before.at(-1)!);
+  expect(await order()).toEqual([was, ...before.slice(0, -1)]);
+  const moves = await movesOf(page);
+  expect(moves.filter((m) => m.what === "nc-jump" && m.how === "animate")).toHaveLength(5);
+  expect(moves.some((m) => m.what.includes("nc-answer") || m.what.includes("nc-act"))).toBe(false);
+  const frame = await card.locator(".nc-answer").first().boundingBox();
+  await settled(page);
+  expect(await card.locator(".nc-answer").first().boundingBox()).toEqual(frame);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await forget(page);
+  await jumps.first().tap();
+  await expect(card).toBeFocused();
+  await expect(card).toHaveAttribute("data-card", was!);
+  expect(await order()).toEqual(before);
+  await page.waitForTimeout(300);
+  expect(await movesOf(page)).toEqual([]);
+});
