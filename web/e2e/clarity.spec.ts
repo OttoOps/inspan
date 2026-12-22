@@ -423,6 +423,24 @@ test("a merge request points only at its own PR when two belong to the same tick
   await expect(page.locator(".ix-row[data-tracked]")).toContainText("ledger#103");
 });
 
+test("a tight decision pane keeps both choices when folding one would save no height", async ({ page, isMobile }) => {
+  test.skip(!!isMobile, "stacked desktop");
+  await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1000, height: 760 });
+  const blocker = page.locator('.nc[data-card="c2"]');
+  const gate = page.locator('.nc[data-card="c1"]');
+  await expect(blocker.locator(".nc-answer:visible")).toHaveCount(2);
+  await expect(gate.locator(".nc-answer:visible")).toHaveCount(2);
+  await expect(blocker.locator(".nc-plus")).toBeHidden();
+  await expect(gate.locator(".nc-plus")).toBeHidden();
+  for (const tile of [blocker, gate]) {
+    await expect.poll(() => tile.locator(".nc-answer").evaluateAll((buttons) => {
+      const edge = buttons[0]!.closest(".pane-body")!.getBoundingClientRect().bottom;
+      const [a, b] = buttons.map((el) => el.getBoundingClientRect());
+      return a!.top === b!.top && Math.max(a!.bottom, b!.bottom) <= edge + 1;
+    })).toBe(true);
+  }
+});
+
 test("a phone swaps only the intervening decisions, leaving every answer ready on its own card", async ({ page, isMobile }) => {
   test.skip(!isMobile, "one decision at a time");
   await page.emulateMedia({ reducedMotion: "no-preference" });
