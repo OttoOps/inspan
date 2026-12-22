@@ -362,7 +362,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
         {n || ""}
       </span>
       <span className="fq-1">
-        <span className="fq-l peek" data-touch={target ? "off" : undefined} title={id}>
+        <span className="fq-l" title={id}>
           {gh ? (
             <a
               href={gh}

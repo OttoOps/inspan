@@ -169,7 +169,7 @@ export function GraphZoom({
           </span>
         )}
         {(why || holds) && !compact ? (
-          <span className="gz-sub peek">
+          <span className="gz-sub">
             {why ? <span className="gz-why" title={t.why || undefined}>{why}</span> : null}
             {holds ? <span className={`gz4 ${t.tone}`} aria-hidden="true">{holds}</span> : null}
           </span>
