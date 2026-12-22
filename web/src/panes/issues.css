@@ -218,7 +218,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .ix-row { padding-block: 6px; }
 }
 
-.ix-counts, .ix-cols { display: none; }
+.ix-counts, .ix-cols, .ix-progress, .ix-slots { display: none; }
 @container pane (min-width: 561px) {
   .ix-list { --issue-columns: 14px minmax(0, min(270px, 40cqw)) minmax(0, 1fr); }
   .ix-list:has(.ix-cols) { scroll-padding-block-start: 32px; }
@@ -248,6 +248,15 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .ix-hd-s:has(:is(.s-fail, .s-alert, .s-pause)) { grid-area: 2 / 2; }
   .ix-hd-s:has(:is(.s-fail, .s-alert, .s-pause)) + .ix-hd-l { padding-left: 0; }
   .ix-group:has(+ .ix-group) { border-bottom: 1px solid var(--border); }
+}
+@container pane (min-width: 710px) {
+  .ix-list:has(.ix-cols .ix-progress) { --issue-columns: 14px minmax(0, min(300px, 33cqw)) 138px minmax(0, 1fr); }
+  .ix-progress { display: block; grid-area: 1 / 3; min-width: 0; }
+  .ix-progress .ini-prog { gap: 7px; font-size: 12.5px; line-height: 18px; }
+  .ix-progress .ini-bar { width: 48px; }
+  .ix-list:has(.ix-cols .ix-progress) .ix-counts { grid-area: 1 / 4; grid-template-columns: 40px 56px 60px 34px minmax(0, 1fr); }
+  .ix-slots { display: block; color: var(--fg-2); font-weight: 500; }
+  .ix-counts > span:last-child { overflow-wrap: anywhere; }
 }
 @container pane (min-width: 620px) {
   .ix-asks ~ .ix-2:has(> .ix-ws:only-child > .ix-w[data-single]:only-child) {

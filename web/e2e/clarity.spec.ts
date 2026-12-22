@@ -83,6 +83,73 @@ const statusOf = (page: Page, rows: string, id: "init" | "group") =>
     id,
   );
 
+function quietBoard() {
+  const tree = loadTree();
+  for (const t of tree) {
+    if (t.label === "atlas#400") t.workers[0]!.status = "running";
+    if (t.label === "jobs#500") t.lastProgressAt = t.upAt = tree[0]!.lastProgressAt;
+  }
+  return loadBoard([], tree);
+}
+
+test("puts progress and capacity beside their tickets and keeps the oldest idle ticket in reach", async ({ page, isMobile }) => {
+  test.skip(isMobile, "wide stack");
+  await open(page, quietBoard(), "stacked-dispatch", { width: 1440, height: 900 });
+  const recap = page.locator(".ini-recap");
+  await expect(recap).toContainText("6 advancing");
+  await expect(recap).toContainText("2 idle");
+  const links = recap.getByRole("button");
+  await expect(links.first()).toContainText(/Docs refresh.*jobs#501 · 6h/);
+  const groups = page.locator(".ix-group");
+  await expect(groups).toHaveCount(8);
+  const search = groups.filter({ hasText: "Search reindex" });
+  await expect(search.locator(".ix-progress b")).toHaveText("1/6 done");
+  await expect(search.locator(".ix-counts > *")).toHaveText(["3", "3", "2", "1", ""]);
+  await expect(page.locator(".pr-row").first()).toContainText(/#410.*CI failing/);
+  for (const g of await groups.all()) await expect(g.locator(".ix-hd")).toBeInViewport({ ratio: 1 });
+  await links.first().click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toContainText("Docs refresh");
+  await page.keyboard.press("Escape");
+  await expect(links.first()).toBeFocused();
+  await recap.getByRole("button", { name: "Show all 8 initiatives" }).click();
+  await expect(page.locator(".ini-tab tr[data-init]")).toHaveCount(8);
+  await expect(page.locator(".ini-tab .ini-go").first()).toBeFocused();
+  await page.getByRole("button", { name: "Restore Initiatives" }).click();
+  await expect(recap).toBeVisible();
+});
+
+test("keeps an idle project in place through arrivals and restores the list when the issue columns disappear", async ({ page, isMobile }) => {
+  test.skip(isMobile, "wide stack");
+  const emit = await open(page, quietBoard(), "stacked-dispatch", { width: 1440, height: 900 });
+  const recap = page.locator(".ini-recap");
+  const issues = page.locator("[data-pane=issues]");
+  const full = page.locator(".ini-tab tr[data-init]");
+  await expect(recap).toBeVisible();
+  await issues.getByRole("button", { name: "State", exact: true }).click();
+  await expect(full).toHaveCount(8);
+  await issues.getByRole("button", { name: "Initiative", exact: true }).click();
+  await expect(recap).toBeVisible();
+  await page.setViewportSize({ width: 1190, height: 900 });
+  await expect(full).toHaveCount(8);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(recap).toBeVisible();
+  const docs = recap.getByRole("button", { name: /Docs refresh/ });
+  await docs.hover();
+  const before = await docs.boundingBox();
+  await emit({ ...loadBoard(asksFor(6)), rev: 2 });
+  await expect(page.locator(".nc[data-card]").first()).toBeAttached();
+  await expect(docs).toContainText("Stalled");
+  expect(await docs.boundingBox()).toEqual(before);
+  await docs.click();
+  await expect(page.getByRole("dialog")).toContainText("Docs refresh");
+  await page.keyboard.press("Escape");
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await expect(recap).toHaveCount(0);
+  await expect(page.locator("[data-pane=initiatives] [data-inv]")).toHaveCount(2);
+});
+
 test("keeps both investigations and full progress beside their actions", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop stack");
   await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1440, height: 900 });

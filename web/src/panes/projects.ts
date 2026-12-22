@@ -6,7 +6,28 @@ import { glanceRows, initRows, investigations, type GlanceRow, type InitRow, typ
 import type { Milestone } from "./movement";
 import type { FlowIndex } from "./needs";
 import { readSense } from "./sense";
-import { healthCtx, minsText, type Dispatch } from "./tickets";
+import { healthCtx, minsText, sinceMins, type Dispatch, type TicketGroup } from "./tickets";
+
+export const ISSUE_PROGRESS = "issues:project-progress";
+export const groupSignature = (groups: readonly { id: string }[]) => JSON.stringify(groups.map(g => g.id).sort());
+
+export function slotsText(x: InitRow): string {
+  return `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
+}
+
+export function oldestIdle(group: TicketGroup, read: number): string {
+  let oldest = -1;
+  let label = "";
+  for (const r of group.rows) {
+    if (r.watcher || r.st !== "idle" || r.cards.length || r.pending.length || r.snoozed.length) continue;
+    const elapsed = sinceMins(r.t, read);
+    if (elapsed !== null && elapsed > oldest) {
+      oldest = elapsed;
+      label = r.t.label;
+    }
+  }
+  return oldest < 0 ? "" : `${label} · ${minsText(oldest)}`;
+}
 
 export interface ProjectSource {
   board: BoardState;
