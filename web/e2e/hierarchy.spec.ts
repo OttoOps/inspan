@@ -113,9 +113,12 @@ test("marks a stall and a failure with a shape and a word, apart from an expecte
   await open(page, { width: 1440, height: 900 });
   const init = pane(page, "initiatives");
   await expect(init.locator('[data-inv="silent:repo:acme/ledger"] .ini-inv-why [data-mark]')).toHaveAttribute("data-mark", "pause");
-  await expect(init.locator('[data-inv="silent:repo:acme/ledger"] .ini-inv-why')).toHaveText("Silent 5h");
+  const silence = init.locator('[data-inv="silent:repo:acme/ledger"] .ini-inv-why');
+  await expect(silence).toHaveText("Stalled 5h");
+  await expect(silence).toHaveAttribute("title", "No progress and no open card for 5h");
   await expect(init.locator('[data-inv^="failed:"] .ini-inv-why [data-mark]')).toHaveAttribute("data-mark", "fail");
-  await expect(init.locator('[data-inv^="failed:"] .ini-inv-why')).toHaveText(/^Worker failed/);
+  await expect(init.locator('[data-inv^="failed:"] .ini-inv-why')).toHaveText("Blocked");
+  await expect(init.locator('[data-inv^="failed:"] .ini-inv-sub b')).toHaveText("Worker failed · 20m");
   const failed = pane(page, "issues").locator('.ix-row[data-key="th-relay-50"]');
   await expect(failed.locator(".ix-state .mark.s-fail .mark-w")).toHaveText(/^failed$/i);
   const pill = await failed.locator(".ix-state .mark.s-fail").evaluate((el) => getComputedStyle(el).borderTopStyle);
