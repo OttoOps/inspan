@@ -21,7 +21,7 @@
   border-radius: 14px;
 }
 .nc-list:where(:has(.nc-next), [data-glance] .nc-list) .nc { padding: 10px 14px 6px; gap: 4px; }
-.nc-inline-next { grid-column: 1 / -1; grid-row: 2; min-width: 0; margin-bottom: 6px; }
+.nc-inline-next { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
 .nc-fold { grid-column: 1; }
 .nc-next { container: decisions / inline-size; min-width: 0; }
 .nc-inline-next .nc-next { display: grid; grid-template-columns: 1fr auto; align-items: center; }
@@ -70,7 +70,7 @@
 .nc-list:has(.nc-inline-next) {
   container: inbox / inline-size;
   grid-template-columns: repeat(auto-fit, minmax(max(min(340px, 100%), calc((100% - 42px) / 4 - 1px)), 1fr));
-  row-gap: 8px;
+  row-gap: 12px;
 }
 @container inbox (min-width: 694px) {
   .nc-inline-next .nc-next { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -109,9 +109,11 @@
 }
 .pane-body[data-fitting] .nc-inline-next { position: static; }
 .nc-item[data-arrive] > .nc { animation: nc-arrive 4s ease-in; }
-@keyframes nc-arrive { 0%, 40% { background-color: var(--flash); } }
+.nc-item > .k-fail { --nc-arrive: var(--red-bg); }
+.nc-item > .k-report { --nc-arrive: var(--surface-hover); }
+@keyframes nc-arrive { 0%, 40% { background-color: var(--nc-arrive, var(--ochre-bg)); } }
 @media (prefers-reduced-motion: reduce) {
-  .nc-item[data-arrive] > .nc { animation: none; background-color: var(--flash); }
+  .nc-item[data-arrive] > .nc { animation: none; background-color: var(--nc-arrive, var(--ochre-bg)); }
   .nc-asked-sum .ico, .nc-ask-head .ico { transition: none; }
 }
 .nc-gone, .nc-clear {
