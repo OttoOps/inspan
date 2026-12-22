@@ -146,6 +146,11 @@
     .pr-open { margin-inline: -10px; }
   }
 }
+@container pane (max-width: 480px) {
+  .pr-ask { grid-area: 3 / 2 / 4 / -2; justify-self: start; }
+  .pr-row > .story { grid-area: 4 / 2 / 5 / -1; }
+  @media (pointer: coarse) { .pr-ask { margin-block: -12px -4px; } }
+}
 @container pane (max-width: 420px) {
   .pr-seg { align-self: stretch; }
   .pr-ctl > .pr-seg { flex: 1 1 auto; }
