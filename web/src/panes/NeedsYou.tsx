@@ -663,7 +663,7 @@ export function RequestPreview({ card, now, initiative, arrived, brief }: { card
   );
 }
 
-function DecisionJump({ slot, now, title, jump }: { slot: Slot; now: number; title: string; jump: (key: string) => void }) {
+function DecisionJump({ slot, now, title, jump }: { slot: Slot; now: number; title: string; jump: (key: string, from: HTMLElement) => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const height = useRef(0);
   const card = "card" in slot && !slot.stale ? slot.card : null;
@@ -678,7 +678,7 @@ function DecisionJump({ slot, now, title, jump }: { slot: Slot; now: number; tit
       data-fit-row=""
       data-jump-card={card?.id}
       data-jump-key={slot.key}
-      onClick={card ? () => jump(slot.key) : undefined}
+      onClick={card ? (e) => jump(slot.key, e.currentTarget) : undefined}
       aria-disabled={card ? undefined : true}
       style={!card && height.current ? { minHeight: height.current } : undefined}
     >
@@ -1898,6 +1898,38 @@ function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, sn
 
 type Landing = "scroll" | "still" | "target";
 
+function swapDecision(from: HTMLElement) {
+  const list = from.closest(".nc-list");
+  if (!list || calm() || typeof from.animate !== "function") return;
+  const rows = () => [...list.querySelectorAll<HTMLElement>(".nc-jump")];
+  if (list.querySelector(".nc-jump-gone")) return;
+  const before = rows().map((row) => row.dataset.jumpKey);
+  const held = before.filter((key) => key !== from.dataset.jumpKey);
+  const picked = before.indexOf(from.dataset.jumpKey);
+  return (card: HTMLElement) => {
+    if (calm() || !list.contains(card)) return;
+    const next = rows();
+    const returned = next.findIndex((row) => !before.includes(row.dataset.jumpKey));
+    if (picked < 0 || returned < 0 || next.length !== before.length || list.querySelector(".nc-jump-gone")) return;
+    if (next.filter((_, i) => i !== returned).some((row, i) => row.dataset.jumpKey !== held[i])) return;
+    const timing = { duration: 250, easing: "cubic-bezier(.2, .72, .18, 1)" };
+    const title = card.querySelector<HTMLElement>(".nc-top");
+    title?.animate([{ transform: "translateY(5px)", opacity: .56 }, { transform: "none", opacity: 1 }], timing);
+    const added = next[returned]!;
+    const distance = added.offsetHeight * Math.sign(returned - picked);
+    const moving = next.slice(Math.min(picked, returned), Math.max(picked, returned) + 1);
+    if (distance && moving.some((row) => row.offsetHeight !== Math.abs(distance) || row.offsetLeft !== added.offsetLeft)) return;
+    for (const row of moving) {
+      if (row === added) {
+        const cut = distance > 0 ? "100% 0 0" : "0 0 100%";
+        row.animate([{ clipPath: `inset(${cut})` }, { clipPath: "inset(0)" }], timing);
+      } else {
+        row.animate([{ transform: `translateY(${distance}px)` }, { transform: "none" }], timing);
+      }
+    }
+  };
+}
+
 function useCutOff(pane: { current: HTMLElement | null }, key: string | null): boolean {
   const [cut, setCut] = useState(false);
   useLayoutEffect(() => {
@@ -2039,7 +2071,7 @@ export function NeedsYou() {
   const seenKeys = useRef<Set<string> | null>(null);
   const arriving = useRef(new Map<string, number>());
   const sig = useRef(filter.sig);
-  const land = useRef<"card" | number | { key: string; how?: Landing } | null>(null);
+  const land = useRef<"card" | number | { key: string; how?: Landing; swap?: (card: HTMLElement) => void } | null>(null);
   const talkShown = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const clear = useRef<{ text: string; h: number; keys: string } | null>(null);
@@ -2209,10 +2241,11 @@ export function NeedsYou() {
   useEffect(() => {
     if (heldSay) announce(heldSay);
   }, [heldSay, announce]);
-  const backTo = (key: string, how: Landing = "scroll") => {
+  const backTo = (key: string, how: Landing = "scroll", from?: HTMLElement) => {
     if (!slots.some((x) => "card" in x && x.key === key)) return false;
     if (glance === "phone") revealPane("needs");
-    land.current = { key, how };
+    const swap = from ? swapDecision(from) : undefined;
+    land.current = swap ? { key, how, swap } : { key, how };
     bump();
     return true;
   };
@@ -2327,6 +2360,7 @@ export function NeedsYou() {
       if (card) {
         focusStop(card, to.how && to.how !== "scroll" ? { preventScroll: true } : undefined);
         if (to.how === "target") card.querySelector(".nc-target")?.scrollIntoView({ block: "nearest" });
+        to.swap?.(card);
         return;
       }
       const all = pane.current ? showAllFor(pane.current, to.key) : null;
@@ -2521,8 +2555,8 @@ export function NeedsYou() {
   ) : null;
   const rows: (Slot | "fold")[] = [...listed];
   if (allOn.current && !glance) rows.splice(whole || selected ? rows.length : columns, 0, "fold");
-  const jump = (key: string) => {
-    if (!backTo(key)) return;
+  const jump = (key: string, from: HTMLElement) => {
+    if (!backTo(key, "scroll", choosing ? from : undefined)) return;
     if (choosing) setPick(key);
     else if (unlistedKey(key)) setWhole(true);
     shifted.current = Date.now() + GUARD_MS;
