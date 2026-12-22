@@ -768,6 +768,19 @@ describe("Inspector drawer", () => {
     expect(announced()).toContain("Card c1 moved to another ticket.");
   });
 
+  it("asks the card's own question when it names a pull request it does not merge", async () => {
+    const c = card({
+      id: "c1", ticket: "th-12", label: "widgets#12", kind: "blocker", options: ["retry", "revert"],
+      text: 'CI is red on main after the rename. Retry the run, or revert #991?\n\n- "retry": reruns the failed checks\n- "revert": reverts PR #991',
+    });
+    const { user } = await mount({ tree: [ticket(12)], cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    const needs = within(within(drawer()).getByRole("region", { name: /Needs you/ }));
+    expect(needs.getByText("Retry the run, or revert #991?")).toBeVisible();
+    expect(needs.getByText("CI is red on main after the rename.")).toBeVisible();
+    expect(needs.queryByText(/^Your call on/)).toBeNull();
+  });
+
   it("shows the same specific review and both consequences as answerable choices on the ticket", async () => {
     const text = "decide each open review finding: fix it, or ship as is";
     const c = card({ ticket: "th-12", text, options: ["fix it", "ship as is"],

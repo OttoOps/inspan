@@ -238,7 +238,8 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
   const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${c.id}` : `reply ${quote(send.text)} to ${c.id}`;
 
   const cleanAsk = untok(asked);
-  const useChangeTarget = !review && decision.sure && decision.change && !!decision.target;
+  const vague = decision.pre === "Your call on " && !!cleanAsk;
+  const useChangeTarget = !review && !vague && decision.sure && decision.change && !!decision.target;
   const headline = review?.question ?? (cleanAsk || (decision.sure ? decision.text : c.label || c.id));
 
   return (
