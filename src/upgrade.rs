@@ -285,9 +285,16 @@ pub(crate) async fn cannot_verify() -> Option<String> {
     }
 }
 
-async fn verify_provenance(file: &Path) -> Result<Option<NoCheck>> {
+async fn verify_provenance(file: &Path, release: Option<&Version>) -> Result<Option<NoCheck>> {
     let path = file.to_string_lossy();
-    let verify = ["attestation", "verify", &path, "-R", REPO];
+    let mut verify = vec!["attestation", "verify", path.as_ref(), "-R", REPO];
+    let source;
+    let workflow;
+    if let Some(version) = release {
+        source = format!("refs/tags/{}", version.tag());
+        workflow = format!("{REPO}/.github/workflows/release.yml");
+        verify.extend(["--source-ref", &source, "--signer-workflow", &workflow]);
+    }
     let mut out = None;
     if let Some(token) = app_token().await {
         out = gh_like("gh", &verify, Some(&token)).await;
@@ -2192,11 +2199,12 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     let file = work.0.join(&name);
     std::fs::write(&file, &archive)?;
     let local = pair::installed(&o.state_dir)?;
-    if let Some(missing) = verify_provenance(&file).await? {
+    let require_release = o.strict_provenance || local || automatic.is_some();
+    if let Some(missing) = verify_provenance(&file, require_release.then_some(&want)).await? {
         if let Some(p) = automatic {
             return leave_unverified(o, p, &want, &missing.unattended());
         }
-        if o.strict_provenance || local {
+        if require_release {
             bail!(missing.refused());
         }
         println!("{}", missing.skipped());

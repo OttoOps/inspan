@@ -213,6 +213,26 @@ async fn a_gh_without_attestation_skips_the_provenance_check() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn strict_provenance_authenticates_the_selected_release_and_workflow() {
+    let env = setup(NEW, false).await;
+    write_gh(
+        &env,
+        r#"test "$2" = verify && test -f "$3" && shift 3 &&
+        test "$*" = "-R OttoOps/inspan --source-ref refs/tags/v9.9.9 --signer-workflow OttoOps/inspan/.github/workflows/release.yml" &&
+        echo verified > "$HOME/verified" && exit 0
+        exit 1"#,
+    );
+    let (out, env) = tokio::task::spawn_blocking(move || {
+        let out = env.inspan(&["update", "--no-restart", "--version", NEW, "--strict-provenance"]);
+        (out, env)
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(env.dir.path().join("verified").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_attestation_leaves_the_binary_alone() {
     let env = setup(NEW, false).await;
     fake_gh(&env, "no attestations found");
