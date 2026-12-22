@@ -1122,7 +1122,7 @@ test.describe("phone", () => {
   test("opens the full message over the phone and returns focus to its button", async ({ page }) => {
     await page.route(/\/api\/msg\/m2$/, (route) => route.fulfill({ status: 200, json: { body: `Reply "approve" or "${longReply}".`, from: "worker-0" } }));
     await open(page, phoneBoard());
-    const full = firstTile(page).getByRole("button", { name: /^Full message for / }).or(firstTile(page).getByRole("button", { name: "Open full message" }));
+    const full = firstTile(page).getByRole("button", { name: "Read full message" });
     await full.first().tap();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();

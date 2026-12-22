@@ -862,6 +862,27 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
   return /[.?!…:]$/.test(s) ? s : s + ".";
 }
 
+export function choiceMeanings(card: Pick<PlacedCard, "text" | "options">, note: string, target: string | null) {
+  const { text, options } = card;
+  if (options.length !== 2 || options[0] === options[1] || text.length > ACT_MAX || clippedPreview(text)) return null;
+  const lines = text.trim().split(/\r?\n/);
+  const pair = lines.slice(-2);
+  if (lines.length < 3 || lines.slice(0, -2).some((l) => /^\s*[-*]\s/.test(l))) return null;
+  const meanings: string[] = [];
+  for (const [i, line] of pair.entries()) {
+    const part = /^- "([^"]{1,16})": (\S.{0,47})$/.exec(line);
+    if (!part?.[2] || part[1] !== options[i] || /[\[\]*`<>]|https?:|(?:\.\.\.|…)$/.test(part[2])) return null;
+    meanings.push(part[2]);
+  }
+  const tail = " " + pair.join(" ");
+  const labels = meanings.map((meaning, i) => {
+    const to = /^lands PR #(\d+) on ([\w/.-]+)$/.exec(meaning);
+    if (to && target?.startsWith("PR ") && target.endsWith(`#${to[1]}`) && options[i] === "merge") return `#${to[1]} → ${to[2]}`;
+    return meaning;
+  });
+  return { meanings, labels, note: note.endsWith(tail) ? note.slice(0, -tail.length) : note };
+}
+
 export function decisionNote(card: PlacedCard, ask: Ask, target: string, text: string): string {
   const merge = /^Merge PR ((?:[^\s#]+\/[^\s#]+)?#\d+) at (?:head )?([0-9a-f]{7,40})(?:: reply ["“]merge["”]\.?|\?(?: (.+))?)$/i.exec(text);
   if (merge && isMergeGate(card) && target.startsWith("PR ") && card.options.includes("merge")) {

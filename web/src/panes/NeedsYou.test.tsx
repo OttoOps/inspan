@@ -15,7 +15,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { decisionNote, parseAsk } from "./needs";
+import { choiceMeanings, decisionNote, parseAsk } from "./needs";
 import { pr, ticket, worker } from "../test/tickets";
 import { boardLayouts, boardState, card, exceptionCard, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
@@ -182,6 +182,32 @@ async function away(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("decision notes", () => {
+  it("keeps exact consequences with the corresponding answer, even if the question is repeated", () => {
+    const prompt = "Use the system theme?";
+    const choices = ['- "yes": follow it', '- "no": keep the saved theme'];
+    const c = card({ text: [prompt, "", ...choices].join("\n"), options: ["yes", "no"] });
+    const note = [prompt, ...choices].join(" ");
+    expect(choiceMeanings(c, note, null)).toEqual({
+      meanings: ["follow it", "keep the saved theme"], labels: ["follow it", "keep the saved theme"], note: prompt,
+    });
+    expect(choiceMeanings(c, "Only when ready", null)?.note).toBe("Only when ready");
+    expect(choiceMeanings({ ...c, options: ["no", "yes"] }, note, null)).toBeNull();
+    expect(choiceMeanings({ ...c, options: ["yes", "yes"] }, note, null)).toBeNull();
+    for (const text of [c.text + "\nConfirm first.", c.text + "...", c.text + " [[issue:ab]]", c.text + "\n" + choices[1]]) {
+      expect(choiceMeanings({ ...c, text }, note, null)).toBeNull();
+    }
+  });
+
+  it("only shortens a landing branch for the exact PR number and merge answer", () => {
+    const c = card({ text: 'Ready?\n- "merge": lands PR #81 on main\n- "hold": leaves it open', options: ["merge", "hold"] });
+    const target = "PR acme/widgets#81";
+    expect(choiceMeanings(c, "Ready?", target)?.labels).toEqual(["#81 → main", "leaves it open"]);
+    expect(choiceMeanings(c, "Ready?", target)?.meanings).toEqual(["lands PR #81 on main", "leaves it open"]);
+    for (const t of [null, "issue acme/widgets#81", "PR acme/widgets#181"]) {
+      expect(choiceMeanings(c, "Ready?", t)?.labels[0]).toBe("lands PR #81 on main");
+    }
+  });
+
   it("keeps the head and drops only instructions repeated by an exact target and verb", () => {
     const text = 'Merge PR #81 at head d4db97c: reply "merge"';
     const c = card({ kind: "gate", text, options: ["merge", "hold"] });

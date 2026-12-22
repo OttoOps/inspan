@@ -18,7 +18,7 @@ import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/R
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, decisionNote, decisionOf, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, decisionNote, decisionOf, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -612,16 +612,17 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
   const decision = useDecision(card);
   const sense = useSense();
   const sensed = sense?.asks[card.id];
-  const known = tileKind(card) ?? (isMergeGate(card) ? "Merge" : sensed ? ASK_VERB[sensed] : null);
+  const reviewing = card.kind === "gate" && /\bopen review findings?\b/i.test(card.text);
+  const known = tileKind(card) ?? (isMergeGate(card) ? "Merge" : sensed ? ASK_VERB[sensed] : reviewing ? "Review" : card.options.length > 1 ? "Choose" : "Reply");
   const about = tileText(card, parseAsk(card, true), title).heading;
   const target = decision.target ?? `Check target · ${card.label || card.id}`;
   const icon = isFail(card) ? "blocker" : !decision.sure ? "warning" : card.kind === "report" ? "report" : "gate";
   return (
     <>
-      <span className="sr">{`Go to ${known ?? "Decide"} ${target}${about ? `, ${plain(about)}` : ""}, ${cardName(card)}`}</span>
+      <span className="sr">{`Go to ${known} ${target}${about ? `, ${plain(about)}` : ""}, ${cardName(card)}`}</span>
       <span className="nc-jump-kind" data-tone={toneOf(card)} aria-hidden="true">
         <Icon name={icon} small />
-        {known ?? (about ? null : "Decide")}
+        {known}
       </span>
       {about ? (
         <span className="nc-jump-about" aria-hidden="true">
@@ -629,7 +630,7 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
         </span>
       ) : null}
       <span className="nc-jump-target" data-with={about ? "" : undefined} aria-hidden="true">
-        {target}
+        {about && decision.sure ? target.replace(/^issue /, "") : target}
       </span>
       <span className="nc-jump-age num">{age(card.at, now)}</span>
       <Icon name="chevron" small />
@@ -1187,10 +1188,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   ];
 
   const brief = !glance && !!heading && decision.sure && !card.exception && !card.loosePr && !card.escalation;
-  const note = brief && decision.target ? decisionNote(card, ask, decision.target, evidence) : evidence;
+  const shortTools = useContext(PhoneTabsContext) && brief;
   const proof = brief && !parked;
+  const context = brief && decision.target ? decisionNote(card, ask, decision.target, evidence) : evidence;
+  const pair = proof && options.length === 2 && !waiting ? choiceMeanings(card, context, decision.target) : null;
+  const note = pair?.note ?? context;
   const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : o;
-  const head = note !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
+  const head = context !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
   const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
   const subject = !request || heading ? (
     <RefTab.Provider value={-1}>
@@ -1244,36 +1248,36 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       </p>
       <p className="nc-line nc-open" data-fit-keep="" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
         <span className="nc-target-in">
-        <span className="nc-target" data-sure={decision.sure ? undefined : "false"}>
-        {request ? (
-          <RefTab.Provider value={-1}>
-            <span className="nc-request" title={plain(card.text)}><RefText text={request} /></span>
-          </RefTab.Provider>
-        ) : null}
-        {decision.sure ? null : <Icon name="warning" small />}
-        <span className="nc-target-text">
-          {request && decision.sure ? null : brief && decision.pre === "Your call on " ? <span className="sr">{decision.pre}</span> : decision.pre}
-          {decision.target && decision.change && decision.url ? (
-            <a className="nc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`} onClick={(e) => e.stopPropagation()}>
-              {decision.target}
-            </a>
-          ) : decision.target && decision.change ? (
-            <span className="nc-pr">{decision.target}</span>
-          ) : (
-            decision.target
-          )}
-          {request && decision.sure ? null : decision.post}
-        </span>
-        {decision.sure ? null : <> <span className="nc-target-see">See Full message.</span></>}
-        {decision.step ? <> <span className="nc-step num">{decision.step}</span></> : null}
-        </span>
-        {proof ? (
-          <RefTab.Provider value={-1}>
-            <span className="nc-q nc-open" data-head={head ? "" : undefined} title={note ? plain(card.text) : undefined}>
-              {note ? <RefText text={note} /> : null}
+          <span className="nc-target" data-sure={decision.sure ? undefined : "false"}>
+            {request ? (
+              <RefTab.Provider value={-1}>
+                <span className="nc-request" title={plain(card.text)}><RefText text={request} /></span>
+              </RefTab.Provider>
+            ) : null}
+            {decision.sure ? null : <Icon name="warning" small />}
+            <span className="nc-target-text">
+              {request && decision.sure ? null : brief && decision.pre === "Your call on " ? <span className="sr">{decision.pre}</span> : decision.pre}
+              {decision.target && decision.change && decision.url ? (
+                <a className="nc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`} onClick={(e) => e.stopPropagation()}>
+                  {decision.target}
+                </a>
+              ) : decision.target && decision.change ? (
+                <span className="nc-pr">{decision.target}</span>
+              ) : (
+                decision.target
+              )}
+              {request && decision.sure ? null : decision.post}
             </span>
-          </RefTab.Provider>
-        ) : null}
+            {decision.sure ? null : <> <span className="nc-target-see">See Full message.</span></>}
+            {decision.step ? <> <span className="nc-step num">{decision.step}</span></> : null}
+          </span>
+          {proof ? (
+            <RefTab.Provider value={-1}>
+              <span className="nc-q nc-open" data-head={head ? "" : undefined} data-input={primary ? "" : undefined} title={note ? plain(card.text) : undefined}>
+                {note ? <RefText text={note} /> : null}
+              </span>
+            </RefTab.Provider>
+          ) : null}
         </span>
       </p>
       {waiting && send ? (
@@ -1324,6 +1328,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   type="button"
                   data-opt={optNo(card, o)}
                   data-answer={o}
+                  data-meaning={pair ? "" : undefined}
+                  aria-description={pair?.meanings[i]}
                   className={answerClass(i)}
                   aria-label={`${optionLabel(o)}, reply to ${name}`}
                   aria-disabled={blocked ? "true" : undefined}
@@ -1333,6 +1339,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   }}
                 >
                   <span className="nc-opt-text">{optionLabel(o)}</span>
+                  {pair ? <span className="nc-meaning">{pair.labels[i]}</span> : null}
                 </button>
                 ),
               )}
@@ -1509,17 +1516,17 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </p>
         ) : null}
         {group ? <CauseLine group={group} /> : null}
-        <span className="nc-quick">
-          <IconButton icon="message" label="Full message" name="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
+        <span className="nc-quick" data-short={shortTools && !bottleneck ? "" : undefined}>
+          <IconButton icon="message" label={shortTools ? "Read" : "Full message"} name={shortTools ? "Read full message" : "Open full message"} className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {link ? (
-            <IconTip<HTMLAnchorElement> icon="open" label={threadText} name={threadName} tip={threadText} className="nc-btn nc-quiet nc-thr" render={({ "aria-label": aria, ...t }) => <ThreadLink {...t} href={link} label={aria} />} />
+            <IconTip<HTMLAnchorElement> icon="open" label={shortTools ? "Thread" : threadText} name={threadName} tip={threadText} className="nc-btn nc-quiet nc-thr" render={({ "aria-label": aria, ...t }) => <ThreadLink {...t} href={link} label={aria} />} />
           ) : threadHref ? (
             <IconButton icon="open" label={threadText} name={threadName} className="nc-btn nc-quiet nc-thr nc-void" disabled aria-hidden />
           ) : null}
-          {replyable(card) ? (
+          {replyable(card) && !(primary && brief) ? (
             <IconButton
-              icon="reply"
-              label="Reply in your own words"
+              icon={glance ? "reply" : "replyArrow"}
+              label={shortTools ? "Reply" : "Reply in your own words"}
               name={`Reply in your own words to ${name}`}
               className={`nc-btn nc-quiet nc-rep${stale || waiting ? " nc-void" : ""}`}
               disabled={stale || waiting}
@@ -1530,7 +1537,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {canDiscuss ? (
             <IconButton
               icon="discuss"
-              label="Discuss this card"
+              label={shortTools ? "Discuss" : "Discuss this card"}
               name={`Discuss ${name}`}
               className={`nc-btn nc-quiet nc-dis${stale || waiting ? " nc-void" : ""}`}
               disabled={stale || waiting}
