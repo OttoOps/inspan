@@ -3,7 +3,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState } from "../test/fixtures";
 import { ticket } from "../test/tickets";
-import { canSettleAll, feedGroups, feedHead, feedKey, holdFeed, holdList, settledItems, whoOf, type FeedEntry } from "./activity";
+import { canSettleAll, feedGroups, feedHead, feedKey, holdFeed, holdList, movedNote, settledItems, whoOf, type FeedEntry } from "./activity";
 import { ticketsOf } from "./tickets";
 
 const ev = (handle: string, label: string, ticket: string | null, head = `${handle} happened`): FeedEntry => ({
@@ -37,6 +37,15 @@ describe("whoOf and feedHead", () => {
     expect(whoOf({ label: "widgets#12 PR 1/2", ticketLabel: "widgets#12" }, pool)).toEqual({ ticket: "widgets#12", sub: "PR 1/2" });
     expect(whoOf({ label: "#12 PR 2/2" }, pool)).toEqual({ ticket: "widgets#12", sub: "PR 2/2" });
     expect(whoOf({ label: "watcher" }, pool)).toEqual({ ticket: "watcher", sub: "" });
+  });
+
+  it("summarizes only board transfers with distinct endpoints", () => {
+    const moved = ev("m", "board", null, "Moved import staging from agent-a to new-thread on agent-b (weighted pool)");
+    expect(movedNote(moved)).toBe("import staging · agent-a → agent-b");
+    expect(movedNote({ ...moved, ticket: "th-2" })).toBeNull();
+    expect(movedNote({ ...moved, label: "agent" })).toBeNull();
+    expect(movedNote({ ...moved, head: "Moved #4 from a to b on a (replacement)" })).toBeNull();
+    expect(movedNote({ ...moved, head: "Moved files from a to b" })).toBeNull();
   });
 
   it("drops the sender's PR prefix and long SHAs from the line, and keeps its board tokens", () => {

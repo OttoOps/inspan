@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
-import { changeRef, forgeTag } from "../forge";
-import { ticketIds } from "../inspector/model";
+import { changeRef, forgeTag, onForge } from "../forge";
+import { Icon } from "../layout/icons";
+import { issueUrl, ticketIds } from "../inspector/model";
 import { IdChips } from "../inspector/parts";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
@@ -153,7 +154,8 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
   const at = lastAt(t, []);
   const ids = ticketIds(t);
   const change = prChip(t.pr);
-  const related = ids?.pr && ids.pr.url === change?.pr.url ? { ...ids, pr: null } : ids;
+  const issue = ids?.issue && ids.issue.url === issueUrl(t.label, t.repo) ? ids.issue : null;
+  const related = ids && { ...ids, issue: issue ? null : ids.issue, pr: ids.pr?.url === change?.pr.url ? null : ids.pr };
   return (
     <div
       role="listitem"
@@ -177,6 +179,18 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
           <span className="fin-t">{title}</span>
         ) : null}
         <span className="fin-ids">
+          {issue ? (
+            <a
+              className="fin-source"
+              href={issue.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Issue ${issue.ref} for ${t.label} ${onForge(issue.url)}`}
+              title={`Issue ${issue.ref} ${onForge(issue.url)}`}
+            >
+              <Icon name="open" small />
+            </a>
+          ) : null}
           <IdChips ids={related} owner={t.label} />
         </span>
         <Pr chip={change} owner={t.label} />
@@ -569,7 +583,7 @@ export function Finished() {
     settled: filter.on || q.trim() ? `${settled.length}/${board?.counts.settled ?? settledTotal}` : board?.counts.settled || settledTotal || "",
   };
   const searching = q.trim() !== "";
-  const doneEmpty = allDone.length ? `No finished tickets match ${searching ? "the search." : "the filter."}` : "No finished tickets waiting to be settled.";
+  const doneEmpty = allDone.length ? `No finished tickets match ${searching ? "the search." : "the filter."}` : "Nothing to settle.";
   const settledEmpty = settledTotal ? "Nothing matches the filter." : "Nothing settled yet.";
 
   return (

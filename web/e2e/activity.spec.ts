@@ -120,6 +120,34 @@ test("links the latest entry to its one pending decision by thread and returns t
   await expect(from).toBeFocused();
 });
 
+test("names both choices only for an exact pair and opens the card without answering", async ({ page }) => {
+  const cards = gateCards(2).map((card, i) => i
+    ? { ...card, ticket: "th-9", label: "widgets#9", kind: "blocker", text: "Build failed.", options: ["retry", "drop"] }
+    : { ...card, ticket: "th-12", label: "widgets#12" });
+  await serveBoard(page, state({ cards }));
+  const replies: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().includes("/answer")) replies.push(r.url());
+  });
+  await openActivity(page);
+  const feed = pane(page, "activity");
+  const ask = feed.getByRole("button", { name: /Merge or hold\? View the decision for widgets#12/ });
+  await expect(ask).toHaveText("Merge or hold?");
+  await expect(feed.getByRole("button", { name: /Retry or drop\? View the blocker for widgets#9/ })).toHaveText("Retry or drop?");
+  await ask.click();
+  await expect(page.locator('[data-card="c0"]')).toBeFocused();
+  expect(replies).toEqual([]);
+  await page.goBack();
+  await expect(ask).toBeFocused();
+});
+
+test("keeps generic navigation for a gate with more than two choices", async ({ page }) => {
+  const cards = gateCards(1).map((c) => ({ ...c, ticket: "th-9", label: "widgets#9", options: ["merge", "hold", "revise"] }));
+  await serveBoard(page, state({ cards }));
+  await openActivity(page);
+  await expect(pane(page, "activity").getByRole("button", { name: "View the decision for widgets#9 in Needs you" })).toHaveText("View decision");
+});
+
 test("never picks a decision for a thread with more than one pending request", async ({ page }) => {
   const cards = gateCards(2).map((card) => ({ ...card, ticket: "th-9", label: "widgets#9" }));
   await serveBoard(page, state({ cards }));

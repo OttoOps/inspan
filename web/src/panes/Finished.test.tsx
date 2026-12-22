@@ -75,11 +75,19 @@ describe("Finished pane", () => {
     const tree = [ticket(12, { done: true, pr: pr(81, { state: "merged" }), parentIssue: "acme/widgets#100" })];
     await mount(archive({ tree }));
     const row = within(doneList()).getAllByRole("listitem")[0]!;
-    expect(row.querySelector(".fin-ids")).toHaveTextContent("#12·of #100");
+    expect(row.querySelector(".fin-ids")).toHaveTextContent(/^of #100$/);
     expect(within(row).getByRole("link", { name: "Issue acme/widgets#12 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
     expect(row.querySelectorAll('a[href="https://github.com/acme/widgets/pull/81"]')).toHaveLength(1);
     expect(within(row).getByRole("link", { name: "PR #81 merged for widgets#12" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
     expect(within(row).getByRole("link", { name: "Parent issue acme/widgets#100 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/100");
+  });
+
+  it("retains both identifiers if a Done label names a different repository", async () => {
+    const tree = [ticket(12, { done: true, repo: "acme/other", label: "other#12", issue: "acme/widgets#12" })];
+    await mount(archive({ tree }));
+    const row = within(doneList()).getByRole("listitem");
+    expect(row.querySelector(".fin-l")).toHaveTextContent("other#12");
+    expect(within(row).getByRole("link", { name: "Issue acme/widgets#12 for other#12 on GitHub" })).toHaveTextContent("#12");
   });
 
   it("names each Done row's change on its own forge", async () => {
@@ -344,7 +352,7 @@ describe("Finished pane", () => {
     expect(screen.getByRole("tab", { name: "Settled" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Nothing settled yet.")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Done" }));
-    expect(screen.getByText("No finished tickets waiting to be settled.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing to settle.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Settle all done" })).toBeNull();
   });
 
