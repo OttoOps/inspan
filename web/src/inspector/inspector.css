@@ -16,7 +16,7 @@
 .app > .insp[data-docked] {
   position: relative; inset: auto; z-index: 1; grid-column: 2; grid-row: -2;
   width: auto; max-width: none; min-width: 0;
-  box-shadow: none; animation: none;
+  box-shadow: none; animation: none; transition: none;
 }
 .insp-none { padding: 18px 20px; color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .insp-queue { flex: none; height: 39px; padding: 10px 20px; border-top: 1px solid var(--border); color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
