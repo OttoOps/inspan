@@ -8,7 +8,7 @@ import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useBoard } from "../store/react";
-import { activityLabel, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
+import { activityLabel, eventLine, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
 import { ActivityLead } from "./ActivityLead";
 import { AskLink, askTone, useAskJump } from "./AskLink";
 import { useAttention } from "./attention";
@@ -39,19 +39,25 @@ function When({ f, now }: { f: FeedEntry; now: number }) {
   );
 }
 
-function Line({ f, sub, from, lead = false }: { f: FeedEntry; sub: string; from?: string; lead?: boolean }) {
+function Line({ f, sub, from, lead = false, event }: { f: FeedEntry; sub: string; from?: string; lead?: boolean; event?: string | null }) {
   const [expanded, setExpanded] = useState(false);
   const text = feedHead(f.head, sub);
-  const move = from ? movedNote(f) : null;
-  const preview = move ?? (from ? updatePreview(text, lead) : text);
+  const preview = event ?? (from ? updatePreview(text, lead) : text);
   const full = f.head?.trim() || text;
   const more = text !== preview || full.length > text.length + 14;
+  const shown = expanded ? full : preview;
+  const phase = f.kind === "note" ? activityLabel(f.activity) : null;
+  const label = f.activity === "review" && phase ? "In review" : phase;
+  const repeats = label && shown.startsWith(label) && !/\w/.test(shown[label.length] ?? "");
   return (
     <RefTime at={f.iso}>
       <div className="af-update">
         <p className="af-msg" title={plain(f.head ?? "") || undefined}>
-          <Doing f={f} />
-          <RefText text={expanded ? full : preview} />
+          {label ? (
+            <span className="af-act" data-activity={f.activity} title={`Activity at this update: ${phase}`}>{label}</span>
+          ) : null}
+          {label && !repeats && shown ? " · " : ""}
+          <RefText text={label && repeats ? shown.slice(label.length) : shown} />
         </p>
         {more ? (
           <button type="button" className="af-expand" aria-label={`${expanded ? "Collapse" : "Show full"} update from ${from ?? f.label ?? "board"}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -61,18 +67,6 @@ function Line({ f, sub, from, lead = false }: { f: FeedEntry; sub: string; from?
       </div>
     </RefTime>
   );
-}
-
-function Doing({ f }: { f: FeedEntry }) {
-  const act = f.kind === "note" ? activityLabel(f.activity) : null;
-  return act ? (
-    <>
-      <span className="af-act" data-activity={f.activity ?? undefined} title={`Activity at this update: ${act}`}>
-        {f.activity === "review" ? "In review" : act}
-      </span>
-      {f.head?.trim() ? " · " : ""}
-    </>
-  ) : null;
 }
 
 const ONLY_PR = "PR 1/1";
@@ -120,10 +114,15 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
   const history = `${open ? "Hide" : "Show"} ${n} earlier from ${from}`;
   const t = g.ticket ? tickets.find((x) => x.thread === g.ticket) : undefined;
   const title = t ? titleOf(t) : "";
+  const move = movedNote(f);
+  const lead = latest || (!!request && askTone(request) === "fail");
+  const event = move?.update ?? (!lead && !request ? eventLine(feedHead(f.head, sub)) : null);
+  const inline = !!event && !n && (!!move || (ticket.length + title.length <= 46 && (!sub || sub === ONLY_PR)));
+  const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} />;
   const short = names?.[title];
   const at = board && t ? ticketRef(refIndex(board), t) : null;
   return (
-    <li className="af-row" data-key={g.key} data-fresh={fresh ? "" : undefined} data-arrive={arrive ? "" : undefined}>
+    <li className="af-row" data-inline={inline ? "" : undefined} data-key={g.key} data-fresh={fresh ? "" : undefined} data-arrive={arrive ? "" : undefined}>
       <When f={f} now={now} />
       <span className="af-mk" title={at?.word}>
         {at ? <Mark state={at.mk} word={at.word} /> : <Icon name="activity" small />}
@@ -143,7 +142,7 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
           </button>
         ) : (
           <span className="af-who" data-lone={title ? undefined : ""} title={ticket}>
-            {ticket}
+            {move?.item ?? ticket}
           </span>
         )}
         {request ? <AskLink card={request} target={ticket} jump={jump} showChoice /> : null}
@@ -159,8 +158,9 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
             {open ? `Hide ${n}` : `+${n} earlier`}
           </button>
         ) : null}
+        {inline ? line : null}
       </div>
-      <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={latest || (!!request && askTone(request) === "fail")} />
+      {inline ? null : line}
       {sub && sub !== ONLY_PR ? (
         <div className="af-2">
           <span className="af-sub" title={sub}>{sub}</span>

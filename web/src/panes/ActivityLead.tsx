@@ -53,9 +53,9 @@ export function ActivityLead({ groups, since, now, tickets, full }: { groups: re
   const [open, setOpen] = useState<string | null>(null);
   const moves = useMemo(() => movedSince(movement, since), [movement, since]);
   const fresh = groups.filter((g) => isFresh(g, since));
-  const work = fresh.filter((g) => g.ticket);
-  const n = work.length || fresh.length;
-  const word = work.length ? (n === 1 ? "ticket" : "tickets") : n === 1 ? "notice" : "notices";
+  const work = new Set(fresh.flatMap((g) => g.ticket ? [g.ticket] : []));
+  const n = work.size || fresh.length;
+  const word = work.size ? (n === 1 ? "ticket" : "tickets") : n === 1 ? "notice" : "notices";
   const period = <span className="af-period"> {sinceText(since, now)}</span>;
   const newest = feedTime(groups[0]?.rows[0]);
   const asked = (attention?.due ?? []).filter((c) => filter.card(c) && Date.parse(c.at) > since.from).length;

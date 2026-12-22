@@ -5,7 +5,7 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { boardState } from "../test/fixtures";
-import { minsAgo, mountPane, NOW, ticket } from "../test/tickets";
+import { minsAgo, mountPane, NOW, pr, ticket } from "../test/tickets";
 import { Activity, useActivitySummary } from "./Activity";
 import type { FeedEntry } from "./activity";
 
@@ -95,9 +95,31 @@ describe("Activity pane", () => {
     const head = "Moved widgets#123 from west to new-thread on north (least loaded)";
     const { user } = await mount(feed({ handle: "m4", label: "board", head, iso: minsAgo(1) }));
     const msg = rows()[0]!.querySelector(".af-msg");
-    expect(msg).toHaveTextContent("widgets#123 · west → north");
+    expect(rows()[0]!.querySelector(".af-who")).toHaveTextContent("widgets#123");
+    expect(msg).toHaveTextContent("Moved · west → north");
     await user.click(screen.getByRole("button", { name: "Show full update from board" }));
     expect(msg).toHaveTextContent(head);
+  });
+
+  it("shows review and merge outcomes beside their references and keeps all the details in reach", async () => {
+    const a = { ...ev("r", "widgets#9", "th-9", "Waiting for CI on the scheduler.", 2), activity: "waiting_for_ci" };
+    const b = ev("b", "widgets#12", "th-12", "Merged [[pr:widgets#81]] at [[commit:f1023ce]] (squash, head `acd241326138`): https://github.com/acme/widgets/pull/81", 4);
+    const merged = { ...pr(81, { state: "merged", verdict: "merged" }), commit: "f1023ce" };
+    const { user } = await mount({ ...feed(a, b), tree: [ticket(12, { pr: merged }), ticket(9)] });
+    expect(rows()[0]!.querySelector(".af-msg")?.textContent).toBe("Waiting for CI on the scheduler.");
+    const second = rows()[1]!;
+    expect(second.querySelector(".af-msg")).toHaveTextContent("squash");
+    expect(second.querySelector('[data-ref="pr"]')).not.toBeNull();
+    expect(second.querySelector('[data-ref="commit"]')).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show full update from widgets#12" }));
+    expect(second.querySelector(".af-msg")).toHaveTextContent("acd241326138");
+  });
+
+  it("counts a changed ticket only once even if updates arrive around a different ticket", async () => {
+    const { emit } = await mount(feed(...BASE));
+    await emit(feed(ev("extra", "widgets#9", "th-9", "Testing", 0), ...BASE));
+    expect(rows()).toHaveLength(3);
+    expect(document.querySelector(".af-lead")).toHaveTextContent("2 tickets changed");
   });
 
   it("keeps the impact of a failure visible in the latest update", async () => {
