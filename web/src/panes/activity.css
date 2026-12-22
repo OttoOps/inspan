@@ -190,7 +190,7 @@
   color: var(--fg-2);
 }
 .af-mk[data-tone="fail"] { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--fail); }
-.af-mk[data-tone="need"] { background: color-mix(in srgb, var(--ochre) 16%, transparent); color: var(--need); }
+.af-mk[data-tone="need"] { background: var(--ochre-bg); color: var(--need); }
 .af-mk[data-tone="done"] { background: color-mix(in srgb, var(--emerald) 16%, transparent); color: var(--done); }
 .af-mk[data-tone="pause"] { background: color-mix(in srgb, var(--violet) 16%, transparent); color: var(--pause); }
 .af-mk .mark-w, .fin-mk .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -322,7 +322,7 @@ button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; co
 .fin-tab[aria-selected="true"] { background: var(--code-bg); color: var(--fg); }
 .fin-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .fin-n { color: var(--fg-2); font-weight: 600; }
-.fin-tab[data-tab="done"][aria-selected="true"] .fin-n { color: var(--done); }
+.fin-tab[aria-selected="true"] .fin-n { color: inherit; }
 
 .fin-find { flex: none; display: flex; }
 .fin-input {

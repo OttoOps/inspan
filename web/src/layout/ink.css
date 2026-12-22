@@ -28,7 +28,7 @@
     color: oklch(from currentColor max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
   }
 }
-:root[data-theme="light"] :is(.dc-cells, .ini-bar, .run-bar, .ni-room, .ni-sev, .cap-cells) {
+:root[data-theme="light"] :is(.dc-cells, .ini-bar, .run-bar, .ni-room-svg, .ni-sev, .cap-cells) {
   --need: var(--need-mark); --fail: var(--fail-mark); --done: var(--done-mark); --accent: var(--run-mark); --pause: var(--pause-mark);
 }
 :root[data-theme="light"] .af-node-fail { stroke: var(--surface); }
