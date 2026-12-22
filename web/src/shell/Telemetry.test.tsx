@@ -110,7 +110,7 @@ describe("Telemetry strip", () => {
     expect(row("Ticket cap")).toHaveTextContent("2 of 2 open tickets, 0 free. Full: new launches are refused");
     expect(row("Ticket cap")).toHaveAttribute("data-full");
     expect(row("Workers running")).toHaveTextContent("1");
-    expect(row("Flow limit")).toHaveTextContent("3 unpaused flow tickets at most");
+    expect(row("Flow limit")).toHaveTextContent("3 flow slots at most");
     expect(row("Epic watchers")).toHaveTextContent("1 open, in neither budget");
     expect(row("Waiting")).toHaveTextContent("0 on a person · 2 on a dependency in the flow queue · 0 on a flow launch");
     expect(row("Merged")).toHaveTextContent("1 pull request on open tickets");

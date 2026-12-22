@@ -455,6 +455,29 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   await expect(open).toBeFocused();
 });
 
+test("saves how long a ticket may sit idle before it frees its slots", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  const file = { flow: { maxTickets: 2, idleReleaseMinutes: 45 } };
+  const defaults = { ...DEFAULTS, flow: null };
+  await page.route(/\/api\/settings$/, (route) =>
+    route.request().method() === "GET" ? route.fulfill({ status: 200, json: { ...SETTINGS, file, values: file, defaults } }) : route.fallback());
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  await section(page, isMobile, "Flow queue", "flow");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const minutes = dlg.getByRole("spinbutton", { name: "Release idle slots after" });
+  await expect(minutes).toHaveValue("45");
+
+  await minutes.fill("90");
+  await dlg.getByRole("button", { name: "Save settings" }).click();
+
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings")).toEqual({
+    method: "PUT",
+    path: "/api/settings",
+    body: { revision: "r1", file: { flow: { maxTickets: 2, idleReleaseMinutes: 90 } } },
+  });
+});
+
 test("adds a per-repo override from Settings > Workflow", async ({ page, isMobile }) => {
   const sent = await serve(page);
   const withRepos = {

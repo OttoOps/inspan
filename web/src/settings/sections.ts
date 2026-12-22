@@ -420,6 +420,13 @@ function flow(m: ConfModel): Item[] {
             ? `Flow can use ${max} of ${cap} tickets. A ticket you launch by hand counts toward the ${max} only when its issue is in the flow.`
             : "Limits how many open tickets come from Flow.",
       }),
+      num(sec, at("idleReleaseMinutes"), {
+        label: "Release idle slots after",
+        unit: "minutes",
+        min: 0,
+        preset: 120,
+        help: "A ticket with nothing running in it or its open workers for this long frees its flow and execution slots, even while it waits on you. It takes them back when it runs. Use 0 to keep them.",
+      }),
     ),
     fold(
       "Ticket cap & execution slots",
@@ -436,7 +443,7 @@ function flow(m: ConfModel): Item[] {
           unit: "slots",
           min: 1,
           help: slotRange(max, cap),
-          more: { label: "How slots are counted", text: "Each active ticket uses at least one slot, then one per unpaused worker including those still launching. Paused tickets and epic watchers use none." },
+          more: { label: "How slots are counted", text: "Each active ticket uses at least one slot, then one per unpaused worker including those still launching. Paused tickets, epic watchers and tickets past the idle limit use none." },
           inherit: slots,
         }),
       ),

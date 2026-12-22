@@ -252,7 +252,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
             {s.open.used} of {s.open.cap} open tickets, {s.open.free} free{capFull ? ". Full: new launches are refused" : ""}
           </Row>
           <Row term="Workers running">{s.running}</Row>
-          {s.maxTickets && !fv ? <Row term="Flow limit">{`${s.maxTickets} unpaused flow ${s.maxTickets === 1 ? "ticket" : "tickets"} at most`}</Row> : null}
+          {s.maxTickets && !fv ? <Row term="Flow limit">{`${s.maxTickets} flow ${s.maxTickets === 1 ? "slot" : "slots"} at most`}</Row> : null}
           {watchers ? <Row term="Epic watchers">{`${watchers} open, in neither budget`}</Row> : null}
           <Row term="Waiting" k="waiting" note={w?.title.split("\n").join(". ")}>
             {waits.join(" · ") || "Nothing waits"}
@@ -260,7 +260,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
           <Row term="Merged">{`${merged} pull ${merged === 1 ? "request" : "requests"} on open tickets`}</Row>
           {routing ? <Row term="Launch pool">{routeHealth(routing)}</Row> : null}
         </dl>
-        <p className="why">A ticket takes one execution slot per unpaused worker, at least one. Paused tickets and epic watchers take none.</p>
+        <p className="why">A ticket takes one execution slot per unpaused worker, at least one. Paused tickets, tickets idle past the limit and epic watchers take none.</p>
       </details>
       <a className="pop-link" href={QUEUE_HREF} onClick={onGo}>
         Open Queue
