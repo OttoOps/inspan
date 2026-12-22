@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardThread } from "../api/board";
 import { useBoardFilter } from "../filter/FilterProvider";
@@ -8,7 +8,7 @@ import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useBoard } from "../store/react";
-import { activityLabel, eventLine, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
+import { activityLabel, eventLine, eventVerb, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
 import { ActivityLead } from "./ActivityLead";
 import { AskLink, askTone, useAskJump } from "./AskLink";
 import { useAttention } from "./attention";
@@ -24,6 +24,7 @@ import { age, plain } from "./needs";
 import { refIndex, ticketRef } from "./refs";
 import { useSense } from "./sense";
 import { titleOf, type Ticket } from "./tickets";
+import "../layout/peek.css";
 import "./activity.css";
 
 const NO_OPEN: readonly string[] = [];
@@ -90,6 +91,12 @@ function Entries({ rows, tickets, now, label }: { rows: readonly FeedEntry[]; ti
   );
 }
 
+function rowClick(e: MouseEvent<HTMLLIElement>) {
+  const el = e.target as HTMLElement;
+  if (e.defaultPrevented || e.button !== 0 || el.closest("a, button") || String(window.getSelection?.() ?? "")) return;
+  e.currentTarget.querySelector<HTMLButtonElement>("button.af-who")?.click();
+}
+
 interface RowProps {
   g: FeedGroup;
   tickets: readonly Ticket[];
@@ -117,51 +124,75 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
   const move = movedNote(f);
   const lead = latest || (!!request && askTone(request) === "fail");
   const event = move?.update ?? (!lead && !request ? eventLine(feedHead(f.head, sub)) : null);
-  const inline = !!event && !n && (!!move || (ticket.length + title.length <= 46 && (!sub || sub === ONLY_PR)));
+  const inline = !!event && !n && !!move;
+  const phase = f.kind === "note" ? activityLabel(f.activity) : null;
+  const verb = lead || request || inline ? null : eventVerb(event) ?? (f.activity === "review" && phase ? "In review" : phase);
+  const quiet = !!t && !!title && !lead;
   const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} />;
   const short = names?.[title];
   const at = board && t ? ticketRef(refIndex(board), t) : null;
+  const who = t && g.ticket ? (
+    <button
+      type="button"
+      className="af-who"
+      data-lone={title ? undefined : ""}
+      title={ticket}
+      aria-label={`Inspect ${ticket}`}
+      onClick={(e) => inspect({ kind: "ticket", key: g.ticket as string, worker: null }, e.currentTarget)}
+    >
+      {ticket}
+    </button>
+  ) : (
+    <span className="af-who" data-lone={title ? undefined : ""} title={ticket}>
+      {move?.item ?? ticket}
+    </span>
+  );
+  const earlier = n ? (
+    <button
+      type="button"
+      className="af-more af-history"
+      aria-expanded={open}
+      aria-label={history}
+      title={history}
+      onClick={() => onFlip(g)}
+    >
+      {open ? `Hide ${n}` : `+${n} earlier`}
+    </button>
+  ) : null;
   return (
-    <li className="af-row" data-inline={inline ? "" : undefined} data-key={g.key} data-fresh={fresh ? "" : undefined} data-arrive={arrive ? "" : undefined}>
+    <li
+      className={quiet ? "af-row peeks" : "af-row"}
+      data-quiet={quiet ? "" : undefined}
+      data-open={open ? "" : undefined}
+      data-inline={inline ? "" : undefined}
+      data-key={g.key}
+      data-fresh={fresh ? "" : undefined}
+      data-arrive={arrive ? "" : undefined}
+      onClick={rowClick}
+    >
       <When f={f} now={now} />
       <span className="af-mk" title={at?.word}>
         {at ? <Mark state={at.mk} word={at.word} /> : <Icon name="activity" small />}
       </span>
       <div className="af-1">
         {title ? <span className="af-name">{short ? <ShortName full={title} short={short} /> : <TaskTitle text={title} />}</span> : null}
-        {t && g.ticket ? (
-          <button
-            type="button"
-            className="af-who"
-            data-lone={title ? undefined : ""}
-            title={ticket}
-            aria-label={`Inspect ${ticket}`}
-            onClick={(e) => inspect({ kind: "ticket", key: g.ticket as string, worker: null }, e.currentTarget)}
-          >
-            {ticket}
-          </button>
-        ) : (
-          <span className="af-who" data-lone={title ? undefined : ""} title={ticket}>
-            {move?.item ?? ticket}
-          </span>
-        )}
+        {quiet ? null : who}
+        {verb ? <span className="af-verb">{verb}</span> : null}
         {request ? <AskLink card={request} target={ticket} jump={jump} showChoice /> : null}
-        {n ? (
-          <button
-            type="button"
-            className="af-more af-history"
-            aria-expanded={open}
-            aria-label={history}
-            title={history}
-            onClick={() => onFlip(g)}
-          >
-            {open ? `Hide ${n}` : `+${n} earlier`}
-          </button>
-        ) : null}
+        {quiet ? null : earlier}
         {inline ? line : null}
       </div>
-      {inline ? null : line}
-      {sub && sub !== ONLY_PR ? (
+      {quiet ? (
+        <div className="af-peek peek">
+          {who}
+          {sub && sub !== ONLY_PR ? <span className="af-sub" title={sub}>{sub}</span> : null}
+          {line}
+          {earlier}
+        </div>
+      ) : inline ? null : (
+        line
+      )}
+      {sub && sub !== ONLY_PR && !quiet ? (
         <div className="af-2">
           <span className="af-sub" title={sub}>{sub}</span>
         </div>
@@ -229,7 +260,7 @@ export function Activity() {
   });
 
   const pane = useRef<HTMLDivElement>(null);
-  useGlide({ root: pane, rows: ".af-row[data-key]", signature: `${visible.map((g) => g.key).join("\n")}|${opened.join()}`, paused: !known || !edge.live });
+  useGlide({ root: pane, rows: ".af-row[data-key]", signature: `${visible.map((g) => g.key).join("\n")}|${opened.join()}`, paused: !known || !edge.live, push: opened });
 
   const openSet = useMemo(() => new Set(opened), [opened]);
   const flip = useCallback(

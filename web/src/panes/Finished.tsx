@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, us
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { changeRef, forgeTag, onForge } from "../forge";
-import { Icon } from "../layout/icons";
+import { Cue } from "../layout/Cue";
+import { Icon, type IconName } from "../layout/icons";
 import { issueUrl, ticketIds } from "../inspector/model";
 import { IdChips } from "../inspector/parts";
 import { useRevealPane } from "../layout/nav";
@@ -81,7 +82,7 @@ interface Ctx {
   archive: (key: string, a: ArchiveAction, done: Said, aria: string) => void;
 }
 
-function Busy({ k, ctx, text, aria, onGo }: { k: string; ctx: Ctx; text: string; aria: string; onGo: () => void }) {
+function Busy({ k, ctx, text, aria, icon, onGo }: { k: string; ctx: Ctx; text: string; aria: string; icon?: IconName; onGo: () => void }) {
   const busy = ctx.busy.has(k);
   return (
     <button
@@ -95,7 +96,7 @@ function Busy({ k, ctx, text, aria, onGo }: { k: string; ctx: Ctx; text: string;
         if (!busy) onGo();
       }}
     >
-      {text}
+      {icon ? <Cue icon={icon} word={text} /> : text}
     </button>
   );
 }
@@ -105,7 +106,7 @@ function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
   const name = `${changeRef(chip.pr)} ${chip.said}`;
   const tag = forgeTag(chip.pr.url);
   return (
-    <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
+    <a className="fin-pr peek" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
       <Mark state={chip.mark} word={`${changeRef(chip.pr)} ${chip.word}`} />
     </a>
   );
@@ -114,7 +115,7 @@ function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
 function Label({ t }: { t: Ticket }) {
   const link = safeUrl(t.link);
   return (
-    <span className="fin-l">
+    <span className="fin-l peek">
       {link ? (
         <ThreadLink href={link} label={`Open thread ${t.label}`}>
           {t.label}
@@ -159,7 +160,7 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
   return (
     <div
       role="listitem"
-      className="fin-row"
+      className="fin-row peeks"
       data-key={t.thread ?? t.label}
       data-thread={t.thread ?? undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
@@ -178,7 +179,7 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
         ) : title ? (
           <span className="fin-t">{title}</span>
         ) : null}
-        <span className="fin-ids">
+        <span className="fin-ids peek">
           {issue ? (
             <a
               className="fin-source"
@@ -203,6 +204,7 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
           k={`settle:${t.thread}`}
           ctx={ctx}
           text="Settle"
+          icon="finished"
           aria={`Settle ${t.label}`}
           onGo={() => ctx.act(`settle:${t.thread}`, { kind: "settle", thread: t.thread as string }, `Settled ${t.label}.`, `Settle ${t.label}`)}
         />
@@ -218,7 +220,7 @@ function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
   return (
     <div
       role="listitem"
-      className="fin-row fin-settled"
+      className="fin-row fin-settled peeks"
       data-key={`t:${t.thread ?? t.label}`}
       data-thread={t.thread ?? undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
@@ -244,6 +246,7 @@ function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
           k={`restore:${t.thread}`}
           ctx={ctx}
           text="Restore"
+          icon="restore"
           aria={`Restore ${t.label}`}
           onGo={() => ctx.act(`restore:${t.thread}`, { kind: "restore", thread: t.thread as string }, `Restored ${t.label}.`, `Restore ${t.label}`)}
         />
