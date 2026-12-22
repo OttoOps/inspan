@@ -4594,8 +4594,8 @@ you can pick, and a bar that stays in view:
   ones your picks would start light up before you press;
 - the flow's slots in use, as in `Flow 11/13`;
 - **Add to the queue** and **Launch now**, each with what it will do: where the
-  issues join the queue, which queued issues a launch skips ahead of, how many
-  free places it uses, and in amber when it starts an issue whose blockers are
+  issues join the queue or what holds them, the first queued issue a launch
+  skips ahead of, how many free places it uses, and in amber when it starts an issue whose blockers are
   still open.
 
 The button at the top right says how the flow launches (Ask to launch, Auto
@@ -4627,17 +4627,24 @@ offers **Read the flow again**.
 issue URL, or a Jira key such as `PROJ-123`, several at once separated by
 spaces, commas or new lines (a comma inside one issue URL stays part of
 it), or words to search the flow's open issues. The list under
-it shows up to 40 matches from the flow's last read, which includes the
+it shows up to 40 matches you can act on from the flow's last read, which includes the
 dependency graph of a `flow` block without `maxTickets`, each with its
 reference, title and place (Ready,
 Waiting, Skipped, Running, Not queued or Open); tap or click one to pick it,
 and again to drop it. `Enter` picks the typed references, or picks or drops
 the only match.
 
-The list comes in groups: **Ready in the queue** in the order the flow takes
-them, **Not queued** with the place each would join at, **Held & waiting** with
-what holds each one, and **Already on the board**, folded to its counts until
-you open it or search.
+The list comes in groups, each with its full count: **Ready in the queue** in
+the order the flow takes them, or the limit the queue waits on (a flow, ticket
+or worker slot), **Not queued** with the place each would join at, **Held &
+waiting** with what holds each one, and **Already on the board**, folded to its
+counts until you open it or search.
+
+An issue gets no place when the flow would hold it out of Ready after it gets
+the label. The planner names the reason instead: open blockers, a stacked pull
+request, a `blocked` label, a blocker the flow cannot find, or its parent's open
+ticket. When it can only suspect a hold, it says so with "May": a file conflict
+with a running ticket, or a milestone that every issue in the flow shares.
 
 Each picked issue shows:
 

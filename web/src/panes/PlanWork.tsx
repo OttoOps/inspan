@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GraphRunTarget } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { useOpenRun, useShowRun } from "../graph/RunDialog";
@@ -120,7 +120,16 @@ function useDraft() {
   const [said, setSaid] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   const readAgain = useReadAgain(setSaid);
-  return { picked, setPicked, results, setResults, byAction, setByAction, said, setSaid, busy, setBusy, readAgain };
+  const keep = useRef<ReadonlySet<string>>(new Set());
+  useLayoutEffect(() => {
+    keep.current = new Set(picked.map((p) => p.key));
+  }, [picked]);
+  const record = useCallback((action: PlanAction, per: Iterable<readonly [string, ItemResult]>) => {
+    const mine = [...per].filter(([k]) => keep.current.has(k));
+    setResults((prev) => new Map([...prev, ...mine]));
+    setByAction((prev) => new Map([...prev, ...mine.map(([k, r]) => [actKey(k, action), r] as const)]));
+  }, []);
+  return { picked, setPicked, results, setResults, byAction, setByAction, record, said, setSaid, busy, setBusy, readAgain };
 }
 
 type Draft = ReturnType<typeof useDraft>;
@@ -155,7 +164,7 @@ function fateTag(item: PlanItem): { mark: MarkState; text: string } {
   if (item.liveMark && item.liveWord) return { mark: item.liveMark, text: item.liveWord };
   if (item.state === "ready" && item.queueAt) return { mark: "pr-green", text: `Queue #${item.queueAt}` };
   if (item.state === "optedOut" && item.add.ok && item.predictedAt) return { mark: MARK.optedOut, text: `Joins #${item.predictedAt}` };
-  if (item.state === "blocked") return { mark: "fail", text: "Blocked" };
+  if (item.state === "blocked" && item.hard) return { mark: "fail", text: "Blocked" };
   return { mark: MARK[item.state], text: item.word };
 }
 
@@ -185,16 +194,16 @@ function PickedRow({
   const u = item.url ? safeUrl(item.url) : null;
   const tag = fateTag(item);
   const warn = item.launch.ok && (item.blockers.length > 0 || item.state === "blocked");
-  const simpleBlocked = item.state === "blocked" && item.blockers.length > 0 && !(item.lineSegs && item.lineSegs.some((s) => typeof s !== "string" && "pr" in s)) && !/conflict|stacked|unresolved|external/i.test(item.line);
-  const showState = item.state !== "ready" && item.state !== "optedOut" && !simpleBlocked;
-  const showOrder = Boolean(item.order) && (item.state === "optedOut" || (item.state === "ready" && !item.order?.startsWith("priority none · no milestone")));
+  const showState = item.state !== "ready" && item.state !== "optedOut";
+  const named = item.state === "blocked" && !!item.lineSegs;
+  const told = item.add.ok || item.state === "blocked" || item.state === "ready";
   return (
     <li className="pl-item mf-row" data-key={item.key} data-issue={item.key} data-state={item.state} data-fate={item.launch.ok ? "starts" : "open"}>
       <span className={`mf-g s-${tag.mark}`}>
         <Glyph state={tag.mark} />
       </span>
       <span className="pl-item-head">
-        <span className="mf-t">{item.title || item.label}</span>
+        <span className="mf-t" title={item.title || undefined}>{item.title || item.label}</span>
       </span>
       <span className={`mf-w s-${tag.mark}`}>{tag.text}</span>
       <button type="button" className="mf-x" aria-label={`Remove ${item.label} from the plan`} title="Remove from plan" onClick={onDrop}>
@@ -211,14 +220,14 @@ function PickedRow({
               item.label
             )}
           </span>
-          {showOrder ? (
+          {item.order ? (
             <span className="pl-order" data-part="order">
               {item.order}
             </span>
           ) : null}
         </div>
         {showState ? (
-          <p className="pl-line" data-part="state">
+          <p className="pl-line" data-part="state" data-check={named || undefined}>
             {item.lineSegs ? <Segs segs={item.lineSegs} /> : item.line}
           </p>
         ) : (
@@ -226,9 +235,14 @@ function PickedRow({
             {item.lineSegs ? <Segs segs={item.lineSegs} /> : item.line}
           </p>
         )}
-        {item.blockers.length ? (
+        {item.blockers.length && !named ? (
           <p className="pl-meta" data-part="blockers" data-check={warn || undefined}>
             {`Blocked by ${item.blockers.join(", ")}.`}
+          </p>
+        ) : null}
+        {item.hold && !item.blockers.length ? (
+          <p className="pl-meta" data-part="hold" data-check="">
+            {`${item.hold.text}.`}
           </p>
         ) : null}
         {item.subIssues ? (
@@ -248,7 +262,7 @@ function PickedRow({
           </p>
         ) : null}
         <ul className="pl-gates">
-          <li data-gate="add" data-ok={item.add.ok ? "" : undefined}>
+          <li data-gate="add" data-ok={item.add.ok ? "" : undefined} className={told ? "sr" : undefined}>
             {item.add.ok ? "Can be added to the queue." : `Add to the queue: no. ${item.add.why}`}
           </li>
           {!item.launch.ok ? (
@@ -291,6 +305,12 @@ function PickedRow({
   );
 }
 
+const GROUPS = [
+  { group: "ready", name: "Ready in the queue", why: "" },
+  { group: "addable", name: "Not queued", why: "Can add to queue or launch now" },
+  { group: "waiting", name: "Held & waiting", why: "Blocked, skipped, or in a run" },
+] as const;
+
 function CandidateRow({ c, picked, onToggle }: { c: Candidate; picked: boolean; onToggle: () => void }) {
   const running = c.group === "running";
   const showDetail = Boolean(c.detail) && !running;
@@ -328,7 +348,10 @@ function CandidateRow({ c, picked, onToggle }: { c: Candidate; picked: boolean; 
           </span>
         ) : null}
         {running ? (
-          <span className={`pl-run-state s-${c.mark}`}>{c.detail}</span>
+          <span className={`pl-run-state s-${c.mark}`}>
+            {picked ? <Icon name="clear" small /> : null}
+            {c.detail}
+          </span>
         ) : (
           <span className="nx-add pl-check" data-on={picked ? "" : undefined} aria-hidden="true">
             <Icon name={picked ? "clear" : "launch"} small />
@@ -397,7 +420,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
   const [hint, setHint] = useState<{ text: string; quiet: boolean }>({ text: "", quiet: false });
   const [rulesOpen, setRulesOpen] = useState(false);
   const [runningOpen, setRunningOpen] = useState(false);
-  const { picked, setPicked, results, setResults, byAction, setByAction, said, setSaid, busy, setBusy, readAgain } = draft;
+  const { picked, setPicked, results, setResults, byAction, setByAction, record, said, setSaid, busy, setBusy, readAgain } = draft;
   const unread = !!snap.error || !!v?.stale;
 
   useEffect(() => {
@@ -420,8 +443,8 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
           return [{ ...i, node, title: null, url: null, state: "locked", word: "Changed", line, lineSegs: undefined, order: null, blockers: [], subIssues: 0, add: changed, launch: changed }];
         }
         const held = (word: string) => ({ ok: false, why: `Its last ${word} is not confirmed yet. Remove it from the plan to clear this.` });
-        const reading = { ok: false, why: "The flow is being read again, so its launch policy may change. Add it once the read lands." };
-        const old = { ok: false, why: "The last flow read failed, so the launch policy shown may be out of date. Read the flow again first." };
+        const reading = { ok: false, why: "The flow is being read again, so its launch policy may change. Add it once the read lands.", short: "Waiting for the flow's read to land" };
+        const old = { ok: false, why: "The last flow read failed, so the launch policy shown may be out of date. Read the flow again first.", short: "Read the flow again first" };
         const unsure = (a: PlanAction) => {
           const r = byAction.get(actKey(i.key, a));
           return !!r && !r.ok && !r.retry;
@@ -461,7 +484,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
     }).map((i) => i.key);
   const retries = (["addToFlow", "launch"] as const).map((a) => [a, retryOf(a)] as const).filter(([, k]) => k.length);
   const policy = useMemo(() => policyLines(ctx), [ctx]);
-  const fc = useMemo(() => planForecast(items, ctx, snap.loading, unread), [items, ctx, snap.loading, unread]);
+  const fc = useMemo(() => planForecast(items, ctx), [items, ctx]);
   const modeWord = flowModeLabel(ctx);
 
   const pick = useCallback(
@@ -536,31 +559,35 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
           return;
         }
         const per = itemResults(action, res);
-        setResults((prev) => new Map([...prev, ...per]));
-        setByAction((prev) => new Map([...prev, ...[...per].map(([k, r]) => [actKey(k, action), r] as const)]));
+        record(action, per);
         const sum = bulkSummary({ action }, res, new Map(go.map((i) => [i.ref, { id: i.key, name: i.label }])));
         setSaid("err" in sum ? { text: sum.err, bad: true } : { text: sum.text, bad: !sum.ok });
       },
       (e: unknown) => {
         setBusy(false);
         const unknown: ItemResult = { ok: false, text: "No reply came back, so this may or may not have applied. Read the flow again to see where it stands. To send it again, remove it and pick it again.", action, retry: false };
-        setResults((prev) => new Map([...prev, ...go.map((i) => [i.key, unknown] as const)]));
-        setByAction((prev) => new Map([...prev, ...go.map((i) => [actKey(i.key, action), unknown] as const)]));
+        record(action, go.map((i) => [i.key, unknown] as const));
         setSaid({ text: `Could not tell whether the change applied: ${errText(e)}`, bad: true });
       },
     );
   };
 
-  const shownList = found.slice(0, PLAN_SHOWN);
-  const readyRows = useMemo(() => shownList.filter((c) => c.group === "ready"), [shownList]);
-  const addableRows = useMemo(() => shownList.filter((c) => c.group === "addable"), [shownList]);
-  const waitingRows = useMemo(() => shownList.filter((c) => c.group === "waiting"), [shownList]);
-  const runningRows = useMemo(() => shownList.filter((c) => c.group === "running"), [shownList]);
-  const tally = useMemo(() => runningTally(runningRows), [runningRows]);
+  const { groups, actionable, shownList, runningAll } = useMemo(() => {
+    const can = found.filter((c) => c.group !== "running");
+    const shown = GROUPS.flatMap((g) => can.filter((c) => c.group === g.group)).slice(0, PLAN_SHOWN);
+    return {
+      groups: GROUPS.map((g) => ({ ...g, total: can.filter((c) => c.group === g.group).length, rows: shown.filter((c) => c.group === g.group) })).filter((g) => g.total),
+      actionable: can.length,
+      shownList: shown,
+      runningAll: found.filter((c) => c.group === "running"),
+    };
+  }, [found]);
+  const runningRows = runningAll.slice(0, PLAN_SHOWN);
+  const tally = useMemo(() => runningTally(runningAll), [runningAll]);
   const searching = text.trim().length > 0;
-  const hasActionable = readyRows.length + addableRows.length + waitingRows.length > 0;
+  const hasActionable = actionable > 0;
   const showRunning = searching || runningOpen || !hasActionable;
-  const readyWhy = useMemo(() => readyHeaderWhy(v, fc.room), [v, fc.room]);
+  const readyWhy = useMemo(() => readyHeaderWhy(v), [v]);
 
   const browseSig = shownList.map((c) => c.key).join("\n");
   const traySig = items.map((i) => i.key).join("\n");
@@ -579,8 +606,8 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
         : "The flow queue is off, so there is no list to pick from. Type or paste an issue reference."
       : !found.length
         ? "No issue in the flow matches. Type or paste an issue reference."
-        : found.length > PLAN_SHOWN
-          ? `Showing ${PLAN_SHOWN} of ${found.length}. Type more to narrow the list.`
+        : actionable > PLAN_SHOWN
+          ? `Showing ${PLAN_SHOWN} of ${actionable}. Type more to narrow the list.`
           : "";
 
   return (
@@ -606,6 +633,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
         <button
           type="button"
           className="pl-rules-btn"
+          aria-label={`${modeWord}, Rules`}
           aria-expanded={rulesOpen}
           aria-controls={rulesOpen ? rulesId : undefined}
           onClick={() => setRulesOpen((o) => !o)}
@@ -730,47 +758,19 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
       <div className="cmp-body pl-body" ref={browse}>
         {shownList.length > 0 ? (
           <ul className="nx pl-list" aria-label="Issues in the flow">
-            {readyRows.length > 0 ? (
-              <>
+            {groups.map((g) => (
+              <Fragment key={g.group}>
                 <li className="pl-gh" role="presentation">
                   <span className="nx-h">
-                    Ready in the queue <b className="num">{readyRows.length}</b>
-                    {readyWhy ? <span>{readyWhy}</span> : null}
+                    {g.name} <b className="num">{g.total}</b>
+                    <span>{g.group === "ready" ? readyWhy : g.why}</span>
                   </span>
                 </li>
-                {readyRows.map((c) => (
+                {g.rows.map((c) => (
                   <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
                 ))}
-              </>
-            ) : null}
-
-            {addableRows.length > 0 ? (
-              <>
-                <li className="pl-gh" role="presentation">
-                  <span className="nx-h">
-                    Not queued <b className="num">{addableRows.length}</b>
-                    <span>Can add to queue or launch now</span>
-                  </span>
-                </li>
-                {addableRows.map((c) => (
-                  <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
-                ))}
-              </>
-            ) : null}
-
-            {waitingRows.length > 0 ? (
-              <>
-                <li className="pl-gh" role="presentation">
-                  <span className="nx-h">
-                    Held &amp; waiting <b className="num">{waitingRows.length}</b>
-                    <span>Blocked, skipped, or in a run</span>
-                  </span>
-                </li>
-                {waitingRows.map((c) => (
-                  <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
-                ))}
-              </>
-            ) : null}
+              </Fragment>
+            ))}
           </ul>
         ) : null}
 
@@ -815,7 +815,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
               </button>
             ) : (
               <div className="nx-h">
-                Already on the board <b className="num">{runningRows.length}</b>
+                Already on the board <b className="num">{tally.total}</b>
                 <span>Ticket open · cannot start again</span>
               </div>
             )}
@@ -825,6 +825,9 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
                   <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
                 ))}
               </ul>
+            ) : null}
+            {showRunning && tally.total > PLAN_SHOWN ? (
+              <p className="pl-meta">{`Showing ${PLAN_SHOWN} of ${tally.total}. Type more to narrow the list.`}</p>
             ) : null}
           </section>
         ) : null}
@@ -850,16 +853,17 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
               type="button"
               className="cmp-btn pl-act-btn"
               data-act="addToFlow"
+              aria-describedby={`${head}-add${fc.add.warning ? ` ${head}-add-warn` : ""}`}
               aria-disabled={off || !addN || undefined}
               onClick={() => run("addToFlow")}
             >
               {addN ? `Add ${issues(addN)} to the queue` : "Add to the queue"}
             </button>
-            <p className="pl-eff" data-act="addToFlow">
+            <p className="pl-eff" id={`${head}-add`} data-act="addToFlow">
               {addN > 0 ? fc.add.summary : fc.add.offReason}
             </p>
             {fc.add.warning ? (
-              <p className="pl-eff-warn" data-tone={fc.add.warnTone ?? undefined}>
+              <p className="pl-eff-warn" id={`${head}-add-warn`} data-tone={fc.add.warnTone ?? undefined}>
                 {fc.add.warning}
               </p>
             ) : null}
@@ -871,17 +875,18 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
               className="cmp-go pl-act-btn"
               data-go=""
               data-act="launch"
+              aria-describedby={`${head}-launch${fc.launch.warning ? ` ${head}-launch-warn` : ""}`}
               data-idle={!launchN ? "" : undefined}
               aria-disabled={off || !launchN || undefined}
               onClick={() => run("launch")}
             >
               {launchN ? `Launch ${issues(launchN)} now` : "Launch now"}
             </button>
-            <p className="pl-eff" data-act="launch">
+            <p className="pl-eff" id={`${head}-launch`} data-act="launch">
               {launchN > 0 ? fc.launch.summary : fc.launch.offReason}
             </p>
             {fc.launch.warning ? (
-              <p className="pl-eff-warn" data-tone={fc.launch.warnTone ?? undefined}>
+              <p className="pl-eff-warn" id={`${head}-launch-warn`} data-tone={fc.launch.warnTone ?? undefined}>
                 {fc.launch.warning}
               </p>
             ) : null}

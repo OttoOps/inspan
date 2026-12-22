@@ -129,8 +129,8 @@ test("queues and launches issues from Queue with per-issue results and a retry o
   await box.press("Enter");
   const waiting = d.locator('.pl-item[data-issue="acme/widgets#3"]');
   await expect(waiting.locator('[data-part="state"]')).toHaveText("In the queue, but held: blocked by widgets#9.");
-  await expect(waiting.locator('[data-part="blockers"]')).toHaveText("Blocked by acme/widgets#9.");
-  await expect(d.locator('.pl-item[data-issue="acme/widgets#5"] [data-part="order"]')).toHaveText("priority medium · no milestone · opened 2026-12-05");
+  await expect(waiting.locator('[data-part="state"]').getByRole("link", { name: /widgets#9/ })).toBeVisible();
+  await expect(d.locator('.pl-item[data-issue="acme/widgets#5"] [data-part="order"]')).toHaveText("priority medium · opened 2026-12-05");
   await expect(d.getByText(/These issues are not an epic or a run/)).toBeVisible();
   await expect(d.locator('[data-act="addToFlow"].pl-eff')).toContainText("auto-launches on a free slot");
   expect(sent).toEqual([]);
@@ -155,6 +155,31 @@ test("queues and launches issues from Queue with per-issue results and a retry o
   const frame = await d.boundingBox();
   expect(frame!.x).toBeGreaterThanOrEqual(0);
   expect(frame!.x + frame!.width).toBeLessThanOrEqual(vp.width + 0.5);
+});
+
+test("keeps the actions in view on a short window and gives touch a full-size remove button", async ({ page, isMobile }) => {
+  await serve(page);
+  await page.setViewportSize({ width: isMobile ? 390 : 800, height: 420 });
+  await page.goto("#queue");
+  await press(isMobile, lead(page).getByRole("button", { name: /^Plan work/ }));
+  const d = dialog(page);
+  await d.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  await d.getByRole("searchbox", { name: "Issue, URL or search" }).fill("acme/widgets#3 acme/widgets#5");
+  await press(isMobile, d.getByRole("button", { name: "Pick 2 typed issues" }));
+  await press(isMobile, rules(d));
+  for (const at of ["start", "end"] as const) {
+    await d.evaluate((el, to) => el.scrollTo(0, to === "end" ? el.scrollHeight : 0), at);
+    for (const name of ["Add 1 issue to the queue", "Launch 2 issues now"]) await expect(d.getByRole("button", { name }), `${name} at the ${at}`).toBeInViewport({ ratio: 1 });
+  }
+  expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const drop = d.getByRole("button", { name: "Remove acme/widgets#3 from the plan" });
+  const size = (await drop.boundingBox())!;
+  const row = (await d.locator('.pl-item[data-issue="acme/widgets#3"]').boundingBox())!;
+  if (isMobile) expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44);
+  expect(size.x + size.width).toBeLessThanOrEqual(row.x + row.width + 1);
+  await drop.scrollIntoViewIfNeeded();
+  await press(isMobile, drop);
+  await expect(drop).toHaveCount(0);
 });
 
 test("explains an epic, an uncovered issue and a Jira ticket, and opens Launch for the ticket", async ({ page, isMobile }) => {

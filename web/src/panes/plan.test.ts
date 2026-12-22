@@ -5,9 +5,9 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import { flowView } from "../test/fixtures";
 import { blocked, issue, ref, run } from "../test/flow";
 import { node } from "../test/tickets";
-import { candidates, coveredRepos, effectOf, epicPick, itemResults, laneNamed, optInRule, planForecast, planItem, planRefs, policyLines, predictedPlace, runPicks, search, searchRuns, UNCOVERED_LOCK } from "./plan";
+import { type Candidate, candidates, compareQueueOrder, coveredRepos, epicPick, itemResults, laneNamed, optInRule, planForecast, planItem, planRefs, policyLines, predictedPlace, readyHeaderWhy, runningTally, runPicks, search, searchRuns, UNCOVERED_LOCK } from "./plan";
 
-const open = (n: number, over: Partial<GraphNode> = {}) => node(n, null, { ticket: null, optIn: { on: false, inFlow: false }, ...over });
+const open = (n: number, over: Partial<GraphNode> = {}) => node(n, null, { ticket: null, optIn: { on: false, inFlow: false }, createdAt: "2026-12-05T00:00:00Z", ...over });
 
 function view(over: Partial<FlowView> = {}): FlowView {
   return flowView({
@@ -62,7 +62,7 @@ describe("plan items", () => {
   it("offers the opt-in for an issue outside the queue and lists its open blockers only", () => {
     const i = planItem("acme/widgets#5", ctx())!;
     expect(i).toMatchObject({ state: "optedOut", add: { ok: true }, launch: { ok: true }, blockers: ["acme/widgets#9"] });
-    expect(i.order).toBe("priority low · no milestone");
+    expect(i.order).toBe("priority low · opened 2026-12-05");
   });
 
   it("refuses both actions for running and closed issues", () => {
@@ -158,17 +158,6 @@ describe("policy", () => {
 
   it("collects the covered repositories", () => {
     expect([...coveredRepos(view())]).toEqual(["acme/widgets"]);
-  });
-
-  it("describes each action's effect before any write", () => {
-    const items = ["acme/widgets#5", "acme/widgets#1", "acme/widgets#11"].map((r) => planItem(r, ctx())!);
-    expect(effectOf("addToFlow", items, ctx())).toBe(
-      "Adds the flow's opt-in label to 1 issue on GitHub. Each joins the queue in the flow's own order once it also meets any other opt-in filter the flow sets, such as a milestone. Once one is ready and first in line with a flow slot free, a launch card asks you in Needs you. An issue with open blockers waits in Blocked by dependency until they close. 2 picked issues stay as they are.",
-    );
-    expect(effectOf("addToFlow", items, ctx(view({ launch: "auto" })))).toMatch(/the flow launches it on its own\./);
-    expect(effectOf("launch", items, ctx())).toMatch(/^Starts 2 tickets now, one per issue, outside the queue's order.* acme\/widgets#5 is held by blockers or conflicts and launches anyway\. 1 picked issue stays as it is\.$/);
-    expect(effectOf("launch", items, { ...ctx(), room: 0 })).toMatch(/No ticket slot is free now, so the board will refuse these launches\./);
-    expect(effectOf("launch", items, { ...ctx(), room: 1 })).toMatch(/Only 1 ticket slot is free now\. The planner sends them in the order picked, and the board refuses the rest\./);
   });
 });
 
@@ -274,17 +263,102 @@ describe("forecast and placement", () => {
     expect(predictedPlace(v, low)).toEqual({ place: 2, total: 3 });
   });
 
+  const items = (v: FlowView, ...ns: number[]) => ns.map((n) => planItem(`acme/widgets#${n}`, ctx(v))!);
+  const cast = (v: FlowView, room: number | null, ...ns: number[]) => planForecast(items(v, ...ns), { ...ctx(v), room });
+
   it("summarizes what Launch skips, why a disabled button is off, and slot overflow", () => {
     const full = view({ maxTickets: 2, active: 2, free: 0 });
-    const ready = planItem("acme/widgets#1", ctx(full))!;
-    const f1 = planForecast([ready], { ...ctx(full), room: 3 }, false, false);
+    const f1 = cast(full, 3, 1);
     expect(f1.add.offReason).toBe("Already in the queue");
-    expect(f1.launch.summary).toContain("Skips the full flow queue");
-    expect(f1.launch.summary).toContain("uses 1 of 3 free");
-
-    const f2 = planForecast([ready], { ...ctx(full), room: 0 }, false, false);
+    expect(f1.launch.summary).toBe("Skips the wait for a flow slot · uses 1 of 3 free");
+    const f2 = cast(full, 0, 1);
     expect(f2.lead.tone).toBe("blocked");
-    expect(f2.launch.warnTone).toBe("bad");
-    expect(f2.launch.warning).toMatch(/No ticket slot is free/);
+    expect(f2.launch).toMatchObject({ warnTone: "bad", warning: "No ticket slot is free now, so the board will refuse these launches." });
+  });
+
+  it("names the first queued issue a launch passes over", () => {
+    const v = (over: Partial<FlowView> = {}) => view({ queue: [issue(1, { priority: "high" }), issue(2, { priority: "medium" }), issue(14)], ...over });
+    expect(cast(v(), 9, 1).launch.summary).toMatch(/^Starts with no launch card · /);
+    expect(cast(v({ launch: "auto" }), 9, 1).launch.summary).toMatch(/^Starts ahead of auto-launch · /);
+    expect(cast(v(), 9, 1, 14).launch.summary).toMatch(/^Skips ahead of #2 \(widgets#2\) · /);
+    expect(cast(v(), 9, 6).launch.summary).toMatch(/^Skips ahead of #1 \(widgets#1\) · /);
+    expect(cast(v({ launch: "off" }), 9, 2).launch.summary).toMatch(/^Starts while flow launch is off · /);
+    const twins = v({ queue: [issue(1, { repo: "beta/widgets", label: "widgets#1", priority: "high" }), issue(2)] });
+    expect(cast(twins, 9, 2).launch.summary).toMatch(/^Skips ahead of #1 \(beta\/widgets#1\) · /);
+  });
+
+  it("warns of a held issue even when only part of the picks fit", () => {
+    expect(cast(view(), 1, 3, 2).launch.warning).toBe("Only 1 ticket slot free. Sent in picked order; the board refuses the rest. acme/widgets#3 is held by blockers or conflicts and launches anyway.");
+  });
+
+  it("gives no queue place to an issue the flow would hold", () => {
+    const joins = (over: Partial<GraphNode>, more: Partial<FlowView> = {}, edges: NonNullable<FlowView["graph"]>["edges"] = []) => {
+      const base = view(more);
+      const v = { ...base, graph: { ...base.graph!, nodes: [...base.graph!.nodes, open(30, over)], edges } };
+      const item = planItem("acme/widgets#30", ctx(v))!;
+      const row = candidates(v).find((c) => c.key === "acme/widgets#30")!;
+      return { at: item.predictedAt, hold: item.hold?.text, row: row.detail, says: planForecast([item], ctx(v)).add.summary };
+    };
+    const edge = (kind: string, from: number, to: number) => ({ from: `acme/widgets#${from}`, to: `acme/widgets#${to}`, kind, source: "git" });
+    expect(joins({})).toEqual({ at: 3, hold: undefined, row: "Joins queue #3", says: "Adds opt-in label (joins at #3) · asks in Needs you" });
+    for (const [over, edges, text] of [
+      [{ moreBlockers: true }, [], "Blocked by more than GitHub lists"],
+      [{ labels: ["Blocked"] }, [], "Labelled blocked"],
+      [{ parent: "acme/widgets#11" }, [], "Held while its parent's ticket is open"],
+      [{ warnings: [{ kind: "unresolved", message: "", role: "blocker" }] }, [], "Names a blocker the flow cannot find"],
+      [{}, [edge("prStack", 30, 9)], "Stacked on widgets#9"],
+      [{}, [edge("fileConflict", 11, 30)], "May wait on a file conflict with widgets#11"],
+    ] as const) {
+      const got = joins(over as Partial<GraphNode>, {}, [...edges]);
+      expect(got).toMatchObject({ at: undefined, hold: text, row: text });
+      expect(got.says).toBe(`Adds opt-in label (${text.charAt(0).toLowerCase()}${text.slice(1)}) · once ready, asks in Needs you`);
+    }
+    const m = { title: "M1", dueOn: null };
+    const dated = { queue: [issue(1, { milestone: m }), issue(2, { milestone: m })], blocked: [], skipped: [] };
+    expect(joins({}, dated).hold).toBe("May also need milestone M1");
+    const labelled = open(31, { optIn: { on: true, inFlow: false } });
+    const graph = { nodes: [open(30), labelled], edges: [], warnings: [] };
+    const holdIn = (over: Partial<FlowView>) => planItem("acme/widgets#30", ctx(view({ blocked: [], skipped: [], graph, ...over })))!.hold?.text;
+    expect(holdIn({ queue: [issue(1, { milestone: m })] })).toBe("Also needs milestone M1");
+    expect(holdIn({ queue: [] })).toBe("May also need the flow's milestone");
+    expect(holdIn({ queue: [issue(1, { milestone: m }), issue(2)] })).toBeUndefined();
+    expect(joins({ milestone: m }, dated).at).toBeGreaterThan(0);
+  });
+
+  it("says which picks wait when only some can join the queue", () => {
+    const f = cast(view(), 9, 5, 6);
+    expect(f.add.summary).toBe("Adds opt-in label (joins at #3) · asks in Needs you");
+    expect(f.add).toMatchObject({ warnTone: "warn", warning: "acme/widgets#5: blocked by widgets#9." });
+  });
+
+  it("names the limit that holds the flow, not only the flow's own", () => {
+    const budget = (used: number, cap: number) => ({ used, cap, free: cap - used });
+    const capacity = { flow: budget(1, 4), tickets: budget(1, 9), execution: budget(2, 2), room: 0, free: 0, heldBy: "execution" as const, runningWorkers: 2, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 0, runs: [] };
+    const v = view({ launch: "auto", capacity });
+    expect(readyHeaderWhy(v)).toBe("Waiting for a worker slot");
+    expect(cast(v, 8).lead.sub).toBe("The queue waits for a worker slot. Launch now skips the wait.");
+    expect(cast(v, 8, 6).add.summary).toBe("Adds opt-in label (joins at #3) · auto-launches once a worker slot frees");
+    expect(readyHeaderWhy(view({ launch: "auto" }))).toBe("Auto-launches in order");
+  });
+
+  it("orders like the server: bytes, not locale, and an unknown date first", () => {
+    const at = (repo: string, createdAt: string | null) => ({ repo, number: 1, priority: null, milestone: null, createdAt });
+    expect(compareQueueOrder(at("acme/a-b", "2026"), at("acme/a_b", "2026"))).toBe(-1);
+    expect(compareQueueOrder(at("acme/a", null), at("acme/b", "2026"))).toBe(-1);
+  });
+
+  it("counts paused, waiting and idle tickets apart from active ones", () => {
+    const rows = (["run", "launch", "pause", "idle", "wait", "need", "fail"] as const).map((mark) => ({ mark }) as Candidate);
+    expect(runningTally(rows)).toEqual({
+      total: 7,
+      parts: [
+        { key: "blocked", mark: "fail", text: "1 blocked" },
+        { key: "need", mark: "need", text: "1 need you" },
+        { key: "active", mark: "run", text: "2 active" },
+        { key: "paused", mark: "pause", text: "1 paused" },
+        { key: "waiting", mark: "wait", text: "1 waiting" },
+        { key: "idle", mark: "idle", text: "1 idle" },
+      ],
+    });
   });
 });
