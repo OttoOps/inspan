@@ -3,7 +3,7 @@ import { formatModelChoice, instanceName, reserveNote, sourceLabel } from "../la
 import type { MarkState } from "../panes/Mark";
 import { hm } from "../shell/time";
 import type { RouteMember, Routing } from "../shell/routing";
-import { poolInfo, providerOf, type ModelsData, type Pool, type PickerForm } from "./models";
+import { providerOf, type ModelsData, type PickerForm } from "./models";
 
 export type HealthKind = "loading" | "ready" | "reserve" | "limited" | "broken" | "unset" | "unknown";
 
@@ -22,14 +22,12 @@ export interface SlotReadiness {
   kind: HealthKind;
   mark: MarkState;
   badge: string;
-  answer: string;
   source: string;
   detail: string;
   cause: string;
   usageLeft: number | null;
   reserve: number | null;
   isPool: boolean;
-  poolSummary: string;
   poolPips: PoolPip[];
   job: string;
   note: string;
@@ -51,7 +49,7 @@ function num(v: number | null | undefined): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-function pctWord(n: number): string {
+export function pctWord(n: number): string {
   return n > 0 && n < 0.005 ? "<0.01%" : `${Math.round(n * 100) / 100}%`;
 }
 
@@ -59,15 +57,11 @@ function cleanWhy(s: string | null | undefined): string {
   return (s ?? "").trim().replace(/\.+$/, "");
 }
 
-function jobFor(slot: ModelSlot): string {
-  if (slot === "ticket") return "Coordinates the work on a new ticket.";
-  if (slot === "worker") return "Works on pull requests. Project and repo overrides still win.";
-  return "Answers new questions that start a thread.";
-}
-
-function noteFor(slot: ModelSlot, d: ModelsData | null): string {
-  return slot === "ask" && d?.askLocal ? "Some answers need no thread" : "";
-}
+const JOBS: Readonly<Record<ModelSlot, string>> = {
+  ticket: "Coordinates the work on a new ticket.",
+  worker: "Works on pull requests. Project and repo overrides still win.",
+  ask: "Answers new questions that start a thread.",
+};
 
 function memberByInstance(routing: Routing | null | undefined, id: string | null | undefined): RouteMember | null {
   if (!routing || !id) return null;
@@ -78,6 +72,10 @@ function resetText(m: RouteMember | null): string {
   if (!m) return "";
   if (m.limitedUntil || m.limitedUntilLocal) return `Resets ${hm(m.limitedUntil, m.limitedUntilLocal)}`;
   return cleanWhy(m.reason);
+}
+
+function notEnabled(d: ModelsData, id: string | null | undefined): boolean {
+  return !!id && (d.providers?.length ?? 0) > 0 && !providerOf(d, id);
 }
 
 function pipOf(id: string, d: ModelsData, routeMember: RouteMember | null): PoolPip {
@@ -97,6 +95,7 @@ function pipOf(id: string, d: ModelsData, routeMember: RouteMember | null): Pool
       note: lp || "Cannot launch",
     };
   }
+  if (notEnabled(d, id)) return { id, name, kind: "broken", mark: "fail", usageLeft: null, reserve, note: "Not enabled" };
   const st = routeMember?.status ?? "ready";
   if (st === "limited") {
     return { id, name, kind: "limited", mark: "fail", usageLeft: usageLeft ?? 0, reserve, note: resetText(routeMember) || "Over limit" };
@@ -108,7 +107,7 @@ function pipOf(id: string, d: ModelsData, routeMember: RouteMember | null): Pool
     const note = usageLeft !== null ? pctWord(usageLeft) : "At reserve";
     return { id, name, kind: "reserve", mark: "need", usageLeft, reserve, note };
   }
-  if (st === "unread") {
+  if (st === "unread" || st === "unknown") {
     return { id, name, kind: "unknown", mark: "idle", usageLeft: null, reserve, note: "Unknown" };
   }
   return {
@@ -122,312 +121,105 @@ function pipOf(id: string, d: ModelsData, routeMember: RouteMember | null): Pool
   };
 }
 
-function resolvePool(slot: ModelSlot, cfg: ModelChoice, d: ModelsData, routing: Routing | null | undefined): SlotReadiness {
-  const name = cfg.pool || "?";
-  const pool: Pool | undefined = (d.pools ?? []).find((p) => p.name === name);
-  const source = sourceLabel(cfg.source);
-  const job = jobFor(slot);
-  const note = noteFor(slot, d);
-  const answer = cfg.mixed || pool?.mixed ? `Pool ${name} (mixed)` : `Pool ${name}`;
-  const summary = pool ? poolInfo(d, name) : "";
-  if (!pool && (d.pools?.length ?? 0) > 0) {
-    return {
-      slot,
-      kind: "broken",
-      mark: "fail",
-      badge: "Broken",
-      answer,
-      source,
-      detail: "",
-      cause: `Pool "${name}" is not configured.`,
-      usageLeft: null,
-      reserve: null,
-      isPool: true,
-      poolSummary: summary,
-      poolPips: [],
-      job,
-      note,
-    };
-  }
-  const routeMatch = routing?.mode === "pool" && routing.pool === name ? routing : null;
-  const memberIds = (pool?.members ?? []).map((m) => m.instanceId).filter((x): x is string => !!x);
-  const seen = new Set<string>();
-  const pips: PoolPip[] = [];
-  for (const id of memberIds) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    pips.push(pipOf(id, d, memberByInstance(routeMatch ?? routing, id)));
-  }
-  const total = pips.length;
-  const ready = pips.filter((p) => p.kind === "ready").length;
-  const limited = pips.filter((p) => p.kind === "limited").length;
-  const broken = pips.filter((p) => p.kind === "broken").length;
-  const reserve = pips.filter((p) => p.kind === "reserve").length;
-  let kind: HealthKind = "ready";
-  let mark: MarkState = "pr-green";
-  let badge = "Ready";
-  let detail = total ? `${total} ${total === 1 ? "member" : "members"}` : "";
-  let cause = "";
+function elsewhere(m: RouteMember | null, own: boolean): RouteMember | null {
+  if (!m || own) return m;
+  return { ...m, reserve: null, status: m.status === "limited" || m.status === "disabled" ? m.status : "ready" };
+}
 
-  if (total > 0 && ready === 0 && reserve === 0) {
-    if (limited === total) {
-      kind = "limited";
-      mark = "fail";
-      badge = "Over limit";
-      cause = "Every pool member is over its limit.";
-    } else {
-      kind = "broken";
-      mark = "fail";
-      badge = "Cannot run";
-      cause = pips.map((p) => `${p.name}: ${p.note}`).join(" · ");
-    }
-    detail = `0 of ${total} ready`;
-  } else if (broken > 0 || limited > 0 || reserve > 0) {
-    kind = "reserve";
-    mark = "need";
-    badge = ready > 0 ? `${ready} of ${total} ready` : "At reserve";
-    const flagged = pips.filter((p) => p.kind !== "ready").map((p) => `${p.name} ${p.note.toLowerCase()}`);
-    detail = flagged.join(" · ");
-  } else if (total > 0) {
-    const usages = pips.map((p) => p.usageLeft).filter((n): n is number => n !== null);
-    detail = usages.length ? `${ready} of ${total} ready` : `${total} ${total === 1 ? "member" : "members"}`;
-  }
+type Verdict = Pick<SlotReadiness, "kind" | "mark" | "badge"> & Partial<SlotReadiness>;
 
+function readinessOf(slot: ModelSlot, d: ModelsData | null, verdict: Verdict): SlotReadiness {
+  const cfg = d?.[slot];
   return {
     slot,
-    kind,
-    mark,
-    badge,
-    answer,
-    source,
-    detail,
-    cause,
+    source: sourceLabel(cfg?.source),
+    detail: "",
+    cause: "",
     usageLeft: null,
     reserve: null,
-    isPool: true,
-    poolSummary: summary,
-    poolPips: pips,
-    job,
-    note,
+    isPool: cfg?.mode === "pool",
+    poolPips: [],
+    job: JOBS[slot],
+    note: slot === "ask" && d?.askLocal ? "Some answers need no thread" : "",
+    ...verdict,
   };
 }
 
+function poolVerdict(pips: PoolPip[]): Verdict {
+  const count = (k: HealthKind) => pips.filter((p) => p.kind === k).length;
+  const canRun = count("ready") + count("unknown");
+  if (pips.length && !canRun) {
+    if (count("limited") === pips.length) return { kind: "limited", mark: "fail", badge: "Over limit", cause: "Every pool member is over its limit" };
+    const cause = count("reserve") === pips.length
+      ? "Every pool member is at its reserve"
+      : pips.map((p) => `${p.name}: ${p.kind === "reserve" ? "at its reserve" : p.note}`).join(" · ");
+    return { kind: "broken", mark: "fail", badge: "Cannot run", cause };
+  }
+  if (canRun < pips.length) return { kind: "reserve", mark: "need", badge: `${canRun} of ${pips.length} ready` };
+  if (pips.length && !count("ready")) return { kind: "unknown", mark: "idle", badge: "Usage unknown" };
+  return { kind: "ready", mark: "pr-green", badge: "Ready" };
+}
+
+function poolReadiness(slot: ModelSlot, cfg: ModelChoice, d: ModelsData, routing: Routing | null | undefined): SlotReadiness {
+  const pool = (d.pools ?? []).find((p) => p.name === cfg.pool);
+  if (!pool && d.pools?.length) return readinessOf(slot, d, { kind: "broken", mark: "fail", badge: "Broken", cause: `Pool "${cfg.pool || "?"}" is not configured` });
+  const own = routing?.mode === "pool" && routing.pool === cfg.pool;
+  const ids = [...new Set((pool?.members ?? []).flatMap((m) => m.instanceId || []))];
+  const poolPips = ids.map((id) => pipOf(id, d, elsewhere(memberByInstance(routing, id), own)));
+  return readinessOf(slot, d, { ...poolVerdict(poolPips), poolPips });
+}
+
 export function slotReadiness(d: ModelsData | null, slot: ModelSlot, routing?: Routing | null): SlotReadiness {
-  const job = jobFor(slot);
-  const note = noteFor(slot, d);
-  if (!d) {
-    return {
-      slot,
-      kind: "loading",
-      mark: "wait",
-      badge: "Loading",
-      answer: "Loading…",
-      source: "",
-      detail: "",
-      cause: "",
-      usageLeft: null,
-      reserve: null,
-      isPool: false,
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
-  }
+  if (!d) return readinessOf(slot, d, { kind: "loading", mark: "wait", badge: "Loading" });
+  if (d.capabilitiesError) return readinessOf(slot, d, { kind: "unknown", mark: "idle", badge: "Not checked" });
   const cfg = d[slot];
-  const source = sourceLabel(cfg?.source);
-
-  if (cfg?.error) {
-    const formatted = formatModelChoice(cfg, d);
-    return {
-      slot,
-      kind: "broken",
-      mark: "fail",
-      badge: "Broken",
-      answer: formatted !== "unset" ? formatted : "Invalid model",
-      source,
-      detail: "",
-      cause: cfg.error,
-      usageLeft: null,
-      reserve: null,
-      isPool: cfg.mode === "pool",
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
+  if (cfg?.error) return readinessOf(slot, d, { kind: "broken", mark: "fail", badge: "Broken", cause: cfg.error });
+  if (!cfg || formatModelChoice(cfg, d) === "unset") {
+    const detail = !d.providers?.length ? "" : slot === "worker" ? "Uses workflow default" : "Pick a model to run";
+    return readinessOf(slot, d, { kind: "unset", mark: "need", badge: "Not set", detail });
   }
+  if (cfg.mode === "pool") return poolReadiness(slot, cfg, d, routing);
 
-  const formatted = formatModelChoice(cfg, d);
-  if (!cfg || formatted === "unset") {
-    const hasProviders = (d.providers?.length ?? 0) > 0;
-    const detail = !hasProviders
-      ? ""
-      : slot === "worker"
-        ? "Uses workflow default"
-        : "Pick a model to run";
-    return {
-      slot,
-      kind: "unset",
-      mark: "wait",
-      badge: "Not set",
-      answer: "",
-      source,
-      detail,
-      cause: "",
-      usageLeft: null,
-      reserve: null,
-      isPool: false,
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
+  const id = cfg.instanceId || cfg.provider || "";
+  const name = instanceName(id, d, true);
+  const member = memberByInstance(routing, id);
+  const usageLeft = num(cfg.usageLeft) ?? num(member?.usageLeft);
+  const reserve = num(cfg.reserve) ?? num(member?.reserve);
+  const problem = providerOf(d, id)?.launchProblem;
+  if (typeof problem === "string") {
+    const why = cleanWhy(problem);
+    return readinessOf(slot, d, { kind: "broken", mark: "fail", badge: AUTH_RE.test(why) ? "Signed out" : "Cannot run", cause: why || `${name} cannot launch now`, usageLeft, reserve });
   }
+  if (notEnabled(d, cfg.instanceId)) return readinessOf(slot, d, { kind: "broken", mark: "fail", badge: "Not enabled", cause: `${name} is not enabled in T3`, reserve });
 
-  if (cfg.mode === "pool") {
-    return resolvePool(slot, cfg, d, routing);
-  }
-
-  const instId = cfg.instanceId || cfg.provider || "";
-  const prov = instId ? providerOf(d, instId) : null;
-  const rm = memberByInstance(routing, instId);
-  const usageLeft = num(cfg.usageLeft) ?? num(rm?.usageLeft);
-  const reserve = num(cfg.reserve) ?? num(rm?.reserve);
-
-  if (prov && typeof prov.launchProblem === "string") {
-    const why = cleanWhy(prov.launchProblem);
-    const isAuth = AUTH_RE.test(why);
-    return {
-      slot,
-      kind: "broken",
-      mark: "fail",
-      badge: isAuth ? "Sign in" : "Cannot run",
-      answer: formatted,
-      source,
-      detail: "",
-      cause: why || `${instanceName(instId, d, true)} cannot launch now`,
-      usageLeft,
-      reserve,
-      isPool: false,
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
-  }
-
-  const status = cfg.status ?? rm?.status ?? null;
+  const status = cfg.status ?? member?.status;
   if (status === "limited") {
-    const reset = resetText(rm);
-    return {
-      slot,
-      kind: "limited",
-      mark: "fail",
-      badge: "Over limit",
-      answer: formatted,
-      source,
-      detail: reset || (usageLeft !== null ? `${pctWord(usageLeft)} left` : "Limit reached"),
-      cause: reset ? `Rate limited · ${reset}` : "Rate limit reached",
-      usageLeft: usageLeft ?? 0,
-      reserve,
-      isPool: false,
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
+    const reset = resetText(member);
+    return readinessOf(slot, d, { kind: "limited", mark: "fail", badge: "Over limit", cause: reset ? `Rate limited · ${reset}` : "Rate limit reached", usageLeft: usageLeft ?? 0, reserve });
   }
-
-  if (status === "disabled") {
-    return {
-      slot,
-      kind: "broken",
-      mark: "fail",
-      badge: "Disabled",
-      answer: formatted,
-      source,
-      detail: "",
-      cause: `${instanceName(instId, d, true)} is disabled.`,
-      usageLeft,
-      reserve,
-      isPool: false,
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
+  if (status === "disabled") return readinessOf(slot, d, { kind: "broken", mark: "fail", badge: "Disabled", cause: `${name} is disabled`, usageLeft, reserve });
+  const held = reserveNote(cfg);
+  if (status === "reserve" || held) {
+    const detail = held || (usageLeft !== null && reserve !== null ? `${pctWord(usageLeft)} left, ${pctWord(reserve)} reserve` : "Inside its reserve");
+    return readinessOf(slot, d, { kind: "reserve", mark: "need", badge: "At reserve", detail, usageLeft, reserve });
   }
-
-  const rNote = reserveNote(cfg);
-  if (status === "reserve" || rNote) {
-    const detail = rNote || (usageLeft !== null && reserve !== null ? `${pctWord(usageLeft)} left, ${pctWord(reserve)} reserve` : "Inside reserve");
-    return {
-      slot,
-      kind: "reserve",
-      mark: "need",
-      badge: "At reserve",
-      answer: formatted,
-      source,
-      detail,
-      cause: "",
-      usageLeft,
-      reserve,
-      isPool: false,
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
+  if (status === "unread" || status === "unknown") {
+    return readinessOf(slot, d, { kind: "unknown", mark: "idle", badge: "Usage unknown", detail: reserve ? `Keeps ${pctWord(reserve)} in reserve` : "No usage reading", reserve });
   }
-
-  if (status === "unread") {
-    return {
-      slot,
-      kind: "unknown",
-      mark: "idle",
-      badge: "Usage unknown",
-      answer: formatted,
-      source,
-      detail: reserve ? `Held for ${pctWord(reserve)} reserve` : "No usage reading",
-      cause: "",
-      usageLeft: null,
-      reserve,
-      isPool: false,
-      poolSummary: "",
-      poolPips: [],
-      job,
-      note,
-    };
-  }
-
-  return {
-    slot,
-    kind: "ready",
-    mark: "pr-green",
-    badge: "Ready",
-    answer: formatted,
-    source,
-    detail: usageLeft !== null ? `${pctWord(usageLeft)} left` : "",
-    cause: "",
-    usageLeft,
-    reserve,
-    isPool: false,
-    poolSummary: "",
-    poolPips: [],
-    job,
-    note,
-  };
+  return readinessOf(slot, d, { kind: "ready", mark: "pr-green", badge: "Ready", detail: usageLeft === null ? "" : `${pctWord(usageLeft)} left`, usageLeft, reserve });
 }
 
 export function launchLead(items: readonly SlotReadiness[], d: ModelsData | null): LeadState {
   if (!d) {
     return { tone: "loading", headline: "Loading launch models…", highlight: "", tail: "", sub: "Checking configured instances and defaults." };
   }
+  if (d.capabilitiesError) {
+    return { tone: "fail", headline: "", highlight: "T3 did not answer", tail: "", sub: "Your saved models are kept. Whether they can run is not known." };
+  }
   const broken = items.filter((x) => x.kind === "broken" || x.kind === "limited").length;
-  const reserve = items.filter((x) => x.kind === "reserve").length;
+  const reserve = items.filter((x) => x.kind === "reserve" && !x.isPool).length;
   const unset = items.filter((x) => x.kind === "unset").length;
-  const ready = items.filter((x) => x.kind === "ready").length;
+  const canRun = items.length - broken - unset;
   const providers = d.providers?.length ?? 0;
 
   if (unset === items.length) {
@@ -441,33 +233,14 @@ export function launchLead(items: readonly SlotReadiness[], d: ModelsData | null
         : "No T3 instance is enabled. Turn on a provider in T3 to pick models.",
     };
   }
+  const runs = canRun === items.length ? `All ${canRun} can run` : canRun ? `${canRun} can run` : "";
+  const asks = [reserve ? `${reserve} at reserve` : "", unset ? `${unset} not set` : ""].filter(Boolean).join(" · ");
   if (broken > 0) {
-    const rest = [ready ? `${ready} ready` : "", reserve ? `${reserve} at reserve` : "", unset ? `${unset} not set` : ""].filter(Boolean).join(" · ");
-    return {
-      tone: "fail",
-      headline: "",
-      highlight: `${broken} ${broken === 1 ? "job" : "jobs"} cannot run`,
-      tail: rest ? ` · ${rest}` : "",
-      sub: SHARED,
-    };
+    const rest = [runs, asks].filter(Boolean).join(" · ");
+    return { tone: "fail", headline: "", highlight: `${broken} cannot run`, tail: rest ? ` · ${rest}` : "", sub: SHARED };
   }
-  if (reserve > 0 || unset > 0) {
-    const warns = [reserve ? `${reserve} at reserve` : "", unset ? `${unset} not set` : ""].filter(Boolean).join(" · ");
-    return {
-      tone: "need",
-      headline: ready ? `${ready} ready · ` : "",
-      highlight: warns,
-      tail: "",
-      sub: SHARED,
-    };
-  }
-  return {
-    tone: "done",
-    headline: "",
-    highlight: `All ${ready} launch jobs ready`,
-    tail: "",
-    sub: SHARED,
-  };
+  if (asks) return { tone: "need", headline: runs ? `${runs} · ` : "", highlight: asks, tail: "", sub: SHARED };
+  return { tone: "done", headline: "", highlight: runs, tail: "", sub: SHARED };
 }
 
 export function draftLine(d: ModelsData | null, form: PickerForm): string {

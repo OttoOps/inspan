@@ -305,9 +305,11 @@ function PickerSection({
     setMsg({ text: "", tone: "" });
   };
   const settled = (sent: string) => setSt((s) => (JSON.stringify(savePayload(s.form)) === sent ? { ...s, dirty: false } : s));
+  const nothingToPick = !!data && readiness.kind === "unset" && !data.providers?.length && !data.pools?.length;
   const saveOff = !data || busy || held || !formValid(data, form);
   const clearOff = !data || busy || !canClear(data, slot);
   const line = data ? currentLine(data, slot) : null;
+  const bad = line?.bad && readiness.kind === "broken";
   const ovrs = !revealOverrides && p.overrides ? overrideLines(data, p.overrides) : [];
   const exceptions = !revealOverrides || slot === "ask"
     ? []
@@ -388,12 +390,11 @@ function PickerSection({
           {readiness.kind === "unset" ? (
             readiness.detail && <p className="md-answer-line md-unset-val">{readiness.detail}</p>
           ) : line ? (
-            <p className={line.bad ? "md-answer-line bad" : "md-answer-line"}>
-              {line.bad ? (
+            <p className={bad ? "md-answer-line bad" : "md-answer-line"} title={readiness.source ? `Source: ${readiness.source}` : undefined}>
+              {bad ? (
                 <span className="md-cause-inline">
                   <Glyph state="fail" />
                   <span>{readiness.cause || line.text}</span>
-                  {readiness.cause && readiness.source && <span className="md-ans-src">{readiness.source}</span>}
                 </span>
               ) : (
                 <span className="md-ans-main">{formatModelChoice(data?.[slot], data)}</span>
@@ -403,7 +404,7 @@ function PickerSection({
             <p className="md-answer-line md-loading-val">Loading…</p>
           )}
 
-          {!line?.bad && readiness.cause && (
+          {!bad && readiness.cause && (
             <p className="md-cause">
               <Glyph state="fail" />
               <span>{readiness.cause}</span>
@@ -458,7 +459,7 @@ function PickerSection({
             data-picker-toggle=""
             aria-expanded={expanded}
             aria-controls={id("drawer")}
-            disabled={busy || (expanded && cur.dirty)}
+            disabled={busy || (expanded ? cur.dirty : nothingToPick)}
             onClick={toggle}
           >
             {expanded ? (cur.dirty ? "Editing" : "Done") : "Change"}
@@ -468,7 +469,7 @@ function PickerSection({
 
       {ovrs.length > 0 && (
         <div className="md-ovr">
-          <span className="md-ovr-k">Overrides</span>
+          <span className="md-ovr-k">Except in</span>
           <ul>
             {ovrs.map((o, i) => (
               <li key={i} className={o.bad ? "bad" : undefined}>

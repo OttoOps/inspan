@@ -108,6 +108,13 @@ describe("ModelPickers", () => {
     expect(within(sec("Ask box")).queryByRole("button", { name: "Use workflow default" })).toBeNull();
   });
 
+  it("turns Change off while there is nothing to pick from", async () => {
+    renderWithStore(<ModelPickers focus={null} askHeld={false} />, { api: { models: async () => ({ providers: [], pools: [] }) as ModelsView } });
+    expect(await screen.findByText("No T3 instance is enabled. Turn on a provider in T3 to pick models.")).toBeVisible();
+    expect(btn("Ticket launches", "Change")).toBeDisabled();
+    expect(within(sec("Ticket launches")).getByText("Not set")).toBeVisible();
+  });
+
   it("shows a clear before-and-after diff with Discard and Save when editing", async () => {
     const user = userEvent.setup();
     await setup();

@@ -8,7 +8,7 @@ import { SKIN_WORD } from "../theme/prefs";
 import { CONF_GROUPS, errorWords, getAt, isObj, type Section } from "./conf";
 import type { ConfModel } from "./model";
 import { asModelsData, SLOTS } from "./models";
-import { launchLead, slotReadiness, type SlotReadiness } from "./readiness";
+import { launchLead, pctWord, slotReadiness, type SlotReadiness } from "./readiness";
 import { UsageGauge } from "./UsageGauge";
 import { flowLimits } from "./sections";
 import { PANEL_TITLES, SHORTCUTS, type Destination } from "./search";
@@ -35,10 +35,8 @@ function queueLabel(m: ConfModel) {
 
 function gauges(r: SlotReadiness) {
   const all = r.isPool ? r.poolPips : [{ id: r.slot, name: "", usageLeft: r.usageLeft, reserve: r.reserve, kind: r.kind }];
-  return all.flatMap((g) => (g.usageLeft === null ? [] : [{ ...g, usageLeft: g.usageLeft }])).slice(0, 4);
+  return all.flatMap((g) => (g.usageLeft === null ? [] : [{ ...g, usageLeft: g.usageLeft }])).slice(0, 3);
 }
-
-const gaugeWords = (r: SlotReadiness) => (r.isPool ? r.poolPips.map((p) => `${p.name} ${p.note}`).join(", ") : r.detail);
 
 export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }: Props) {
   const prefs = useOptionalPrefs()?.prefs;
@@ -103,7 +101,7 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
         <div>
           <div className="conf-home-head">
             <h4>Shared board</h4>
-            <span className="conf-scope">Everyone · Saved</span>
+            <span className="conf-scope">For everyone</span>
           </div>
           <div className="conf-list">{board.sections.map(([sec]) => sec === "browser" ? null : row(sec))}</div>
         </div>
@@ -165,8 +163,14 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
                 <span className="conf-launch-name">{item.label}</span>{" "}
                 <span className="conf-destination-hint conf-launch-model"><bdi>{value}</bdi></span>
                 <span className="conf-launch-meter">
-                  {gauges(r).map((g) => <UsageGauge key={g.id} usageLeft={g.usageLeft} reserve={g.reserve} kind={g.kind} />)}
-                  {gauges(r).length > 0 && <span className="sr">{gaugeWords(r)}</span>}
+                  {gauges(r).map((g) => (
+                    <span key={g.id} data-kind={g.kind} title={g.name || undefined}>
+                      <UsageGauge usageLeft={g.usageLeft} reserve={g.reserve} kind={g.kind} />
+                      {g.name && <span className="sr">{`${g.name} `}</span>}
+                      {pctWord(g.usageLeft)}
+                      <span className="sr"> left </span>
+                    </span>
+                  ))}
                 </span>
                 <span className="md-pill conf-launch-pill" data-kind={r.kind}>
                   <Glyph state={r.mark} />
@@ -183,20 +187,23 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
         <div className="conf-home-personal">
           <div className="conf-home-head">
             <h4><Icon name="themeSystem" />This browser only</h4>
-            <span className="conf-scope">Applies immediately</span>
+            <span className="conf-scope">Applies at once</span>
           </div>
           <div className="conf-personal-strip">
             <button type="button" className="conf-personal-tile" onClick={() => onJump(SHORTCUTS.appearance)}>
               <span className="conf-personal-k">{SHORTCUTS.appearance.label}</span>{" "}
               <span className="conf-personal-v">{mode}</span>
+              <Icon name="chevron" />
             </button>
             <button type="button" className="conf-personal-tile" onClick={() => onJump(SHORTCUTS.layout)}>
               <span className="conf-personal-k">{SHORTCUTS.layout.label}</span>{" "}
               <span className="conf-personal-v">{layout}</span>
+              <Icon name="chevron" />
             </button>
             <button type="button" className="conf-personal-tile" onClick={() => onJump(SHORTCUTS.density)}>
               <span className="conf-personal-k">{SHORTCUTS.density.label}</span>{" "}
               <span className="conf-personal-v">{prefs.density === "compact" ? "On" : "Off"}</span>
+              <Icon name="chevron" />
             </button>
           </div>
         </div>
@@ -205,7 +212,7 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
       <div className="conf-home-section">
         <div className="conf-home-head">
           <h4><Icon name="settings" />Shared board</h4>
-          <span className="conf-scope">Everyone · Save to apply</span>
+          <span className="conf-scope">For everyone</span>
         </div>
         <div className="conf-list">
           {shortcut({ sec: "themes", label: "Themes" }, "Colors for everyone")}
