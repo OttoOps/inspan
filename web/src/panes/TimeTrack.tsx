@@ -415,6 +415,13 @@ export function HourLoom({
   );
 }
 
+export function spanText(first: StoryStep, last: StoryStep): string {
+  const span = first.iso ? age(first.iso, last.at) : "";
+  const took = span === "now" ? "<1m" : span;
+  const path = first.label === last.label ? last.label : `${first.label} → ${last.label}`;
+  return took ? `${took} · ${path}` : path;
+}
+
 export function TicketLane({
   steps,
   windowStart,
@@ -508,7 +515,7 @@ export function TicketLane({
       {steps.length >= 2 ? (
         <div className="af-lane-foot">
           <span className="af-lane-arc num">
-            {`${first!.step.label} ${first!.step.iso ? age(first!.step.iso, now) : ""} → ${last!.step.label}`}
+            {spanText(first!.step, last!.step)}
           </span>
           {n > 0 ? (
             <button
@@ -519,8 +526,7 @@ export function TicketLane({
               title={history}
               onClick={onFlip}
             >
-              {open ? `Hide ${n}` : `+${n}`}
-              {open ? null : <span className="af-more-w">{" earlier"}</span>}
+              {open ? `Hide ${n}` : `+${n} earlier`}
             </button>
           ) : null}
         </div>
