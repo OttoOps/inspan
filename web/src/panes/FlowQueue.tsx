@@ -23,6 +23,7 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import { rowIn, useFocusBack, type Back } from "./focusBack";
 import { usePaneMemory } from "./memory";
+import { MAP_FOCUS } from "./queueMap";
 import { useNodeTarget } from "./nodeTarget";
 import { ThreadLink } from "./NeedsYou";
 import { safeUrl } from "./needs";
@@ -334,6 +335,7 @@ export function sharedSetting(waits: readonly (WaitReason | null | undefined)[])
 
 function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedAction = false, closures = false, target }: RowProps) {
   const { current, inspect } = useInspector();
+  const [focus, setFocus] = usePaneMemory<string | null>(MAP_FOCUS, null);
   const id = issueId(i);
   const gh = safeUrl(i.url);
   const click = (e: MouseEvent<HTMLLIElement>) => {
@@ -361,6 +363,16 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
       <span className="fq-n num" aria-hidden={n ? undefined : true}>
         {n || ""}
       </span>
+      {node ? (
+        <button type="button" className="fq-trace" aria-label={`Trace ${id} in the queue`} aria-pressed={focus === node.id} onClick={() => {
+          setFocus(node.id);
+          requestAnimationFrame(() => {
+            const path = document.querySelector<HTMLElement>(".qp");
+            path?.focus({ preventScroll: true });
+            path?.scrollIntoView?.({ block: "nearest" });
+          });
+        }}><Icon name="graph" /></button>
+      ) : null}
       <span className="fq-1">
         <span className="fq-l" title={id}>
           {gh ? (
@@ -820,24 +832,26 @@ export function FlowQueue() {
       </div>
       <div className="fq-strip" {...menuOn}>
         <section className="fq-col" data-col="ready" aria-labelledby="fq-ready-h" data-empty={!v.queue.length && (v.blocked.length || v.skipped.length) ? "" : undefined}>
-          <h3 className="fq-h" id="fq-ready-h">
-            <Mark state="launch" word="Ready" />
-            <span className="fq-why meta">{unknown && !filter.on ? `${waits.length} · Wait reasons unknown` : readyWhy(v.queue)}</span>
-            {filter.on ? <span className="fq-hn num">{filter.count(readyRows.length, v.queue.length)}</span> : null}
-          </h3>
-          {unknown && filter.on ? (
-            <p className="fq-share">Wait reasons unknown for all {waits.length}.</p>
-          ) : readyShare && setting && readyRows[0] ? (
-            <div className="fq-common">
-              <details>
-                <summary>Why they wait</summary>
-                <p className="fq-share">{readyShare.line}</p>
-                <WaitGo l={{ kind: "setting", key: setting }} row={readyRows[0].i} near={[]} />
-              </details>
-            </div>
-          ) : readyShare ? (
-            <p className="fq-share">{readyShare.line}</p>
-          ) : null}
+          <div className="fq-ready-head">
+            <h3 className="fq-h" id="fq-ready-h">
+              <Mark state="pr-green" word="Ready" />
+              <span className="fq-why meta">{unknown && !filter.on ? `${waits.length} · Wait reasons unknown` : readyWhy(v.queue)}</span>
+              {filter.on ? <span className="fq-hn num">{filter.count(readyRows.length, v.queue.length)}</span> : null}
+            </h3>
+            {unknown && filter.on ? (
+              <p className="fq-share">Wait reasons unknown for all {waits.length}.</p>
+            ) : readyShare && setting && readyRows[0] ? (
+              <div className="fq-common">
+                <details>
+                  <summary>Why they wait</summary>
+                  <p className="fq-share">{readyShare.line}</p>
+                  <WaitGo l={{ kind: "setting", key: setting }} row={readyRows[0].i} near={[]} />
+                </details>
+              </div>
+            ) : readyShare ? (
+              <p className="fq-share">{readyShare.line}</p>
+            ) : null}
+          </div>
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (

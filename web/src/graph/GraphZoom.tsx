@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, type KeyboardEvent } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { Ctx } from "../inspector/model";
 import { projectCue } from "../panes/projects";
@@ -6,10 +6,12 @@ import { useGlide } from "../layout/glide";
 import { Tick } from "../layout/Lead";
 import { STATES, STATUS_LABEL } from "../panes/glance";
 import { usePaneMemory } from "../panes/memory";
+import { Glyph } from "../panes/Mark";
+import { firstSlot, MAP_FOCUS, occupants, type Occupant } from "../panes/queueMap";
 import { ProjectStatus } from "../panes/ProjectStatus";
 import { refKey, shortRef } from "../panes/needs";
 import type { RowMenuHandlers } from "../shell/RowMenu";
-import { quietGroups, zoomBanner, zoomName, zoomOpen, zoomTarget, zoomTile, type ZGroup, type ZoomMode, type ZoomModel } from "./zoom";
+import { quietGroups, zoomBanner, zoomLead, zoomName, zoomOpen, zoomTarget, zoomTile, type ZGroup, type ZoomMode, type ZoomModel } from "./zoom";
 
 const STEP: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -1e9, End: 1e9 };
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -46,6 +48,7 @@ export function ZoomBar({
   onExpand: (id: string) => void;
   onCritical: () => void;
 }) {
+  const [, setFocus] = usePaneMemory<string | null>(MAP_FOCUS, null);
   const target = zoomTarget(m, mode, open, top);
   const scale = mode === "all" ? undefined : `${plural(m.open, "issue", "issues")} · ${plural(m.edges, "edge", "edges")} · ${plural(m.active, "active initiative", "active initiatives")}`;
   return (
@@ -64,7 +67,7 @@ export function ZoomBar({
         </button>
       </span>
       {top ? (
-        <button type="button" className="ni-btn gzcp" aria-label={`Critical path: ${shortRef(top.id)} (${held} held)`} title={`${shortRef(top.id)} holds ${held}`} aria-pressed={!!lead && refKey(lead.id) === refKey(top.id)} onClick={onCritical}>
+        <button type="button" className="ni-btn gzcp" aria-label={`Critical path: ${shortRef(top.id)} (${held} held)`} title={`${shortRef(top.id)} holds ${held}`} aria-pressed={!!lead && refKey(lead.id) === refKey(top.id)} onClick={() => { setFocus(top.id); onCritical(); }}>
           Critical path
         </button>
       ) : null}
@@ -109,6 +112,18 @@ export function GraphZoom({
   const g = mode === "expanded" ? m.groups.find((x) => x.id === open) : undefined;
   const x = g ? zoomOpen(m, g, top, trace, ctx) : null;
   const compact = mode === "expanded";
+  const [focus, setFocus] = usePaneMemory<string | null>(MAP_FOCUS, null);
+  const byGroup = useMemo(() => {
+    const map = new Map<string, Occupant[]>();
+    const v = ctx.fx.view;
+    if (v?.enabled && !ctx.source.graphStale) {
+      for (const slot of occupants(ctx.source, v)) {
+        const id = m.owner.get(refKey(slot.id));
+        if (id) map.set(id, [...(map.get(id) ?? []), slot]);
+      }
+    }
+    return map;
+  }, [m, ctx]);
   const quiet = new Set(quietGroups(m));
   const [kept, setKept] = usePaneMemory("graph:quiet", false);
   const wanted = [...quiet].some((q) => q.id === open || (!!hits && q.nodes.some((n) => hits.has(n.id))));
@@ -140,8 +155,17 @@ export function GraphZoom({
   const tile = (grp: ZGroup) => {
     const t = zoomTile(m, grp, ctx);
     const on = mode === "expanded" && open === grp.id;
+    const slots = byGroup.get(grp.id) ?? [];
+    const pick = () => {
+      const lead = zoomLead(grp, top, null, ctx);
+      const first = lead?.id ?? firstSlot(slots)?.key ?? grp.live?.rows.find(r => r.cards.length)?.n?.id ?? grp.nodes.find(n => n.state !== "closed")?.id;
+      setFocus(on ? null : first ?? null);
+      onTile(grp.id);
+    };
     const out = !!hits && !grp.nodes.some((n) => hits.has(n.id));
-    const said = `${on ? "Collapse" : "Expand"} ${t.said}${out ? ". outside the filter" : ""}`;
+    const used = `${slots.length} slot${slots.length === 1 ? "" : "s"}`;
+    const slotNames = slots.map(s => `${s.label} · ${s.word}`).join(", ");
+    const said = `${on ? "Collapse" : "Expand"} ${t.said}${slots.length ? `. ${used}. ${slotNames}` : ""}${out ? ". outside the filter" : ""}`;
     const low = quiet.has(grp);
     const project = m.projects.get(grp.id);
     const why = project ? projectCue(project) : t.why;
@@ -150,17 +174,27 @@ export function GraphZoom({
     const named = (ids: readonly string[]) => [...new Set(ids)].map((id) => m.projects.get(id)?.short ?? id).join(" and ");
     const holds = grp.out.length ? `Holds up ${named(grp.out.map((e) => e.toG))}` : !t.why && grp.in.length ? `Waiting on ${named(grp.in.map((e) => e.fromG))}` : "";
     return (
-      <button key={grp.id} type="button" className={cls} data-group={grp.id} data-key={grp.id} data-state={project?.state} aria-expanded={on} aria-label={said} title={said} onClick={() => onTile(grp.id)}>
+      <button key={grp.id} type="button" className={cls} data-group={grp.id} data-key={grp.id} data-state={project?.state} aria-expanded={on} aria-label={said} title={said} onClick={pick}>
         <span className="gz1">
           <span className={t.short.includes("#") ? "iname" : "iname ttl"}>{t.short}</span>
           <ProjectStatus x={t} />
         </span>
+        {!compact && slots.length ? (
+          <span className="gz-slots" title={slotNames}>
+            {used}
+            {slots.slice(0, 5).map(s => (
+              <span key={s.key} className={`s-${s.state}`} data-focus={s.key === focus || s.id === focus || undefined}>
+                <Glyph state={s.state} mins={s.mins} />
+              </span>
+            ))}
+          </span>
+        ) : null}
         {compact || low ? null : (
           <span className="gz-prog">
             {t.total ? (
-              <span className="gz-bar" aria-hidden="true">
-                <span style={{ width: `${Math.min(100, (t.done / t.total) * 100)}%` }} />
-              </span>
+              <svg className="gz-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
+                <rect height="4" width={Math.min(100, (t.done / t.total) * 100)} />
+              </svg>
             ) : null}
             <span className="num">
               <Tick n={(t.facts[0] ?? "").replace(/ done$/, "")} />
@@ -231,14 +265,14 @@ export function GraphZoom({
               {x.note}
             </span>
             {x.off ? <span className="gzoff">{x.off}</span> : null}
-            <button type="button" className="ni-btn" data-quiet="" onClick={onCollapse}>
+            <button type="button" className="ni-btn" data-quiet="" onClick={() => { setFocus(null); onCollapse(); }}>
               Collapse group
             </button>
           </div>
           {m.projects.get(g.id)?.why ? <p className="gz-detail">{m.projects.get(g.id)?.why}</p> : null}
           <div className="gzcols">
             {x.cols.map(([h, list], i) => (
-              <section key={i} className="gzcol" aria-labelledby={`${head}-${i}`}>
+              <section key={i} className="gzcol" data-empty={!list.length || undefined} aria-labelledby={`${head}-${i}`}>
                 <h4 id={`${head}-${i}`}>{h}</h4>
                 {list.length ? (
                   <div className="gzl">
@@ -254,7 +288,7 @@ export function GraphZoom({
                           data-issue={n.id}
                           data-inspected={inspected(n.id) ? "true" : undefined}
                           aria-label={`${n.said}${out ? ", outside the filter" : ""}`}
-                          onClick={(e) => onInspect(n.id, e.currentTarget)}
+                          onClick={(e) => { setFocus(n.id); onInspect(n.id, e.currentTarget); }}
                         >
                           <span className="xk">
                             {n.label}

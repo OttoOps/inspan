@@ -255,6 +255,9 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Row fades in | It is new |
 | Drawer grows out of a row | The drawer belongs to that row |
 | The same ticket lights up in every pane | These rows are one piece of work |
+| Lines meeting at Flow slots | Each ticket uses one slot. The heavier line traces the ticket selected for details. |
+| Slot marks beside a project | Its occupied flow slots, in the same order as the list above. The outline follows the selected ticket. |
+| Branches from an issue | Issues waiting on it. Only the ones with no other known condition count as released when it closes. |
 | Dot beside a Triage report | Filed in the last 24 hours |
 | Solid glyph | Yours or broken: the amber diamond is a decision and the red triangle is a failure or blocker, the same shape in every pane. Every other state is drawn in outline |
 | Weight `650` on a row | The row waits on you or is broken. Healthy rows stay at `500` |
