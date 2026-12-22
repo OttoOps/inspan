@@ -272,6 +272,20 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
 
 const PR_PILLS: ReadonlySet<MarkState> = new Set(["pr-green", "alert", "pr-review"]);
 
+export function ticketCounts(rows: readonly Pick<IssueRow, "st" | "watcher">[]) {
+  const counts = new Map<RowState | "watcher", number>();
+  for (const r of rows) {
+    const key = r.watcher ? "watcher" : r.st;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const rest = [...counts].flatMap(([key, n]) => {
+    if (key === "run" || key === "idle") return [];
+    const state = key === "watcher" ? (n === 1 ? "watcher" : "watchers") : key === "done" ? key : TIX_TALLY[key];
+    return [`${n} ${state}`];
+  });
+  return { total: rows.length, running: counts.get("run") ?? 0, idle: counts.get("idle") ?? 0, rest: rest.join(" · ") };
+}
+
 export function tixTally(g: IssueGroup, by: TixBy, open = false): string {
   const n = g.rows.length;
   const out = [`${n} ${n === 1 ? "ticket" : "tickets"}`];

@@ -79,6 +79,19 @@ describe("Issues in progress pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0 None open");
   });
 
+  it("keeps the first ticket clue beside comparable counts and distinguishes epic watchers from workers", async () => {
+    const { user } = await mount({ tree: epicTree() });
+    const counts = (gid: string) => [...head(gid).querySelectorAll(".ix-counts > *")].map((n) => n.textContent);
+    expect(counts(EPIC)).toEqual(["4", "1", "2", "1 watcher"]);
+    expect(counts("repo:acme/ledger")).toEqual(["1", "0", "1", ""]);
+    expect(counts("ad_hoc")).toEqual(["3", "1", "2", ""]);
+    expect(head(EPIC).querySelector(".ix-hd-peek")).toHaveTextContent("Ticket 12");
+    await user.click(head(EPIC));
+    expect(head(EPIC).querySelector(".ix-hd-peek")).toBeNull();
+    expect(counts(EPIC)).toEqual(["4", "1", "2", "1 watcher"]);
+    expect(row("th-12")).toBeVisible();
+  });
+
   it("names the moving work first on the phone and takes a tap to its row", async () => {
     const tree = [ticket(1, { repo: null, title: "Rotate the keys", status: "failed" }), ticket(12, { title: "feat(api): page the feed", workers: [worker("w-12", { status: "running" })] })];
     const flow = flowWith([rollup("run-1")], [node(12, "run-1")]);

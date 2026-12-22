@@ -84,7 +84,7 @@ describe("panes under the board filter", () => {
     const { find } = await mount({ tree: [ticket(13, { title: "Style the cards" })], cards: [] });
     await find("zzzqqq");
     expect(within(pane("prs")).getByText("No pull requests match the filter.")).toBeInTheDocument();
-    expect(within(pane("needs")).getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
+    expect(within(pane("needs")).getByText("All clear.")).toBeInTheDocument();
     expect(within(pane("needs")).getByText("No cards match the filter.")).toBeInTheDocument();
   });
 

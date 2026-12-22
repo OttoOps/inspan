@@ -427,6 +427,9 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .nc-btn.nc-edit { height: auto; min-height: 0; margin-right: 6px; padding: 0 6px; font-size: 12.5px; line-height: 18px; vertical-align: top; }
 
 .all-clear { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.nc-hold:has(> .all-clear) { flex-flow: row wrap; align-items: center; }
+.nc-hold:has(> .all-clear) > :not(.all-clear, .nc-snoozed), .nc-hold > .nc-snoozed:has(.nc-snz-list) { flex-basis: 100%; }
+.nc-hold > .all-clear { padding: 4px; border: 0; background: none; color: var(--done); }
 .all-clear .ico { flex: none; }
 .all-clear-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 

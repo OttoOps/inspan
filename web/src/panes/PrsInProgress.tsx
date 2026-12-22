@@ -88,6 +88,7 @@ function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump
   const full = member && name !== title ? `${name}, ${title}` : title;
   const parent = prParent(r);
   const pt = titleOf(r.t);
+  const subject = pt && title !== pt ? pt : undefined;
   const src = r.w ?? r.t;
   const at = src.upAt && Date.parse(src.upAt) ? src.upAt : null;
   const url = r.pr ? safeUrl(r.pr.url) : null;
@@ -116,6 +117,7 @@ function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump
       data-usual={usual ? "" : undefined}
       style={pinStyle(pinned)}
       aria-label={`${badge}${tag}: ${full}, ${r.s.word}, of ${parent}`}
+      aria-description={subject}
       onClick={click}
     >
       <div className="pr-1">
@@ -151,8 +153,9 @@ function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump
         ) : null}
       </div>
       <div className="pr-2">
-        <span className="pr-p" title={r.t.issue ?? r.t.label} data-said={(!pt || pt === title) && badge.endsWith(parent) ? "" : undefined}>
-          {parent + (pt && pt !== title ? ` ${pt}` : "")}
+        <span className="pr-p" title={[r.t.issue ?? r.t.label, subject].filter(Boolean).join(" · ")} data-said={badge.endsWith(parent) ? "" : undefined}>
+          {parent}
+          {subject ? <span className="pr-parent-name"> {subject}</span> : null}
         </span>
         {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" /> : null}
         <span className="pr-age num" title={at ?? src.lastUp ?? undefined}>

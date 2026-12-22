@@ -33,6 +33,7 @@ import {
   prChip,
   rowAt,
   stateWord,
+  ticketCounts,
   ticketPill,
   TIX_BY,
   TIX_BY_WORD,
@@ -527,6 +528,18 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   );
 }
 
+function Totals({ rows }: { rows: readonly IssueRow[] }) {
+  const { total, running, idle, rest } = ticketCounts(rows);
+  return (
+    <span className="ix-counts num" aria-hidden="true">
+      <b>{total}</b>
+      <span data-zero={!running ? "" : undefined}>{running}</span>
+      <span data-zero={!idle ? "" : undefined}>{idle}</span>
+      <span>{rest}</span>
+    </span>
+  );
+}
+
 function Tally({ text }: { text: string }) {
   const parts = text.split(" · ");
   const lone = parts[0] === "1 ticket" && parts.length === 2 && /^1 \D/.test(parts[1]!);
@@ -547,6 +560,7 @@ function Tally({ text }: { text: string }) {
 function Group({
   g,
   by,
+  columns,
   open,
   quietOpen,
   deco,
@@ -557,6 +571,7 @@ function Group({
 }: {
   g: IssueGroup;
   by: TixBy;
+  columns: boolean;
   open: boolean;
   quietOpen: boolean;
   deco: ReadonlyMap<string, RowDeco>;
@@ -570,8 +585,8 @@ function Group({
   const shown = tixTally(g, by, open);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
   const keys = open ? "" : groupKeys(g, project && project.silent !== null ? ctx.read : null);
-  const names = open ? [] : g.rows.flatMap((r) => (r.watcher ? [] : [taskTitle(titleOf(r.t) || "")])).filter((x) => x && x !== project?.short);
-  const peek = names[0] ? names[0] + (names.length > 1 ? ` and ${names.length - 1} more` : "") : "";
+  const first = !open && g.items.find(({ r }) => r && !r.watcher && titleOf(r.t))?.r;
+  const peek = first ? taskTitle(titleOf(first.t) || "") : "";
   const q = g.quiet;
   const one = q.length === 1 ? q[0] : undefined;
   const oneTitle = one ? titleOf(one.t) : "";
@@ -611,12 +626,13 @@ function Group({
           </span>
           {g.sub ? <span className="ix-hd-sub">{g.sub}</span> : null}
           {keys ? <span className="ix-hd-keys">{keys}</span> : null}
-          {peek ? (
-            <span className="ix-hd-peek" aria-hidden="true">
+          {peek && peek !== (project?.short || g.name) ? (
+            <span className="ix-hd-peek" title={peek} aria-hidden="true">
               {peek}
             </span>
           ) : null}
         </span>
+        {columns ? <Totals rows={g.rows} /> : null}
         <span className="ix-hd-r num">
           <Tally text={shown} />
         </span>
@@ -943,6 +959,8 @@ export function IssuesInProgress() {
 
   const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, projects, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
+  const frame = shownL.current?.groups ?? L.groups;
+  const columns = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);
   const goTo = (g: IssueGroup, r: IssueRow) => {
     setRunningOpen(false);
     land.current = r.key;
@@ -1036,11 +1054,23 @@ export function IssuesInProgress() {
           }}
           onFocusCapture={pins.reveal}
         >
+          {columns ? (
+            <div className="ix-cols" aria-hidden="true">
+              <span>Initiative</span>
+              <span className="ix-counts">
+                <span>Tickets</span>
+                <span>Running</span>
+                <span>Idle</span>
+                <span />
+              </span>
+            </div>
+          ) : null}
           {L.groups.map((g) => (
             <Group
               key={g.id}
               g={g}
               by={by}
+              columns={columns}
               open={isOpen(g)}
               quietOpen={quietOpen(g)}
               deco={L.deco}
