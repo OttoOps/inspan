@@ -644,18 +644,20 @@ Each open board ticket takes execution slots by what it is doing:
 |---|---|
 | An epic's watcher, as the ticket cap counts it | 0 |
 | Paused ([`wf.pause`](globals.md#wf) or the board's Pause) | 0 |
-| Not paused, with no open worker | 1 |
-| Not paused, with open workers | one per open worker that is not paused, at least 1 |
+| [Idle](#idle-tickets) for `flow.idleReleaseMinutes` | 0 |
+| Any other, with no open worker | 1 |
+| Any other, with open workers | one per open worker that is not paused, at least 1 |
 
 A launch still waiting to join takes 1, and so does a worker that a ticket
 opened and that has not joined yet. A ticket handing its work to its first
-worker keeps the same 1 slot. A ticket that is idle, or waits on an approval
-or a review, keeps its slot until it is paused or closes.
+worker keeps the same 1 slot. A ticket that waits on an approval or a review
+follows the same idle rule as any other.
 
 The flow queue and [flow runs](globals.md#flow-runs) launch only while both
 budgets have room: a free execution slot under `maxActiveWork` and a free
 ticket slot under `maxTicketsTotal`. At either cap the flow holds, and it
-picks again when a ticket or worker closes or a ticket is paused. A launch
+picks again when a ticket or worker closes, a ticket is paused, or one has
+been idle long enough. A launch
 by hand, from the Launch form, `wf.launchTicket` or `wf.dispatch`, checks
 `maxTicketsTotal` alone. The execution cap is soft for a ticket's own
 workers: `wf.openChild` never refuses a second or later worker, so a ticket
@@ -668,6 +670,32 @@ or waiting on a person, without holding back the flow. With
 execution slots and the flow waits; pausing one of them frees a pick, while a
 ticket running two workers fills both slots on its own. See
 [ADR 0028](https://github.com/OttoOps/inspan/blob/main/docs/adr/0028-execution-slots-beside-the-ticket-cap.md).
+
+### Idle tickets
+
+A ticket is idle when nothing has run in it, or in any open worker under it,
+for `flow.idleReleaseMinutes`. That is two hours unless you set it, with or
+without a `flow` block. An idle ticket takes no [flow slot](#flow-slots) and
+no execution slot, even while it waits on you, so the flow can start something
+else. It takes both back when it or one of its workers runs again, which can
+put the board over `flow.maxTickets` or `maxActiveWork`. Inspan stops nothing
+when that happens, and the flow waits until the count drops.
+
+A ticket keeps its slots while any of these holds for it or an open worker
+under it:
+
+- It is running, has a background task, or waits on another thread. Its idle
+  time starts again when that ends.
+- It opened a worker that has not joined yet.
+- Inspan has not read its thread since the service started, or the last read
+  failed.
+- The last read is more than three watcher passes (`watcherIntervalSecs`) old.
+
+An idle ticket is still open. It counts against `maxTicketsTotal`, its issue
+stays out of the queue, and it still takes one of its
+[flow run](globals.md#flow-runs)'s own slots. Set `idleReleaseMinutes` to `0`
+to keep slots until a ticket is paused or closes. See
+[ADR 0108](https://github.com/OttoOps/inspan/blob/main/docs/adr/0108-release-slots-of-idle-tickets.md).
 
 ### Board
 
@@ -1187,6 +1215,7 @@ leaves the flow queue and launching off.
 | `optIn.label` | unset | Optional label filter for the launch queue. When set, only open issues with this label enter `queue`, `blocked` or `skipped`. Other open issues still appear in the dependency graph so transitive blocker chains stay intact. |
 | `optIn.milestone` | unset | Optional milestone title filter for the launch queue, matched ignoring case. When both `optIn.label` and `optIn.milestone` are set, an issue must match both. When `optIn` is omitted, any open issue in a covered repo can enter the queue. |
 | `maxTickets` | unset | Enables the launch queue and caps how many [flow slots](#flow-slots) can be in use at once, from 1 to [`maxActiveWork`](#execution-slots), which is [`maxTicketsTotal`](#the-ticket-cap) when unset. Required when `launch` is `ask` or `auto`. Omit it for graph-only repository overrides. It is also the default slot count of a [flow run](globals.md#flow-runs). |
+| `idleReleaseMinutes` | `120` | How many minutes nothing may run in a ticket and its open workers before it frees its flow slot and its [execution slots](#execution-slots). A whole number; `0` never frees them. See [idle tickets](#idle-tickets). |
 | `launch` | `ask` when `maxTickets` is set, else `off` | How a free slot launches the next ready issue: `ask` raises a launch card, `auto` launches it, and `off` launches nothing. A [flow run](globals.md#flow-runs)'s members launch on their own under `ask` too, and nothing launches under `off`. |
 | `serializeFileConflicts` | `false` | When `true`, serializes `fileConflict` pairs: holds an issue out of `queue` while a conflicting ticket is running, and prevents colliding ready issues from launching or being offered at the same time (keeping the higher-priority issue in queue order). |
 
@@ -1235,6 +1264,8 @@ runs:
 - It isn't an epic's watcher, as [the ticket cap](#the-ticket-cap) describes
   one.
 - It isn't paused.
+- It isn't [idle](#idle-tickets), so something ran in it or one of its open
+  workers within `idleReleaseMinutes`.
 
 A ticket you launch by hand follows the same rule: it takes a slot when its
 issue is in the flow, even when that puts the flow over `maxTickets`, and none

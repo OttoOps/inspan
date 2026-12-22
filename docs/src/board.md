@@ -69,7 +69,8 @@ Below 641 px it shortens to "3/4 slots · 2 running".
 - **execution slots** is the [execution slots](config.md#execution-slots)
   in use out of `maxActiveWork`. A ticket takes one per unpaused worker,
   launching workers included, and at least one. A launch still waiting to
-  join takes one, and a paused ticket or an epic watcher takes none.
+  join takes one, and a paused ticket, an [idle](config.md#idle-tickets) one
+  or an epic watcher takes none.
 - **workers running** counts the running workers under open tickets.
 
 Click or tap the summary, or press Enter or Space on it, for its details.
@@ -914,12 +915,12 @@ included, however many issues, initiatives or runs the board holds:
   then the rest in queue order. Its `repo#n` links to GitHub and its title
   opens it in [the inspector](#the-inspector). The line under it is the
   server's `next` for that issue, such as "Ready. Waits until a flow ticket
-  finishes or is paused: 3 of 3 flow slots are in use.", and names no start
-  time. An issue held by a paused or cancelled run, or a stalled run member,
-  is passed over, and with launch off the summary says nothing starts on its
-  own. When the Flow queue's first row already marks this issue as next, the
-  summary leaves it to that row and keeps it for screen readers. A next issue
-  further down the queue is named in both. With
+  finishes, is paused or stays idle for 120 minutes: 3 of 3 flow slots are in
+  use.", and names no start time. An issue held by a paused or cancelled run,
+  or a stalled run member, is passed over, and with launch off the summary
+  says nothing starts on its own. When the Flow queue's first row already
+  marks this issue as next, the summary leaves it to that row and keeps it for
+  screen readers. A next issue further down the queue is named in both. With
   nothing ready, it says why:
   every ready issue is held by a flow run (marked Paused when paused runs
   hold them all, Held otherwise), every issue waits on other work
@@ -1757,7 +1758,8 @@ see the overview.
 - The worker count covers the whole board. On busy boards, **Running**
   names the projects if they fit and account for every running worker.
   Select it to see the workers. A ticket can be active without a worker.
-  A waiting ticket can still hold an execution slot.
+  A waiting ticket holds its execution slot until it has been
+  [idle](config.md#idle-tickets) for `flow.idleReleaseMinutes`.
 - **Last hour** counts recorded merges and ticket starts. A busy board
   can show just the latest event and its age. Open that event for the
   timeline and source links. A merge can have a title, a linked ticket
@@ -2350,6 +2352,9 @@ limit follows the ticket cap. **Ask first** and **Automatic** require a
 **Flow ticket limit**. A ticket you launch by hand always counts toward the
 ticket cap, and toward the flow limit only when its issue is
 [in the flow](config.md#flow-slots).
+**Release idle slots after** sets how long a ticket and its workers may run
+nothing before it [frees its slots](config.md#idle-tickets). Enter `0` to keep
+them.
 Open **Ticket cap & execution slots** to see the valid slot range and
 adjust both limits. **Off** keeps the queue visible and stops new launches
 from Flow, including those in runs. To turn the queue off too, choose
@@ -4564,7 +4569,8 @@ cards while the run is active or paused, and every run launch counts against
 A ticket takes one `maxTickets` slot and one ticket slot, however many
 sub-issues or workers it runs. The flow also needs a free
 [execution slot](config.md#execution-slots) under `maxActiveWork`, where a
-ticket takes one slot per open worker, and a paused ticket none. Picks,
+ticket takes one slot per open worker, and a paused or
+[idle](config.md#idle-tickets) ticket none. Picks,
 launch-card answers and every other ticket launch run one at a time, and a pick
 holds the board lock while it counts the open tickets and decides, so two
 launches can't both fill the same slot. A launch from the Launch tickets box
