@@ -1910,20 +1910,31 @@ impl Wf {
         Ok((tickets, cards))
     }
 
-    async fn tell_started(&self, run: &FlowRun) -> Result<Vec<String>> {
-        let mut tries = 1;
-        let (_g, read) = loop {
-            if tries == NOTICE_TRIES {
-                let g = self.lock.lock().await;
-                break (g, self.notice_read(run.seq).await?);
-            }
-            let early = self.notice_read(run.seq).await?;
+    async fn keep_confirmed_watchers(&self, run: &FlowRun, read: &NoticeRead) -> Result<()> {
+        let _g = self.lock.lock().await;
+        if self.rename_basis() == read.basis {
+            let (watchers, _) = self.epic_watchers(run, &read.renames)?;
+            self.add_run_watchers(&run.id(), &watchers.into_iter().map(|(t, _)| t).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+
+    async fn locked_notice_read(&self, seq: i64) -> Result<(tokio::sync::MutexGuard<'_, ()>, Option<NoticeRead>)> {
+        for _ in 1..NOTICE_TRIES {
+            let early = self.notice_read(seq).await?;
             let g = self.lock.lock().await;
-            match early {
-                Some(read) if self.still_current(run.seq, &read)? => break (g, Some(read)),
-                _ => tries += 1,
+            if let Some(read) = early
+                && self.still_current(seq, &read)?
+            {
+                return Ok((g, Some(read)));
             }
-        };
+        }
+        let g = self.lock.lock().await;
+        Ok((g, self.notice_read(seq).await?))
+    }
+
+    async fn tell_started(&self, run: &FlowRun) -> Result<Vec<String>> {
+        let (_g, read) = self.locked_notice_read(run.seq).await?;
         let Some(NoticeRead { fresh, renames, .. }) = read.filter(|r| r.fresh.holds()) else {
             return Ok(Vec::new());
         };
@@ -2017,7 +2028,7 @@ impl Wf {
         Ok(canon_key(&self.run_aliases(), &epic_key(epic)?))
     }
 
-    fn run_aliases(&self) -> HashMap<String, String> {
+    pub(crate) fn run_aliases(&self) -> HashMap<String, String> {
         let mut aliases = self.repo_aliases_snapshot();
         for k in self.unchecked_github_repos() {
             aliases.remove(&k);
@@ -2121,6 +2132,21 @@ impl Wf {
         self.recheck_run_chain(slugs).await;
     }
 
+    pub(crate) async fn recheck_launch_slugs(&self, slugs: &[String]) {
+        let _publish = PublishRepoChanges::new(self);
+        let before = self.repo_aliases_snapshot();
+        self.recheck_run_chain(slugs).await;
+        for slug in self.unchecked_github_repos() {
+            if let Some(canonical) = before.get(&slug) {
+                self.keep_unanswered_github_repo_alias(&slug, canonical);
+            }
+        }
+    }
+
+    pub(crate) fn rechecks_launches(&self) -> Result<bool> {
+        Ok(self.epic_preview_on() && self.flow_runs()?.iter().any(FlowRun::holds))
+    }
+
     async fn recheck_run_chain(&self, slugs: &[String]) {
         let deadline = tokio::time::Instant::now() + EPIC_PREVIEW;
         let mut asked: Vec<String> = Vec::new();
@@ -2187,16 +2213,19 @@ impl Wf {
             match ln.identity.issue.as_deref().and_then(parse_github_issue_only) {
                 Some(issue) => slugs.push(issue.scope),
                 None => {
-                    let live = self.live_of(&ln.child).unwrap_or(Value::Null);
-                    if let Some(repo) = self.place(ln.project.as_deref(), &live).0.as_str() {
-                        slugs.push(repo.to_string());
-                    }
-                    slugs.extend(parse_github_issue_only(&ln.label).map(|i| i.scope));
-                    slugs.extend(ln.label.split_once('#').map(|(name, _)| name.to_string()));
+                    slugs.extend(self.label_slugs(&ln.child, &ln.label, ln.project.as_deref()));
                 }
             }
         }
         slugs
+    }
+
+    pub(crate) fn label_slugs(&self, thread: &str, label: &str, project: Option<&str>) -> Vec<String> {
+        let live = self.live_of(thread).unwrap_or(Value::Null);
+        let repo = self.place(project, &live).0.as_str().map(String::from);
+        let full = parse_github_issue_only(label).map(|i| i.scope);
+        let short = label.split_once('#').map(|(name, _)| name.to_string());
+        repo.into_iter().chain(full).chain(short).collect()
     }
 
     pub(crate) fn run_watch(&self) -> Result<RunWatch> {
@@ -3188,7 +3217,11 @@ impl Wf {
             self.save_run_keeping_notice(&mut run, notice.is_some() && !retry).await?;
         }
         let mut opt_out = None;
-        if action == RunAction::Cancel && !run.opted_in.is_empty() {
+        let cleaned = action == RunAction::Cancel && !run.opted_in.is_empty();
+        if cleaned {
+            if let Some((_, read)) = &notice {
+                self.keep_confirmed_watchers(&run, read).await?;
+            }
             let (outcomes, pending) = self.run_opt_out(&run).await?;
             run.opted_in = pending;
             self.save_run_keeping_notice(&mut run, false).await?;
@@ -3200,11 +3233,19 @@ impl Wf {
         }
         drop(held);
         self.flow_event(&format!("Flow run {} {word} for {}", run.id(), run.target));
-        if let Some((epic, read)) = notice {
-            let _g = self.lock.lock().await;
-            if self.find_run(&run.id())?.unheard {
+        if let Some((epic, read)) = notice
+            && self.find_run(&run.id())?.unheard
+        {
+            let (_g, read) = match cleaned {
+                true => self.locked_notice_read(run.seq).await?,
+                false => (self.lock.lock().await, Some(read)),
+            };
+            if let Some(NoticeRead { fresh, renames, .. }) = read
+                && self.find_run(&run.id())?.unheard
+            {
+                let epic = self.run_epic_ref(&fresh)?.unwrap_or(epic);
                 let body = cancelled_body(&run, &epic);
-                if !self.tell_watchers(&run, &read.renames, &body, Some("the run was cancelled")).await?.is_empty() {
+                if !self.tell_watchers(&fresh, &renames, &body, Some("the run was cancelled")).await?.is_empty() {
                     self.save_heard(&run)?;
                 }
             }

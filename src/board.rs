@@ -15,7 +15,7 @@ use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
 use crate::escalate::{CardEscalation, EscalateAct};
 use crate::field;
-use crate::flow::FlowPick;
+use crate::flow::{FlowPick, canonicalize_repo};
 use crate::flow_run::{EpicHolding, EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer, map_run_offer};
 use crate::flow_triage::ThreadStop;
 use crate::harness::{
@@ -1907,7 +1907,11 @@ pub(crate) struct Own<'a> {
     swap: Option<&'a Swap>,
 }
 
-impl Own<'_> {
+impl<'a> Own<'a> {
+    pub(crate) fn swapping(swap: &'a Swap) -> Self {
+        Own { claim: None, swap: Some(swap) }
+    }
+
     fn claims(&self) -> &[u64] {
         self.claim.as_slice()
     }
@@ -2658,6 +2662,36 @@ pub(crate) fn project_identity_github_repo(project: &Value) -> ProjectGithubRepo
     ProjectGithubRepo::Unknown
 }
 
+fn same_issue_slug_by(canonical: impl Fn(&str) -> String, a: &str, b: &str) -> bool {
+    if same_issue_slug(a, b) {
+        return true;
+    }
+    match (parse_github_issue_only(a), parse_github_issue_only(b)) {
+        (Some(ia), Some(ib)) => ia.key == ib.key && canonical(&ia.scope).eq_ignore_ascii_case(&canonical(&ib.scope)),
+        _ => false,
+    }
+}
+
+struct HeldIssue {
+    label: String,
+    issue: Option<String>,
+    node: Option<String>,
+    why: &'static str,
+}
+
+impl HeldIssue {
+    fn is(&self, label: &str, issue: Option<&str>, same: impl Fn(&str, &str) -> bool) -> bool {
+        match (issue, self.issue.as_deref()) {
+            (Some(a), Some(b)) => same(a, b),
+            _ => self.label == label || issue.is_some_and(|a| same(a, &self.label)),
+        }
+    }
+
+    fn has_node(&self, node: Option<&str>) -> Option<bool> {
+        self.node.as_deref().zip(node).map(|(a, b)| a == b)
+    }
+}
+
 fn same_issue_slug(a: &str, b: &str) -> bool {
     match (parse_issue_only(a), parse_issue_only(b)) {
         (Some(ia), Some(ib)) if ia.tracker == Tracker::Jira && ib.tracker == Tracker::Jira => {
@@ -3026,13 +3060,22 @@ impl Wf {
         *revisions.entry(key.clone()).or_default() += 1;
         let mut aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
         let mut confirmed = self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner());
-        if requested.eq_ignore_ascii_case(canonical) {
-            aliases.remove(&key);
-            confirmed.insert(key);
+        let old = if requested.eq_ignore_ascii_case(canonical) {
+            confirmed.insert(key.clone());
+            aliases.remove(&key)
         } else {
             confirmed.remove(&key);
-            aliases.insert(key, canonical.to_string());
+            aliases.insert(key, canonical.to_string())
+        };
+        drop((aliases, confirmed));
+        if old.is_some_and(|old| !old.eq_ignore_ascii_case(canonical)) {
+            self.forget_nodes_placed_in(requested);
         }
+    }
+
+    fn forget_nodes_placed_in(&self, repo: &str) {
+        let mut nodes = self.issue_nodes.lock().unwrap_or_else(|e| e.into_inner());
+        nodes.retain(|_, (at, _)| !at.eq_ignore_ascii_case(repo));
     }
 
     pub(crate) fn forget_github_repo_alias(&self, repo: &str) {
@@ -3043,8 +3086,11 @@ impl Wf {
     fn drop_github_repo_alias(&self, revisions: &mut HashMap<String, u64>, repo: &str) {
         let key = repo.to_ascii_lowercase();
         *revisions.entry(key.clone()).or_default() += 1;
-        self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        let old = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
         self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        if old.is_some() {
+            self.forget_nodes_placed_in(repo);
+        }
     }
 
     pub(crate) fn mark_github_repo_unchecked(&self, repo: &str) {
@@ -3052,6 +3098,14 @@ impl Wf {
         let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
         *revisions.entry(key.clone()).or_default() += 1;
         self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
+    }
+
+    pub(crate) fn keep_unanswered_github_repo_alias(&self, repo: &str, canonical: &str) {
+        let key = repo.to_ascii_lowercase();
+        let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
+        if self.unchecked_github_repos().contains(&key) && !self.repo_identities().contains_key(&key) {
+            self.write_github_repo_alias(&mut revisions, repo, canonical);
+        }
     }
 
     pub(crate) fn stored_github_repo_answer_is(&self, repo: &str, canonical: &str) -> bool {
@@ -3141,18 +3195,7 @@ impl Wf {
     }
 
     pub(crate) fn same_issue_slug(&self, a: &str, b: &str) -> bool {
-        if same_issue_slug(a, b) {
-            return true;
-        }
-        match (parse_github_issue_only(a), parse_github_issue_only(b)) {
-            (Some(ia), Some(ib)) => {
-                ia.key == ib.key
-                    && self
-                        .canonical_github_repo(&ia.scope)
-                        .eq_ignore_ascii_case(&self.canonical_github_repo(&ib.scope))
-            }
-            _ => false,
-        }
+        same_issue_slug_by(|repo| self.canonical_github_repo(repo), a, b)
     }
 
     pub(crate) async fn discover_github_repos(&self) -> Result<DiscoveredRepos> {
@@ -4553,32 +4596,62 @@ impl Wf {
         Ok(rows)
     }
 
+    fn held_as(&self, label: &str, issue: Option<&str>, node: Option<&str>, own: Own<'_>) -> Result<Vec<HeldIssue>> {
+        let links = self.store.children(BOARD, true)?.into_iter().map(|l| HeldIssue {
+            label: l.label,
+            issue: l.identity.issue,
+            node: l.identity.issue_node,
+            why: "is already on the board; close or finish it before launching it again",
+        });
+        let pending = self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD && !own.swaps(p));
+        let pending = pending.map(|p| HeldIssue {
+            label: p.label,
+            issue: p.identity.issue,
+            node: p.identity.issue_node,
+            why: "was launched and has not joined yet; the board reports it if it never does",
+        });
+        let claims = self.claimed_launches(own.claims()).into_iter().map(|c| HeldIssue {
+            label: c.label,
+            issue: Some(c.issue),
+            node: c.node,
+            why: "is launching now; it shows on the board once it launches",
+        });
+        let same = |a: &str, b: &str| self.same_issue_slug(a, b);
+        Ok(links
+            .chain(pending)
+            .chain(claims)
+            .filter(|h| h.has_node(node) != Some(false) && h.is(label, issue, same))
+            .collect())
+    }
+
     fn ensure_not_on_board(&self, label: &str, issue: Option<&str>, node: Option<&str>, own: Own<'_>) -> Result<()> {
-        let same = |l: &str, i: Option<&str>| match (issue, i) {
-            (Some(a), Some(b)) => self.same_issue_slug(a, b),
-            _ => l == label || issue.is_some_and(|a| self.same_issue_slug(a, l)),
-        };
-        let elsewhere = |a: Option<&str>| a.zip(node).is_some_and(|(a, b)| a != b);
-        let moved = |l: &Link| elsewhere(l.identity.issue_node.as_deref());
-        let links = self.store.children(BOARD, true)?;
-        if let Some(l) = links.iter().find(|l| same(&l.label, l.identity.issue.as_deref()) && !moved(l)) {
-            bail!("{} is already on the board; close or finish it before launching it again", l.label);
+        let held = self.held_as(label, issue, node, own)?;
+        let Some(first) = held.first() else { return Ok(()) };
+        let aliases = if self.rechecks_launches()? { self.run_aliases() } else { self.repo_aliases_snapshot() };
+        let same = |a: &str, b: &str| same_issue_slug_by(|repo| canonicalize_repo(&aliases, repo), a, b);
+        match held.iter().find(|h| h.has_node(node) == Some(true) || h.is(label, issue, same)) {
+            Some(h) => bail!("{} {}", h.label, h.why),
+            None => bail!(
+                "GitHub could not confirm whether {} is {}, which the board holds; try launching it again later",
+                issue.unwrap_or(label),
+                first.label
+            ),
         }
-        let pending = self.store.pending_all()?;
-        if let Some(p) = pending.iter().find(|p| {
-            p.parent == BOARD
-                && !own.swaps(p)
-                && same(&p.label, p.identity.issue.as_deref())
-                && !elsewhere(p.identity.issue_node.as_deref())
-        }) {
-            bail!("{} was launched and has not joined yet; the board reports it if it never does", p.label);
+    }
+
+    pub(crate) async fn recheck_launch(&self, issue: &Issue, node: Option<&str>, own: Own<'_>) -> Result<()> {
+        if !self.epic_preview_on() {
+            return Ok(());
         }
-        if let Some(c) = self
-            .claimed_launches(own.claims())
-            .into_iter()
-            .find(|c| same(&c.label, Some(&c.issue)) && !elsewhere(c.node.as_deref()))
-        {
-            bail!("{} is launching now; it shows on the board once it launches", c.label);
+        let (label, slug) = (issue.label(), issue.slug());
+        let held = self.held_as(&label, Some(&slug), node, own)?;
+        if held.iter().any(|h| h.has_node(node) == Some(true) || h.is(&label, Some(&slug), same_issue_slug)) {
+            return Ok(());
+        }
+        let held = held.iter().filter_map(|h| parse_github_issue_only(h.issue.as_deref().unwrap_or(&h.label)));
+        let slugs: Vec<String> = held.chain([issue.clone()]).map(|i| i.scope).collect();
+        if slugs.len() > 1 {
+            self.recheck_launch_slugs(&slugs).await;
         }
         Ok(())
     }
@@ -5610,6 +5683,7 @@ impl Wf {
                 if routing.github_parts().is_none() {
                     return Ok(None);
                 }
+                self.recheck_launch(&routing, node, Own::default()).await?;
                 self.ticket_cap_full_rechecked(Own::default()).await?;
                 let _g = self.lock.lock().await;
                 if self.ensure_not_on_board(&routing.label(), Some(&routing.slug()), node, Own::default()).is_err()

@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, LaunchArgs, NewCard, Prelaunch, Swap, board_join_call, card_text, parse_github_issue_only};
+use crate::board::{
+    BOARD, LaunchArgs, NewCard, Own, Prelaunch, Swap, board_join_call, card_text, parse_github_issue_only,
+};
 use crate::harness::{Delivery, Message, Thread};
 use crate::issues::issue_key;
 use crate::store::{DroppedLaunch, Pending, PendingExpect};
@@ -103,6 +105,9 @@ impl Wf {
             self.node_still_at_slug(seen).await?
         };
         let slug = seen.identity.issue.clone().unwrap_or_default();
+        if let Some(issue) = parse_github_issue_only(&slug) {
+            self.recheck_launch(&issue, node.as_deref(), Own::swapping(&swap)).await?;
+        }
         let claim = self.claim_held_launch(&slug, node.as_deref())?;
         let epic = match &claim {
             Some(c) => Box::pin(c.preview()).await,

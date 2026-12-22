@@ -1832,7 +1832,9 @@ those lookups while it holds neither the board lock nor the flow's pick lock,
 so a slow GitHub answer holds up no join or pick. When the run, its
 repositories, or where GitHub places its issues changed while they ran, a
 finish or notice waits for the next pick, and a start or cancel looks again,
-the third time while it holds the lock. A launch reads
+the third time while it holds the lock. A cancel that removes opt-in labels
+looks once more after that cleanup, so its notice skips a ticket that took
+the epic's old slug in the meantime. A launch reads
 the launched issue's own node ID and joins the run whose epic has it at the
 same issue number.
 Each ticket a run tells, each ticket launched on its epic while it is open,
@@ -1868,6 +1870,18 @@ and keeps the saved one only while the slug still points at that issue;
 otherwise the retry carries no node ID and matches by slug. When that read
 fails while another ticket or launch holds the slug, the retry is refused and
 the stuck launch stays on the board to retry again.
+
+While a run is active or paused, a launch can match an open ticket, or
+another launch, only because Inspan remembers one repository as another's new
+name. When that name leads to a repository of the run's epic, Inspan asks
+GitHub about it again before the launch, for up to 6 seconds. The launch goes
+through when the old name now belongs to another repository, and is refused
+as a duplicate when GitHub still redirects it. When GitHub cannot answer, or
+finds no repository under that name, the launch is refused with a message to
+try again later. A ticket that joins by label alone, such as
+`acme/widgets#10` or `widgets#10`, gets the names it can stand for checked
+the same way before it can be flagged the run's watcher. With `flow.launch`
+off, neither check runs.
 
 A launch that carries a node ID reads its slug's node ID again after its run
 preview, just before it takes a label and briefs T3. When the slug now points

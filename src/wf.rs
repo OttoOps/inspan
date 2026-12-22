@@ -1361,7 +1361,7 @@ impl Wf {
                 launch_id: None,
                 profile,
             };
-            self.recheck_board_issue(&args).await;
+            self.recheck_board_issue(me, &args, thread.as_ref()).await;
             let joined = self.bind(me, args, thread.as_ref(), true).await?;
             return Ok(json!({"thread": me, "role": a.role, "root": false, "parent": joined["parent"],
                 "label": joined["label"], "watcher": self.watcher_line()}));
@@ -1474,7 +1474,8 @@ impl Wf {
         self.config().check_role(&a.role)?;
         checked_identity("join", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
         crate::slots::checked_profile("join", a.profile.as_deref())?;
-        self.recheck_board_issue(&a).await;
+        let thread = self.read_thread(me).await.ok();
+        self.recheck_board_issue(me, &a, thread.as_ref()).await;
         if a.parent == BOARD
             && a.launch_id.is_some()
             && let Some(p) =
@@ -1485,15 +1486,22 @@ impl Wf {
         {
             bail!("wf.join: this thread does not match the pending launch of {}", p.label);
         }
-        let thread = self.read_thread(me).await.ok();
         self.bind(me, a, thread.as_ref(), false).await
     }
 
-    async fn recheck_board_issue(&self, a: &JoinArgs) {
-        if a.parent == BOARD
-            && let Some(issue) = a.issue.as_deref().and_then(crate::board::parse_github_issue_only)
-        {
-            self.recheck_run_slugs(&[issue.scope]).await;
+    async fn recheck_board_issue(&self, me: &str, a: &JoinArgs, thread: Option<&Value>) {
+        if a.parent != BOARD {
+            return;
+        }
+        let slugs = match a.issue.as_deref() {
+            Some(issue) => crate::board::parse_github_issue_only(issue).map(|i| i.scope).into_iter().collect(),
+            None if self.epic_preview_on() => {
+                self.label_slugs(me, &a.label, thread.and_then(|t| t["projectId"].as_str()))
+            }
+            None => Vec::new(),
+        };
+        if !slugs.is_empty() {
+            self.recheck_run_slugs(&slugs).await;
         }
     }
 
