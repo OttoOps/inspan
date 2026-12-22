@@ -6,13 +6,11 @@
   pointer-events: none;
 }
 .done-dock[data-full] { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
-.done-dock > .nc-alert.nc-toast { max-width: none; animation: done-in var(--spring-move); }
-@keyframes done-in { from { opacity: 0; transform: translateY(-14px); } }
+.done-dock > .nc-alert.nc-toast { max-width: none; transition: opacity var(--spring-move), translate var(--spring-move); }
+.done-dock > .nc-alert.nc-toast[data-leaving] { opacity: 0; translate: 0 -14px; transition: opacity var(--spring-tint), translate var(--spring-tint); }
+@starting-style { .done-dock > .nc-alert.nc-toast { opacity: 0; translate: 0 -14px; } }
 @media (max-width: 720px) {
   .done-dock { left: 16px; width: auto; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .done-dock > .nc-alert.nc-toast { animation: none; }
 }
 .nc-alert.nc-toast {
   flex: none; max-width: min(460px, 100%); flex-wrap: wrap; pointer-events: auto;

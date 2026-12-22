@@ -182,7 +182,10 @@
 .md-drawer {
   border-top: 1px solid var(--hairline);
   background: var(--surface-receded);
+  transition: opacity var(--spring-move), translate var(--spring-move);
 }
+.md-drawer[data-leaving] { opacity: 0; translate: 0 10px; transition: opacity var(--spring-tint), translate var(--spring-tint); }
+@starting-style { .md-drawer { opacity: 0; translate: 0 10px; } }
 .md-editor {
   display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-md); padding: 14px 16px 16px;
