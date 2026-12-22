@@ -315,7 +315,7 @@ function FullMessage({
   const led = !!card.ask && sought?.how === "action" && sought.i === 0;
   const parts = ok && !raw ? gateParts(options, shown, !led) : { ask: null, why: [], subs: [], blocks: [] };
   const act = sought?.text ?? card.text;
-  const full = ok ? parseAsk({ text: act, label: card.label, prUrl: sought ? null : card.prUrl, repo: card.repo }, true, false) : ask;
+  const full = sought ? parseAsk({ text: act, label: card.label, prUrl: null, repo: card.repo }, true, false) : ask;
 
   const fx = useMemo(() => new FlowIndex(flowOn ? flowData : null), [flowData, flowOn]);
   const pill = useMemo(() => tilePr(card), [card]);
@@ -359,10 +359,11 @@ function FullMessage({
   const ageText = age(card.at, now) || card.atLocal;
   const rawWriter = (msg.state === "ok" && msg.from) || "";
   const safeFrom = rawWriter && !/^(?:mcp:|wf\.|t3\.|th-|thread-)/i.test(rawWriter) ? rawWriter : "";
-  const writer = card.worker?.label || safeFrom || "";
+  const from = card.worker?.label || safeFrom;
+  const writer = from === ref ? "" : from;
 
   const cleanedDetail = useMemo(() => {
-    if (ok || esc) return "";
+    if (sought || esc || (ok && within(card.text, shown))) return "";
     const base = pair ? pair.note : rawContext;
     const cleaned = base
       .replace(/\s*-\s*["“][^"”]+["”]:\s*.*$/s, "")
@@ -372,7 +373,7 @@ function FullMessage({
     if (askNorm(cleaned) === askNorm(headAskText)) return "";
     if (facts.checks.some((x) => x.sign === "pass") && /^checks are green\.?$/i.test(cleaned)) return "";
     return cleaned;
-  }, [ok, esc, pair, rawContext, headAskText, facts.checks]);
+  }, [ok, sought, esc, card.text, shown, pair, rawContext, headAskText, facts.checks]);
 
   const hasDetails = !!card.handle && !(ok && !raw && parts.blocks.length === 0);
   const nothingMore =
