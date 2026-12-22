@@ -87,13 +87,7 @@ function StepNode({ x, y, tone, size = 1 }: { x: number; y: number; tone: StoryT
   }
   if (tone === "fail") {
     const r = 5 * size;
-    const d = 2.4 * size;
-    return (
-      <g className="af-node-fail">
-        <circle className="af-node-halo" cx={x} cy={y} r={r} />
-        <path className="af-node-x" d={`M ${x - d} ${y - d} L ${x + d} ${y + d} M ${x + d} ${y - d} L ${x - d} ${y + d}`} />
-      </g>
-    );
+    return <polygon className="af-node-fail" points={`${x},${y - r} ${x + r},${y + r * 0.8} ${x - r},${y + r * 0.8}`} />;
   }
   if (tone === "done") {
     const s = 3 * size;
@@ -104,6 +98,14 @@ function StepNode({ x, y, tone, size = 1 }: { x: number; y: number; tone: StoryT
     return <path className="af-node-pause" d={`M ${x - 1.5} ${y - h} V ${y + h} M ${x + 1.5} ${y - h} V ${y + h}`} />;
   }
   return <circle className="af-node-mark" cx={x} cy={y} r={2.8 * size} />;
+}
+
+function Key({ tone }: { tone: StoryTone }) {
+  return (
+    <svg className="af-key" data-tone={tone} viewBox="0 0 8 8" aria-hidden="true">
+      <StepNode x={4} y={4} tone={tone} />
+    </svg>
+  );
 }
 
 function MoveItem({ e, links, tickets }: { e: HistoryEvent; links: Links; tickets: readonly Ticket[] }) {
@@ -251,12 +253,14 @@ export function HourLoom({
                       aria-expanded={drawer === "merges"}
                       onClick={() => toggleDrawer("merges")}
                     >
+                      <Key tone="done" />
                       <span className="num">{verdict.merged}</span>
                       <span>{` merged${moves?.span ?? ""}`}</span>
                       <Icon name={drawer === "merges" ? "collapse" : "chevron"} small />
                     </button>
                   ) : (
                     <span className="af-hero-stat" data-tone="done">
+                      <Key tone="done" />
                       <span className="num">{verdict.merged}</span> merged
                     </span>
                   )
@@ -296,6 +300,7 @@ export function HourLoom({
             ) : null}
             {verdict.changed > 0 && hasInteractiveHeadline ? (
               <span className="af-verdict-sub num">
+                <Key tone="move" />
                 {full ? `${verdict.changed}+` : verdict.changed} {verdict.changed === 1 ? "ticket" : "tickets"} changed
               </span>
             ) : null}
@@ -336,7 +341,7 @@ export function HourLoom({
                 );
               })}
               <text className="af-ruler-txt" x={15} y={RULER_Y} textAnchor="middle">
-                &lt;1h
+                &gt;1h
               </text>
               <line className="af-chrono-axis" x1={AXIS_START} x2={endX} y1={BASE_Y} y2={BASE_Y} />
               {vX !== null ? <line className="af-chrono-visit" x1={vX} x2={vX} y1={2} y2={RULER_Y - 11} /> : null}
@@ -515,6 +520,7 @@ export function TicketLane({
               onClick={onFlip}
             >
               {open ? `Hide ${n}` : `+${n}`}
+              {open ? null : <span className="af-more-w">{" earlier"}</span>}
             </button>
           ) : null}
         </div>

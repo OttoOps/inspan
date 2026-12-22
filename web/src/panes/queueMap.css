@@ -121,6 +121,7 @@ button.qp-node:hover { background: var(--surface-hover); }
   grid-column: 3; grid-row: 1; display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
   color: var(--fg-2); background: none; border: none; border-radius: var(--r-md); cursor: pointer;
 }
+@media (hover: hover) { .stack .fq-row:not(:hover, :focus-within) .fq-trace[aria-pressed="false"] { opacity: 0; } }
 .stack .fq-trace:hover, .stack .fq-trace[aria-pressed="true"] { background: var(--surface-hover); color: var(--accent); }
 @media (min-width: 1200px) and (pointer: fine) {
   .qp[data-slot] { margin-inline-start: calc(28.8% + 10px); }

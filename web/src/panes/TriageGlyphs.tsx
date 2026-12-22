@@ -1,4 +1,4 @@
-import type { AgeShape, LaunchRoom, SeverityInfo } from "./triageJudge";
+import type { LaunchRoom, SeverityInfo } from "./triageJudge";
 
 export function SeverityBars({ info }: { info: SeverityInfo }) {
   const bars = info.tier;
@@ -10,14 +10,6 @@ export function SeverityBars({ info }: { info: SeverityInfo }) {
         <rect x="10" y="2" width="3" height="11" rx="1" className={bars >= 3 ? "ni-sev-on" : "ni-sev-off"} />
       </svg>
       <span className="sr">{info.reason}</span>
-    </span>
-  );
-}
-
-export function AgeBar({ shape }: { shape: AgeShape }) {
-  return (
-    <span className="ni-agebar" data-band={shape.band} data-step={shape.step} aria-hidden="true">
-      <span className="ni-agebar-fill" />
     </span>
   );
 }

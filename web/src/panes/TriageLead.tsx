@@ -7,6 +7,7 @@ import { age } from "./needs";
 import { taskTitle } from "./glanceBrief";
 import type { NewBy, NewGroup, NewShow } from "./newIssues";
 import { ageShapeOf, clusterSimilar } from "./triageJudge";
+import { SimilarGlyph } from "./TriageGlyphs";
 
 const DAY = 86_400_000;
 const LANES = 6;
@@ -117,6 +118,7 @@ export function TriageLead({
             <>
               {today ? (
                 <>
+                  <span className="ni-key-new" aria-hidden="true" />
                   <b className="num">{today}</b> new today
                 </>
               ) : (
@@ -125,13 +127,16 @@ export function TriageLead({
               {simCount ? (
                 <>
                   {" · "}
+                  <SimilarGlyph />
                   <b className="num">{simCount}</b> similar
                 </>
               ) : null}
               {agingCount ? (
                 <>
                   {" · "}
-                  <b className="num">{agingCount}</b> waiting 4d+
+                  <span className="ni-key-old">
+                    <b className="num">{agingCount}</b> waiting 4d+
+                  </span>
                 </>
               ) : oldest && n > 1 ? (
                 <>

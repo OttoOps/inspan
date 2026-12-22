@@ -75,7 +75,7 @@ import { CardGo } from "./RefChip";
 import { useSense } from "./sense";
 import { ticketsOf, titleOf, type Ticket } from "./tickets";
 import { TriageFocus, type UndoEntry } from "./TriageFocus";
-import { AgeBar, SeverityBars, SimilarGlyph } from "./TriageGlyphs";
+import { SeverityBars, SimilarGlyph } from "./TriageGlyphs";
 import {
   ageShapeOf,
   arrangeGroupRows,
@@ -606,7 +606,6 @@ function Row({
           <span className="num" title={stamp(when) ?? local ?? undefined}>
             {ago ? again ? <span className="ni-again">{ago}</span> : <Ago text={ago} /> : clock(local)}
           </span>
-          <AgeBar shape={ageShape} />
         </span>
         <span className="ni-th" title={i.threadTitle ?? undefined}>
           {th ? (
@@ -640,7 +639,7 @@ function Row({
           {i.title ? <TaskTitle text={i.title} shared={shared} /> : "Inspect"}
         </button>
         {severity.shortCue && plain ? (
-          <span className="ni-cue" data-tier={severity.tier} title={severity.reason}>
+          <span className="ni-cue" data-tier={severity.tier} data-topic={severity.shortCue === "billing" ? "" : undefined} title={severity.reason}>
             {severity.shortCue}
           </span>
         ) : null}

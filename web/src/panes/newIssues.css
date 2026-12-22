@@ -237,6 +237,9 @@
   color: var(--fg-2);
   font: 600 11.5px/16px var(--sans);
 }
+.ni-key-new { display: inline-block; width: 6px; height: 6px; margin-inline-end: 5px; border-radius: 50%; background: var(--fg-2); vertical-align: 1px; }
+.ni-key-old { color: var(--pause); }
+.ni-lead .ni-sim-ico { margin-inline-end: 3px; vertical-align: -2px; }
 .ni-sim-ico { width: 13px; height: 13px; flex: none; color: var(--need); }
 .ni-cluster .ni-row { border-bottom-color: color-mix(in srgb, var(--border) 45%, transparent); }
 .ni-cluster .ni-row:last-child { border-bottom: 0; }
@@ -250,23 +253,6 @@
 .ni-sev[data-tier="2"] .ni-sev-on { fill: var(--fail); }
 .ni-sev[data-tier="1"] .ni-sev-on { fill: var(--accent); }
 
-.ni-agebar {
-  display: inline-flex;
-  align-items: center;
-  width: 24px;
-  height: 4px;
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--track-line) 50%, transparent);
-  overflow: hidden;
-  flex: none;
-}
-.ni-agebar-fill { display: block; height: 100%; border-radius: var(--r-pill); background: var(--fg-3); width: 22%; }
-.ni-agebar[data-step="1"] .ni-agebar-fill { width: 18%; }
-.ni-agebar[data-step="2"] .ni-agebar-fill { width: 32%; }
-.ni-agebar[data-step="3"] .ni-agebar-fill { width: 48%; }
-.ni-agebar[data-step="4"] .ni-agebar-fill { width: 64%; }
-.ni-agebar[data-step="5"] .ni-agebar-fill { width: 82%; background: var(--pause); }
-.ni-agebar[data-step="6"] .ni-agebar-fill { width: 100%; background: var(--pause); }
 
 .ni-room {
   display: inline-flex;
@@ -371,6 +357,7 @@
   font: 600 11px/1 var(--sans);
   white-space: nowrap;
 }
+.ni-cue[data-topic] { background: var(--surface-2); color: var(--fg-2); }
 .ni-sim-chip {
   flex: none;
   display: inline-flex;
