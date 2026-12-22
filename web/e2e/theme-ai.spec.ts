@@ -72,9 +72,10 @@ test("customizes with AI from Shift+D in three steps, or two with Describe a cha
     const clear = async () => (await tabs.boundingBox())!.y - (await toast.boundingBox())!.y - (await toast.boundingBox())!.height;
     expect(await clear()).toBeGreaterThanOrEqual(0);
     const row = (await tabs.boundingBox())!.height;
-    await tabs.getByRole("tab").evaluateAll((els) => els.forEach((el) => (el.style.fontSize = "24px")));
+    await tabs.evaluate((el, h) => (el.style.minHeight = `${h * 2}px`), row);
     expect((await tabs.boundingBox())!.height).toBeGreaterThan(row * 1.5);
     await expect.poll(clear).toBeGreaterThanOrEqual(0);
+    await tabs.evaluate((el) => (el.style.minHeight = ""));
   }
   await toast.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Restored the previous theme.")).toBeVisible();
