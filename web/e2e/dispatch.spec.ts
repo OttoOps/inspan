@@ -1190,6 +1190,13 @@ test.describe("phone", () => {
     const box = await item.boundingBox();
     const first = await row.boundingBox();
     expect(box && first && box.y < first.y).toBe(true);
+    await expect(item.locator(".ini-inv-progress")).toContainText("1 open");
+    await expect(page.locator('tr[data-init="repo:acme/ledger"]')).toHaveCount(0);
+    const project = item.getByRole("button", { name: "View project acme/ledger" });
+    await project.tap();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(project).toBeFocused();
     const go = item.getByRole("button", { name: /^Inspect / });
     expect(await go.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
