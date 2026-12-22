@@ -238,12 +238,13 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
 }
 
 export interface Pin {
+  open: boolean;
   h: number;
   lines: number;
 }
 
 export interface HeldHeights {
-  pin: (key: string) => Pin | undefined;
+  pin: (key: string, open: boolean) => Pin | undefined;
   free: (e: ReactMouseEvent<HTMLElement>) => void;
   reveal: (e: FocusEvent<HTMLElement>) => void;
 }
@@ -260,7 +261,10 @@ function measure(r: HTMLElement, title: string): Pin | null {
   const t = r.querySelector<HTMLElement>(title);
   const lh = t ? parseFloat(getComputedStyle(t).lineHeight) : NaN;
   const lines = t && lh > 0 ? Math.max(1, Math.round(t.getBoundingClientRect().height / lh)) : 2;
-  return { h, lines };
+  const open = r.hasAttribute("data-open");
+  const story = r.querySelector<HTMLElement>(":scope > .story");
+  const expanded = open ? story?.querySelector(".story-facts")?.getBoundingClientRect().height : 0;
+  return { open, h: h + (expanded ?? 0) - (story?.getBoundingClientRect().height ?? 0), lines };
 }
 
 export function useHeldHeights(held: boolean, list: () => HTMLElement | null, row: string, title: string, id: (key: string) => string = same): HeldHeights {
@@ -326,7 +330,7 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
     if (!held || !el) return;
     for (const r of el.querySelectorAll<HTMLElement>(row)) {
       const k = id(r.dataset.key ?? "");
-      if (!k || (pins.current.has(k) && !loose.current.has(k))) continue;
+      if (!k || (pins.current.get(k)?.open === r.hasAttribute("data-open") && !loose.current.has(k))) continue;
       const p = measure(r, title);
       if (p) pins.current.set(k, p);
       loose.current.delete(k);
@@ -359,7 +363,11 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
     bump();
   };
 
-  return { pin: (key) => (held ? pins.current.get(id(key)) : undefined), free, reveal };
+  const pin = (key: string, open: boolean) => {
+    const p = held ? pins.current.get(id(key)) : undefined;
+    return p?.open === open ? p : undefined;
+  };
+  return { pin, free, reveal };
 }
 
 interface HoldArea<E extends HTMLElement> {

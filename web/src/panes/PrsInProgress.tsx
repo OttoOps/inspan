@@ -99,7 +99,6 @@ type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 interface Stories {
   open: (key: string) => boolean;
   flip: (key: string, name: string) => void;
-  loose: (key: string) => boolean;
 }
 
 function Row({ r, now, jump, pin, usual, member, project, stories }: { project?: PrGroup; r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean; member: boolean; stories: Stories }) {
@@ -118,7 +117,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
   const at = r.s.card?.at ?? (src.upAt && Date.parse(src.upAt) ? src.upAt : null);
   const url = r.pr ? safeUrl(r.pr.url) : null;
   const sopen = stories.open(r.key);
-  const pinned = stories.loose(r.key) ? undefined : pin(r.key);
+  const pinned = pin(r.key, sopen);
   const stage = prStage(r);
   const checks = prChecks(r.pr);
   const note = noteOf(r.t);
@@ -377,7 +376,6 @@ export function PrsInProgress() {
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
   const [said, setSaid] = useState("");
   const [sopen, setSopen] = usePaneMemory("prs:story", NO_STORIES);
-  const unpinned = useRef(new Set<string>());
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
@@ -511,13 +509,11 @@ export function PrsInProgress() {
   };
   const stories: Stories = {
     open: (key) => sopen.has(idOf(key)),
-    loose: (key) => unpinned.current.has(idOf(key)),
     flip: (key, name) => {
       const k = idOf(key);
       const next = new Set(sopen);
       const was = next.delete(k);
       if (!was) next.add(k);
-      unpinned.current.add(k);
       setSopen(next);
       setSaid(`${name} ${was ? "folded" : "unfolded"}.`);
     },

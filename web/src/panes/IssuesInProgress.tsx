@@ -176,7 +176,6 @@ interface RowCtx {
   jump: (card: PlacedCard, from: HTMLElement | null) => void;
   sopen: ReadonlySet<string>;
   flipStory: (key: string, label: string) => void;
-  loose: (key: string) => boolean;
   external: ReadonlySet<string>;
   projects: ReadonlyMap<string, Project> | null;
   read: number;
@@ -376,7 +375,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
     </span>
   );
   const sopen = ctx.sopen.has(r.key);
-  const pinned = ctx.loose(r.key) ? undefined : ctx.pin(r.key);
+  const pinned = ctx.pin(r.key, sopen);
   const sid = useId();
   const stage = ticketStage(t);
   const quietFor = sinceMins(t, ctx.now);
@@ -793,7 +792,6 @@ export function IssuesInProgress() {
   const [folds, setFolds] = usePaneMemory("issues:folds", NO_FOLDS);
   const [quiet, setQuiet] = usePaneMemory("issues:quiet", NO_QUIET);
   const [sopen, setSopen] = usePaneMemory("issues:story", NO_WORKERS);
-  const unpinned = useRef(new Set<string>());
   const [said, setSaid] = useState("");
   const [err, setErr] = usePaneMemory<string | null>("issues:error", null);
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
@@ -963,7 +961,6 @@ export function IssuesInProgress() {
       const next = new Set(sopen);
       const was = next.delete(key);
       if (!was) next.add(key);
-      unpinned.current.add(key);
       setSopen(next);
       setSaid(`${label} ${was ? "folded" : "unfolded"}.`);
     },
@@ -1061,7 +1058,7 @@ export function IssuesInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const ctx: RowCtx = { now, busy, act, jump, sopen, flipStory, loose: (k) => unpinned.current.has(k), external, projects, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
+  const ctx: RowCtx = { now, busy, act, jump, sopen, flipStory, external, projects, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
   const frame = shownL.current?.groups ?? L.groups;
   const comparable = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);

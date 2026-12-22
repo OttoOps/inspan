@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fromMenu, holdStream, liveStream, pane, watchCsp } from "./board";
+import { fromMenu, holdStream, liveStream, pane, phoneSection, showEveryDecision, watchCsp } from "./board";
 import {
   ASKS,
   ATTENTION_AMBER,
@@ -77,9 +77,8 @@ async function audit(page: Page, label: string, amber = `${NAV_AMBER}, ${ATTENTI
 
 async function eachPane(page: Page, phone: boolean, label: string, check: (where: string) => Promise<void>) {
   if (!phone) return check(label);
-  const bar = page.getByRole("tablist", { name: "Board sections" });
   for (const [id, name] of Object.entries(TABS)) {
-    await bar.getByRole("tab", { name }).click();
+    await phoneSection(page, name);
     await expect(pane(page, id)).toBeVisible();
     await check(`${label} ${id}`);
   }
@@ -100,9 +99,10 @@ for (const size of [...DESKTOP, PHONE]) {
     test(`holds the Dispatch hierarchy at ${name}`, async ({ page, isMobile }) => {
       test.skip(isMobile !== phone, phone ? "the phone size runs on the phone project" : "desktop sizes run on the desktop project");
       await open(page, { ...size, theme });
+      if (phone) await showEveryDecision(page);
       await expect(pane(page, "needs").locator("article.nc")).toHaveCount(ASKS.length);
       await eachPane(page, phone, name, (where) => audit(page, where));
-      if (phone) await page.getByRole("tablist", { name: "Board sections" }).getByRole("tab", { name: TABS.issues }).click();
+      if (phone) await phoneSection(page, TABS.issues);
       await expectedWaitIsNotFailure(page);
     });
   }
@@ -130,7 +130,16 @@ test("marks a stall and a failure with a shape and a word, apart from an expecte
 
 test("keeps amber off counts that do not count decisions", async ({ page, isMobile }) => {
   await open(page, isMobile ? { ...PHONE } : { width: 1440, height: 900 });
-  const counts = isMobile ? page.getByRole("tablist", { name: "Board sections" }).locator(".side-count") : page.locator("[data-pane] .pane-count");
+  if (isMobile) {
+    await expect(page.locator('.phone-reading[data-tone="due"]')).toHaveText("2 due");
+    await page.locator("#vtab-dispatch").click();
+    const tabs = page.getByRole("tablist", { name: "Board sections" });
+    await expect(tabs.locator(".phone-tab .num:not(:empty)")).toHaveText(["2", "4", "7", "5"]);
+    await expect(tabs.locator('.phone-detail[data-tone="gate"]')).toHaveText(["Waiting", "1 merge gate"]);
+    expect(await strayAmber(page, `${NAV_AMBER}, ${ATTENTION_AMBER}`)).toEqual([]);
+    return;
+  }
+  const counts = page.locator("[data-pane] .pane-count");
   await expect(counts.first()).toBeVisible();
   const urgency = await counts.evaluateAll((els) => els.map((el) => [el.closest("[data-pane], [role=tab]")?.getAttribute("data-pane") ?? el.closest("[role=tab]")?.id ?? "", el.getAttribute("data-urgency")]));
   const needs = urgency.filter(([id]) => /needs/.test(id ?? ""));
@@ -218,6 +227,7 @@ test("keeps the hierarchy with text labels on", async ({ page, isMobile }) => {
   await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
   await eachPane(page, isMobile, "text labels", (where) => audit(page, where));
   if (!isMobile) {
+    await pane(page, "issues").locator('.ix-row[data-key="th-relay-51"] .ix-open').click();
     const pause = pane(page, "issues").locator('.ix-row[data-key="th-relay-51"] .ix-act.icon-btn').first();
     await expect(pause).toContainText(/\w+/);
   }
@@ -259,8 +269,8 @@ test("reports each hierarchy regression the audits guard against", async ({ page
   expect(hid).toBe(true);
   await settle(page);
   const after = await run();
-  expect(after.borders.map((x) => x.where)).toContain("div.ix-row.peeks");
-  expect(after.amber.map((x) => `${x.where} ${x.what}`)).toContain("div.pr-row.peeks background-image");
+  expect(after.borders.map((x) => x.where)).toContain("div.ix-row");
+  expect(after.amber.map((x) => `${x.where} ${x.what}`)).toContain("div.pr-row background-image");
   expect(after.alarms.map((x) => x.what)).toContain("a pill without its shape and word");
   expect(after.answers.length).toBeGreaterThan(0);
   await page.evaluate(() => {
@@ -310,7 +320,8 @@ test("holds an answer and a row action in place while live updates arrive", asyn
 
   const issues = pane(page, "issues");
   const act = issues.locator('.ix-row[data-key="th-relay-51"] .ix-act').first();
-  await issues.locator('.ix-row[data-key="th-relay-51"]').hover();
+  await issues.locator('.ix-row[data-key="th-relay-51"] .ix-open').click();
+  await issues.locator('.ix-row[data-key="th-relay-51"] .story').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
   await act.hover();
   const at = await act.boundingBox();
   const order = () => issues.locator(".ix-group").evaluateAll((els) => els.map((el) => el.getAttribute("data-group")));

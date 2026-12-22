@@ -93,8 +93,8 @@ export const STRUCTURAL: readonly (readonly [string, string])[] = [
   ["button, input, select, textarea", "top,right,bottom,left"],
 ];
 
-export const NAV_AMBER = '.vtab[aria-selected="true"], .side-item[aria-current="page"], .hbtn.is-go';
-export const ATTENTION_AMBER = '.vtab-n[data-hot], [data-pane="needs"] .pane-count, .side-count[data-urgency="gate"], .pane-signal.is-gate, .mark.s-need, .ask-link, .ini-bar .g-need';
+export const NAV_AMBER = '.vtab[aria-selected="true"], .side-item[aria-current="page"]';
+export const ATTENTION_AMBER = '.vtab-n[data-hot], [data-pane="needs"] .pane-count, .side-count[data-urgency="gate"], .pane-signal.is-gate, .mark.s-need, .dc-verdict.s-need, .phone-reading[data-tone="due"], .phone-detail[data-tone="gate"], .ask-link, .ini-bar .g-need';
 
 export interface Paint {
   where: string;
@@ -140,7 +140,7 @@ export async function strayAmber(page: Page, allowed: string): Promise<Paint[]> 
         probe.style.color = `var(${v})`;
         return getComputedStyle(probe).color;
       };
-      const exact = new Set(["--ochre", "--need", "--ochre-bg", "--ochre-bd", "--go", "--go-hover", "--need-fill"].map(resolve));
+      const exact = new Set(["--ochre", "--need", "--ochre-bg", "--ochre-bd", "--need-fill"].map(resolve));
       probe.remove();
       const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
       const inBand = (c: string) => {
@@ -238,13 +238,19 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
       const tinted = [...row.querySelectorAll("*")].filter((el) => seen(el) && alarm.has(getComputedStyle(el).color));
       if (!tinted.length) continue;
       const marks = [...row.querySelectorAll(".mark:is(.s-fail, .s-alert, .s-pause)")];
+      const wordOf = (m: Element) => {
+        const word = m.querySelector(".mark-w");
+        if (!m.closest(".pr-v")) return word;
+        const stage = row.querySelector(".pr-stage");
+        return stage?.textContent === word?.textContent ? stage : null;
+      };
       const shape = marks.some((m) => drawn(m.querySelector(".mark-ico")));
-      const word = marks.some((m) => { const w = m.querySelector(".mark-w"); return !!w && seen(w) && (w.textContent ?? "").trim().length > 1; })
+      const word = marks.some((m) => { const w = wordOf(m); return !!w && seen(w) && (w.textContent ?? "").trim().length > 1; })
         || [...row.querySelectorAll(".ix-hd-w")].some((w) => seen(w) && (w.textContent ?? "").trim().length > 1);
       const half = marks.filter((m) => {
         if (!m.matches(".spill") || !seen(m)) return false;
         const ico = m.querySelector(".mark-ico");
-        const w = m.querySelector(".mark-w");
+        const w = wordOf(m);
         return !(drawn(ico) && w && seen(w) && /\p{L}{2}/u.test(w.textContent ?? ""));
       });
       if (shape && word && !half.length) continue;
