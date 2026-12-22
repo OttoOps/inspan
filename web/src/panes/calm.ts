@@ -1,0 +1,267 @@
+import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
+import type { HistoryEvent } from "../api/generated/HistoryEvent";
+import { changeNum } from "../forge";
+import { hmAt } from "../shell/time";
+import { doneTickets, feedOf, settledItems } from "./activity";
+import type { Attention } from "./attention";
+import { livePr, prVerdict } from "./prs";
+import { wakeTime } from "./snooze";
+import { ticketLive, ticketsOf, type Ticket } from "./tickets";
+
+export type CalmKind = "loading" | "offline" | "filtered" | "clear" | "empty";
+
+export interface AwayMark {
+  kind: "merge" | "start";
+  frac: number;
+}
+
+export interface AwaySummary {
+  merges: number;
+  starts: number;
+  doneToSettle: number;
+  windowMins: number;
+  events: readonly AwayMark[];
+  landed: readonly string[];
+}
+
+export interface NextWake {
+  at: number;
+  label: string;
+  count: number;
+}
+
+export interface MovingSummary {
+  workers: number;
+  openTickets: number;
+  ciRunning: number;
+  prsReady: number;
+  prsFailing: number;
+  broken: string;
+  nextWake: NextWake | null;
+}
+
+export interface SlotSummary {
+  used: number;
+  cap: number;
+  free: number;
+}
+
+export type NextAction =
+  | { kind: "triage"; label: string; count: number; pane: "newIssues" }
+  | { kind: "settle"; label: string; count: number; pane: "finished" }
+  | { kind: "launch"; label: string; detail: string | null }
+  | { kind: "queue"; label: string; count: number; pane: "flow" }
+  | { kind: "dispatch"; label: string; count: number; pane: "issues" };
+
+export interface CalmSummary {
+  virgin: boolean;
+  away: AwaySummary;
+  moving: MovingSummary;
+  slots: SlotSummary;
+  triageCount: number;
+  settledCount: number;
+  nextAction: NextAction | null;
+}
+
+function shortPrRef(ref: string): string {
+  const parts = ref.split("/");
+  return parts[parts.length - 1] ?? ref;
+}
+
+function historyMarks(events: readonly HistoryEvent[], asOf: number, windowMins: number): AwayMark[] {
+  const span = Math.max(1, windowMins) * 60_000;
+  const start = asOf - span;
+  const out: AwayMark[] = [];
+  for (const e of events) {
+    const t = Date.parse(e.observedAt ?? "");
+    if (!Number.isFinite(t)) continue;
+    const frac = Math.max(0.02, Math.min(0.98, (t - start) / span));
+    out.push({ kind: e.kind, frac });
+  }
+  return out.sort((a, b) => a.frac - b.frac);
+}
+
+const BROKEN: Readonly<Record<string, string>> = { failing: "failing", checksFailing: "CI failing", conflict: "conflict", changes: "changes requested" };
+
+function collectOpenPrs(open: readonly Ticket[]) {
+  const seen = new Map<string, string>();
+  const names = new Map<string, string>();
+  const rank = (v: string) =>
+    v === "failing" || v === "checksFailing" || v === "conflict" || v === "changes"
+      ? 3
+      : v === "checksPending"
+        ? 2
+        : v === "ready" || v === "queued"
+          ? 1
+          : 0;
+  const record = (url: string, verdict: string, checks: string | null | undefined) => {
+    const effective = checks === "failing" ? "checksFailing" : verdict;
+    const prev = seen.get(url);
+    if (!prev || rank(effective) > rank(prev)) seen.set(url, effective);
+  };
+  for (const t of open) {
+    const prs = [t.pr, ...(t.workers ?? []).flatMap((w) => [w.pr, ...(w.otherPrs ?? [])])];
+    for (const raw of prs) {
+      const pr = livePr(raw);
+      if (!pr) continue;
+      const st = (pr.state || "open").toLowerCase();
+      if (st === "merged" || st === "closed") continue;
+      record(pr.url, prVerdict(pr), pr.readiness?.checks);
+      const repo = (t.repo ?? "").split("/").at(-1) ?? "";
+      names.set(pr.url, `${repo}${changeNum(pr)}`);
+    }
+  }
+  let ciRunning = 0;
+  let prsReady = 0;
+  let prsFailing = 0;
+  let broken = "";
+  for (const [url, v] of seen) {
+    if (BROKEN[v]) {
+      prsFailing += 1;
+      broken = prsFailing === 1 ? `${names.get(url) ?? ""} ${BROKEN[v]}` : `${prsFailing} PRs broken`;
+    }
+    else if (v === "checksPending") ciRunning += 1;
+    else if (v === "ready" || v === "queued") prsReady += 1;
+  }
+  return { ciRunning, prsReady, prsFailing, broken };
+}
+
+export function isBoardVirgin(board: BoardState | null, flow: FlowView | null = null): boolean {
+  if (!board) return false;
+  const tickets = ticketsOf(board.tree);
+  const settled = settledItems(board, "").length;
+  const flowHasWork =
+    !!flow &&
+    ((flow.queue?.length ?? 0) > 0 ||
+      (flow.blocked?.length ?? 0) > 0 ||
+      (flow.running?.length ?? 0) > 0 ||
+      (flow.runs?.length ?? 0) > 0);
+  return (
+    tickets.length === 0 &&
+    (board.openTickets ?? 0) === 0 &&
+    (board.counts?.tickets ?? 0) === 0 &&
+    (board.counts?.running ?? 0) === 0 &&
+    (board.capacity?.activeRunningWorkers ?? 0) === 0 &&
+    (board.cards?.length ?? 0) === 0 &&
+    settled === 0 &&
+    (board.counts?.settled ?? 0) === 0 &&
+    (board.newIssues?.length ?? 0) === 0 &&
+    (board.counts?.newIssues ?? 0) === 0 &&
+    (board.dismissedIssues?.length ?? 0) === 0 &&
+    feedOf(board).length === 0 &&
+    !flowHasWork
+  );
+}
+
+export function calmSummary(
+  board: BoardState,
+  flow: FlowView | null,
+  attention: Attention | null,
+  now: number,
+): CalmSummary {
+  const virgin = isBoardVirgin(board, flow);
+  const allTickets = ticketsOf(board.tree);
+  const open = allTickets.filter((t) => !t.done);
+  const done = doneTickets(board);
+  const settledCount = Math.max(board.counts.settled, settledItems(board, "").length);
+  const triageCount = board.counts.newIssues;
+
+  const h = board.history;
+  const historyOk = !!h && h.status !== "unavailable";
+  const windowMins = h?.windowMins || 60;
+  const asOf = Date.parse(h?.asOf ?? "") || now;
+  const merges = historyOk ? h.merges.total : 0;
+  const starts = historyOk ? h.starts.total : 0;
+  const events = historyOk ? historyMarks(h.events, asOf, windowMins) : [];
+
+  const landedSet = new Set<string>();
+  if (historyOk) {
+    for (const e of h.events) {
+      if (e.kind !== "merge") continue;
+      const label = e.pr?.reference ? shortPrRef(e.pr.reference) : e.tickets[0]?.label;
+      if (label) landedSet.add(label);
+    }
+  }
+  const landed = [...landedSet].slice(0, 3);
+
+  const liveWorkers = open.filter(ticketLive).length;
+  const workers = board.capacity?.activeRunningWorkers ?? Math.max(board.counts.running, liveWorkers);
+  const openTickets = Math.max(open.length, board.openTickets);
+  const prCounts = collectOpenPrs(open);
+
+  const nextWake: NextWake | null =
+    attention && attention.nextWake !== null && attention.waits.length > 0
+      ? { at: attention.nextWake, label: wakeTime(attention.nextWake, now), count: attention.waits.length }
+      : null;
+
+  const cap = board.capacity?.activeWorkCap ?? board.maxActiveWork ?? 0;
+  const used = board.capacity?.activeWorkUsed ?? 0;
+  const free = board.capacity?.activeWorkFree ?? Math.max(0, cap - used);
+  const slots: SlotSummary = { used, cap, free };
+
+  const flowReady = board.flow && flow?.enabled ? flow.queue.length : 0;
+
+  let nextAction: NextAction | null = null;
+  if (virgin) {
+    nextAction = {
+      kind: "launch",
+      label: "Launch an issue",
+      detail: cap > 0 ? `${free}/${cap} slots free` : null,
+    };
+  } else if (triageCount > 0) {
+    nextAction = {
+      kind: "triage",
+      label: triageCount === 1 ? "Triage 1 report" : `Triage ${triageCount} reports`,
+      count: triageCount,
+      pane: "newIssues",
+    };
+  } else if (done.length > 0) {
+    nextAction = {
+      kind: "settle",
+      label: done.length === 1 ? "Settle 1 finished" : `Settle ${done.length} finished`,
+      count: done.length,
+      pane: "finished",
+    };
+  } else if (flowReady > 0) {
+    nextAction = {
+      kind: "queue",
+      label: flowReady === 1 ? "1 ready in Queue" : `${flowReady} ready in Queue`,
+      count: flowReady,
+      pane: "flow",
+    };
+  } else if (openTickets === 0 && free > 0) {
+    nextAction = {
+      kind: "launch",
+      label: "Launch an issue",
+      detail: cap > 0 ? `${free} free` : null,
+    };
+  }
+
+  return {
+    virgin,
+    away: { merges, starts, doneToSettle: done.length, windowMins, events, landed },
+    moving: {
+      workers,
+      openTickets,
+      ...prCounts,
+      nextWake,
+    },
+    slots,
+    triageCount,
+    settledCount,
+    nextAction,
+  };
+}
+
+export function offlineStamp(at: number | null): string | null {
+  return at !== null && Number.isFinite(at) ? `Last live ${hmAt(at)}` : null;
+}
+
+export function slotCellCount(used: number, cap: number): { total: number; filled: number } {
+  if (cap <= 0) return { total: 0, filled: 0 };
+  if (cap <= 12) return { total: cap, filled: Math.min(cap, Math.max(0, used)) };
+  const total = 10;
+  const filled = used <= 0 ? 0 : Math.min(total, Math.max(1, Math.round((used / cap) * total)));
+  return { total, filled };
+}

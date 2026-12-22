@@ -37,6 +37,8 @@ import { ProjectStatus } from "./ProjectStatus";
 import { minsText } from "./tickets";
 import { useDispatch, type DispatchView } from "./useDispatch";
 import { ProgressMeter } from "./ProgressMeter";
+import { CalmPlate, useClearFilterAction } from "./Calm";
+import { isBoardVirgin, offlineStamp } from "./calm";
 
 interface InitView extends ProjectReading {
   source: DispatchView;
@@ -741,6 +743,10 @@ export function Initiatives() {
   const wide = useWideStack(pane, !!shown);
   const [progressInIssues] = usePaneMemory(ISSUE_PROGRESS, "");
   const controller = useContext(WorkbenchContext);
+  const offline = useBoard((s) => s.connection !== "live");
+  const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
+  const flowData = useBoard((s) => s.flow.data);
+  const clearFilter = useClearFilterAction();
   if (!shown) return <p className="pane-note">Loading the board.</p>;
   const signature = JSON.stringify([!!glance, shown.filter.sig]);
   if (sig.current !== signature) {
@@ -938,7 +944,38 @@ export function Initiatives() {
           ))}
         </ul>
       ) : total === 0 ? (
-        <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
+        glance ? (
+          <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
+        ) : offline ? (
+          <CalmPlate
+            kind="offline"
+            size="inline"
+            className="ini-empty"
+            title="Offline. Initiatives unconfirmed."
+            meta={offlineStamp(lastLiveAt)}
+            fitRow
+          />
+        ) : shown.filter.on ? (
+          <CalmPlate
+            kind="filtered"
+            size="inline"
+            className="ini-empty"
+            title="No initiatives match the filter."
+            meta={shown.all.length ? `${shown.all.length} hidden` : undefined}
+            action={clearFilter}
+            fitRow
+          />
+        ) : (
+          <CalmPlate
+            kind="empty"
+            size="inline"
+            icon="initiatives"
+            className="ini-empty"
+            title="No active initiatives"
+            detail={isBoardVirgin(shown.source.board, flowData) ? "Epics and tracks group here once tickets launch." : undefined}
+            fitRow
+          />
+        )
       ) : recap && controller ? (
         <div className="ini-recap" data-fit-row="">
           <Mark state="adv" word={`${advancing} advancing`} />

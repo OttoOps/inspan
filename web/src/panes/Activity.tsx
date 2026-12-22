@@ -26,6 +26,9 @@ import { useSense } from "./sense";
 import { buildActivityStory, type GapNote, type StoryRowMeta, type StoryTone } from "./story";
 import { titleOf, type Ticket } from "./tickets";
 import { HourLoom, TicketLane } from "./TimeTrack";
+import { useOptionalComposer } from "../launch/ComposerProvider";
+import { CalmPlate, EmptyLoomAxis, useClearFilterAction } from "./Calm";
+import { isBoardVirgin, offlineStamp } from "./calm";
 import "../layout/peek.css";
 import "./activity.css";
 
@@ -258,6 +261,11 @@ function useFeed() {
 export function Activity() {
   const now = useNow(AGE_TICK_MS);
   const { board, filter, all, feed } = useFeed();
+  const offline = useBoard((s) => s.connection !== "live");
+  const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
+  const flowData = useBoard((s) => s.flow.data);
+  const composer = useOptionalComposer();
+  const clearFilter = useClearFilterAction();
   const tickets = useMemo(() => pool(board), [board]);
   const base = useRef<ReadonlySet<string> | null>(null);
   if (!base.current && board) base.current = new Set(all.map(feedKey));
@@ -462,8 +470,62 @@ export function Activity() {
             </li>
           ) : null}
         </ol>
+      ) : !board ? (
+        <CalmPlate kind="loading" size="inline" className="af-empty" title="Loading activity..." />
+      ) : offline && !all.length ? (
+        <CalmPlate
+          kind="offline"
+          size="compact"
+          className="af-empty"
+          title="Offline. Activity paused."
+          detail="Live updates resume once the board reconnects."
+          meta={offlineStamp(lastLiveAt)}
+        />
+      ) : all.length || filter.on || toneFilter ? (
+        <CalmPlate
+          kind="filtered"
+          size="compact"
+          className="af-empty"
+          title="No activity matches the filter."
+          meta={all.length ? `${all.length} hidden` : undefined}
+          action={
+            toneFilter
+              ? { label: "Show all activity", onClick: () => setToneFilter(null) }
+              : clearFilter
+          }
+          secondary={
+            toneFilter && filter.on && clearFilter ? (
+              <button type="button" className="cm-btn" onClick={(e) => clearFilter.onClick(e.currentTarget)}>
+                {clearFilter.label}
+              </button>
+            ) : null
+          }
+        />
+      ) : isBoardVirgin(board, flowData) ? (
+        <CalmPlate
+          kind="empty"
+          size="compact"
+          icon="activity"
+          className="af-empty"
+          visual={<EmptyLoomAxis />}
+          title="No activity yet."
+          detail="Merges, launches, and worker updates plot across the last hour."
+          action={composer ? { label: "Launch an issue", onClick: (el) => composer.show("launch", el) } : null}
+        />
       ) : (
-        <p className="pane-note af-empty">{!board ? "Loading activity..." : all.length || filter.on || toneFilter ? "No activity matches the filter." : "No activity yet."}</p>
+        <CalmPlate
+          kind="clear"
+          size="compact"
+          className="af-empty"
+          visual={<EmptyLoomAxis />}
+          title="No activity yet."
+          detail={
+            board.capacity?.activeRunningWorkers
+              ? `${board.capacity.activeRunningWorkers} running now. Updates appear as workers report.`
+              : "Quiet across the last hour."
+          }
+          action={board.openTickets > 0 ? { label: "Open Dispatch", onClick: () => reveal("issues") } : null}
+        />
       )}
     </div>
   );

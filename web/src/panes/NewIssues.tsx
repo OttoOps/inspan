@@ -40,6 +40,9 @@ import { Glyph, Mark } from "./Mark";
 import { usePaneMemory, usePaneScroll } from "./memory";
 import { age, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
+import { useOptionalComposer } from "../launch/ComposerProvider";
+import { CalmPlate, useClearFilterAction } from "./Calm";
+import { isBoardVirgin, offlineStamp } from "./calm";
 import {
   actKey,
   coverHref,
@@ -1485,6 +1488,12 @@ export function NewIssues() {
   );
   const [menuOn, menu] = useRowMenu(".ni-row", build);
   useGlide({ root: pane, rows: ".ni-row[data-key]", signature: `${shapeKey}|${shown.map((g) => `${g.id}:${g.rows.map((r) => r.i.id).join()}`).join("|")}`, paused: holding });
+  const offline = useBoard((s) => s.connection !== "live");
+  const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
+  const flowData = useBoard((s) => s.flow.data);
+  const composer = useOptionalComposer();
+  const reveal = useRevealPane();
+  const clearFilter = useClearFilterAction();
 
   if (!board) return <p className="pane-note">Loading the board.</p>;
 
@@ -1621,6 +1630,8 @@ export function NewIssues() {
         : `No ${word} reports.`;
 
   const clearShortcuts = !dismissed && show === "triage" && !filter.on && !shown.some((g) => g.rows.length);
+  const virgin = isBoardVirgin(board, flowData);
+  const hasSortedHistory = globalCounts.routed > 0 || globalCounts.closed > 0 || gone.length > 0 || !virgin;
 
   const activeItem = resolvedActive?.i ?? null;
   const activeIdx = activeItem ? (visibleIndexById.get(activeItem.id) ?? 0) : 0;
@@ -1971,28 +1982,81 @@ export function NewIssues() {
             </div>
           ) : null}
         </div>
+      ) : offline && !globalCounts.all && !gone.length ? (
+        <CalmPlate
+          kind="offline"
+          size="compact"
+          className="ni-empty"
+          title="Offline. Triage unconfirmed."
+          meta={offlineStamp(lastLiveAt)}
+        />
+      ) : filter.on ? (
+        <CalmPlate
+          kind="filtered"
+          size="compact"
+          className="ni-empty"
+          title={empty}
+          action={clearFilter}
+        />
+      ) : clearShortcuts ? (
+        <CalmPlate
+          kind={hasSortedHistory ? "clear" : "empty"}
+          size="compact"
+          icon="newIssues"
+          className="ni-empty"
+          title={empty}
+          titleData={{ "data-sorted": hasSortedHistory ? "" : undefined }}
+          detail={
+            hasSortedHistory
+              ? board.capacity?.activeRunningWorkers
+                ? `${board.capacity.activeRunningWorkers} running on Dispatch.`
+                : undefined
+              : "Issues filed by workers or watchdogs land here for review."
+          }
+          action={
+            !hasSortedHistory && composer
+              ? { label: "Launch an issue", onClick: (el) => composer.show("launch", el) }
+              : hasSortedHistory && (board.openTickets > 0 || board.cards.length > 0)
+                ? { label: "Open Dispatch", onClick: () => reveal("needs") }
+                : null
+          }
+          secondary={
+            globalCounts.routed || globalCounts.closed || gone.length ? (
+              <>
+                {globalCounts.routed ? (
+                  <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("routed")}>
+                    Routed <span className="num">{globalCounts.routed}</span>
+                  </button>
+                ) : null}
+                {globalCounts.closed ? (
+                  <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("closed")}>
+                    Closed <span className="num">{globalCounts.closed}</span>
+                  </button>
+                ) : null}
+                {gone.length ? (
+                  <button type="button" className="ni-btn ni-route" data-quiet="" aria-label={`Show ${plural(gone.length, "dismissed issue")}`} onClick={() => flip(true)}>
+                    Dismissed issues <span className="num">{gone.length}</span>
+                  </button>
+                ) : null}
+              </>
+            ) : null
+          }
+        />
       ) : (
-        <div className="ni-empty">
-          <p className="pane-note" data-sorted={clearShortcuts ? "" : undefined}>
-            {clearShortcuts ? <Icon name="clear" /> : null}
-            {empty}
-          </p>
-          {clearShortcuts && globalCounts.routed ? (
-            <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("routed")}>
-              Routed <span className="num">{globalCounts.routed}</span>
-            </button>
-          ) : null}
-          {clearShortcuts && globalCounts.closed ? (
-            <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("closed")}>
-              Closed <span className="num">{globalCounts.closed}</span>
-            </button>
-          ) : null}
-          {clearShortcuts && gone.length ? (
-            <button type="button" className="ni-btn ni-route" data-quiet="" aria-label={`Show ${plural(gone.length, "dismissed issue")}`} onClick={() => flip(true)}>
-              Dismissed issues <span className="num">{gone.length}</span>
-            </button>
-          ) : null}
-        </div>
+        <CalmPlate
+          kind="empty"
+          size="inline"
+          icon="newIssues"
+          className="ni-empty"
+          title={empty}
+          action={
+            !dismissed && show !== "triage" && globalCounts.triage > 0
+              ? { label: "To triage", count: globalCounts.triage, onClick: () => setShow("triage") }
+              : dismissed && globalCounts.triage > 0
+                ? { label: "Back to triage", count: globalCounts.triage, onClick: () => flip(false) }
+                : null
+          }
+        />
       )}
       {menu}
     </div>

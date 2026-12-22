@@ -13,7 +13,11 @@ import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
-import { useBoardStore } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
+import { useRevealPane } from "../layout/nav";
+import { doneTickets } from "./activity";
+import { CalmPlate, useClearFilterAction } from "./Calm";
+import { isBoardVirgin, offlineStamp } from "./calm";
 import type { TicketAction } from "../store/store";
 import { safeStorage } from "../theme/prefs";
 import { activityOf } from "./activity";
@@ -770,17 +774,49 @@ function Group({
   );
 }
 
-function EmptyTickets() {
+function EmptyTickets({ virgin, phone, doneCount, triageCount }: { virgin: boolean; phone: boolean; doneCount: number; triageCount: number }) {
   const composer = useOptionalComposer();
+  const reveal = useRevealPane();
+  if (!virgin && (triageCount > 0 || doneCount > 0)) {
+    const action = triageCount > 0
+      ? { label: triageCount === 1 ? "Triage 1 report" : `Triage ${triageCount} reports`, onClick: () => reveal("newIssues") }
+      : { label: doneCount === 1 ? "Settle 1 finished" : `Settle ${doneCount} finished`, onClick: () => reveal("finished") };
+    const detail = [
+      doneCount > 0 ? `${doneCount} finished waiting to settle` : "",
+      triageCount > 0 ? `${triageCount} waiting in Triage` : "",
+    ].filter(Boolean).join(" · ");
+    return (
+      <CalmPlate
+        kind="clear"
+        size="compact"
+        className="ix-empty"
+        title="No open tickets."
+        detail={detail}
+        action={action}
+        fitRow
+      />
+    );
+  }
+  const showAction = !!composer && (phone || !virgin);
   return (
-    <p className="pane-note ix-empty" data-fit-row="">
-      No open tickets.{" "}
-      {composer ? (
-        <button type="button" className="ni-btn" data-quiet="" onClick={(e) => composer.show("launch", e.currentTarget)}>
-          Launch an issue
-        </button>
-      ) : "Launch an issue to start one."}
-    </p>
+    <CalmPlate
+      kind="empty"
+      size={phone ? "compact" : "inline"}
+      icon="issues"
+      className="ix-empty"
+      title={composer ? "No open tickets." : "No open tickets. Launch an issue to start one."}
+      detail={
+        composer
+          ? phone
+            ? "Launch an issue to put a worker on it."
+            : virgin
+              ? "Open tickets appear here once launched."
+              : undefined
+          : undefined
+      }
+      action={showAction ? { label: "Launch an issue", primary: phone, onClick: (el) => composer.show("launch", el) } : null}
+      fitRow
+    />
   );
 }
 
@@ -788,6 +824,10 @@ export function IssuesInProgress() {
   const now = useNow(AGE_TICK_MS);
   const view = useShownDispatch(now);
   const store = useBoardStore();
+  const offline = useBoard((s) => s.connection !== "live");
+  const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
+  const flowData = useBoard((s) => s.flow.data);
+  const clearFilter = useClearFilterAction();
   const [by, pickBy] = useTixBy();
   const [folds, setFolds] = usePaneMemory("issues:folds", NO_FOLDS);
   const [quiet, setQuiet] = usePaneMemory("issues:quiet", NO_QUIET);
@@ -1183,9 +1223,33 @@ export function IssuesInProgress() {
             </div>
           ))}
         </div>
+      ) : offline ? (
+        <CalmPlate
+          kind="offline"
+          size="inline"
+          className="ix-empty"
+          title="Offline. Open tickets unconfirmed."
+          meta={offlineStamp(lastLiveAt)}
+          fitRow
+        />
       ) : unmatched ? (
-        <p className="pane-note ix-empty" data-fit-row="">No open tickets match the filter.</p>
-      ) : <EmptyTickets />}
+        <CalmPlate
+          kind="filtered"
+          size="compact"
+          className="ix-empty"
+          title="No open tickets match the filter."
+          meta={view?.d.open.length ? `${view.d.open.length} hidden` : undefined}
+          action={clearFilter}
+          fitRow
+        />
+      ) : (
+        <EmptyTickets
+          virgin={isBoardVirgin(view?.board ?? null, flowData)}
+          phone={tabbed}
+          doneCount={doneTickets(view?.board ?? null).length}
+          triageCount={view?.board.counts.newIssues ?? 0}
+        />
+      )}
       {extra ? null : news}
       {menu}
       <Glide

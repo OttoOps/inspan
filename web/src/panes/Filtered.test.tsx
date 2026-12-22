@@ -84,8 +84,9 @@ describe("panes under the board filter", () => {
     const { find } = await mount({ tree: [ticket(13, { title: "Style the cards" })], cards: [] });
     await find("zzzqqq");
     expect(within(pane("prs")).getByText("No pull requests match the filter.")).toBeInTheDocument();
-    expect(within(pane("needs")).getByText("No decisions due.")).toBeInTheDocument();
     expect(within(pane("needs")).getByText("No cards match the filter.")).toBeInTheDocument();
+    expect(within(pane("needs")).getByText("0 due globally")).toBeInTheDocument();
+    expect(within(pane("needs")).getByRole("button", { name: "Clear filter" })).toBeInTheDocument();
   });
 
   it("points to Merged when only a merged pull request matches, with no active ones", async () => {

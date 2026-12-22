@@ -48,6 +48,8 @@ import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, useGlance } from "
 import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
+import { calmSummary } from "./calm";
+import { NeedsCalm } from "./Calm";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
@@ -2080,7 +2082,9 @@ export function NeedsYou() {
   const flow = useBoard((s) => s.flow.data);
   const sends = useBoard((s) => s.sends);
   const offline = useBoard((s) => s.connection !== "live");
+  const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
   const stale = useBoard(isStale);
+  const attention = useAttention();
   const now = useNow(AGE_TICK_MS);
   const [said, setSaid] = useState("");
   const notices = useBoard((s) => s.notices);
@@ -2695,6 +2699,7 @@ export function NeedsYou() {
   useEffect(() => {
     if (!showLead) setKeepLead((k) => (k.pointer || k.focus ? { pointer: false, focus: false } : k));
   }, [showLead]);
+  const calmData = useMemo(() => (board ? calmSummary(board, flowOn ? flow : null, attention ?? null, now) : null), [board, flowOn, flow, attention, now]);
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(listed.flatMap((x) => ("card" in x ? [x.card.id] : [])));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
@@ -2762,7 +2767,14 @@ export function NeedsYou() {
         {reorder && !heldWord ? <span className="nc-wait">Order updates when you move away</span> : null}
       </div>
     ) : null;
-  const empty = !glance && !phone && !filter.on && !offline && !stale && !strip && !board.cards.length && !fails.length && !kept.length;
+  const calmMode: "offline" | "filtered" | "clear" | "virgin" = offline
+    ? "offline"
+    : all.length > arrivals.length || filter.on
+      ? "filtered"
+      : calmData?.virgin
+        ? "virgin"
+        : "clear";
+  const empty = !glance && !phone && calmMode === "clear" && !stale && !strip && !board.cards.length && !fails.length && !kept.length;
   return (
     <div ref={pane} className="nc-pane" data-fit="" data-empty={empty ? "" : undefined} data-glance={glance ? "" : undefined} onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
@@ -2871,18 +2883,19 @@ export function NeedsYou() {
                 );
               })}
             </ul>
-        ) : glance ? null : all.length > arrivals.length ? (
-          <p className="pane-note nc-none" role="status" tabIndex={-1} {...freeMark}>
-            No cards match the filter.
-          </p>
-        ) : (
-          <p className="all-clear" role="status" tabIndex={-1} {...freeMark}>
-            <Icon name="clear" small />
-            <span className="all-clear-text">No decisions due.</span>
-            <Trail sent={trail} flights={flights} />
-          </p>
-        )}
-        {!glance && !slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
+        ) : glance ? null : calmData ? (
+          <NeedsCalm
+            mode={calmMode}
+            summary={calmData}
+            hiddenCount={Math.max(0, all.length - arrivals.length)}
+            filterOn={filter.on}
+            offline={offline}
+            lastLiveAt={lastLiveAt}
+            phone={!!phone}
+            trail={<Trail sent={trail} flights={flights} />}
+            freeMark={freeMark}
+          />
+        ) : null}
         {phone && slots.length ? <Trail sent={trail} flights={flights} /> : null}
         {glance ? null : <SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} />}
         {kept.length ? (
