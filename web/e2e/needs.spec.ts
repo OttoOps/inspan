@@ -3182,6 +3182,7 @@ test("keeps cards still when a second confirmation stacks above a done notice", 
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#13 answered: Hold the deploy/, { timeout: 8000 });
   await toast.hover();
+  await toast.evaluate((el) => Promise.all(el.getAnimations().map((x) => x.finished)));
   const first = (await toast.boundingBox())!;
 
   await card(page, "c2").getByRole("button", { name: "merge, reply to c2 widgets#12" }).evaluate((el) => (el as HTMLButtonElement).click());
@@ -3189,6 +3190,7 @@ test("keeps cards still when a second confirmation stacks above a done notice", 
   const tops = () => tiles.evaluateAll((els) => els.slice(0, 3).map((el) => Math.round(el.getBoundingClientRect().top)));
   const held = await tops();
   await expect(toast).toHaveText([/widgets#12 answered: merge/, /widgets#13 answered: Hold the deploy/], { timeout: 8000 });
+  await toast.evaluateAll((els) => Promise.all(els.flatMap((el) => el.getAnimations()).map((x) => x.finished)));
   const [top, below] = await Promise.all([toast.first().boundingBox(), toast.last().boundingBox()]);
   expect(Math.round(top!.y)).toBe(Math.round(first.y));
   expect(below!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
