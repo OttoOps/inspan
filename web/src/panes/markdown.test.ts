@@ -28,6 +28,8 @@ describe("mdBlocks code and quotes", () => {
     expect(mdTableRows("```\n" + table + "\n```\n" + table)).toEqual([false, false, false, false, false, ...rows]);
     expect(mdTableRows("1. one\n   ```\n   x\n```\n" + table)).toEqual([false, false, false, false, ...rows]);
     expect(mdTableRows("```\nlog\n\n" + table)).toEqual([false, false, false, ...rows]);
+    expect(mdTableRows("```\nlog\n\n" + table + "\n\n    ```")).toEqual([false, false, false, ...rows, false, false]);
+    expect(mdBlocks("```\nlog\n\n    ```\nafter").some((b) => b.t === "code")).toBe(false);
   });
 
   it("finds the question after a list's fence, never inside a tabbed one", () => {

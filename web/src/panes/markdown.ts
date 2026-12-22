@@ -187,29 +187,27 @@ function dedent(line: string, cols: number): string {
   return " ".repeat(Math.max(0, at - cols)) + line.slice(i);
 }
 
-function fenceEnds(lines: readonly string[]): { "`": number; "~": number }[] {
-  const left = { "`": 0, "~": 0 };
-  const out: { "`": number; "~": number }[] = [];
-  for (let n = lines.length - 1; n >= 0; n -= 1) {
-    out[n] = { ...left };
-    const mark = FENCE_END.exec(lines[n] ?? "")?.[1];
-    if (mark) left[mark[0] as "`" | "~"] = Math.max(left[mark[0] as "`" | "~"], mark.length);
-  }
-  return out;
+function fenceEnds(lines: readonly string[]): { n: number; mark: string; ind: number }[] {
+  return lines.flatMap((line, n) => {
+    const mark = FENCE_END.exec(line)?.[1];
+    return mark ? [{ n, mark, ind: indent(line) }] : [];
+  });
 }
+
+const shuts = (mark: string, ind: number, open: { mark: string; floor: number }) => mark[0] === open.mark[0] && mark.length >= open.mark.length && ind - open.floor <= 3;
 
 type FenceLine = { is: "open"; lang: string; item: string } | { is: "code"; text: string } | { is: "close" };
 
 function fences(lines: readonly string[], open: boolean): (FenceLine | null)[] {
-  const ends = fenceEnds(lines);
+  const closers = open ? [] : fenceEnds(lines);
+  let next = 0;
   const items: number[] = [];
   let cur: { mark: string; at: number; floor: number } | null = null;
   return lines.map((raw, n) => {
     const line = raw.trimEnd();
     const ind = indent(raw);
     if (cur) {
-      const end = FENCE_END.exec(line)?.[1] ?? "";
-      if (end[0] === cur.mark[0] && end.length >= cur.mark.length && ind - cur.floor <= 3) {
+      if (shuts(FENCE_END.exec(line)?.[1] ?? "", ind, cur)) {
         cur = null;
         return { is: "close" };
       }
@@ -222,8 +220,9 @@ function fences(lines: readonly string[], open: boolean): (FenceLine | null)[] {
     const floor = items[items.length - 1] ?? 0;
     const m = FENCE.exec(item ? line.slice(item.length) : line.trimStart());
     const mark = m?.[1] ?? "";
-    const closes = open || (ends[n]?.[mark[0] as "`" | "~"] ?? 0) >= mark.length;
-    if (!m || !closes || (!item && ind - floor > 3) || (mark[0] === "`" && m[3]?.includes("`"))) return null;
+    if (!m || (!item && ind - floor > 3) || (mark[0] === "`" && m[3]?.includes("`"))) return null;
+    while ((closers[next]?.n ?? lines.length) <= n) next += 1;
+    if (!open && !closers.slice(next).some((c) => shuts(c.mark, c.ind, { mark, floor }))) return null;
     cur = { mark, at: item ? floor : ind, floor };
     return { is: "open", lang: m[2] ?? "", item };
   });

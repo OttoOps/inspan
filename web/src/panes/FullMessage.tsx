@@ -74,7 +74,7 @@ export function canShowModal(): boolean {
 
 const askNorm = (t: string) => untok(t).trim().replace(/[.!?]+$/, "").toLowerCase();
 
-const MERGE_ASK = /^merge (?:(?:PR|MR|pull request|merge request) )?(?:\[\[[a-z]+:)?([\w./-]*)([#!]\d+)(?:\]\])?(?: on GitLab)?(?: at (?:head )?([0-9a-f]{7,40}))?(?:: reply ((?:["“][^"”]+["”](?:,? or |, )?)+))?(?:[.?](?=\s|$)|$)\s*(.*)$/is;
+const MERGE_ASK = /^merge (?:(?:PR|MR|pull request|merge request) )?(?:\[\[(?:pr|mr):(?=[^\]\s]+\]\]))?([\w./-]*)([#!]\d+)(?:(?<=\[\[(?:pr|mr):[^\]\s]*)\]\])?(?: on GitLab)?(?: at (?:head )?([0-9a-f]{7,40}))?(?:: reply ((?:["“][^"”]+["”](?:,? or |, )?)+))?(?:[.?](?=\s|$)|$)\s*(.*)$/is;
 
 function namesTarget(repo: string, number: string, target: string): boolean {
   const [, home = "", n] = /^\S+ (\S*?)([#!]\d+)/.exec(target) ?? [];
