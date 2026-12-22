@@ -16,3 +16,5 @@
 .component-actions { margin-block: var(--sp-xs); }
 .component-review { display: grid; gap: var(--sp-xs); padding: var(--sp-sm); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); }
 .components .pbtn { max-width: 100%; white-space: normal; min-height: 30px; height: auto; }
+.components .component-review ul { list-style: disc; padding-inline-start: 1.4em; }
+.component-review li + li { margin-block-start: var(--sp-xs); }

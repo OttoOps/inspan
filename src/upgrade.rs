@@ -341,10 +341,11 @@ async fn extract(archive: &Path, into: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn reported_version(bin: &Path) -> Result<String> {
+pub(crate) async fn reported_version(bin: &Path) -> Result<String> {
     let out = tokio::process::Command::new(bin)
         .arg("--version")
         .env(release::NO_CHECK_ENV, "1")
+        .kill_on_drop(true)
         .stdin(Stdio::null())
         .output()
         .await

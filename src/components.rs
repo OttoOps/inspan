@@ -10,6 +10,8 @@ use crate::release::{self, Checked, Version};
 use crate::unridden_run::WorkerState;
 use crate::wf::Wf;
 
+pub(crate) mod drawbar;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +101,7 @@ impl Discovery {
 pub enum ComponentAction {
     Current,
     Paired,
+    Install,
     Update,
     Blocked,
     Unavailable,
@@ -168,15 +171,11 @@ impl Component {
 #[serde(rename_all = "camelCase")]
 pub struct Components {
     machine: String,
+    user: String,
     checks_enabled: bool,
     components: Vec<Component>,
     routes: Vec<String>,
-}
-
-#[derive(Default)]
-struct Drawbar {
-    version: Option<Version>,
-    routes: Vec<String>,
+    drawbar: drawbar::DrawbarSettings,
 }
 
 fn resolves_to(path: &Path, target: &Path) -> bool {
@@ -208,24 +207,23 @@ fn installed_drawbar(home: &Path) -> Option<PathBuf> {
     crate::platform::is_executable(&path).then_some(path)
 }
 
-async fn drawbar() -> Drawbar {
-    let Some(path) = crate::platform::home_dir().and_then(|h| installed_drawbar(&h)) else {
-        return Drawbar::default();
-    };
-    let routes = ["git", "cargo", "browser-lane", "boat"]
-        .into_iter()
-        .filter(|name| routed(name, &path))
-        .map(String::from)
-        .collect();
-    let read = tokio::process::Command::new(path).arg("--version").env_clear().kill_on_drop(true).output();
-    let version = timeout(Duration::from_secs(3), read)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .filter(|out| out.status.success())
-        .and_then(|out| Version::parse(std::str::from_utf8(&out.stdout).ok()?.strip_prefix("drawbar ")?))
-        .filter(|v| v.pre.is_none());
-    Drawbar { version, routes }
+fn owner() -> String {
+    ["USER", "USERNAME"]
+        .iter()
+        .find_map(|key| {
+            std::env::var(key).ok().filter(|v| !v.is_empty() && v.len() < 128 && !v.chars().any(char::is_control))
+        })
+        .unwrap_or_else(|| "service account".to_owned())
+}
+
+async fn installed_host(wf: &Wf) -> Option<Version> {
+    let Some(u) = wf.updater() else { return Some(Version::current()) };
+    if !u.exe.is_file() || std::env::current_exe().is_ok_and(|here| here == u.exe) {
+        return Some(Version::current());
+    }
+    let report = timeout(Duration::from_secs(3), crate::upgrade::reported_version(&u.exe)).await.ok()?.ok()?;
+    let (_, version) = report.split_once(' ')?;
+    Version::parse(version).filter(|v| crate::upgrade::reports_version(&report, v))
 }
 
 impl Wf {
@@ -270,6 +268,9 @@ impl Wf {
                     sleep(Duration::from_secs(5)).await;
                     loop {
                         self.check_components(false).await;
+                        if let Some(wf) = self.me.upgrade() {
+                            tokio::spawn(async move { wf.update_drawbar_if_enabled().await });
+                        }
                         sleep(release::SERVICE_EVERY).await;
                     }
                 } => return,
@@ -281,10 +282,13 @@ impl Wf {
         let config = self.config();
         let enabled = !release::check_disabled(config.update_check);
         let make = |id: ComponentId, v| Component::from_check(id, id.last(self), enabled, v);
-        let mut host = make(ComponentId::Inspan, Some(Version::current()));
-        host.running.clone_from(&host.installed);
+        let (installed, tool_info) = tokio::join!(installed_host(self), drawbar::inventory());
+        let mut host = make(ComponentId::Inspan, installed);
+        host.running = Some(Version::current().to_string());
         host.automatic = config.auto_update;
-        if host.action == ComponentAction::Update {
+        if host.installed != host.running {
+            host.block("The running service differs from the installed copy. Finish the restart before updating.");
+        } else if host.action == ComponentAction::Update {
             let available = async {
                 let Some(u) = self.updater() else { return false };
                 u.launcher.unavailable(&u.exe, u.port).await.is_none() && u.launcher.cannot_verify().await.is_none()
@@ -315,20 +319,15 @@ impl Wf {
                 .into(),
             );
         }
-        let Drawbar { version, routes } = drawbar().await;
-        let mut tool = make(ComponentId::Drawbar, version);
-        if tool.action == ComponentAction::Update {
-            tool.block(if tool.installed.is_some() {
-                "This Drawbar can be checked here. It needs verified update support before Inspan can manage it."
-            } else {
-                "No managed Drawbar installation was detected. Installation requires a verified plan and host approval."
-            });
-        }
+        let mut tool = make(ComponentId::Drawbar, tool_info.version.clone());
+        let drawbar = tool_info.describe(self, &mut tool);
         Components {
             machine: crate::unridden::machine(),
+            user: owner(),
             checks_enabled: enabled,
             components: vec![host, worker, tool],
-            routes,
+            routes: tool_info.routes,
+            drawbar,
         }
     }
 }

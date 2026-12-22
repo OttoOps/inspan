@@ -56,6 +56,8 @@ import type { SettingsView } from "../api/generated/SettingsView";
 import type { TypesafeKeyStatus } from "../api/generated/TypesafeKeyStatus";
 import type { TypesafeKeyTest } from "../api/generated/TypesafeKeyTest";
 import type { Components } from "../api/generated/Components";
+import type { DrawbarReview } from "../api/generated/DrawbarReview";
+import type { DrawbarRequest } from "../api/board";
 import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenTest } from "../api/generated/UnriddenTest";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
@@ -377,6 +379,7 @@ export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoM
   testTypesafeKey(): Promise<TypesafeKeyTest>;
   components(signal?: AbortSignal): Promise<Components>;
   checkComponents(signal?: AbortSignal): Promise<Components>;
+  manageDrawbar(request: DrawbarRequest): Promise<DrawbarReview | null>;
   updateInspan(version: string): Promise<UpdateStarted>;
   unridden(signal?: AbortSignal): Promise<UnriddenStatus>;
   installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
@@ -1387,6 +1390,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       testTypesafeKey: () => owner(() => options.api.testTypesafeKey()),
       components: (signal) => owner(() => options.api.components(signalOf(signal))),
       checkComponents: (signal) => owner(() => options.api.checkComponents(signalOf(signal))),
+      manageDrawbar: (body) => owner(() => options.api.manageDrawbar(body)),
       updateInspan: (version) => owner(() => options.api.updateInspan(version)),
       unridden: (signal) => owner(() => options.api.unridden(signalOf(signal))),
       installUnridden: (model, quant) => owner(() => options.api.installUnridden(model, quant)),

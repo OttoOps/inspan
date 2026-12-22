@@ -1089,7 +1089,7 @@ test("components show the host, compatibility and stale checks without opting in
     { ...common, id: "sidepull", installed: "0.6.1", required: "0.6.1", running: "0.6.1", latest: "0.10.2", action: "paired", reason: "Waiting for a compatible Inspan release." },
     { ...common, id: "drawbar", installed: "0.36.2", latest: "0.36.3", action: "blocked", reason: "This version is read-only." },
   ];
-  const view = { machine: "lab-box", checksEnabled: true, components, routes: ["git", "cargo"] };
+  const view = { machine: "lab-box", user: "tester", checksEnabled: true, components, routes: ["git", "cargo"], drawbar: { capable: false, result: null, busy: false } };
   await page.route("**/api/settings/components", (route) => route.fulfill({ json: view }));
   await page.route("**/api/settings/components/check", (route) => {
     record(sent, route.request());
@@ -1110,5 +1110,65 @@ test("components show the host, compatibility and stale checks without opting in
   await expect(dialog.getByText(/Drawbar could not be reached/)).toBeVisible();
   await expect(dialog.getByText(/0\.36\.3/)).toBeVisible();
   expect(sent.map(({ path }) => path)).toEqual(["/api/settings/components/check"]);
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+});
+
+test("Drawbar changes require a review, a matching request and host approval", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  const requests: unknown[] = [];
+  const row = { id: "drawbar", installed: null as string | null, running: null, latest: "0.42.0",
+    required: null, automatic: false, action: "install", reason: null, error: null, checkedAt: null };
+  const view = { machine: "test-desktop", user: "tester", checksEnabled: true, components: [row], routes: [] as string[],
+    drawbar: { capable: false, result: null as string | null, busy: false } };
+  let declined = true;
+  await page.route("**/api/settings/components", (route) => route.fulfill({ json: view }));
+  await page.route("**/api/settings/components/drawbar", (route) => {
+    const request = route.request().postDataJSON();
+    requests.push(request);
+    if (request.operation === "preview") return route.fulfill({ json: {
+      id: "only-this-plan", version: row.latest, changes: ["Link ~/.local/bin/git to Drawbar", "Leave Cargo and browser routing unchanged"],
+    }});
+    if (request.operation === "apply") {
+      if (declined) {
+        declined = false;
+        return route.fulfill({ status: 409, json: { error: "Host approval was declined." } });
+      }
+      row.installed = row.latest;
+      row.action = "current";
+      view.routes = ["git"];
+      view.drawbar.capable = true;
+      view.drawbar.result = "Drawbar passed its installation checks.";
+    } else if (request.operation === "automatic") {
+      row.automatic = request.enabled;
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+  });
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  await section(page, isMobile, "Components & updates", "components");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const preview = dialog.getByRole("button", { name: "Review Drawbar installation" });
+  const approve = dialog.getByRole("button", { name: "Request host approval" });
+  await expect(preview).toBeVisible();
+  expect(requests).toEqual([]);
+  await preview.click();
+  await expect(dialog.getByText("Link ~/.local/bin/git to Drawbar")).toBeVisible();
+  await expect(dialog.getByText("Leave Cargo and browser routing unchanged")).toBeVisible();
+  await dialog.locator(".component-review").getByRole("button", { name: "Cancel" }).click();
+  await expect(preview).toBeEnabled();
+  expect(requests).toEqual([{ operation: "preview", version: row.latest }, { operation: "cancel", id: "only-this-plan" }]);
+  await preview.click();
+  await approve.click();
+  await expect(dialog.getByText(/Host approval was declined/)).toBeVisible();
+  expect(row.installed).toBeNull();
+  await preview.click();
+  await approve.click();
+  await expect(dialog.getByText(/passed its installation checks/)).toBeVisible();
+  expect(requests.at(-1)).toEqual({ operation: "apply", id: "only-this-plan" });
+  await expect(dialog.getByText(/Automatic Drawbar updates are off/)).toBeVisible();
+  await dialog.getByRole("button", { name: /Allow automatic Drawbar updates/ }).click();
+  await expect(dialog.getByText(/Automatic Drawbar updates are on/)).toBeVisible();
+  expect(requests.at(-1)).toEqual({ operation: "automatic", enabled: true });
+  expect(sent).toEqual([]);
   expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
 });
