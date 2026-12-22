@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { pinFonts, boardState, FakeLayouts, liveStream, openFilters, pane, serveBoard, watchCsp } from "./board";
+import { pinFonts, boardState, FakeLayouts, liveStream, openFilters, pane, phoneSection, serveBoard, watchCsp } from "./board";
 import { ASKS_BY_COUNT, evidenceBoard } from "./evidence";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -436,7 +436,8 @@ test("keeps the filter controls and the context menu inside the viewport with ev
   const ctx = page.getByRole("button", { name: /^Context:/ });
   await ctx.click();
   await page.getByRole("group", { name: "Contexts" }).getByRole("button", { name }).click();
-  await page.keyboard.press("Escape");
+  if (!isMobile) await page.keyboard.press("Escape");
+  await expect(page.getByRole("group", { name: "Contexts" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Card kind filter, 1 selected" })).toBeVisible();
   await page.getByRole("searchbox", { name: "Search the board" }).fill("zzzqqq");
   await expect(page.locator(".fb-miss")).toBeVisible();
@@ -616,9 +617,9 @@ test.describe("the Overview on a phone", () => {
     test(`shows each pane's first row and the first ask's target at 390 by 844 with ${count} asks`, async ({ page }) => {
       await openLive(page, 390, 844, board(count, count === 7));
       for (const id of DOCK) {
-        await page.getByRole("tab", { name: new RegExp(`^${TABS[id]}`) }).click();
+        await phoneSection(page, new RegExp(`^${TABS[id]}`));
         await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", id);
-        const view = await page.evaluate(() => ({ top: 0, bottom: window.innerHeight }));
+        const view = await page.evaluate(() => ({ top: 0, bottom: document.querySelector(".phone-bar")!.getBoundingClientRect().top }));
         const rows = await page.evaluate((pid) => {
           const body = document.querySelector<HTMLElement>(`[data-pane="${pid}"]`);
           const visible = [...(body?.querySelectorAll<HTMLElement>("[data-fit-row]") ?? [])].filter((el) => el.offsetParent !== null);
@@ -666,11 +667,18 @@ for (const [width, height] of [...DESKTOP, [390, 844] as const]) {
           }
           return words.join(" ").replace(/\s+/g, " ");
         }
-        const entries = [...root.querySelectorAll<HTMLElement>("article.nc, button[data-jump-card]")].map((el) => ({
-          id: el.dataset.card ?? el.dataset.jumpCard,
-          text: el.matches("article") ? [...el.querySelectorAll<HTMLElement>(".nc-top, .nc-target")].map(readable).join(" ") : readable(el),
-        }));
-        return expected.filter((t) => !entries.some((e) => e.id === t.id && e.text.includes(t.action) && e.text.includes(t.target)));
+        const entries = [...root.querySelectorAll<HTMLElement>("article.nc, button[data-jump-card]")].map((el) => {
+          const verdict = el.querySelector<HTMLElement>(".nc-jump-kind .dc-verdict");
+          return {
+            id: el.dataset.card ?? el.dataset.jumpCard,
+            text: el.matches("article") ? [...el.querySelectorAll<HTMLElement>(".dc-top, .nc-target")].map(readable).join(" ") : readable(el),
+            verdict: verdict ? readable(verdict).trim() : "",
+            name: el.querySelector(":scope > .sr")?.textContent ?? "",
+          };
+        });
+        const says = (e: (typeof entries)[number], t: (typeof expected)[number]) =>
+          e.text.includes(t.action) || (!!e.verdict && e.text.includes(e.verdict) && e.name.startsWith(`Go to ${t.action} ${t.target}`));
+        return expected.filter((t) => !entries.some((e) => e.id === t.id && e.text.includes(t.target) && says(e, t)));
       }, targets);
       await expect.soft.poll(hidden, { timeout: 2500 }).toEqual([]);
       await page.screenshot({ scale: "css", path: info.outputPath("dispatch.png") });

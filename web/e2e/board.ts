@@ -307,6 +307,14 @@ export async function contrast(l: Locator): Promise<number> {
     const parse = (c: string): number[] => {
       const srgb = /color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/.exec(c);
       if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255, srgb[4] === undefined ? 1 : Number(srgb[4])];
+      const oklab = /oklab\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)/.exec(c);
+      if (oklab) {
+        const [L, a, b] = [Number(oklab[1]), Number(oklab[2]), Number(oklab[3])];
+        const [l, m, s] = [L + 0.3963377774 * a + 0.2158037573 * b, L - 0.1055613458 * a - 0.0638541728 * b, L - 0.0894841775 * a - 1.291485548 * b].map((v) => v ** 3);
+        const linear = [4.0767416621 * l! - 3.3077115913 * m! + 0.2309699292 * s!, -1.2684380046 * l! + 2.6097574011 * m! - 0.3413193965 * s!, -0.0041960863 * l! - 0.7034186147 * m! + 1.707614701 * s!];
+        const [r = 0, g = 0, bl = 0] = linear.map((v) => Math.min(1, Math.max(0, v))).map((v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) * 255);
+        return [r, g, bl, oklab[4] === undefined ? 1 : Number(oklab[4])];
+      }
       const rgb = /rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:,? \/? ?([\d.]+))?\)/.exec(c);
       if (!rgb) throw new Error(`unparsed color ${c}`);
       return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])];
