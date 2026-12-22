@@ -106,7 +106,7 @@ export const ROUTING_PANE: PaneSpec = {
   useShown: useRoutingShown,
 };
 
-export const QUEUE_PANES: readonly PaneSpec[] = [GRAPH_PANE, FLOW_PANE, RUNS_PANE, ROUTING_PANE];
+export const QUEUE_PANES: readonly PaneSpec[] = [FLOW_PANE, GRAPH_PANE, RUNS_PANE, ROUTING_PANE];
 
 export const ACTIVITY_PANE: PaneSpec = {
   id: "activity",

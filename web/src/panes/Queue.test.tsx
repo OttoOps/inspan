@@ -150,7 +150,10 @@ describe("Flow queue pane", () => {
     expect(b).toHaveTextContent("Execution slots (maxActiveWork) in Settings");
     expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("0 of 2 flow slots free · launch: ask");
     expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("The flow limit is full: 2 of 2 flow slots are in use, so the queue launches nothing until one frees.");
-    expect(screen.getByText(/^The flow limit is full/)).toHaveClass("sr");
+    const note = screen.getByText(/^The flow limit is full/);
+    expect(note).not.toBeVisible();
+    fireEvent.click(screen.getByText("Slot limits"));
+    expect(note).toBeVisible();
   });
 
   it("opens a setting target in Settings at its field", async () => {

@@ -52,6 +52,13 @@ export function projectRows(rows: readonly InitRow[], inv: readonly Investigatio
 
 export const statusText = ({ word, silent }: Pick<InitRow, "word" | "silent">) => word + (silent === null ? "" : `, silent ${minsText(silent)}`);
 
+export function projectCue(x: Project): string {
+  if (x.stale) return x.why;
+  if (x.state === "moving" && x.firstWait) return x.firstWait;
+  if (x.state === "waiting" && x.nextWake) return `Next wake ${x.nextWake}`;
+  return x.why;
+}
+
 function projectWhy(row: GlanceRow, name: string): string {
   const why = workBrief(row, name);
   return why === row.word ? "" : why;

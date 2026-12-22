@@ -3,7 +3,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import { card, flowView } from "../test/fixtures";
 import { at, blocked, issue, ref, run, wait } from "../test/flow";
 import { node } from "../test/tickets";
-import { sharedWait } from "./FlowQueue";
+import { commonBlocker, sharedSetting, sharedWait } from "./FlowQueue";
 import { holdLine, lastRead, LEAD_OFF, LEAD_UNCONFIRMED, leadOf, runStarts, splitLine, type LeadInput } from "./queueLead";
 
 const all: Pick<LeadInput, "filtering" | "match" | "count"> = { filtering: false, match: () => true, count: (n) => n };
@@ -22,7 +22,7 @@ describe("queue landing summary", () => {
   it("names the next ready issue and why it waits, in the server's words", () => {
     const v = flowView({ free: 1, maxTickets: 2, launch: "ask", queue: [starts(1), queued(2)], blocked: [blocked(4, { blockers: [ref(5)] })], runs: [run("r1", "active"), run("r2", "done")] });
     const l = lead(v);
-    expect(l).toMatchObject({ kind: "next", line: "Ready. Moves on when the next flow pass launches it while a slot stays free.", ready: 2, waiting: 1, waitingShown: 1, openRuns: 1, runs: 2, card: null, slots: "1 of 2 flow slots free · launch: ask" });
+    expect(l).toMatchObject({ kind: "next", line: "Ready. Moves on when the next flow pass launches it while a slot stays free.", ready: 2, waiting: 1, waitingShown: 1, openRuns: 1, runs: 2, card: null, slots: { label: "1 of 2 flow slots free · launch: ask", mode: "ask", free: 1, limit: 2 } });
     expect(l.next?.number).toBe(1);
     const full = issue(1, { wait: wait("flowFull", [at.setting("flow.maxTickets")], { next: "a flow ticket finishes or is paused: 2 of 2 flow slots are in use" }) });
     expect(lead({ ...v, queue: [full] }).line).toBe("Ready. Waits until a flow ticket finishes or is paused: 2 of 2 flow slots are in use.");
@@ -157,7 +157,7 @@ describe("queue landing summary", () => {
   it("tells a filter with no ready match from an empty queue", () => {
     const v = flowView({ queue: [issue(1), issue(2)], blocked: [blocked(4), blocked(5)] });
     const none: Partial<LeadInput> = { filtering: true, match: () => false, count: (n, total) => `${n}/${total}` };
-    expect(lead(v, none)).toMatchObject({ kind: "nomatch", line: "No ready issues match the filter. 2 issues are ready in all.", next: null, waitingShown: "0/2" });
+    expect(lead(v, none)).toMatchObject({ kind: "nomatch", line: "No ready issues match the filter. 2 issues are ready in all.", next: null, readyShown: "0/2", waitingShown: "0/2" });
     expect(lead(flowView(), none).kind).toBe("empty");
     expect(lead(flowView({ skipped: [issue(7), issue(8)] }), none)).toMatchObject({ kind: "nomatch", line: "Nothing is ready, and the filter hides the 2 issues the flow skipped." });
     const second: Partial<LeadInput> = { filtering: true, match: (i) => i.number === 2, count: (n, total) => `${n}/${total}` };
@@ -202,6 +202,25 @@ describe("what holds the queue", () => {
     expect(splitLine("Nothing can start yet: 3 issues wait on other work.")).toEqual(["Nothing can start yet", ": ", "3 issues wait on other work."]);
     expect(splitLine("Ready. Waits until a ticket finishes: 2 of 2 in use.")).toEqual(["Ready", ". ", "Waits until a ticket finishes: 2 of 2 in use."]);
     expect(splitLine("Reading the flow queue.")).toEqual(["Reading the flow queue.", "", ""]);
+  });
+
+  it("shares a setting only across identical waits with a single matching destination", () => {
+    const w = wait("flowFull", [at.setting("flow.maxTickets")]);
+    const other = { ...w, targets: [at.setting("maxTicketsTotal")] };
+    expect(sharedSetting([w, w, w])).toBe("flow.maxTickets");
+    expect(sharedSetting([w, w])).toBeUndefined();
+    expect(sharedSetting([w, other, w])).toBeUndefined();
+    expect(sharedSetting([w, w, { ...w, targets: [...w.targets, at.card("c2")] }])).toBeUndefined();
+    expect(sharedSetting([w, w, { ...w, next: "a different event" }])).toBeUndefined();
+    expect(sharedSetting([w, w, null])).toBeUndefined();
+  });
+
+  it("shares only one identical blocker and never an action on the issue itself", () => {
+    const row = (n: number, target = 5) => blocked(n, { wait: wait("blocker", [at.issue(target)]) });
+    expect(commonBlocker([row(1), row(2), row(3)])?.ref.number).toBe(5);
+    expect(commonBlocker([row(1), row(2), row(5)])).toBeUndefined();
+    expect(commonBlocker([row(1), row(2), row(3, 9)])).toBeUndefined();
+    expect(commonBlocker([row(1), row(2), blocked(3)])).toBeUndefined();
   });
 
   it("says a wait once when at least three rows share it", () => {

@@ -778,7 +778,7 @@ for (const size of SIZES) {
       await expect(l.locator(".ql-item")).toContainText(`widgets#1${LONG} 1`);
       await expect(l.locator('[data-part="outcome"]')).toHaveText("Offered a free slot. Answer its launch card in Needs you.");
       await inView(page, "launch card jump", l.getByRole("button", { name: "Answer in Needs you: launch card a5" }));
-      await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("19 waiting");
+      await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("19 blocked issues");
       await expect(l.getByRole("button", { name: /go to Flow runs/ })).toHaveText("3 open runs");
       const first = await landing(page);
       const tall = await page.locator(".stack").evaluate((el) => el.scrollHeight > el.clientHeight);
@@ -786,7 +786,7 @@ for (const size of SIZES) {
 
       await serveQueue(page, busy({ blocked: 80, groups: 60, offered: true }), [offer(1)]);
       await page.reload();
-      await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("80 waiting");
+      await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("80 blocked issues");
       const more = await landing(page);
       for (const k of ["outcome", "waiting", "runs", "plan"] as const) expect(more[k].y, k).toBeCloseTo(first[k].y, 0);
     });
@@ -900,7 +900,7 @@ test("says so when the filter hides the offered launch card", async ({ page }) =
   await page.goto("#queue");
   await (await searchBox(page)).fill("quarterly audit");
   const l = lead(page);
-  await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("19/19 waiting");
+  await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("19/19 blocked issues");
   await expect(l.locator('[data-part="outcome"]')).toHaveText("Offered a free slot. Answer its launch card in Needs you.");
   await l.getByRole("button", { name: "Answer in Needs you: launch card a5" }).click();
   await expect(page).toHaveURL(/#queue$/);
@@ -929,6 +929,26 @@ test("opens dependencies and routing on demand", async ({ page }) => {
   await expect(pane(page, "routing").getByRole("button", { name: "Hide launch routing" })).toBeVisible();
 });
 
+test("opens the tickets behind the flow limit and keeps shared settings in one place", async ({ page }) => {
+  const running = [
+    { ...ref(9), thread: "thread9", link: "https://example.org/ticket/9" },
+    { ...ref(10), thread: null, link: null },
+  ];
+  await serveQueue(page, busy({ ready: 3, extra: { running } }));
+  await page.goto("#queue");
+  const flow = pane(page, "flow");
+  await expect(flow.locator('[data-setting="flow.maxTickets"]')).toHaveCount(1);
+  await expect(flow.locator(".fq-cap-line")).toBeHidden();
+  await lead(page).getByRole("button", { name: "View flow tickets" }).click();
+  await expect(flow.locator(".fq-limits summary")).toBeFocused();
+  await expect(flow.locator(".fq-cap-line")).toBeVisible();
+  const tickets = flow.getByRole("list", { name: "Flow tickets, including paused" });
+  await expect(tickets.getByRole("link", { name: "Open thread acme/widgets#9" })).toHaveAttribute("href", running[0]!.link!);
+  await expect(tickets.getByRole("link", { name: /Open issue acme.*10/ })).toHaveAttribute("href", running[1]!.url);
+  await page.keyboard.press("Enter");
+  await expect(tickets).toBeHidden();
+});
+
 test("shows how to begin on an empty board", async ({ page }) => {
   await serveQueue(page, flow({ queue: [], blocked: [], skipped: [], runs: [], graph: { nodes: [], edges: [], warnings: [] } }));
   await page.goto("#queue");
@@ -936,7 +956,7 @@ test("shows how to begin on an empty board", async ({ page }) => {
   await expect(l.locator('[data-part="outcome"]')).toHaveText(
     "The queue is empty. Open issues in the covered repositories join it when they match the flow's opt-in. Plan work launches one now.",
   );
-  await expect(l.locator(".ql-stat")).toHaveText(["0 waiting", "0 open runs"]);
+  await expect(l.locator(".ql-stat")).toHaveText(["0 ready", "0 blocked issues", "0 open runs"]);
   await expect(l.getByRole("button", { name: /waiting/ })).toHaveCount(0);
   await expect(l.getByRole("button", { name: /^Plan work/ })).toBeVisible();
 });
@@ -948,7 +968,7 @@ test("tells a filter with no ready match from an empty queue", async ({ page }) 
   await box.fill("bottleneck-that-matches-nothing");
   const l = lead(page);
   await expect(l.locator('[data-part="outcome"]')).toHaveText("No ready issues match the filter. 2 issues are ready in all.");
-  await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("0/19 waiting");
+  await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("0/19 blocked issues");
   await l.getByRole("button", { name: "Clear filters" }).click();
   await expect(l.locator('[data-part="outcome"]')).toHaveText(`Ready. Waits until ${FULL}.`);
   await expect(l).toBeFocused();
@@ -963,7 +983,7 @@ test("explains a flow queue that is off and still offers Plan work", async ({ pa
   await page.goto("#queue");
   const l = lead(page);
   await expect(l.locator('[data-part="outcome"]')).toHaveText("The flow queue is off, so nothing starts on its own. Plan work launches an issue now.");
-  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("waiting: unknown");
+  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("blocked issues: unknown");
   await expect(l.getByRole("button", { name: /waiting|open runs?/ })).toHaveCount(0);
   await expect(l.getByRole("button", { name: "Routing: go to Launch routing" })).toHaveCount(0);
   await l.getByRole("button", { name: /^Plan work/ }).click();
