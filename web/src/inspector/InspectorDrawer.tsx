@@ -635,21 +635,28 @@ function TicketHead({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
   );
 }
 
+const layoutHeight = (el: Element | null | undefined) => (el ? parseFloat(getComputedStyle(el).height) || 0 : 0);
+
 function useHeldHeight(filled: boolean, held: boolean) {
   const slot = useRef<HTMLDivElement>(null);
-  const last = useRef(0);
+  const last = useRef<number | null>(null);
   useLayoutEffect(() => {
     const box = slot.current;
     if (!box) return;
-    box.style.minBlockSize = held && last.current ? `${last.current}px` : "";
-    if (held) return;
+    const head = box.closest(".insp-body")?.previousElementSibling;
+    if (held) {
+      box.style.minBlockSize = last.current === null ? "" : `${Math.max(0, last.current - layoutHeight(head))}px`;
+      return;
+    }
+    box.style.minBlockSize = "";
     const note = () => {
-      last.current = parseFloat(getComputedStyle(box).height) || 0;
+      last.current = layoutHeight(head) + layoutHeight(box);
     };
     note();
     if (typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(note);
     watch.observe(box);
+    if (head) watch.observe(head);
     return () => watch.disconnect();
   }, [filled, held]);
   return slot;
