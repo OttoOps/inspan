@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { blurWindow, boardState, contrast, FakeLayouts, fromMenu, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { blurWindow, boardState, contrast, FakeLayouts, fromMenu, gateCards, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -108,6 +108,24 @@ for (const theme of ["dark", "light"] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 }
+
+test("links the latest entry to its one pending decision by thread and returns to that entry", async ({ page }) => {
+  const cards = gateCards(2).map((card, i) => ({ ...card, id: `c${i}`, ticket: i ? "th-9" : "other-9", label: "widgets#9", text: "Which format?" }));
+  await serveBoard(page, state({ cards }));
+  await openActivity(page);
+  const from = pane(page, "activity").getByRole("button", { name: "View the decision for widgets#9 in Needs you" });
+  await from.click();
+  await expect(page.locator('[data-card="c1"]')).toBeFocused();
+  await page.goBack();
+  await expect(from).toBeFocused();
+});
+
+test("never picks a decision for a thread with more than one pending request", async ({ page }) => {
+  const cards = gateCards(2).map((card) => ({ ...card, ticket: "th-9", label: "widgets#9" }));
+  await serveBoard(page, state({ cards }));
+  await openActivity(page);
+  await expect(pane(page, "activity").locator("[data-ask]")).toHaveCount(0);
+});
 
 test.describe("Activity and Finished window sizes", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");

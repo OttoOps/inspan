@@ -121,6 +121,20 @@ export function feedHead(head: string | null | undefined, sub: string): string {
   return /^[a-z]+(?:\s|:|,|$)/.test(t) ? (t[0] ?? "").toUpperCase() + t.slice(1) : t;
 }
 
+export function updatePreview(text: string, lead: boolean): string {
+  const limit = lead ? 160 : 64;
+  if (text.length <= limit) return text;
+  const first = text.search(/[.!?](?=\s)/);
+  const sentence = first >= 10 && first < limit && !lead;
+  const cut = sentence ? first + 1 : text.lastIndexOf(" ", limit);
+  if (cut < 1) return text;
+  const token = text.lastIndexOf("[[", cut);
+  const stop = token > text.lastIndexOf("]]", cut) ? token : cut;
+  const excerpt = text.slice(0, stop).trimEnd();
+  if (!excerpt) return text;
+  return stop === cut && sentence ? excerpt : `${excerpt}…`;
+}
+
 export interface Hold {
   groups: FeedGroup[];
   held: number;
