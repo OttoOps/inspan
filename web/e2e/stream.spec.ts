@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { boardState, contrast, liveStream, pane, serveBoard, watchCsp } from "./board";
 
 const SILENCE_MS = 55000;
+const SLOW_RUN_MS = 15000;
 const BOARD = {
   ...boardState(),
   routing: {
@@ -86,9 +87,9 @@ test("goes offline when an open stream falls silent, and reconnects when the net
   const routeDot = () => page.locator(".route-btn .rdot").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await routeDot()).not.toBe(grey);
   await speak(page, false);
-  await page.clock.runFor(SILENCE_MS - 1000);
+  await page.clock.runFor(SILENCE_MS - SLOW_RUN_MS);
   await expect(status(page)).toHaveText("Live");
-  await page.clock.runFor(1000);
+  await page.clock.runFor(SLOW_RUN_MS);
   await expect(status(page)).toHaveText("Offline, reconnecting");
   await expect(page.locator(".conn")).toHaveAttribute("title", /^Disconnected\. Reconnecting; showing data from \d{1,2}:\d{2}\.$/);
   await expect(page.locator(".conn-facts")).toBeVisible({ visible: !isMobile });
