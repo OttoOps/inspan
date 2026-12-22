@@ -52,7 +52,7 @@ function build(opts: {
 }
 
 describe("story model", () => {
-  it("places older events in the <1h gutter and last-hour events linearly on the axis", () => {
+  it("places older events in the >1h gutter and last-hour events linearly on the axis", () => {
     const start = NOW - HOUR_MS;
     expect(trackX(start - 60_000, start, NOW)).toBeLessThan(AXIS_START);
     expect(trackX(start, start, NOW)).toBe(AXIS_START);

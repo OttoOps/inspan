@@ -145,7 +145,9 @@ function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFl
   const inline = !!event && !n && !!move;
   const phase = f.kind === "note" ? activityLabel(f.activity) : null;
   const showLineAtRest = !!request || broken || meta.tone === "done";
-  const verb = lead || request || inline || showLineAtRest ? null : eventVerb(event) ?? (f.activity === "review" && phase ? "In review" : phase);
+  const tail = meta.steps.at(-1);
+  const since = tail && tail.at > feedTime(f) ? tail.label : null;
+  const verb = lead || request || inline || showLineAtRest ? null : since ?? eventVerb(event) ?? (f.activity === "review" && phase ? "In review" : phase);
   const quiet = !!t && !!title && !lead && !request;
   const hasPath = meta.steps.length >= 2;
   const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} rest={showLineAtRest} />;

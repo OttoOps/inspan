@@ -49,7 +49,8 @@ export function occupants(view: ProjectSource, v: FlowView): Occupant[] {
 
 export function firstSlot(rows: Occupant[]): Occupant | undefined {
   return rows.find(s => s.card && isMergeGate(s.card)) ?? rows.find(s => s.state === "pr-green") ??
-    rows.find(s => s.card) ?? rows.find(s => s.state === "fail") ?? rows[0];
+    rows.find(s => s.card) ?? rows.find(s => s.state === "fail") ??
+    rows.find(s => s.state !== "idle") ?? rows[0];
 }
 
 type Links = Map<string, Set<string>>;

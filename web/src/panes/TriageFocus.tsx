@@ -12,7 +12,7 @@ import { ThreadLink } from "./NeedsYou";
 import { CoverBadge, RouteAct, STALE_SAID, type RouteShape } from "./NewIssues";
 import { taskTitle } from "./glanceBrief";
 import { titleOf, type Ticket } from "./tickets";
-import { AgeBar, RoomMeter, SeverityBars, SimilarGlyph } from "./TriageGlyphs";
+import { RoomMeter, SeverityBars, SimilarGlyph } from "./TriageGlyphs";
 import { repoActiveCounts, type AgeShape, type DuplicateCluster, type LaunchRoom, type RelatedTicket, type SeverityInfo } from "./triageJudge";
 
 export interface UndoEntry {
@@ -156,7 +156,6 @@ export function TriageFocus({
               {st.word !== "open" || covers.length > 0 ? <Mark state={st.mark} word={st.word} pill /> : null}
               <span className="nf-age num" data-band={ageShape.band} title={stamp(when) ?? local ?? undefined}>
                 {i.dismissed ? `Dismissed ${ago || clock(local)}` : ago ? `Filed ${ago} ago` : clock(local)}
-                <AgeBar shape={ageShape} />
               </span>
             </div>
             <h3 className="nf-title">{i.title || i.label}</h3>

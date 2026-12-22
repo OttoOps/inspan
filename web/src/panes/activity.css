@@ -100,8 +100,10 @@
 .af-chrono-node[data-tone="pause"], .af-lane-pt[data-tone="pause"] { color: var(--pause); }
 
 .af-node-mark { fill: currentColor; }
-.af-node-halo { fill: var(--red-bg); stroke: var(--red); stroke-width: 1.5; }
-.af-node-x { stroke: var(--fail); stroke-width: 1.8; stroke-linecap: round; }
+.af-node-fail { fill: currentColor; stroke: var(--red-bg); stroke-width: 1.5; paint-order: stroke; }
+.af-key { flex: none; width: 8px; height: 8px; margin-inline-end: 5px; overflow: visible; vertical-align: 0; }
+.af-key[data-tone="done"] { color: var(--done); }
+.af-key[data-tone="move"] { color: var(--blue-text); }
 .af-node-pause { stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 
 .af-life {
@@ -223,6 +225,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   min-width: 0; font-size: 11.5px; line-height: 16px; color: var(--fg-2);
 }
+.af-more-w { display: none; }
 .af-lane-arc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .af-1 { flex-wrap: wrap; max-width: 60ch; }
@@ -437,6 +440,8 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .af-row > .af-age { grid-column: 3; }
   .af-lane { grid-column: 2 / -1; grid-row: 2; padding-top: 2px; }
   .af-lane[data-single], .af-lane-svg { display: none; }
+  .af-more-w { display: inline; white-space: pre; }
+  .af-verdict-sub { display: none; }
   .af-1 > .af-name { flex-basis: 100%; }
   .af-log { padding-left: 30px; }
 }
@@ -460,9 +465,12 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .af-update { align-items: center; }
   .af-expand { width: 44px; height: 44px; margin-block: 0; background: none; }
   .af-peek :is(.af-expand, .af-history) { height: 44px; min-height: 44px; margin-block: 0; }
-  .af-1 .ask-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .af-1 .ask-link { min-height: 44px; display: inline-flex; align-items: center; margin-block: 0 -12px; }
   .af-1 button.af-who { min-height: 24px; }
-  .af-lane .af-history { margin-block: 0 -8px; border-color: transparent; background: none; }
+  .af-1:has(.ask-link) button.af-who { margin-block-end: -12px; }
+  .af-row:not([data-quiet]) > .af-body > .af-update > .af-expand { margin-block: -4px -12px; }
+  .af-lane .af-history { margin-block: -12px -8px; padding: 0; border-color: transparent; background: none; }
+  .af-lane-foot { justify-content: flex-start; }
   button.af-who::after { inset: 0; }
   .fin-source { min-width: 44px; min-height: 44px; }
   .fin-btn, .fin-tab, .af-new, .af-more, .fin-more { min-height: 44px; }

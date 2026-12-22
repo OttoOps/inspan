@@ -96,7 +96,7 @@
 .pane-title .ico { color: var(--fg-2); }
 .pane-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.pane-summary { display: flex; align-items: center; gap: 6px; min-width: 0; margin-right: auto; overflow: hidden; }
+.pane-summary { display: flex; flex-shrink: 999; align-items: center; gap: 6px; min-width: 0; margin-right: auto; overflow: hidden; }
 .pane-summary-text { color: var(--fg-2); font: 600 12.5px/1.3 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-count {
   flex: none;
