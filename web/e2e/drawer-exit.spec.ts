@@ -12,8 +12,16 @@ interface Frame {
   dialogs: number;
 }
 
+interface Return {
+  left: number;
+  top: number;
+  clipped: boolean;
+}
+
 interface Watched {
   frames: Frame[];
+  returns: Return[];
+  cover: number[];
   leaving: number;
 }
 
@@ -49,7 +57,7 @@ async function open(page: Page) {
 async function watch(opener: Locator) {
   await opener.evaluate((el) => {
     const w = window as unknown as Hooks;
-    const watched: Watched = { frames: [], leaving: 0 };
+    const watched: Watched = { frames: [], returns: [], cover: [], leaving: 0 };
     w.__watched = watched;
     w.__opener = el;
     w.__hold = false;
@@ -81,6 +89,13 @@ async function watch(opener: Locator) {
           dialogs: document.querySelectorAll('[aria-modal="true"]:not([hidden]), [role="dialog"]:not([hidden]), dialog[open]').length,
         });
       }
+      const shown = document.querySelector<HTMLElement>(":is(.insp, .cmp):not([data-leaving], [hidden])");
+      if (shown && watched.leaving) {
+        const r = shown.getBoundingClientRect();
+        watched.returns.push({ left: r.left, top: r.top, clipped: getComputedStyle(shown).clipPath !== "none" });
+      }
+      const clear = [...document.querySelectorAll(".insp-scrim, .cmp-scrim")].reduce((left, el) => left * (1 - Number(getComputedStyle(el).opacity)), 1);
+      watched.cover.push(1 - clear);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -111,8 +126,7 @@ function falls(values: number[]) {
 
 function quiet(frames: Frame[]) {
   expect(frames.length).toBeGreaterThan(2);
-  expect(frames.filter((f) => !f.inert || f.held || f.blocked || f.dialogs > 0)).toEqual([]);
-  expect(frames.at(-1)!.back).toBe(true);
+  expect(frames.filter((f) => !f.inert || f.held || !f.back || f.blocked || f.dialogs > 0)).toEqual([]);
   expect(falls(frames.map((f) => f.dim))).toBe(true);
   expect(frames.at(-1)!.dim).toBeLessThan(0.1);
   expect(frames.some((f) => f.dim > 0.1 && f.dim < 0.9)).toBe(true);
@@ -184,7 +198,7 @@ test.describe("desktop", () => {
         await gone(page);
         await expect(d.opener(page)).toBeFocused();
       }
-      expect(await watched(page)).toEqual({ frames: [], leaving: 0 });
+      expect(await watched(page)).toMatchObject({ frames: [], leaving: 0 });
     });
   }
 
@@ -192,6 +206,8 @@ test.describe("desktop", () => {
     await open(page);
     await DRAWERS["the inspector"].show(page);
     await settled(page);
+    const rest = (await panel(page).boundingBox())!.x;
+    const before = (await page.locator(".insp-body").elementHandle())!;
     await watch(card(page, "c0"));
     await hold(page);
     await page.keyboard.press("Escape");
@@ -206,8 +222,13 @@ test.describe("desktop", () => {
     await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
     await expect(page.locator("[data-leaving], .insp[inert]")).toHaveCount(0);
     await expect(d).toHaveAttribute("aria-modal", "true");
+    expect(await before.evaluate((el) => el.isConnected)).toBe(false);
     await expect.poll(() => d.evaluate((el) => el.getBoundingClientRect().right)).toBe(1400);
     await settled(page);
+    const { returns } = await watched(page);
+    expect(returns[0]!.left).toBeGreaterThan(rest);
+    expect(falls(returns.map((f) => Math.max(f.left, rest)))).toBe(true);
+    expect(returns.filter((f) => f.clipped)).toEqual([]);
 
     await letGo(page);
     await page.mouse.click(60, 600);
@@ -257,6 +278,24 @@ test.describe("desktop", () => {
     await expect(page.locator("#issues")).toHaveValue("acme/widgets#41");
   });
 
+  test("Launch opened while the inspector leaves takes its place without the backdrop flashing", async ({ page }) => {
+    await open(page);
+    await DRAWERS["the inspector"].show(page);
+    await settled(page);
+    await watch(card(page, "c0"));
+    await hold(page);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".insp[data-leaving]")).toHaveCount(1);
+    await page.keyboard.press("l");
+    await expect(page.locator("#issues")).toBeFocused();
+    await letGo(page);
+    await expect(page.locator(".insp, .insp-scrim")).toHaveCount(0);
+    await settled(page);
+    const { cover, leaving } = await watched(page);
+    expect(leaving).toBeGreaterThan(0);
+    expect(Math.min(...cover)).toBeGreaterThan(0.6);
+  });
+
   test("docking the inspector for Focus, and leaving it, slides nothing", async ({ page }) => {
     await open(page);
     await DRAWERS["the inspector"].show(page);
@@ -284,56 +323,92 @@ test.describe("desktop", () => {
   });
 });
 
+const SHEETS = {
+  "the inspector": {
+    ...DRAWERS["the inspector"],
+    grip: ".insp-top",
+    async ready(page: Page) {
+      await phoneSection(page, /^Needs you/);
+    },
+  },
+  "Launch and Ask": { ...DRAWERS["Launch and Ask"], grip: ".cmp-top", ready: async () => {} },
+};
+
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the drawers are sheets on a phone");
 
-  async function inspect(page: Page) {
-    await phoneSection(page, /^Needs you/);
-    await card(page, "c0").focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await settled(page);
+  for (const [name, d] of Object.entries(SHEETS)) {
+    async function begin(page: Page) {
+      await open(page);
+      await d.ready(page);
+      await d.show(page);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await settled(page);
+      await watch(d.opener(page));
+      return (await panel(page).boundingBox())!.y;
+    }
+
+    async function pull(page: Page, by: number) {
+      const grip = (await page.locator(d.grip).boundingBox())!;
+      const from = (await panel(page).boundingBox())!.y;
+      await page.mouse.move(180, grip.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(180, grip.y + 5 + by, { steps: 5 });
+      await expect.poll(async () => (await panel(page).boundingBox())!.y).toBeCloseTo(from + by, 0);
+      await page.mouse.up();
+    }
+
+    test(`${name} goes back down with its backdrop`, async ({ page }) => {
+      const rest = await begin(page);
+      await WAYS.Close(page);
+      await gone(page);
+      const { frames } = await watched(page);
+      quiet(frames);
+      const tops = frames.map((f) => Math.min(f.top, 844));
+      expect(falls(tops.map((y) => -y))).toBe(true);
+      expect(tops.some((y) => y > rest + 20 && y < 824)).toBe(true);
+      expect(frames.every((f) => f.left === 0)).toBe(true);
+    });
+
+    test(`${name} pulled down leaves from where the finger let go`, async ({ page }) => {
+      const rest = await begin(page);
+      await pull(page, 200);
+      await gone(page);
+      const { frames } = await watched(page);
+      expect(frames.length).toBeGreaterThan(2);
+      expect(frames.filter((f) => f.top < rest + 199)).toEqual([]);
+    });
+
+    test(`${name} pulled a little slides back up and stays`, async ({ page }) => {
+      const rest = await begin(page);
+      await pull(page, 40);
+      await expect.poll(async () => (await panel(page).boundingBox())!.y).toBe(rest);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      expect((await watched(page)).leaving).toBe(0);
+    });
+
+    test(`${name} reopened while it leaves slides back up from there`, async ({ page }) => {
+      const rest = await begin(page);
+      await hold(page);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(":is(.insp, .cmp)[data-leaving]")).toHaveCount(1);
+      await expect(d.opener(page)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expect(page.locator("[data-leaving]")).toHaveCount(0);
+      await expect.poll(async () => (await panel(page).boundingBox())!.y).toBe(rest);
+      const tops = (await watched(page)).returns.map((f) => f.top);
+      expect(tops[0]!).toBeGreaterThan(rest);
+      expect(tops.some((y) => y > rest && y < tops[0]!)).toBe(true);
+      expect(falls(tops.map((y) => Math.max(y, rest)))).toBe(true);
+    });
+
+    test(`${name} closes at once under reduced motion`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await begin(page);
+      await WAYS.Close(page);
+      await gone(page);
+      expect(await watched(page)).toMatchObject({ frames: [], leaving: 0 });
+    });
   }
-
-  test("a closed sheet goes back down with its backdrop", async ({ page }) => {
-    await open(page);
-    await inspect(page);
-    await watch(card(page, "c0"));
-    const from = (await panel(page).boundingBox())!;
-    await page.getByRole("button", { name: "Close details" }).click();
-    await gone(page);
-    const { frames } = await watched(page);
-    quiet(frames);
-    const tops = frames.map((f) => Math.min(f.top, 844));
-    expect(falls(tops.map((y) => -y))).toBe(true);
-    expect(tops.some((y) => y > from.y + 20 && y < 824)).toBe(true);
-    expect(frames.every((f) => f.left === 0)).toBe(true);
-  });
-
-  test("a sheet pulled down leaves from where the finger let go", async ({ page }) => {
-    await open(page);
-    await inspect(page);
-    await watch(card(page, "c0"));
-    const from = (await panel(page).boundingBox())!;
-    const grip = (await page.locator(".insp-top").boundingBox())!;
-    await page.mouse.move(200, grip.y + 5);
-    await page.mouse.down();
-    await page.mouse.move(200, grip.y + 205, { steps: 5 });
-    await expect.poll(async () => (await panel(page).boundingBox())!.y).toBeCloseTo(from.y + 200, 0);
-    await page.mouse.up();
-    await gone(page);
-    const { frames } = await watched(page);
-    expect(frames.length).toBeGreaterThan(2);
-    expect(frames.filter((f) => f.top < from.y + 199)).toEqual([]);
-  });
-
-  test("reduced motion closes a sheet at once", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await open(page);
-    await inspect(page);
-    await watch(card(page, "c0"));
-    await page.getByRole("button", { name: "Close details" }).click();
-    await gone(page);
-    expect(await watched(page)).toEqual({ frames: [], leaving: 0 });
-  });
 });

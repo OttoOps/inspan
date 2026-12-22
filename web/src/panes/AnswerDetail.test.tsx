@@ -24,7 +24,7 @@ const page = (leaving: boolean) => (
   </Leaving.Provider>
 );
 
-it("takes an answer's tip and its Send box away as soon as the drawer around them starts to leave", () => {
+it("drops an answer's tip and its Send box for good when the drawer around them starts to leave", () => {
   const { rerender } = render(page(false));
   const answer = screen.getByRole("button", { name: OPTION });
   fireEvent.pointerEnter(answer, { pointerType: "mouse" });
@@ -33,9 +33,13 @@ it("takes an answer's tip and its Send box away as soon as the drawer around the
   expect(screen.queryByRole("tooltip")).toBeNull();
 
   rerender(page(false));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+
   fireEvent.pointerDown(answer, { pointerType: "touch" });
   fireEvent.click(answer, { detail: 1 });
   expect(screen.getByRole("dialog", { name: "Send merge" })).toBeVisible();
   rerender(page(true));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  rerender(page(false));
   expect(screen.queryByRole("dialog")).toBeNull();
 });

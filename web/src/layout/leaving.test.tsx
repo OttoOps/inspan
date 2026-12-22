@@ -44,7 +44,8 @@ beforeEach(() => {
       cancel = () => no(new DOMException("cancelled", "AbortError"));
     });
     exits.push({ finish, cancel });
-    return [{ finished } as unknown as Animation];
+    const entrance = { finished: new Promise<void>(() => {}) };
+    return [entrance, { transitionProperty: "translate", finished }] as unknown as Animation[];
   };
 });
 
@@ -94,8 +95,8 @@ it.each([
   expect(seen).not.toContain(true);
 });
 
-it("goes at once when nothing on the layer moves", () => {
-  HTMLElement.prototype.getAnimations = () => [];
+it("goes at once when only its entrance is still playing", () => {
+  HTMLElement.prototype.getAnimations = () => [{ finished: new Promise<void>(() => {}) } as unknown as Animation];
   const { rerender } = render(<Layer open />);
   rerender(<Layer open={false} />);
   expect(layer()).toBeNull();

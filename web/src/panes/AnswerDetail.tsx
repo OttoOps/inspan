@@ -192,6 +192,12 @@ export function useAnswerDetail({ options, why: answers, live, confirmName, anno
     setTip(null);
   };
 
+  useLayoutEffect(() => {
+    if (!leaving) return;
+    forget();
+    setAsk(null);
+  }, [leaving]);
+
   const shape = options.join("\n");
   useEffect(() => {
     const drop = !live || (!!ask && !options.includes(ask.o));
@@ -336,7 +342,7 @@ export function useAnswerDetail({ options, why: answers, live, confirmName, anno
 
   const askNote = pending ? "Loading what this answer does…" : failed ? "Could not load the full message for this answer." : null;
 
-  const layer: ReactNode = leaving ? null : (
+  const layer: ReactNode = (
     <>
       {tip
         ? createPortal(
