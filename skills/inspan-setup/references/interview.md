@@ -225,8 +225,9 @@ clears the routes.
 
 **What it is.** Project flow controls which GitHub repositories the board's
 dependency graph and Up next queue cover, which open issues enter the queue,
-how many flow tickets run at once, how ready issues launch, and whether
-file-conflict edges serialize launches. This step also sets the two board
+how many flow tickets run at once, how ready issues launch, when an
+idle ticket frees its slots, and whether file-conflict edges serialize
+launches. This step also sets the two board
 budgets. The ticket cap, `maxTicketsTotal`, is the most tickets open on the
 board at once, from every launch, flow or not, an epic run's watcher
 excepted. The execution cap, `maxActiveWork`, is how much of that open work
@@ -280,8 +281,8 @@ missing and the cap question went unasked.
    execution cap (`maxActiveWork`). Default: unset, which makes it equal to
    the ticket cap (must be from `1` to the ticket cap). It counts the work
    that runs: a ticket with no worker or one worker takes one
-   execution slot, a ticket with two workers takes two, and a paused ticket
-   or an epic run's watcher takes none. The flow launches only while both
+   execution slot, a ticket with two workers takes two, and a paused ticket,
+   an idle one (question 10) or an epic run's watcher takes none. The flow launches only while both
    caps have room; a launch by hand checks the ticket cap alone, and a ticket
    may still open more workers past the execution cap. Offer a value below the
    ticket cap when the user wants to keep tickets parked for review or
@@ -311,6 +312,12 @@ missing and the cap question went unasked.
    (`fileConflict` edges stay advisory). When `true`, holds an issue out of
    `queue` while a conflicting ticket is running and avoids launching
    conflicting ready issues at the same time.
+10. **Release idle slots (`flow.idleReleaseMinutes`).** Ask when `maxTickets`
+    is set (or the user asks to change it). Default: `120`. After this many
+    minutes with nothing running in a ticket or its open workers, the ticket
+    frees its flow and execution slots, even while it waits on the user, and
+    takes them back when it runs. A whole number; `0` keeps the slots until
+    the ticket is paused or closes.
 
 **Apply.** Keep omitted keys omitted rather than copying materialized defaults
 from `inspan config get flow`:
@@ -329,7 +336,8 @@ from `inspan config get flow`:
   `repos` for auto-discovery, omit empty `includeRepos`/`excludeRepos`, omit
   `optIn` when both `label` and `milestone` are unset, omit `maxTickets` for
   graph-only overrides, omit `launch` when leaving it at its default, omit
-  `serializeFileConflicts` when `false`) and write it in one command:
+  `serializeFileConflicts` when `false`, omit `idleReleaseMinutes` when `120`)
+  and write it in one command:
 
   ```bash
   inspan config set flow '<json>'
