@@ -2000,10 +2000,14 @@ existing settings and installs keep working.
 | Gemma 4 26B-A4B (`26b-a4b`) | about 17 GB | Apache-2.0 | The more accurate option. On Linux, about 18 GiB of free GPU memory or, slowly, the CPU. On a Mac, the Apple GPU with about 18 GiB of memory left free |
 | Muse Glimmer 1.5 30B (`glimmer-1.5-30b`) | 16.36 GB NVFP4 or 15.69 GB UD-Q4_K_XL | Apache-2.0 | NVFP4 on a supported Blackwell GPU. UD-Q4_K_XL on other supported GPUs, Apple Silicon or CPU |
 
-The first install also fetches the runtime, which is Sidepull 0.6.1's source,
-`uv` 0.13.13, CPython 3.12, the API's Python dependencies and the Sidepull
-worker for this machine. Sidepull publishes its worker for two platforms, and
-inspan installs on either:
+On linked Unix builds (the default, `decisions.unridden.server: "linked"`), the
+first install fetches only the pinned Sidepull 0.6.1 native worker bundle for
+this machine and the model weights - no source archive, `uv`, CPython or Python
+environment. On builds without the linked provider (such as
+`--no-default-features`) or when `decisions.unridden.server` is `"python"`, the
+first install also fetches Sidepull 0.6.1's source archive, `uv` 0.13.13,
+CPython 3.12 and the API's Python dependencies. Sidepull publishes its worker
+for two platforms, and inspan installs on either:
 
 - **Linux x86-64**, with glibc 2.39 or newer and OpenMP's `libgomp.so.1`.
   For a supported GPU, Inspan picks the `cuda13` worker with NVIDIA driver
@@ -2012,11 +2016,17 @@ inspan installs on either:
   picks the CPU worker when the driver or first GPU is missing or unsupported.
   The largest worker is about 849 MB.
 - **macOS on Apple Silicon** (`macos-arm64`), with macOS 14 or newer. Inspan
-  picks the `metal` worker, about 5.6 MB, and the `aarch64-apple-darwin`
-  build of `uv`. It runs no `nvidia-smi` and needs no OpenMP there. An Intel
-  Mac is refused, and so is an x86-64 inspan running under Rosetta on an
-  Apple Silicon Mac: install the `aarch64-apple-darwin` build of inspan
-  instead.
+  picks the `metal` worker, about 5.6 MB, and on the legacy `python` server
+  path also the `aarch64-apple-darwin` build of `uv`. It runs no `nvidia-smi`
+  and needs no OpenMP there. An Intel Mac is refused, and so is an x86-64
+  inspan running under Rosetta on an Apple Silicon Mac: install the
+  `aarch64-apple-darwin` build of inspan instead.
+
+An existing install that already has a Python environment stays ready on both
+server paths without reinstalling. Switching `decisions.unridden.server` to
+`"python"` on a Python-free runtime marks the runtime as not ready until
+**Repair runtime** in Settings adds the Python parts while keeping the model
+files.
 
 A model can come in more than one quant, such as NVFP4 and UD-Q4_K_XL. Inspan
 picks the first quant, in the order the model lists them, that the worker's
@@ -2076,20 +2086,23 @@ the one that does: a 24 GB Mac gets E4B or Glimmer, but not 26B-A4B. Close other
 than these figures, and inspan doesn't check it on a Mac.
 
 - **Pinned and verified.** Each download has a URL, size and sha256 built
-  into inspan, and inspan checks it before anything uses it. Python and its
-  packages come from the hashes that `uv` and Sidepull's `uv.lock` pin, and
-  nothing is compiled. Inspan deletes a file that fails its check.
+  into inspan, and inspan checks it before anything uses it. On the legacy
+  `python` server path, Python and its packages come from the hashes that `uv`
+  and Sidepull's `uv.lock` pin, and nothing is compiled. Inspan deletes a file
+  that fails its check.
 - **Reuse and retry.** A repeated install fetches nothing. An interrupted
-  download keeps what arrived, and a retry resumes it. A cancelled or failed
-  install leaves the last working runtime and models in place.
+  download keeps what arrived, and a retry resumes it. A repair whose pinned
+  archives are already cached needs no network. A cancelled or failed install
+  leaves the last working runtime and models in place.
 - **Upgrades.** This release moves Sidepull from 0.5.0 to 0.6.1. A runtime
   built from older pins no longer counts as installed, so Local answers `unavailable` until **Repair runtime** in
   Settings, or any install, builds the new one. The model files stay when
   their pins don't change.
 - **Downgrades.** To return to an Inspan release that uses Sidepull 0.5.0,
-  first select an installed Gemma model. Remove `preparedActivity` from
-  `decisions.unridden` even if its value is `false`. Older versions reject
-  the key. After switching versions, run **Repair runtime** in Settings.
+  first select an installed Gemma model. Remove `preparedActivity` and `server`
+  from `decisions.unridden` even if they hold their defaults. Older versions
+  reject those keys. After switching versions, run **Repair runtime** in
+  Settings so the older release provisions its Python runtime.
 - **Active model.** You can install all three models. The first becomes
   active. Installing another keeps the current selection while it is usable.
   `PUT /api/settings/unridden/active` switches it. If the active model's file is gone, changed or behind a newer pin, no model is
@@ -2131,9 +2144,15 @@ how it runs on a Mac.
 Once a model is installed, inspan runs Sidepull's decision worker itself, on
 the machine that runs inspan. It starts one worker process for the active
 model, talks to it over a Unix socket that only your user can open, and stops
-only that process. The worker serves Sidepull's v1 decision API, never its
-experimental snapshot routes. Settings shows the worker and starts, stops,
-unloads and tests it under [Local model (Sidepull)](board.md#local-model-sidepull),
+only that process. On linked Unix builds with the default
+`decisions.unridden.server: "linked"`, inspan starts every installed model
+through `inspan unridden-worker` (its linked Rust server over the native worker
+binary) with no Python environment. On builds without the linked provider or
+when `decisions.unridden.server` is `"python"`, inspan runs the legacy Sidepull
+0.6.1 Python server (`venv/bin/python -m unridden.api.cli serve`). Either path
+serves Sidepull's v1 decision API, never its experimental snapshot routes.
+Settings shows the worker and starts, stops, unloads and tests it under
+[Local model (Sidepull)](board.md#local-model-sidepull),
 and the [worker routes](board.md#sidepull-worker) do the same for scripts.
 Three board features ask it when `decisions.provider` is `"unridden"`:
 activity labeling (`decisions.activity`), reply checks (`decisions.replies`)
@@ -2255,7 +2274,8 @@ the worker's next start:
 
 | Key | Default | Does |
 |---|---|---|
-| `preparedActivity` | `false` | Opt into the rubric-first activity prompt on a linked Rust build with a compatible Glimmer worker. See [Prepared activity](#prepared-activity). |
+| `server` | `linked` | Which server runs over the native worker: `linked` (inspan's linked Rust `inspan unridden-worker`, requiring no Python) or `python` (the legacy Sidepull 0.6.1 Python server). Builds without the linked provider (`--no-default-features` or Windows) always use `python` and log a warning if `linked` is set explicitly. Applies at the worker's next start. |
+| `preparedActivity` | `false` | Opt into the rubric-first activity prompt on the `linked` server path with a compatible Glimmer worker. See [Prepared activity](#prepared-activity). |
 | `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists for a CUDA worker, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
 | `contextTokens` | Sidepull's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
@@ -2265,7 +2285,10 @@ the worker's next start:
 
 The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
 `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR` and `XDG_RUNTIME_DIR`, plus the
-variables that point Python at the runtime and CUDA at the device. Each start
+variables that point CUDA at the device, and on the legacy `python` path the
+variables that point Python at the runtime. On the `linked` path the worker
+starts in the runtime's `worker` folder with no `PYTHON*` environment
+variables; on the `python` path it starts in `source`. Each start
 makes a new private folder under `unridden/run/` for the worker's socket and
 its output, `worker.log` (mode 0600), or one under the temporary folder, then
 `/tmp`, when that path is too long for a socket or, on a Mac, an ACL on
@@ -2296,12 +2319,15 @@ the same v1 request, with the same option order and size limits.
 
 `decisions.unridden.preparedActivity` also allows a compatible worker to
 reuse the model prefix for the six activity options. This requires local
-decisions, activity labeling, a build linked with the Rust library, and a
-Glimmer worker advertising `rubric-prefix-v1`. The standard Linux and Apple
-Silicon builds include this support. Set `decisions.unridden.preparedActivity`
-to `true` and start the installed Glimmer worker. Gemma, Ask, reply checks
-and workers without that capability use ordinary v1 decisions. A worker
-that advertises the capability but fails to confirm it at startup is rejected.
+decisions, activity labeling, the `linked` server path on a build linked with
+the Rust library, and a Glimmer worker advertising `rubric-prefix-v1`. The
+standard Linux and Apple Silicon builds include this support. Set
+`decisions.unridden.preparedActivity` to `true` and start the installed Glimmer
+worker. Gemma, Ask, reply checks and workers without that capability still run
+through `inspan unridden-worker` on the `linked` path, serving ordinary v1
+decisions with no activity route and no capability requirement. A worker that
+advertises the capability and starts in prepared mode, but fails to confirm it
+at startup, is rejected.
 
 The opt-in prompt puts the rubric before the redacted note and asks
 Glimmer to distinguish work in progress from plans and completed work.
