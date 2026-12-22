@@ -140,7 +140,9 @@
   .pr-row .pr-m { display: none; }
   .pr-row { grid-template: minmax(20px, auto) auto / 14px minmax(0, 1fr) auto; }
   .pr-row .pr-v .mark-w, .pr-row .pr-ask { grid-area: 2 / 2 / 3 / -1; justify-self: start; }
-  .pr-row:has(.pr-ask) .pr-v .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pr-row:has(.pr-ask) .pr-v .mark.s-need .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pr-row:has(.pr-ask):has(.pr-v .mark:not(.s-need)) { grid-template-rows: minmax(20px, auto) auto auto; }
+  .pr-row:has(.pr-v .mark:not(.s-need)) .pr-ask { grid-row: 3 / 4; }
   .pr-b { grid-column: 3; }
   .pr-row .pr-t { translate: none; }
 }

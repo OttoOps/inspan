@@ -64,7 +64,7 @@ function PhoneTab({
       ) : null}
       {stuck ? (
         <span className="phone-tab-stuck num" aria-hidden="true">
-          {!overview && spec.id === "needs" && shown !== "0" ? `${shown} due` : stuck}
+          {summary.uncounted ? summary.text : !overview && spec.id === "needs" && shown !== "0" ? `${shown} due` : stuck}
         </span>
       ) : null}
       {news ? <span className="phone-tab-news" data-urgent={news.urgent ? "" : undefined} aria-hidden="true" /> : null}

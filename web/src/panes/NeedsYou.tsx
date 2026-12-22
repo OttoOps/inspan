@@ -2770,7 +2770,7 @@ export function useNeedsYouSummary(): PaneSummary {
     if (glance && (offline || stale) && !a.due.some(filter.card)) return { count: null, text: offline ? "Offline" : "Stale", urgency: null };
     const cards = a.due.filter(filter.card);
     const count = filter.count(cards.length, a.due.length);
-    if (refused > 0) return { count, text: `${refused} to check`, urgency: "blocker" };
+    if (refused > 0) return { count, text: `${refused} to check`, urgency: "blocker", uncounted: true };
     const blockers = cards.filter(isFail).length;
     if (blockers > 0) return { count, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
     if (cards.length > 0) return { count, text: "Waiting", urgency: "gate" };

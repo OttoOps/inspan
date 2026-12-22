@@ -913,6 +913,7 @@ test.describe("phone", () => {
     const tab = page.getByRole("tab", { name: /^Needs you, 3, 1 new - 1 blocker waiting, 1 reply not sent, select to show$/ });
     await expect(tab).toBeVisible({ timeout: 8000 });
     await expect(tab.locator(".phone-tab-news")).toHaveAttribute("data-urgent", "");
+    await expect(tab.locator(".phone-tab-stuck")).toHaveText("1 to check");
     expect(posts.some((u) => u.includes("/c1/"))).toBe(true);
     expect(await boxes()).toEqual(before);
     const a = await box(approve);
