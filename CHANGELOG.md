@@ -7,6 +7,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0](https://github.com/OttoOps/inspan/compare/v0.132.1...v1.0.0) - 2026-12-22
+
+### Added
+
+- show the running version on the logo
+- line up stopped initiatives with the rest
+- keep Queue causes and references shown
+- name the ticket and event in Activity
+- keep Triage references and words shown
+- keep a pull request's issue and age shown
+- keep key facts on issue rows at rest
+- fold idle filters and calm shared chrome
+- keep Queue to the next step and its limits
+- lead Activity rows with what happened
+- quiet initiative rows until they are read
+- quiet pull request rows until they are read
+- quiet issue rows until they are read
+- draw time since a worker last reported
+- show which way a state changed
+- show Triage filing details on demand
+- grow the inspector out of its row
+- add shared springs and quiet detail lines
+- reveal offscreen investigations by count
+- distinguish parent issues from merge gates
+- align decisions with their issue links
+- pair initiative progress with ticket counts
+- pair investigations with project progress
+- keep handoffs and outcomes on one line
+- show the actual review tradeoffs
+- lift urgent PRs across projects
+- pair inspector choices and outcomes
+- distinguish worker and ticket controls
+- reveal dependency forms on demand
+- separate work stages from commands
+- distinguish readiness from capacity
+- lead empty panes to the next action
+- put setup actions on the idle queue
+- distinguish board filters from status
+- link evidence and clarify Ask first
+- measure only completed work in each bar
+- show when flow slots fill and release
+- show what each decision will do
+- show decisions trading places on phones
+- trace a ticket across Dispatch on focus
+- show each dependency once with its action
+- put the next decision beside each run
+- keep progress beside project status
+- align quiet projects and ticket counts
+- show handoffs and choices in activity
+- group common waits beside dependencies
+- pair issue status with scoped actions
+- separate building workers from PRs
+- put progress on investigation rows
+- put the reason beside each decision
+- show queue limits beside dependencies
+- distinguish similar reports in triage
+- pair activity with impact and decisions
+
+### Fixed
+
+- keep the version button inside the header
+- name each PR state and time each ring
+- tint and fit a new Needs you card
+- color the phone's decision count amber
+- wrap issue decision links in narrow panes
+- release a list hold when its scrollbar moves
+- hold Triage rows still in wide fonts
+- align blocked and active project rows
+- center the empty inbox within its viewport
+- keep paired options that fit on one row
+- reveal decisions when arrivals are held
+- skip redundant single ticket counters
+- lead active PRs with a lone troubled group
+- scope finished issue labels by repo
+- unify project and inspector progress
+- keep project rules on the trailing edge
+- show a shared project wait once
+- reconcile project bars with live totals
+- steady queue controls on first read
+- fit decision jumps and open stalled work
+- keep project context on compact views
+- keep answers in reach at high zoom
+
+### Other
+
+- say which facts a row always shows
+- give every board signal one meaning
+- fix the initial card in header tap check
+- make board totals direct navigation
+- retry the Rust toolchain download
+
 ## [0.132.1](https://github.com/OttoOps/inspan/compare/v0.132.0...v0.132.1) - 2026-12-22
 
 ### Fixed
