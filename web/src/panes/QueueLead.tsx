@@ -286,7 +286,7 @@ export function QueueLead() {
       className="ql"
       data-lead=""
       data-ask-home="flow"
-      data-map={lead.slots && v ? "" : undefined}
+      data-map={loading || (lead.slots && v) ? "" : undefined}
       data-kind={lead.kind}
       data-read={read.kind}
       data-refreshing={read.refreshing ? "" : undefined}
@@ -357,11 +357,6 @@ export function QueueLead() {
           {lead.stale ? (
             <p className="ql-meta meta" data-part="stale">
               {lead.stale}
-            </p>
-          ) : null}
-          {loading && flowOn ? (
-            <p className="ql-meta meta ql-ph" aria-hidden="true">
-              <span className="ql-ph-m" />
             </p>
           ) : null}
           {lead.fresh ? (
