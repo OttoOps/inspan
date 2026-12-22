@@ -87,7 +87,7 @@
 .ix-hd > .pips { grid-area: 1 / -2; justify-self: start; }
 .ix-hd-m { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--fg-2); font-size: 12.5px; line-height: 16px; white-space: nowrap; }
 .ix-hd-w { flex: none; color: var(--fail); font-size: 12.5px; line-height: 16px; font-weight: 600; white-space: nowrap; }
-.ix-hd-s:has(.s-pause) ~ .ix-hd-l .ix-hd-w { color: var(--pause); }
+.ix-hd-s .s-pause .mark-w, .ix-hd-s:has(.s-pause) ~ .ix-hd-l .ix-hd-w { color: color-mix(in srgb, var(--pause) 85%, var(--fg)); }
 .ix-hd-r, .ix-hd-slots { flex: none; }
 .ix-hd-peek { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ix-hd-peek::first-letter { text-transform: uppercase; }

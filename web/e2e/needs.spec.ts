@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, pinFonts, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, phoneSection, pinFonts, serveBoard, showEveryDecision, watchCsp } from "./board";
 import { flowOf, issue } from "./flow";
 import { longPress } from "./touch";
 
@@ -30,6 +30,11 @@ async function serveCards(page: Page, cards: unknown[]): Promise<Request[]> {
 }
 
 const card = (page: Page, id: string) => page.locator(`article[data-card="${id}"]`);
+async function expandDecisions(page: Page) {
+  await expect(page.locator("article.nc").first()).toBeVisible();
+  await showEveryDecision(page);
+}
+
 async function showAll(page: Page) {
   const needs = page.locator('[data-pane="needs"]');
   await needs.getByRole("button", { name: /^Show all \d+$/ }).click();
@@ -956,6 +961,7 @@ test.describe("complete reply options", () => {
       test.skip(isMobile !== (w === 390), w === 390 ? "phone width" : "desktop width");
       await page.setViewportSize({ width: w, height: h });
       await serveCards(page, duplicateCards());
+      await expandDecisions(page);
       const tile = card(page, "c1");
       await expect(tile.getByRole("button", { name: `${duplicate[0]}, reply to c1 widgets#985` })).toBeVisible();
       for (const o of duplicate) await expect(tile.getByRole("button", { name: `${o}, reply to c1 widgets#985` })).toBeInViewport();
@@ -1004,6 +1010,7 @@ test.describe("complete reply options", () => {
       test("keeps the duplicate answers whole", async ({ page, isMobile }) => {
         test.skip(isMobile, "zooms a desktop window");
         await serveCards(page, duplicateCards());
+        await showAll(page);
         expect(await page.evaluate(() => [window.innerWidth, window.devicePixelRatio])).toEqual([w, zoom / 100]);
         const tile = card(page, "c1");
         await tile.scrollIntoViewIfNeeded();
@@ -1117,6 +1124,7 @@ test.describe("complete reply options", () => {
   test("sends a whole duplicate answer at once on a tap, and undoes it", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "phone");
     const posts = await serveCards(page, duplicateCards());
+    await expandDecisions(page);
     const tile = card(page, "c1");
     const close = tile.getByRole("button", { name: `${duplicate[0]}, reply to c1 widgets#985` });
     await close.tap();
@@ -1157,7 +1165,9 @@ test.describe("container reflow", () => {
     await expect.poll(() => c0.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(dark);
 
     await page.setViewportSize({ width: 420, height: 844 });
+    await page.locator("#vtab-dispatch").click();
     await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await phoneSection(page, /^Needs you/);
     await expect(c0.locator(".nc-title")).toBeVisible();
     const narrowNum = await c0.locator(".nc-num").boundingBox();
     const narrowTitle = await c0.locator(".nc-title").boundingBox();
@@ -1725,6 +1735,7 @@ test("floats a done notice below the top bar, opaque, then fades it, without mov
   const cards = gateCards(4);
   cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
   await serveCards(page, cards);
+  await expandDecisions(page);
   const tiles = page.locator("article.nc");
   await expect(tiles).toHaveCount(4);
   const spots = () =>
@@ -1777,7 +1788,7 @@ test("centres the done notice through the phone layout's widths and sets it righ
 });
 
 test("keeps every stacked done notice's dismiss button reachable on a short screen", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 300 });
+  await page.setViewportSize({ width: 390, height: 235 });
   await serveQuick(page, gateCards(3));
   for (const id of ["c0", "c1", "c2"]) await card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
   const toast = page.locator(".nc-toast");
@@ -1806,14 +1817,14 @@ test("keeps a done notice clear of the phone tabs when Dispatch comes back", asy
   await docked(page, toast);
 });
 
-test("shows a done notice on phone Glance, between the header and the tabs", async ({ page, isMobile }) => {
+test("shows a done notice on phone Glance, above the phone bar", async ({ page, isMobile }) => {
   test.skip(!isMobile, "uses the phone tab strip");
   await serveQuick(page, gateCards(2));
   await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
   const toast = page.locator(".nc-toast");
   await expect(toast).toBeVisible({ timeout: 8000 });
   await toast.hover();
-  await page.getByRole("tab", { name: "Glance", exact: true }).press("Enter");
+  await phoneSection(page, "Glance");
   await expect(page.locator(".phone-overview")).toBeVisible();
   await toast.hover();
   const [notice, tabs] = await Promise.all([toast.boundingBox(), page.locator(".phone-bar").boundingBox()]);
@@ -1822,9 +1833,8 @@ test("shows a done notice on phone Glance, between the header and the tabs", asy
 });
 
 test("shows a new done notice at the top of a scrolled stack, keeps a focused one in view, and keeps the scroll when one goes", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 300 });
+  await page.setViewportSize({ width: 390, height: 235 });
   await serveQuick(page, gateCards(6));
-  await showAll(page);
   const toast = page.locator(".nc-toast");
   const dock = page.locator(".done-dock");
   const answer = (id: string) => card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
@@ -2027,7 +2037,7 @@ async function answerTop(page: Page, late = false, answer = "merge", compact = f
   return { sent, drop: () => resolve(cards.slice(1)), answered, push, cards };
 }
 
-async function clearOfNotice(page: Page, ids: string[]) {
+async function clearOfNotice(page: Page, ids: string[], status = "Merge sent widgets#10") {
   const toast = page.locator(".nc-toast");
   const body = needsPane(page).locator(".pane-body");
   await expect(card(page, ids[0]!)).toBeFocused();
@@ -2041,7 +2051,7 @@ async function clearOfNotice(page: Page, ids: string[]) {
     expect(box!.y, `${ids[i]} starts in the pane`).toBeLessThan(view!.y + view!.height);
   }
   expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText(status);
   await page.clock.runFor(5000);
   await expect(toast).toBeHidden();
   expect(await Promise.all(ids.map((id) => card(page, id).boundingBox()))).toEqual(boxes);
@@ -2089,7 +2099,7 @@ test("keeps the next card still and clear of a phone done notice whose answer re
   answered();
   await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/);
   expect(await card(page, "c1").boundingBox()).toEqual(before);
-  await clearOfNotice(page, ["c1"]);
+  await clearOfNotice(page, ["c1"], "c0 resolved");
 });
 
 test("keeps the next card clear of a phone done notice when the held change is applied from the Needs you tab", async ({ page }, testInfo) => {
@@ -2098,7 +2108,7 @@ test("keeps the next card clear of a phone done notice when the held change is a
   await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/);
   await push([...cards.slice(1), gateCards(7)[6]!], 2);
   await expect(needsPane(page).locator(".nc-item[data-gone]")).toHaveCount(1);
-  await page.getByRole("tab", { name: /^Needs you, .*select to show$/ }).tap();
+  await phoneSection(page, /^Needs you, .*waiting$/);
   await clearOfNotice(page, ["c1"]);
 });
 
@@ -2137,7 +2147,7 @@ async function twoNotices(page: Page) {
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveCount(1);
   await resolve(cards.slice(2));
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("Merge sent widgets#10");
   await noticeLayout(page);
   return { answered, toast, body: needsPane(page).locator(".pane-body") };
 }
@@ -2197,7 +2207,7 @@ test("keeps the next card clear of a taller second done notice while the whole l
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveCount(1);
   await resolve(cards.slice(2));
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("Merge sent widgets#10");
   await noticeLayout(page);
   const first = (await toast.boundingBox())!.height;
   const before = await card(page, "c2").boundingBox();
@@ -2381,7 +2391,7 @@ test("keeps a done notice whole when Search and filters opens on a phone with th
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#10 answered: merge/);
   await drop();
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("Merge sent widgets#10");
   await page.getByRole("button", { name: /^Search and filters/ }).tap();
   await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
   expect(await page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
@@ -2394,7 +2404,7 @@ test("keeps a done notice whole when a phone turns from landscape to portrait wi
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#10 answered: merge/);
   await drop();
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("Merge sent widgets#10");
   const next = card(page, "c1");
   await noticeLayout(page);
   const landscape = await toast.boundingBox();
@@ -2418,7 +2428,7 @@ for (const scrolled of [8, 24]) {
     const toast = page.locator(".nc-toast");
     await expect(toast).toHaveText(/widgets#10 answered: merge the whole stack now/);
     await drop();
-    await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+    await expect(needsPane(page).locator(".nc-clear")).toHaveText("Back to worker widgets#10");
     await toast.getByRole("link", { name: "Activity & Settled" }).focus();
     const body = needsPane(page).locator(".pane-body");
     await body.evaluate((el, top) => el.scrollTo({ top }), scrolled);
@@ -2465,7 +2475,7 @@ test("keeps the dashed line the notice's height when a phone turns with the line
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#10 answered: merge/);
   await drop();
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("Merge sent widgets#10");
   await toast.getByRole("link", { name: "Activity & Settled" }).focus();
   await noticeLayout(page);
   const body = needsPane(page).locator(".pane-body");
@@ -2583,7 +2593,7 @@ test.describe("top bottleneck badge", () => {
     await holdStream(page, state);
     await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: longFlow(n) }));
     await page.goto("./");
-    if (count > 4) await showAll(page);
+    await expandDecisions(page);
     await expect(page.locator('[data-pane="needs"] article.nc')).toHaveCount(count);
     return card(page, "c1").getByRole("button", { name: new RegExp(`^widgets#11 is the top bottleneck: widgets#11 holds ${n} direct`) });
   }
@@ -2989,7 +2999,7 @@ test.describe("holding cards still while the pane is in use", () => {
     const asleep = { ...s.cards[1]!, snoozedUntil: new Date(Date.now() + 3600_000).toISOString() };
     await s.emit({ ...s.first, rev: 2, cards: how === "snooze" ? [...rest, asleep] : rest });
     const stand = s.needs.locator(".nc-gone");
-    await expect(stand).toHaveText(how === "snooze" ? "c1 snoozed" : "c1 resolved");
+    await expect(stand).toHaveText(how === "snooze" ? "c1 snoozed" : "Merge sent widgets#11");
     await expect(stand).toBeFocused();
     return stand;
   }
@@ -3154,6 +3164,7 @@ async function serveQuick(page: Page, cards: unknown[]) {
   await holdStream(page, state);
   await page.route(/\/api\/cards\/[^/]+\/(answer|dismiss)$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
   await page.goto("./");
+  await expandDecisions(page);
 }
 
 const toBottom = (page: Page) =>
@@ -3352,6 +3363,7 @@ test("discusses a worker card from the icon, More menu and row menu, keeps it op
     await route.fulfill({ status: 200, json: { ok: true, asked: route.request().url().endsWith("/discuss") } });
   });
   await page.goto("./");
+  await expandDecisions(page);
   const c1 = card(page, "c1");
   await c1.getByRole("button", { name: "More for c1 widgets#11" }).click();
   await page.getByRole("menuitem", { name: "Discuss c1 widgets#11" }).click();
@@ -3464,6 +3476,8 @@ for (const held of [true, false]) {
       await route.fulfill({ status: 200, json: { ok: true } });
     });
     await page.goto("./");
+    await showAll(page);
+    await letGo(page);
     const first = card(page, "c0");
     const summary = first.locator(".nc-asked-sum");
     const next = page.getByRole("button", { name: "merge, reply to c1 widgets#11" });
@@ -3473,7 +3487,7 @@ for (const held of [true, false]) {
     const aim = (await third.boundingBox())!;
     if (held) await summary.focus();
     await push({ ...state, rev: 2, cards: [{ ...cards[0], asked: [done, { ...waiting, answer: { ...done.answer, at: "2026-12-01T10:15:00Z" } }] }, ...cards.slice(1)] });
-    if (held) await page.getByRole("tab", { name: /Needs you,.*update.*waiting/ }).tap();
+    if (held) await phoneSection(page, /Needs you,.*update.*waiting/);
     await expect(first.locator(".nc-ans")).toHaveCount(1);
     const moved = (await next.boundingBox())!;
     expect(moved.y - old.y).toBeGreaterThan(40);
@@ -3606,6 +3620,7 @@ test.describe("decision target", () => {
 
   test("sends a merge to the card whose repository it names when two PRs share a number", async ({ page }) => {
     const posts = await serveCards(page, targetCards().slice(1, 3));
+    await expandDecisions(page);
     await card(page, "g").getByRole("button", { name: "merge, reply to g gizmo#12" }).click();
     await expect(card(page, "g").getByText("Sent “merge” to gizmo#12. Waiting for the ticket.")).toBeVisible({ timeout: 8000 });
     expect(posts).toHaveLength(1);
@@ -3621,6 +3636,7 @@ test.describe("decision target", () => {
       { ...a!, id: "d", repo: "acme/console", label: "console#985", options: duplicate, text },
       { ...b!, id: "e", repo: "acme/billing", label: "billing#985", options: duplicate, text },
     ]);
+    await expandDecisions(page);
     await expect(card(page, "d").locator(".nc-target")).toHaveText("Your call on issue acme/console#985");
     await expect(card(page, "e").locator(".nc-target")).toHaveText("Your call on issue acme/billing#985");
     for (const id of ["d", "e"]) {
