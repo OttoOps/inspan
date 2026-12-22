@@ -1767,6 +1767,7 @@ function topRow(ul: HTMLElement | null): HTMLElement[] {
 }
 
 const PEEK = 48;
+const NUDGE = 8;
 
 function lineFor(ul: HTMLElement | null, line: HTMLElement | null, debt: number): number {
   const body = ul?.closest<HTMLElement>(".pane-body");
@@ -2205,6 +2206,9 @@ export function NeedsYou() {
   const snoozedLast = useRef<ReadonlySet<string>>(new Set());
   const bareLast = useRef(false);
   const columnsAt = useRef(Infinity);
+  const resting = useRef<{ x?: number; y?: number } | null>(null);
+  const stepped = useRef(new Set<string>());
+  const stepping = useRef("");
   if (sig.current !== filter.sig) {
     sig.current = filter.sig;
     prior.current = null;
@@ -2291,10 +2295,16 @@ export function NeedsYou() {
       for (const [i, x] of slots.entries()) {
         const row = columnsAt.current;
         if (!("gone" in x) || x.changed || i >= row || !mine.has(x.key) || store.draft(x.key)) continue;
+        const li = lis.get(x.key);
+        if (li && !stepped.current.has(x.key) && hovered(li)) {
+          resting.current ??= {};
+          continue;
+        }
         const next = slots.findIndex((y, j) => j >= row && "card" in y && !y.stale);
         if (next < 0) break;
         firsts.current ??= boxesOf(hold.list.el());
         slots[i] = slots.splice(next, 1)[0]!;
+        stepping.current = slots[i]!.key;
       }
     }
     for (const n of fullIds.current) if (!fails.some((f) => f.id === n)) fullIds.current.delete(n);
@@ -2602,16 +2612,18 @@ export function NeedsYou() {
     const to = boxesOf(ul);
     const t = Date.now();
     const still = calm();
+    const front = topRow(ul);
     for (const li of itemsOf(ul)) {
       const k = li.dataset.key ?? "";
       const a = from.get(k);
       const b = to.get(k);
       if (!b || (a && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1)) continue;
       guard.current.set(k, t + GUARD_MS);
-      const chip = !a && chips.current.get(k);
-      if (chip && !still && typeof li.animate === "function") li.animate([{ transform: `translate(${chip.x - b.x}px, ${chip.y - b.y}px) scale(.9)`, opacity: 0 }, { transform: "none", opacity: 1 }], timing("move"));
+      const chip = !a && front.includes(li) && chips.current.get(k);
+      if (chip && !still && typeof li.animate === "function") li.animate([{ transform: `translateY(${chip.y - b.y}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], timing("move"));
       if (a && !still && typeof li.animate === "function") {
-        li.animate([{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px)` }, { transform: "none" }], { duration: MOVE_MS, easing: "ease-out" });
+        const across = !glance && k === stepping.current ? 0 : a.x - b.x;
+        li.animate([{ transform: `translate(${across}px, ${a.y - b.y}px)` }, { transform: "none" }], { duration: MOVE_MS, easing: "ease-out" });
       }
     }
   });
@@ -2704,6 +2716,16 @@ export function NeedsYou() {
   ) : null;
   const rows: (Slot | "fold")[] = [...listed];
   if (allOn.current && !glance) rows.splice(whole || selected ? rows.length : columns, 0, "fold");
+  const nudged = (e: PointerEvent) => {
+    const at = resting.current;
+    if (!at) return;
+    at.x ??= e.clientX;
+    at.y ??= e.clientY;
+    if (Math.hypot(e.clientX - at.x, e.clientY - at.y) < NUDGE) return;
+    resting.current = null;
+    for (const x of trail) stepped.current.add(x.key);
+    bump();
+  };
   const jump = (key: string, from: HTMLElement) => {
     if (!backTo(key, "scroll", choosing ? from : undefined)) return;
     if (choosing) setPick(key);
@@ -2719,7 +2741,7 @@ export function NeedsYou() {
   const strip =
     slots.length || heldWord ? (
       <div ref={hold.also.ref} className="nc-strip" {...(stripSlot ? stripHold : {})}>
-        {slots.length ? <Trail sent={trail} flights={flights} /> : null}
+        {slots.length && !phone ? <Trail sent={trail} flights={flights} /> : null}
         {heldWord ? (
           <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
             {heldWord}
@@ -2776,7 +2798,7 @@ export function NeedsYou() {
           </div>
         ) : null}
         {slots.length ? (
-            <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick}>
+            <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick} onPointerMove={glance ? undefined : nudged}>
               {rows.map((x) => {
                 if (x === "fold") {
                   return (
@@ -2858,6 +2880,7 @@ export function NeedsYou() {
           </p>
         )}
         {!glance && !slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
+        {phone && slots.length ? <Trail sent={trail} flights={flights} /> : null}
         {glance ? null : <SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} />}
         {kept.length ? (
           <ul className="nc-kept-list" aria-label="Kept drafts">

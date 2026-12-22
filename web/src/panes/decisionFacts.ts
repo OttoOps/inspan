@@ -41,6 +41,7 @@ const MERGE_WORD: Readonly<Record<string, string>> = {
   behind: "Behind its base",
 };
 
+const NO_CHECKS: Verdict = { mark: "unknown", word: "No checks reported", ready: false };
 const NOT_KNOWN: Verdict = { mark: "unknown", word: "PR state not known", ready: false };
 
 const prsOf = (t: Ticket): TreePr[] => [t, ...(t.workers ?? [])].flatMap((w) => [w.pr, ...(w.otherPrs ?? [])]).filter((p): p is TreePr => !!p);
@@ -82,7 +83,10 @@ export function mergeChecks(pr: LivePr | null, head: string | null): Check[] {
 function mergeVerdict(pr: LivePr | null, head: string | null): Verdict {
   if (!pr) return NOT_KNOWN;
   if (head && pr.head && !pr.head.startsWith(head) && !head.startsWith(pr.head)) return { mark: "alert", word: "Changed since it asked", ready: false };
-  const v = prVerdict(pr);
+  const said = prVerdict(pr);
+  const checks = pr.readiness?.checks;
+  if (said === "ready" && checks !== "failing" && checks !== "pending" && checks !== "passing") return NO_CHECKS;
+  const v = said === "ready" && checks === "failing" ? "checksFailing" : said === "ready" && checks === "pending" ? "checksPending" : said;
   const known = MERGE_WORD[v];
   if (known) return { mark: v === "merged" ? "pr-merged" : (PR_KIND[v]?.[1] ?? "pr-review"), word: known, ready: v === "ready" };
   if (pr.readiness?.reviewDecision === "REVIEW_REQUIRED") return { mark: "pr-review", word: "Needs a review", ready: false };
