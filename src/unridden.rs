@@ -472,24 +472,53 @@ impl Record {
     }
 }
 
-fn legacy_runtime() -> UnriddenServer {
-    UnriddenServer::Python
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "StoredRuntime")]
 struct RuntimeRecord {
     version: String,
     commit: String,
     flavor: Flavor,
     dir: String,
-    #[serde(default = "legacy_runtime")]
     server: UnriddenServer,
+    #[serde(serialize_with = "empty_as_absent::serialize")]
+    source: Option<String>,
+    #[serde(serialize_with = "empty_as_absent::serialize")]
+    uv: Option<String>,
+    worker: String,
+}
+
+/// A runtime record as read. A record with no `server` comes from an older release: a Python runtime it installed,
+/// or a linked one it rewrote, which keeps both digests empty.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredRuntime {
+    version: String,
+    commit: String,
+    flavor: Flavor,
+    dir: String,
+    server: Option<UnriddenServer>,
     #[serde(with = "empty_as_absent")]
     source: Option<String>,
     #[serde(with = "empty_as_absent")]
     uv: Option<String>,
     worker: String,
+}
+
+impl From<StoredRuntime> for RuntimeRecord {
+    fn from(r: StoredRuntime) -> Self {
+        let python_free = r.source.is_none() && r.uv.is_none();
+        let server = r.server.unwrap_or(if python_free { UnriddenServer::Linked } else { UnriddenServer::Python });
+        Self {
+            version: r.version,
+            commit: r.commit,
+            flavor: r.flavor,
+            dir: r.dir,
+            server,
+            source: r.source,
+            uv: r.uv,
+            worker: r.worker,
+        }
+    }
 }
 
 mod empty_as_absent {
