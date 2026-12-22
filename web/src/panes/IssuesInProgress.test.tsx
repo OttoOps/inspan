@@ -129,7 +129,7 @@ describe("Issues in progress pane", () => {
     expect(head(EPIC)).toHaveTextContent("4 tickets · 1 running · 2 idle");
     expect(head("ad_hoc")).toHaveTextContent("Standalone");
     expect(screen.getByRole("button", { name: "Expand every group in Issues in progress" })).toHaveTextContent("Expand all");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^8 1 needs you blocker$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^8 1 needs you gate$/);
   });
 
   it("leads an epic group with its watcher and contains sub-issues and nested sub-epics", async () => {

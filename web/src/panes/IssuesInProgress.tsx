@@ -253,7 +253,7 @@ function PauseBtn({ x, label, ctx, scope }: { x: TreeWorker; label: string; ctx:
   );
 }
 
-function PrLink({ chip, t, owner, withState, onInspect }: { chip: PrChip; t: Ticket; owner: string; withState: boolean; onInspect: ((from: HTMLElement) => void) | null }) {
+function PrLink({ chip, t, owner, withState, rest, onInspect }: { chip: PrChip; t: Ticket; owner: string; withState: boolean; rest: boolean; onInspect: ((from: HTMLElement) => void) | null }) {
   const name = `${prRefIn(chip.pr, t)} ${chip.said}`;
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!onInspect || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -263,6 +263,7 @@ function PrLink({ chip, t, owner, withState, onInspect }: { chip: PrChip; t: Tic
   return (
     <a
       className="ix-pr"
+      data-rest={rest ? "" : undefined}
       href={chip.pr.url}
       target="_blank"
       rel="noopener noreferrer"
@@ -270,7 +271,7 @@ function PrLink({ chip, t, owner, withState, onInspect }: { chip: PrChip; t: Tic
       title={withState ? undefined : name}
       onClick={click}
     >
-      <Mark state={chip.mark} word={`${prNumIn(chip.pr, t)}${withState ? ` ${chip.word}` : ""}`} pill />
+      <Mark state={PR_TROUBLE.has(chip.word) ? "alert" : chip.mark} word={`${prNumIn(chip.pr, t)}${withState ? ` ${chip.word}` : ""}`} pill />
     </a>
   );
 }
@@ -321,7 +322,7 @@ function Worker({
       ) : single && open ? null : (
         <span className="ix-wn">{name}</span>
       )}
-      {chip && !same ? <PrLink chip={chip} t={t} owner={w.label ?? name} withState={PR_TROUBLE.has(chip.word)} onInspect={open} /> : null}
+      {chip && !same ? <PrLink chip={chip} t={t} owner={w.label ?? name} withState={PR_TROUBLE.has(chip.word)} rest={false} onInspect={open} /> : null}
       {w.paused && canPause(w) ? <Mark state="pause" word="paused" pill /> : null}
       <PauseBtn x={w} label={w.label ?? name} ctx={ctx} scope="worker" />
     </span>
@@ -485,8 +486,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
           </div>
         ) : null}
       </div>
-      <div className="ix-2 peek">
-        <span className="ix-l">
+      <div className="ix-2 peek-line">
+        <span className="ix-l" data-rest="">
           {tlink ? (
             <ThreadLink href={tlink} label={`Open thread ${label}`}>
               {label}
@@ -495,12 +496,15 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             label
           )}
         </span>
+        <span className="ix-age num" data-rest="" title={at.iso ?? at.local ?? undefined}>
+          {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
+        </span>
         {tag ? (
-          <span className="ix-tag" data-stuck={t.status === "stuck" ? "" : undefined}>
+          <span className="ix-tag" data-stuck={t.status === "stuck" ? "" : undefined} data-rest={t.status === "stuck" ? "" : undefined}>
             {tag}
           </span>
         ) : null}
-        {chip ? <PrLink chip={chip} t={t} owner={label} withState={!samePill(chip, pill)} onInspect={target ? (from) => open(from) : null} /> : null}
+        {chip ? <PrLink chip={chip} t={t} owner={label} withState={!samePill(chip, pill)} rest={PR_TROUBLE.has(chip.word)} onInspect={target ? (from) => open(from) : null} /> : null}
         {d?.chip ? (
           <span className={d.chipHide === "all" ? "sr" : "ix-chip"} data-hide={d.chipHide ?? undefined} title={d.chipHide === "all" ? undefined : (d.chipTip ?? undefined)}>
             {d.chip}
@@ -527,9 +531,6 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             <ActBtn action={{ kind: "drop", label, launchId: t.launchId }} label="Drop" aria={`Drop the launch of ${label}`} ctx={ctx} />
           ) : null}
         </div>
-        <span className="ix-age num" title={at.iso ?? at.local ?? undefined}>
-          {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
-        </span>
       </div>
       {lone ? null : workers}
     </div>
@@ -1147,9 +1148,10 @@ export function useIssuesSummary(): PaneSummary {
     const count = view.filter.count(n, total);
     if (!n) return { count, text: total ? "None match" : "None open", urgency: null };
     const needing = rows.filter((r) => r.cards.length).length;
-    const blocked = rows.some((r) => r.st === "blocked" || r.st === "fail");
-    const failed = rows.filter((r) => r.st === "fail" && !r.cards.length).length;
-    const text = [needing ? `${needing} ${needing === 1 ? "needs you" : "need you"}` : "", failed ? `${failed} failed` : ""].filter(Boolean).join(" · ");
-    return { count, text, urgency: blocked ? "blocker" : needing ? "gate" : null };
+    const alone = (st: string) => rows.filter((r) => r.st === st && !r.cards.length).length;
+    const failed = alone("fail");
+    const blocked = alone("blocked");
+    const text = [needing ? `${needing} ${needing === 1 ? "needs you" : "need you"}` : "", failed ? `${failed} failed` : "", blocked ? `${blocked} blocked` : ""].filter(Boolean).join(" · ");
+    return { count, text, urgency: failed || blocked ? "blocker" : needing ? "gate" : null };
   }, [view]);
 }
