@@ -54,6 +54,11 @@ export const statusText = ({ word, silent }: Pick<InitRow, "word" | "silent">) =
 
 export function projectCue(x: Project): string {
   if (x.stale) return x.why;
+  if (x.state === "blocked" && x.blocker && x.firstWait && !x.stall && x.why.startsWith(x.blocker + " · ")) {
+    const [target, ...delay] = x.firstWait.split(" · ");
+    if (target && delay.length && x.blocker.startsWith(target + " · ")) return [x.blocker, ...delay].join(" · ");
+  }
+  if (x.state === "stalled" && x.silent !== null && x.why === `No progress in ${minsText(x.silent)}. Cause unknown.`) return "Cause unknown.";
   if (x.state === "moving" && x.firstWait) return x.firstWait;
   if (x.state === "waiting" && x.nextWake) return `Next wake ${x.nextWake}`;
   return x.why;

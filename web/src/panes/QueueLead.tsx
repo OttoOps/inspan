@@ -205,10 +205,11 @@ export function QueueLead() {
   }
   if (lead.kind === "blocked" && lead.bottleneck) {
     const b = lead.bottleneck;
-    const says = lead.holds ? `${b.label} holds up ${lead.holds}` : "";
+    const why = lead.blockers && lead.blockers > 1 ? `1 of ${lead.blockers} blockers for ${lead.holds}` : lead.holds ? `holds up ${lead.holds}` : "";
+    const says = why ? `${b.label} ${why}` : "";
     acts.push(
       <button key={`neck:${b.id}`} type="button" className="ni-btn" data-go="" data-act="bottleneck" aria-label={`${says ? `${says}. ` : ""}Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
-        {lead.holds ? `Inspect ${b.label} · holds up ${lead.holds}` : `Inspect ${b.label}`}
+        {why ? `Inspect ${b.label} · ${why}` : `Inspect ${b.label}`}
       </button>,
     );
   }

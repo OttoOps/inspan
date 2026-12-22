@@ -7,8 +7,8 @@ import type { WaitKind } from "../api/generated/WaitKind";
 import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitTarget } from "../api/generated/WaitTarget";
 import { FLOW_FORGE } from "../forge";
-import { shortRef } from "./needs";
-import { capacityOf, flowPhase, issueId, nodeById, runOpen, slotsLine, waitSentence } from "./queue";
+import { refKey, shortRef } from "./needs";
+import { capacityOf, closureOnly, flowPhase, issueId, nodeById, runOpen, slotsLine, waitSentence } from "./queue";
 
 export type LeadKind = "loading" | "off" | "disabled" | "error" | "next" | "manual" | "paused" | "held" | "nomatch" | "blocked" | "skipped" | "runs" | "empty";
 
@@ -19,6 +19,7 @@ export interface Lead {
   card: string | null;
   bottleneck: GraphNode | null;
   holds: string;
+  blockers: number | null;
   ready: number;
   readyShown: number | string | null;
   waiting: number | null;
@@ -50,6 +51,7 @@ const BLANK: Omit<Lead, "kind" | "line"> = {
   card: null,
   bottleneck: null,
   holds: "",
+  blockers: null,
   ready: 0,
   readyShown: null,
   waiting: null,
@@ -74,16 +76,19 @@ const OPEN_PR: ReadonlySet<WaitKind> = new Set(["prStack", "openPr", "fileConfli
 
 export function holdLine(blocked: readonly BlockedIssue[]): string {
   const n = { outside: 0, issue: 0, pr: 0, other: 0 };
+  let many = false;
   for (const b of blocked) {
     const kind = b.wait?.kind;
     if (b.external || kind === "external") n.outside += 1;
     else if (kind && OPEN_PR.has(kind)) n.pr += 1;
-    else if (kind && OTHER_ISSUE.has(kind)) n.issue += 1;
-    else n.other += 1;
+    else if (kind && OTHER_ISSUE.has(kind)) {
+      n.issue += 1;
+      many ||= b.blockers.length > 1 || b.moreBlockers;
+    } else n.other += 1;
   }
   const parts = [
     n.outside ? [n.outside, "on outside work"] as const : null,
-    n.issue ? [n.issue, `on ${n.issue === 1 ? "another issue" : "other issues"}`] as const : null,
+    n.issue ? [n.issue, `on ${n.issue === 1 && !many ? "another issue" : "other issues"}`] as const : null,
     n.pr ? [n.pr, `on ${n.pr === 1 ? "an open PR" : "open PRs"}`] as const : null,
     n.other ? [n.other, "on something else"] as const : null,
   ].filter((x) => x !== null);
@@ -197,7 +202,11 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
     const held = v.topBottleneck?.transitiveIssues ?? [];
     const n = Math.max(held.length, v.topBottleneck?.transitiveCount ?? 0);
     const holds = n === 1 && held[0] ? shortRef(held[0]) : n ? plural(n, "issue") : "";
-    return { ...base, kind: "blocked", line: waitLine(v.blocked.length, openRuns), bottleneck, holds };
+    const single = n === 1 && held[0] ? v.blocked.find(row => refKey(issueId(row)) === refKey(held[0])) : null;
+    const blockers = current && single && bottleneck && closureOnly(single) && single.blockers.some(ref => refKey(issueId(ref)) === refKey(bottleneck.id))
+      ? single.blockers.length
+      : null;
+    return { ...base, kind: "blocked", line: waitLine(v.blocked.length, openRuns), bottleneck, holds, blockers };
   }
   if (v.skipped.length) {
     if (filtering && !v.skipped.some((i) => match(i, flowPhase(v, i, [])))) {

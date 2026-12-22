@@ -101,7 +101,10 @@ describe("Flow queue pane", () => {
     expect(within(third).getByRole("group", { name: "Act on gizmo#3" })).toHaveTextContent("Answer card c7Inspect widgets#1");
     const hot = document.querySelector<HTMLElement>('[data-key="acme/widgets#4"]')!;
     expect(hot).toHaveAttribute("data-hot");
-    expect(hot.querySelector('[data-part="why"]')).toHaveTextContent("blocked by #5 · priority: none");
+    expect(hot).toHaveTextContent("priority: none");
+    expect(hot).toHaveTextContent("Must close first");
+    expect(within(hot).getByRole("button", { name: "Inspect acme/widgets#5" })).toHaveTextContent("Inspect widgets#5");
+    expect(within(hot).getByRole("link", { name: "Open acme/widgets#5 on GitHub" })).toHaveAttribute("href", ref(5).url);
     expect(hot.querySelector('[data-part="wait"]')).toHaveTextContent("No action needed: other work has to finish · Waits until widgets#5 closes.");
     const ext = document.querySelector<HTMLElement>('[data-key="acme/widgets#6"]')!;
     expect(ext).toHaveTextContent("external");
@@ -359,6 +362,8 @@ describe("Flow queue pane", () => {
     expect(document.querySelector('[data-part="fresh"]')).toHaveTextContent(/^Last read \d{2}:\d{2}\.$/);
     expect(rows("ready")).toHaveLength(3);
     expect(document.querySelectorAll('[data-col="ready"] [data-part="slot"]')).toHaveLength(0);
+    expect(document.querySelector("#fq-ready-h")).toHaveTextContent("3 · Wait reasons unknown");
+    expect(screen.queryByText("Wait reason unknown.")).not.toBeInTheDocument();
   });
 
   it("keeps the Ready column while the first read runs, then names a failed read", async () => {
