@@ -1511,7 +1511,7 @@ export function NewIssues() {
     const els = [...(pane.current?.querySelectorAll<HTMLElement>(".ni-row") ?? [])];
     if (row?.dataset.key) {
       spot.current = { key: row.dataset.key, index: els.indexOf(row) };
-      if (row.dataset.gone === undefined) setActiveId(row.dataset.key);
+      if (row.dataset.gone === undefined && e.target.matches(":focus-visible")) setActiveId(row.dataset.key);
     } else if (!(e.target as HTMLElement).closest(".nf-deck")) {
       spot.current = null;
     }
