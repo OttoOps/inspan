@@ -15,9 +15,16 @@
 }
 [data-tight] .fb-ctls { flex-wrap: nowrap; justify-content: flex-start; }
 [data-tight] .fb-facets > .fb-facet:not(:has(> .fb-btn[data-on])) { flex-shrink: 0; }
-[data-tight] .fb-facets > .fb-facet:has(> .fb-btn[data-on]) { min-width: calc(4em + 18px); }
+[data-tight] .fb-facets > .fb-facet:has(> .fb-btn[data-on]) { min-width: calc(4em + var(--facet-trim, 18px)); }
 .fb-facet { position: relative; min-width: 0; max-width: 100%; }
 .fb-facet > .fb-btn { max-width: 100%; }
+.fbar[data-glance] .fb-facet > .fb-btn > .ico { display: none; }
+.fbar:not([data-glance]) {
+  --facet-trim: 28px;
+  & .fb-facet > .fb-btn { gap: 3px; padding-inline: 5px; }
+  & .fb-facets .fb-btn:not([data-on]) { font-weight: 500; }
+  & .fb-facet > .fb-btn[aria-expanded="true"] > .ico { transform: rotate(180deg); }
+}
 
 .fb-btn {
   display: inline-flex; align-items: center; gap: 6px;
