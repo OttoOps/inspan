@@ -90,6 +90,20 @@ describe("Issues in progress pane", () => {
     expect(row("th-12")).toBeVisible();
   });
 
+  it("times each ring by the work it belongs to", async () => {
+    const tree = [
+      ticket(12, {
+        status: "idle",
+        upAt: minsAgo(2),
+        workers: [worker("w-a", { status: "running", upAt: minsAgo(45) }), worker("w-b", { status: "running", upAt: minsAgo(30) }), worker("w-c", { done: true, upAt: minsAgo(1) })],
+      }),
+    ];
+    await mount({ tree });
+    const ring = (at: string) => row("th-12").querySelector(`${at} .mark-fresh`)?.getAttribute("stroke-dasharray");
+    expect(ring(".ix-mk")).toBe("30 60");
+    expect(ring('[data-worker="w-a"]')).toBe("15 60");
+  });
+
   it("names the moving work first on the phone and takes a tap to its row", async () => {
     const tree = [ticket(1, { repo: null, title: "Rotate the keys", status: "failed" }), ticket(12, { title: "feat(api): page the feed", workers: [worker("w-12", { status: "running" })] })];
     const flow = flowWith([rollup("run-1")], [node(12, "run-1")]);

@@ -5,7 +5,7 @@
   .peeks:is(:hover, :focus-visible, [data-inspected], :has(:focus-visible)) :is(.peek, .peek-line > :not([data-rest])) { transition: opacity var(--spring-tint); }
   :root:not([data-labels="on"]) .peeks:not(:focus-visible, [data-inspected], [data-open], :has(:focus-visible, :is(.peek, .peek-line) [aria-expanded="true"]), :root[data-peek] :hover) :is(.peek, .peek-line > :not([data-rest])) {
     opacity: 0;
-    & :is(a, button) { pointer-events: none; }
+    &:is(a, button), & :is(a, button) { pointer-events: none; }
   }
 }
 .cue { display: inline-flex; align-items: center; gap: 6px; }

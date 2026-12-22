@@ -27,13 +27,13 @@ import {
   inheritedStatus,
   issueLayout,
   joinTag,
-  lastAt,
   markOf,
   noteBy,
   noteOf,
   pendingActs,
   prChip,
   rowAt,
+  runningAt,
   stateWord,
   ticketPill,
   TIX_BY,
@@ -309,11 +309,11 @@ function Worker({
     <span className="ix-w" data-single={single ? "" : undefined} data-worker={id ?? undefined} title={`${w.label ?? ""}, ${WORDS[st]}${chip ? `, ${prRefIn(chip.pr, t)} ${chip.word}` : ""}`} onClick={click}>
       {open ? (
         <button type="button" className="ix-wi" aria-label={`Inspect worker ${w.label ?? name}, ${WORDS[st]}`} onClick={(e) => open(e.currentTarget)}>
-          <Mark state={st} word={WORDS[st]} />
+          <Mark state={st} word={WORDS[st]} mins={minsSince(w.upAt, ctx.now)} />
           {single && !link ? <span className="ix-wi-t">Inspect worker</span> : null}
         </button>
       ) : (
-        <Mark state={st} word={WORDS[st]} />
+        <Mark state={st} word={WORDS[st]} mins={minsSince(w.upAt, ctx.now)} />
       )}
       {link ? (
         <ThreadLink href={link} label={`Open worker thread ${w.label ?? name}, ${WORDS[st]}`}>
@@ -431,7 +431,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
       onClick={click}
     >
       <span className="ix-mk" data-lent={d?.inherit ? "" : undefined} title={word}>
-        <Mark state={markOf(st, cards)} word={word} mins={minsSince(lastAt(t, []).iso, ctx.now)} />
+        <Mark state={markOf(st, cards)} word={word} mins={minsSince(runningAt(t), ctx.now)} />
       </span>
       <div className="ix-1">
         {title ? (

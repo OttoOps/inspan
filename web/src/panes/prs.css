@@ -92,8 +92,10 @@
 .pr-row .pr-v .mark { gap: 0 8px; height: auto; padding: 0; border: 0; background: none; }
 .pr-v .mark-ico { grid-area: 1 / 1; align-self: start; margin-block: 4px; }
 .pr-row .pr-v .mark-w { grid-area: 1 / 3; align-self: start; line-height: 20px; color: inherit; }
-.pr-v .mark:not(.s-need, .s-fail, .s-alert, .s-pause) .mark-w, .pr-row:has(.pr-ask) .pr-v .mark-w {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+@container pane (min-width: 260.02px) {
+  .pr-v .mark:not(.s-need, .s-fail, .s-alert, .s-pause) .mark-w, .pr-row:has(.pr-ask) .pr-v .mark-w {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
 }
 .pr-b {
   position: relative; grid-area: 1 / 4; align-self: start; justify-self: end; min-width: 0; max-width: 22cqw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -108,7 +110,9 @@
 }
 .pr-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pr-m { grid-area: 2 / 2 / 3 / -1; color: var(--fg-2); font-size: 12.5px; line-height: 16px; display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
-.pr-p, .pr-age { flex: none; }
+.pr-p, .pr-age, .pr-st { flex: none; }
+.pr-st { font-weight: 600; }
+.pr-row .pr-st:not(.s-alert) { color: inherit; }
 .pr-of { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pr-ask { grid-area: 1 / 3; align-self: start; min-height: 24px; margin-block: -2px; }
 @media (pointer: coarse) {

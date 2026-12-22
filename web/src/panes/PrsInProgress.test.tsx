@@ -98,14 +98,14 @@ describe("PRs in progress pane", () => {
     const ready = group("repo:acme/widgets").querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
     expect(within(ready).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
     expect(within(ready).getByText("Port the pane")).toBeInTheDocument();
-    expect(within(ready).getByText("Ready")).toBeInTheDocument();
+    expect(within(ready).getByText("Ready", { selector: ".pr-st" })).toBeInTheDocument();
     expect(ready.querySelector(".pr-p")).toHaveTextContent("widgets#12 · Step 2/3");
     expect(ready).toHaveAccessibleDescription("Ticket 12");
     expect(ready.querySelector(".pr-p")).toHaveAttribute("title", "acme/widgets#12 · Ticket 12");
     expect(within(ready).getByText("5m")).toBeInTheDocument();
     const wip = group("repo:acme/widgets").querySelector<HTMLElement>('[data-key="w:w-12c"]')!;
     expect(within(wip).getByText("WIP 3/3")).toBeInTheDocument();
-    expect(within(wip).getByText("Building")).toBeInTheDocument();
+    expect(within(wip).getByText("Building", { selector: ".pr-st" })).toBeInTheDocument();
     expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 worker$/);
   });
 
@@ -156,7 +156,7 @@ describe("PRs in progress pane", () => {
     await user.click(screen.getByRole("button", { name: "Merged, 1 pull request" }));
     expect(screen.getByRole("button", { name: "Merged, 1 pull request" })).toHaveAttribute("aria-pressed", "true");
     expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(80)]);
-    expect(within(document.querySelector(".pr-list")!).getByText("Merged")).toBeInTheDocument();
+    expect(within(document.querySelector(".pr-list")!).getByText("Merged", { selector: ".pr-st" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "All, 4 pull requests · 1 worker" }));
     expect(groupIds()).toEqual(["repo:acme/widgets", "repo:acme/gizmo", "repo:acme/ledger"]);
     expect(rowKeys(document.querySelector(".pr-list")!).sort()).toEqual([url(80), url(81), "pr:https://github.com/acme/gizmo/pull/90", "pr:https://github.com/acme/ledger/pull/95", "w:w-12c"].sort());
@@ -175,7 +175,7 @@ describe("PRs in progress pane", () => {
     expect(rowKeys(document.querySelector(".pr-list")!).slice(0, 2)).toEqual(["pr:https://github.com/acme/gizmo/pull/90", url(81)]);
     expect(document.querySelector(".pr-row[data-priority]")).toHaveTextContent("CI failing");
     const gated = document.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
-    expect(within(gated).getByText("Ready")).toBeInTheDocument();
+    expect(within(gated).getByText("Ready", { selector: ".pr-st" })).toBeInTheDocument();
     expect(within(gated).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toHaveTextContent("View decision");
     expect(within(gated).queryByText("Merge gate")).toBeNull();
     expect(gated).not.toHaveTextContent("d4db97c");
@@ -362,7 +362,7 @@ describe("PRs in progress pane", () => {
   it("keeps a www. host apart from its bare GitLab host", async () => {
     const lab = pr(81, { url: "https://gitlab.example/acme/widgets/-/merge_requests/81", verdict: "ready" });
     await mount({ tree: [ticket(12, { pr: lab })], cards: [card({ ticket: "th-12", text: "Merge https://www.gitlab.example/acme/widgets/-/merge_requests/81 at d4db97c?" })] });
-    expect(within(group("repo:acme/widgets")).getByText("Ready")).toBeInTheDocument();
+    expect(within(group("repo:acme/widgets")).getByText("Ready", { selector: ".pr-st" })).toBeInTheDocument();
   });
 
   it("treats www.github.com and github.com as one forge", async () => {
@@ -666,8 +666,15 @@ describe("PRs in progress pane", () => {
     const rows = group("repo:acme/widgets");
     expect(within(rows.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /^View the decision/ })).toBeInTheDocument();
     const other = rows.querySelector<HTMLElement>('[data-key="pr:https://gitlab.example/acme/widgets/-/merge_requests/81"]')!;
-    expect(within(other).getByText("Ready")).toBeInTheDocument();
+    expect(within(other).getByText("Ready", { selector: ".pr-st" })).toBeInTheDocument();
     expect(within(other).queryByRole("button", { name: /^View the decision/ })).toBeNull();
+  });
+
+  it("tells apart the states that share a glyph, and says a loud one once", async () => {
+    const states = ["draft", "checksPending", "behind", "failing"];
+    await mount({ tree: states.map((verdict, i) => ticket(20 + i, { status: "running", pr: { ...pr(90 + i), verdict } })) });
+    const said = states.map((_, i) => document.querySelector(`[data-key="${url(90 + i)}"] .pr-st`)?.textContent ?? null);
+    expect(said).toEqual(["Draft", "CI running", "Behind", null]);
   });
 
   it("reflows rows by container width", () => {
