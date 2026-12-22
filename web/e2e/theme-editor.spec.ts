@@ -39,6 +39,7 @@ async function tabTo(page: Page, target: Locator, most = 24) {
 }
 
 async function fits(page: Page, dialog: Locator) {
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   const box = (await dialog.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
