@@ -44,6 +44,11 @@ jobs:
     concurrency:
       group: release-plz-pr-${{ github.ref }}
       cancel-in-progress: false
+    outputs:
+      ref: ${{ steps.plan.outputs.ref }}
+      tree: ${{ steps.plan.outputs.tree }}
+      version: ${{ steps.plan.outputs.version }}
+      targets: ${{ steps.plan.outputs.targets }}
     steps:
       - uses: actions/create-github-app-token@v3
         id: token
@@ -71,56 +76,38 @@ jobs:
           --git-token "$GITHUB_TOKEN"
           --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           --forge github
-
-  plan-release-build:
-    name: plan release build
-    needs: release-pr
-    if: github.repository_owner == 'OttoOps'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      ref: ${{ steps.plan.outputs.ref }}
-      tree: ${{ steps.plan.outputs.tree }}
-      version: ${{ steps.plan.outputs.version }}
-      targets: ${{ steps.plan.outputs.targets }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - name: Find the release commit on top of this push
         id: plan
+        env:
+          RELEASE_AHEAD_PUSH: ${{ github.sha }}
         run: |
           python3 .github/scripts/release_ahead.py plan >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
+      - name: Record the planned release tree
+        if: steps.plan.outputs.tree != ''
+        env:
+          TREE: ${{ steps.plan.outputs.tree }}
+        run: echo "$TREE" > "$RUNNER_TEMP/tree.txt"
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.tree != ''
+        with:
+          name: release-tree-${{ steps.plan.outputs.tree }}
+          path: ${{ runner.temp }}/tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   release-build:
     name: release build
-    needs: plan-release-build
-    if: needs.plan-release-build.outputs.ref != ''
+    needs: release-pr
+    if: needs.release-pr.outputs.ref != ''
     concurrency:
-      group: release-build-${{ needs.plan-release-build.outputs.version || github.run_id }}
+      group: release-build-${{ needs.release-pr.outputs.version || github.run_id }}
       cancel-in-progress: true
     permissions:
       contents: read
     uses: ./.github/workflows/release-build.yml
     with:
-      ref: ${{ needs.plan-release-build.outputs.ref }}
-      version: ${{ needs.plan-release-build.outputs.version }}
-      targets: ${{ needs.plan-release-build.outputs.targets }}
-
-  release-build-ready:
-    name: release build ready
-    needs: [plan-release-build, release-build]
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - run: echo "$TREE" > tree.txt
-        env:
-          TREE: ${{ needs.plan-release-build.outputs.tree }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-tree-${{ needs.plan-release-build.outputs.tree }}
-          path: tree.txt
-          if-no-files-found: error
-          retention-days: 7
+      ref: ${{ needs.release-pr.outputs.ref }}
+      version: ${{ needs.release-pr.outputs.version }}
+      targets: ${{ needs.release-pr.outputs.targets }}

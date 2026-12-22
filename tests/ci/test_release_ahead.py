@@ -112,6 +112,38 @@ class TestPlan(RepoCase):
         self.checkout(self.push, 1)
         self.assertEqual(release_ahead.plan(), {})
 
+    def test_newest_release_branch_is_checked_first(self) -> None:
+        self.git("checkout", "-q", "-b", "release-plz-2026-01-01", "main")
+        self.commit("1.0.1", **{"code.rs": "old"})
+        self.git("checkout", "-q", "main")
+        newest = self.commit("1.0.0", **{"code.rs": "newer"})
+        self.git("checkout", "-q", "-b", "release-plz-2026-02-01", "main")
+        commit = self.commit("1.1.0")
+        self.git("checkout", "-q", "main")
+        self.checkout(newest, 1)
+        fetches: list[str] = []
+        real = release_ahead.git
+
+        def spy(*args: str) -> str:
+            if args[0] == "fetch":
+                fetches.append(args[-1])
+            return real(*args)
+
+        with mock.patch.object(release_ahead, "git", spy):
+            out = release_ahead.plan()
+        self.assertEqual(out["ref"], commit)
+        self.assertEqual(fetches, [commit])
+
+    def test_explicit_push_sha_works_even_if_head_moved(self) -> None:
+        commit = self.release()
+        self.checkout(self.push, 1)
+        self.git("fetch", "-q", "--depth=2", "origin", commit, cwd=self.clone)
+        self.git("checkout", "-q", commit, cwd=self.clone)
+        with mock.patch.dict(os.environ, {"RELEASE_AHEAD_PUSH": self.push}):
+            out = release_ahead.plan()
+        self.assertEqual(out["ref"], commit)
+        self.assertEqual(out["version"], "1.1.0")
+
 
 class TestFind(RepoCase):
     def setUp(self) -> None:
@@ -171,19 +203,102 @@ class TestFind(RepoCase):
             self.assertEqual(release_ahead.find(), {"run": "7"})
         self.assertEqual(self.sleeps, 3)
 
+    def test_a_running_build_with_early_marker_is_waited_for(self) -> None:
+        self.artifacts = [self.built()[0]]
+        self.jobs = [
+            {"name": "release", "conclusion": "failure"},
+            {"name": "release build / build (aarch64-apple-darwin)", "status": "in_progress", "conclusion": None},
+        ]
+
+        def sleep(_: float) -> None:
+            self.sleeps += 1
+            if self.sleeps == 2:
+                self.artifacts = self.built()
+
+        with mock.patch.object(release_ahead.time, "sleep", sleep):
+            self.assertEqual(release_ahead.find(), {"run": "7"})
+        self.assertEqual(self.sleeps, 2)
+
+    def test_an_upload_finishing_between_artifacts_and_jobs_checks_is_used(self) -> None:
+        self.artifacts = [self.built()[0]]
+        self.runs = [{"id": 7, "status": "completed", "html_url": "run 7"}]
+        self.jobs = [
+            {"name": f"release build / build ({r['target']})", "status": "completed", "conclusion": "success"}
+            for r in release_ahead.RELEASED
+        ]
+        artifact_calls = 0
+
+        def racing_api(path: str) -> dict[str, Any]:
+            nonlocal artifact_calls
+            self.asked.append(path)
+            if "/workflows/" in path:
+                return {"workflow_runs": self.runs}
+            if "/jobs" in path:
+                return {"jobs": self.jobs}
+            artifact_calls += 1
+            return {"artifacts": self.artifacts if artifact_calls == 1 else self.built()}
+
+        with mock.patch.object(release_ahead, "api", racing_api):
+            self.assertEqual(release_ahead.find(), {"run": "7"})
+        self.assertEqual(self.sleeps, 0)
+
+    def test_one_target_upload_racing_while_other_targets_still_run_keeps_waiting(self) -> None:
+        all_built = self.built()
+        marker = all_built[0]
+        mac = next(a for a in all_built if a["name"].endswith("-aarch64-apple-darwin"))
+        self.jobs = [
+            {"name": "release build / build (aarch64-apple-darwin)", "status": "completed", "conclusion": "success"},
+            {"name": "release build / build (x86_64-unknown-linux-gnu)", "status": "in_progress", "conclusion": None},
+        ]
+        artifact_calls = 0
+
+        def racing_api(path: str) -> dict[str, Any]:
+            nonlocal artifact_calls
+            if "/workflows/" in path:
+                return {"workflow_runs": self.runs}
+            if "/jobs" in path:
+                return {"jobs": self.jobs}
+            artifact_calls += 1
+            if artifact_calls == 1:
+                return {"artifacts": [marker]}
+            if artifact_calls == 2:
+                return {"artifacts": [marker, mac]}
+            return {"artifacts": all_built}
+
+        with mock.patch.object(release_ahead, "api", racing_api):
+            self.assertEqual(release_ahead.find(), {"run": "7"})
+        self.assertEqual(self.sleeps, 1)
+
     def test_the_release_builds_itself_without_a_usable_build(self) -> None:
         marker, archive = f"release-tree-{self.tree}", "inspan-1.1.0-aarch64-apple-darwin"
         soon = (datetime.now(UTC) + timedelta(minutes=30)).isoformat()
+        week = (datetime.now(UTC) + timedelta(days=7)).isoformat()
         for name, change in {
             "no run": {"runs": []},
-            "another tree": {"runs": [{**self.runs[0], "status": "completed"}]},
+            "another tree completed": {"runs": [{**self.runs[0], "status": "completed"}]},
+            "another tree still building": {
+                "artifacts": [{"name": "release-tree-0000000", "expired": False, "expires_at": week}],
+            },
             "expired": {
                 "runs": [{**self.runs[0], "status": "completed"}],
                 "artifacts": self.built(**{marker: {"expired": True}}),
             },
             "one archive expired": {"artifacts": self.built(**{archive: {"expired": True}})},
             "one archive about to expire": {"artifacts": self.built(**{archive: {"expires_at": soon}})},
-            "one archive deleted": {"artifacts": [a for a in self.built() if a["name"] != archive]},
+            "one archive deleted after run completed": {
+                "runs": [{**self.runs[0], "status": "completed"}],
+                "artifacts": [a for a in self.built() if a["name"] != archive],
+            },
+            "one archive deleted after target completed": {
+                "artifacts": [a for a in self.built() if a["name"] != archive],
+                "jobs": [
+                    {
+                        "name": "release build / build (aarch64-apple-darwin)",
+                        "status": "completed",
+                        "conclusion": "success",
+                    }
+                ],
+            },
             "one target failed": {"jobs": [{"name": "build", "conclusion": "failure"}]},
             "superseded": {"jobs": [{"name": "build", "conclusion": "cancelled"}]},
             "nothing to build": {
@@ -241,6 +356,19 @@ class TestReleaseGraph(unittest.TestCase):
     def test_the_unrelated_job_is_the_one_the_build_does_not_need(self) -> None:
         text = (WORKFLOWS / "release-plz.yml").read_text(encoding="utf-8")
         self.assertIn(f"  release:\n    name: {release_ahead.UNRELATED_JOB}\n", text)
+        self.assertIn("RELEASE_AHEAD_PUSH: ${{ github.sha }}", text)
+        self.assertIn("name: release-tree-${{ steps.plan.outputs.tree }}", text)
+        self.assertNotIn("plan-release-build:", text)
+        self.assertNotIn("release-build-ready:", text)
+
+    def test_release_build_caches_after_rustflags_and_skips_musl_apt_on_hit(self) -> None:
+        text = (WORKFLOWS / "release-build.yml").read_text(encoding="utf-8")
+        self.assertIn("rui314/setup-mold@", text)
+        self.assertLess(text.index("RUSTFLAGS=-C link-arg=-fuse-ld=mold"), text.index("Swatinem/rust-cache@v2"))
+        self.assertLess(
+            text.index("Swatinem/rust-cache@v2"),
+            text.index("steps.rust-cache.outputs.cache-hit != 'true'"),
+        )
 
     def test_jobs_after_a_skipped_build_say_when_they_run(self) -> None:
         text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")

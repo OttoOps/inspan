@@ -1,6 +1,7 @@
 pub mod client_http;
 pub mod client_stdio;
 pub mod config;
+#[cfg(any(test, feature = "test-faults"))]
 pub mod fake;
 pub mod manager;
 
