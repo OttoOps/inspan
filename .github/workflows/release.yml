@@ -132,6 +132,9 @@ jobs:
       && (needs.build.result == 'success' || needs.promote.result == 'success') }}
     needs: [version, build, promote]
     environment: release
+    continue-on-error: true
+    outputs:
+      signed: ${{ steps.signed.outcome == 'success' }}
     permissions: {}
     strategy:
       fail-fast: false
@@ -289,6 +292,7 @@ jobs:
           tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
           tar -czf "$LEGACY.tar.gz" "$LEGACY"
       - uses: actions/upload-artifact@v7
+        id: signed
         with:
           name: ${{ env.ARCHIVE }}
           path: |
@@ -298,7 +302,9 @@ jobs:
 
   build-on-mac:
     name: build on a Mac
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.sign-macos.result == 'failure' }}
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v')
+      && needs.sign-macos.result != 'skipped' && needs.sign-macos.outputs.signed != 'true' }}
     needs: [version, sign-macos]
     permissions:
       contents: read
@@ -327,7 +333,7 @@ jobs:
     if: >-
       ${{ !cancelled()
       && (needs.build.result == 'success' || needs.promote.result == 'success')
-      && (needs.sign-macos.result == 'success' || needs.sign-mac-build.result == 'success'
+      && (needs.sign-macos.outputs.signed == 'true' || needs.sign-mac-build.result == 'success'
       || (needs.sign-macos.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v'))) }}
     needs: [build, promote, sign-macos, sign-mac-build]
     runs-on: ubuntu-latest

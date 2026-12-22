@@ -3,10 +3,11 @@
 `binary` checks that a Mach-O file runs on the oldest macOS inspan supports and
 loads nothing beyond the libraries every Mac has.
 
-`objects` checks that QuickJS and SQLite kept the protections Apple's compiler
-turns on by default and Zig's leaves out: assertions, stack canaries and stack
-probes. QuickJS sizes some frames at run time, and with probes on it grows those
-one 4 KiB page at a time, in a loop that compares the stack pointer to its goal.
+`objects` checks for the protections Apple's compiler turns on by default and
+Zig's leaves out: assertions, stack canaries and stack probes in QuickJS, and
+stack canaries in SQLite, which turns its own assertions off. QuickJS sizes some
+frames at run time, and with probes on it grows those one 4 KiB page at a time,
+in a loop that compares the stack pointer to its goal.
 """
 
 from __future__ import annotations

@@ -50,13 +50,16 @@ free ones for this build.
   notarizing and the install test stay on a Mac.
 - **Protections.** Zig's C compiler drops assertions, stack canaries and stack
   probes, which Apple's has on. Three `CFLAGS` restore them.
-  `check_macho.py` fails the build when QuickJS or SQLite lost one, when the
-  binary needs a newer macOS than 11, or when it loads a library that not every
-  Mac has.
+  `check_macho.py` fails the build when QuickJS lost one or SQLite lost its
+  canaries. SQLite turns its own assertions off, and its probes aren't checked.
+  The script also fails a binary that needs a newer macOS than 11 or loads a
+  library that not every Mac has.
 - **Fallback.** A pull request can't notarize, so the first release is the first
   time Apple sees a binary built this way. When `sign-macos` fails on a tag, the
-  run builds on a Mac, signs that and publishes it. Remove `build-on-mac` and
-  `sign-mac-build` once a release has been notarized without them.
+  run builds on a Mac, signs that and publishes it. The run then passes, and it
+  fails when the Mac build can't be signed either. Remove `build-on-mac`,
+  `sign-mac-build` and the `continue-on-error` on `sign-macos` once a release has
+  been notarized without them.
 
 On the same source, five runs of tests compiled on Linux gave the same result for
 each of 3,984 tests as a run compiled on a Mac.
