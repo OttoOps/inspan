@@ -191,7 +191,7 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
               <Icon name="open" small />
             </a>
           ) : null}
-          <IdChips ids={related} owner={t.label} />
+          <IdChips ids={related} owner={t.label} repo={t.repo ?? null} />
         </span>
         <Pr chip={change} owner={t.label} />
       </div>
