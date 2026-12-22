@@ -1280,8 +1280,8 @@ impl Manager {
 
     async fn stop_if_uninstalled(self: Arc<Self>, launch_id: u64, cfg: UnriddenRunConfig) {
         let _ops = self.runtime().ops.lock().await;
-        if self.runtime().current_launch() == Some(launch_id) && self.launch_spec_for(cfg.effective_server()).is_none()
-        {
+        let server = self.live_config().map_or(cfg.effective_server(), |c| c.decisions.unridden.effective_server());
+        if self.runtime().current_launch() == Some(launch_id) && self.launch_spec_for(server).is_none() {
             self.runtime().stop_current(Phase::Idle).await;
         }
     }
