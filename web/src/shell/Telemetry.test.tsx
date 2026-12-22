@@ -54,7 +54,7 @@ function renderStrip(opts: Parameters<typeof renderWithStore>[1] = {}, onNeedsJu
 
 const slots = () => screen.getByRole("button", { name: /^Capacity:/ });
 const details = () => screen.queryByRole("group", { name: "Capacity details" });
-const row = (term: string) => within(details() as HTMLElement).getByText(term).closest(".cap-row") as HTMLElement;
+const row = (term: string) => within(details() as HTMLElement).getByText(term, { selector: "dt" }).closest(".cap-row") as HTMLElement;
 
 describe("Telemetry strip", () => {
   it("names the execution slots and running workers apart from the ticket cap", async () => {
@@ -120,6 +120,46 @@ describe("Telemetry strip", () => {
     expect(details()).toBeNull();
   });
 
+  it("answers first with the room left, who holds the slots and what waits", async () => {
+    const user = userEvent.setup();
+    const issue = { repo: "acme/widgets", number: 5, label: "widgets#5", url: "", title: "Trim the export", priority: null, milestone: null, createdAt: "", parent: null };
+    const flow = flowView({
+      launch: "auto",
+      queue: [issue],
+      capacity: flowCapacity({ flow: { used: 2, cap: 2, free: 0 }, free: 0, heldBy: "flow" }),
+      waitingByCause: { personOpenTickets: 1, personLaunchOffers: 0, dependency: 0, slot: 1 },
+    } as never);
+    const { emit } = renderStrip({ flow });
+    await emit({
+      flow: true,
+      cards: [card({ ticket: "th-1" })],
+      capacity: { ...capacity, slotsUsed: 3, slotsCap: 5, slotsFree: 2, activeWorkUsed: 4, activeWorkCap: 8, activeWorkFree: 4, waitingPersonOpenTickets: 1 },
+      tree: [ticket(1, { activeSlots: 1 }), ticket(2, { status: "running", activeSlots: 2 })],
+    });
+    await user.click(slots());
+    const pop = within(details() as HTMLElement);
+    expect(pop.getByRole("heading", { name: "Room for 2 more tickets" })).toBeVisible();
+    expect(pop.getByText("The flow is full. The next issue starts when a flow slot frees up.")).toBeVisible();
+    const use = pop.getByRole("region", { name: "Who is using the slots" });
+    expect(within(use).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["1 needs you", "2 running", "1 other"]);
+    const drawn = [...use.querySelectorAll("rect")].map((r) => r.getAttribute("data-tone"));
+    expect(drawn).toEqual(["need", "run", "run", "used", "free", "free", "free", "free"]);
+    const waits = pop.getByRole("region", { name: "What is waiting" });
+    expect(waits).toHaveTextContent("1 card for you");
+    expect(waits).toHaveTextContent("1 for a flow slot");
+    expect(waits).toHaveTextContent("Trim the exportwidgets#5");
+  });
+
+  it("says why nothing more can start while the ticket cap is full", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 } });
+    await user.click(slots());
+    const pop = within(details() as HTMLElement);
+    expect(pop.getByRole("heading", { name: "No room for a new ticket" })).toBeVisible();
+    expect(pop.getByText("The ticket cap is full, so new launches are refused.")).toBeVisible();
+  });
+
   it("says the flow waits are unknown until the flow queue loads", async () => {
     const user = userEvent.setup();
     const { emit } = renderStrip({ api: { flow: vi.fn(() => new Promise<never>(() => {})) } });
@@ -169,6 +209,7 @@ describe("Telemetry strip", () => {
     await emit({ flow: true });
     await user.click(await screen.findByRole("button", { name: /^Capacity:/ }));
     const pop = within(details() as HTMLElement);
+    await user.click(pop.getByText("Every count, explained"));
     expect(pop.getByRole("heading", { name: "Flow queue" })).toBeVisible();
     expect(row("Free flow slots")).toHaveTextContent("2");
     expect(row("Free flow slots")).toHaveTextContent("The ticket cap leaves room for only 2 more tickets, fewer than the 5 the flow limit leaves.");
@@ -306,6 +347,8 @@ describe("Telemetry strip", () => {
     expect(escapes).not.toHaveBeenCalled();
     await user.keyboard(" ");
     expect(details()).not.toBeNull();
+    await user.tab();
+    expect(within(details() as HTMLElement).getByText("Every count, explained")).toHaveFocus();
     await user.tab();
     expect(within(details() as HTMLElement).getByRole("link", { name: "Open Queue" })).toHaveFocus();
     await user.tab();
