@@ -167,7 +167,7 @@ export function GraphZoom({
             </span>
           </span>
         )}
-        {why && !compact ? <span className="gz-why">{why}</span> : null}
+        {why && !compact ? <span className="gz-why" title={t.why || undefined}>{why}</span> : null}
         {holds && !compact ? <span className={`gz4 ${t.tone}`} aria-hidden="true">{holds}</span> : null}
         {edge && !compact ? <span className="sr">{edge}</span> : null}
       </button>

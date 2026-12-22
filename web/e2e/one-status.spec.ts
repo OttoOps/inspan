@@ -53,7 +53,10 @@ const read = (page: Page, rows: string, status: string, why: string) =>
     (els, at) =>
       Object.fromEntries(
         els.map((el) => {
-          const said = (selector: string) => el.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+          const said = (selector: string) => {
+            const part = el.querySelector(selector);
+            return (part?.getAttribute("title") ?? part?.textContent ?? "").replace(/\s+/g, " ").trim();
+          };
           const d = (el as HTMLElement).dataset;
           return [d.init ?? d.group ?? "", { status: said(at.status), why: said(at.why) }];
         }),
@@ -75,8 +78,10 @@ async function readIssues(page: Page): Promise<Said> {
 async function readInspector(page: Page, ids: string[]): Promise<Said> {
   const said: Said = {};
   for (const id of ids) {
-    const row = page.locator(`[data-pane="initiatives"] tr[data-init="${id}"]`);
-    await row.getByRole("button", { name: /^Inspect / }).click();
+    const row = page.locator(`[data-pane="initiatives"] [data-init="${id}"]`);
+    const project = row.locator(".ini-project");
+    if (await project.count()) await project.click();
+    else await row.getByRole("button", { name: /^Inspect / }).click();
     await expect(row).toHaveAttribute("data-inspected", "true");
     const status = page.locator(".insp-zhead .mark-line");
     await expect(status).toBeVisible();
@@ -126,7 +131,7 @@ test("gives each project the same status and reason in every view of one board",
 
   if (isMobile) await view(page, "Initiatives");
   await expect(page.locator('[data-pane="initiatives"] tr[data-init]').first()).toBeVisible();
-  const dispatch = await read(page, '[data-pane="initiatives"] tr[data-init]', ".ini-c-health .mark-line", ".ini-why");
+  const dispatch = await read(page, '[data-pane="initiatives"] [data-init]', ".ini-c-health .mark-line, .ini-inv-why .mark-line", ".ini-why, .ini-inv-sub");
   expect(Object.keys(dispatch).sort()).toEqual(ids);
   for (const [id, said] of Object.entries(dispatch)) expect.soft(said, id).toEqual({ status: expect.stringMatching(/\S/), why: id === ONLY_WAITING ? "" : expect.stringMatching(/\S/) });
   expect(dispatch[FAILED_BESIDE_RUNNING]?.status).toBe("Blocked");
@@ -152,4 +157,8 @@ test("gives each project the same status and reason in every view of one board",
   await expect(page.locator(".gzn[data-group]").first()).toBeVisible();
   for (const fold of await page.locator('.gz-quiet-tog[aria-expanded="false"]').all()) await fold.click();
   expect.soft(await read(page, ".gzn[data-group]", ".mark-line", ".gz-why"), "Queue").toEqual(dispatch);
+  const snoozed = page.locator('.gzn[data-group="epic:acme/jobs#140"]');
+  await expect(snoozed.locator(".gz-why")).toHaveText(/^Next wake /);
+  await snoozed.click();
+  await expect(page.locator(".gz-detail")).toHaveText(dispatch["epic:acme/jobs#140"]!.why);
 });

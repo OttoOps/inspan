@@ -40,7 +40,7 @@ function byData(sel: string, attr: string, value: string): HTMLElement[] {
 
 export function subjectElement(sub: InspectTarget): HTMLElement | null {
   const first = (els: (HTMLElement | null | undefined)[]) => els.find((el): el is HTMLElement => !!el && shown(el)) ?? null;
-  if (sub.kind === "init") return first(byData("tr[data-init]", "data-init", sub.key).map((tr) => tr.querySelector<HTMLElement>(".ini-go")));
+  if (sub.kind === "init") return first(byData("tr[data-init], [data-inv][data-init]", "data-init", sub.key).map((el) => el.querySelector<HTMLElement>(".ini-go, .ini-project, .ini-inv-go")));
   if (sub.kind === "card") return first(byData("[data-card]", "data-card", sub.key));
   if (sub.kind === "issue") return first(byData("[data-issue]", "data-issue", sub.key));
   if (sub.kind === "new") return first(byData(".ni-row[data-key]", "data-key", sub.key).map((r) => r.querySelector<HTMLElement>(".ni-t") ?? r));
