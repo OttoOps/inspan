@@ -7,6 +7,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitSetting } from "../api/generated/WaitSetting";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
+import { Cue } from "../layout/Cue";
 import { Icon } from "../layout/icons";
 import { FLOW_FORGE, onForge } from "../forge";
 import type { PaneSummary } from "../layout/registry";
@@ -347,7 +348,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
   const shown = facts.filter((f) => f.length);
   return (
     <li
-      className="fq-row"
+      className="fq-row peeks"
       data-key={id}
       data-issue={node?.id ?? id}
       data-hot={hot ? "" : undefined}
@@ -361,7 +362,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
         {n || ""}
       </span>
       <span className="fq-1">
-        <span className="fq-l" title={id}>
+        <span className="fq-l peek" data-touch={target ? "off" : undefined} title={id}>
           {gh ? (
             <a
               href={gh}
@@ -703,9 +704,9 @@ export function FlowQueue() {
 
   const freshText = freshLine(read);
   const ctl = (
-    <div className="fq-ctl">
+    <div className="fq-ctl peeks">
       {freshText ? (
-        <span className="fq-fresh meta" data-part="fresh">
+        <span className={read.live ? "fq-fresh meta peek" : "fq-fresh meta"} data-touch="off" data-part="fresh">
           {freshText}
         </span>
       ) : null}
@@ -718,7 +719,7 @@ export function FlowQueue() {
         aria-busy={busy || undefined}
         onClick={refresh}
       >
-        Refresh
+        <Cue icon="refresh" word="Refresh" />
       </button>
     </div>
   );
@@ -831,8 +832,8 @@ export function FlowQueue() {
               <details>
                 <summary>Why they wait</summary>
                 <p className="fq-share">{readyShare.line}</p>
+                <WaitGo l={{ kind: "setting", key: setting }} row={readyRows[0].i} near={[]} />
               </details>
-              <WaitGo l={{ kind: "setting", key: setting }} row={readyRows[0].i} near={[]} />
             </div>
           ) : readyShare ? (
             <p className="fq-share">{readyShare.line}</p>

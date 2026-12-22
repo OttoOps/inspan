@@ -64,7 +64,7 @@ function FlowSlots({ slots }: { slots: NonNullable<Lead["slots"]> }) {
   const otherCap = free < Math.max(0, limit - used);
   const launch = mode === "off" ? "Launch off" : mode === "auto" ? "Auto launch" : "Ask first";
   return (
-    <p className="ql-budget meta" title={label}>
+    <p className="ql-budget meta peeks" title={label}>
       <span>Flow slots</span>
       <span className="ql-used num" data-full={used >= limit || undefined}>
         {used}/{limit} {limit > 0 && used === limit ? "full" : "used"}
@@ -76,7 +76,7 @@ function FlowSlots({ slots }: { slots: NonNullable<Lead["slots"]> }) {
       ) : null}
       {used > limit ? <b>{used - limit} over</b> : null}
       {otherCap ? <b>{free} free</b> : null}
-      <span>{launch}</span>
+      <span className={mode === "auto" ? "peek" : undefined} data-touch="off">{launch}</span>
     </p>
   );
 }
@@ -295,8 +295,8 @@ export function QueueLead() {
       go: goRuns,
     },
   ];
-  const links = counts.filter((row) => row.go);
-  const jumps = filter.on || lead.stale || !links.length ? counts : links;
+  const links = counts.filter((row) => row.go && !(next && row.key === "ready"));
+  const jumps = filter.on || lead.stale || !(next || links.length) ? counts : links;
   const [head, gap, tail] = next || loading ? ["", "", ""] : splitLine(lead.line);
   const hold = lead.kind === "blocked" && v && !filter.on ? holdLine(v.blocked) : "";
 
@@ -391,7 +391,7 @@ export function QueueLead() {
           </p>
         ) : null}
       </div>
-      {manual ? null : <JumpCounts className="ql-stats" itemClass="ql-stat" label="Queue counts" rows={jumps} />}
+      {manual || !jumps.length ? null : <JumpCounts className="ql-stats" itemClass="ql-stat" label="Queue counts" rows={jumps} />}
       <div className="ql-plan">
         {plan ? (
           <button type="button" className="ni-btn ql-plan-btn" data-go={acts.length ? undefined : ""} data-quiet={acts.length ? "" : undefined} data-act="plan" aria-label={manual ? "Plan a manual launch" : "Plan work: queue or launch issues, or run an epic or lane"} onClick={(e) => plan.show(e.currentTarget)}>
