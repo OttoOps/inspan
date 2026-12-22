@@ -574,6 +574,10 @@ function runtime(m: ConfModel): Item[] {
         label: "Listen for new releases",
         help: "Keep one connection to the Inspan release relay. Turn this off for hourly GitHub checks. Both require Check for updates.",
       }),
+      toggle(sec, ["autoUpdate"], {
+        label: "Install new releases automatically",
+        help: "Inspan waits until no tool calls are running, then installs the release and restarts by itself. Requires Check for updates. A build from a checkout, or a service your system doesn't manage, only shows the offer.",
+      }),
       n("watcherIntervalSecs", { label: "Watcher interval", unit: "seconds", min: 0, help: "Less than 5 runs as 5." }),
     ),
     fold(

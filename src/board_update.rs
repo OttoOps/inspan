@@ -43,14 +43,16 @@ const PASSED_ENV: &[&str] = &[
 pub enum UpdateStage {
     Started,
     Downloading,
+    Waiting,
     Restarting,
     Done,
     Failed,
+    Cancelled,
 }
 
 impl UpdateStage {
     pub fn finished(self) -> bool {
-        matches!(self, UpdateStage::Done | UpdateStage::Failed)
+        matches!(self, UpdateStage::Done | UpdateStage::Failed | UpdateStage::Cancelled)
     }
 }
 
@@ -66,6 +68,11 @@ pub struct UpdateProgress {
     pub error: Option<String>,
     pub note: Option<String>,
     pub at: String,
+    #[serde(default)]
+    pub automatic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub notes: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -93,6 +100,8 @@ impl UpdateProgress {
             error: None,
             note: None,
             at: jiff::Timestamp::now().to_string(),
+            automatic: false,
+            notes: None,
         }
     }
 
@@ -253,6 +262,30 @@ impl Reporter {
         }
     }
 
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn automatic(&self) -> bool {
+        self.last().automatic
+    }
+
+    pub fn target(&self) -> Option<Version> {
+        self.last().to.as_deref().and_then(Version::parse)
+    }
+
+    pub fn cancel(&self, why: &str) {
+        let mut last = self.last();
+        last.stage = UpdateStage::Cancelled;
+        last.note = Some(why.to_string());
+        last.at = jiff::Timestamp::now().to_string();
+        self.write(&last);
+    }
+
+    fn last(&self) -> std::sync::MutexGuard<'_, UpdateProgress> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn stage(&self, stage: UpdateStage, to: &Version) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         last.stage = stage;
@@ -268,6 +301,7 @@ impl Reporter {
     pub fn finish(&self, r: &Result<()>) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         match r {
+            Ok(()) if last.stage == UpdateStage::Cancelled => return,
             Ok(()) => last.stage = UpdateStage::Done,
             Err(e) if last.stage == UpdateStage::Done => last.error = Some(format!("{e:#}")),
             Err(e) => {
@@ -293,10 +327,11 @@ pub struct UpdateJob {
     pub env: Vec<(String, String)>,
     pub state_dir: PathBuf,
     pub cwd: Option<PathBuf>,
+    pub automatic: bool,
 }
 
 impl UpdateJob {
-    pub fn new(exe: PathBuf, state_dir: PathBuf, port: u16, id: &str) -> UpdateJob {
+    pub fn new(exe: PathBuf, state_dir: PathBuf, port: u16, id: &str, automatic: bool) -> UpdateJob {
         let args = vec![
             "update".to_string(),
             "--port".to_string(),
@@ -314,12 +349,20 @@ impl UpdateJob {
             .iter()
             .filter_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()).map(|v| (k.to_string(), v)))
             .collect();
-        UpdateJob { exe, args, env, state_dir, cwd: std::env::current_dir().ok() }
+        UpdateJob { exe, args, env, state_dir, cwd: std::env::current_dir().ok(), automatic }
+    }
+
+    pub fn started_by(&self) -> &'static str {
+        if self.automatic { "by the service (autoUpdate)" } else { "from the board" }
     }
 }
 
 pub trait Launcher: Send + Sync {
     fn launch<'a>(&'a self, job: &'a UpdateJob) -> BoxFuture<'a, Result<()>>;
+
+    fn unavailable<'a>(&'a self, _exe: &'a Path, _port: u16) -> BoxFuture<'a, Option<String>> {
+        Box::pin(std::future::ready(None))
+    }
 }
 
 pub struct Detached;
@@ -328,14 +371,18 @@ impl Launcher for Detached {
     fn launch<'a>(&'a self, job: &'a UpdateJob) -> BoxFuture<'a, Result<()>> {
         Box::pin(crate::upgrade::launch_detached(job))
     }
+
+    fn unavailable<'a>(&'a self, exe: &'a Path, port: u16) -> BoxFuture<'a, Option<String>> {
+        Box::pin(crate::upgrade::cannot_update(exe, port))
+    }
 }
 
 pub struct Updater {
-    state_dir: PathBuf,
+    pub(crate) state_dir: PathBuf,
     install_dir: Option<PathBuf>,
-    port: u16,
-    exe: PathBuf,
-    launcher: Arc<dyn Launcher>,
+    pub(crate) port: u16,
+    pub(crate) exe: PathBuf,
+    pub(crate) launcher: Arc<dyn Launcher>,
     gate: tokio::sync::Mutex<()>,
 }
 
@@ -354,6 +401,20 @@ impl Updater {
     }
 }
 
+fn log_end(before: Option<&UpdateProgress>, now: Option<&UpdateProgress>) {
+    let Some(p) = now.filter(|p| p.automatic && p.stage.finished()) else { return };
+    if before.is_none_or(|b| b.id != p.id || b.stage.finished()) {
+        return;
+    }
+    let (from, to) = (p.from.as_str(), p.to.as_deref().unwrap_or("the latest release"));
+    let why = p.error.as_deref().or(p.note.as_deref()).map(public_text).unwrap_or_default();
+    match p.stage {
+        UpdateStage::Failed => tracing::warn!(from, to, "the automatic update failed: {why}"),
+        UpdateStage::Cancelled => tracing::info!(from, to, "the automatic update was cancelled: {why}"),
+        _ => tracing::info!(from, to, "the automatic update finished {why}"),
+    }
+}
+
 #[derive(Debug)]
 pub enum StartRefused {
     Unavailable,
@@ -367,7 +428,7 @@ impl Wf {
         self.watch_update();
     }
 
-    fn updater(&self) -> Option<Arc<Updater>> {
+    pub(crate) fn updater(&self) -> Option<Arc<Updater>> {
         self.updater.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
@@ -387,6 +448,10 @@ impl Wf {
         self.updater().is_some_and(|u| crate::upgrade::update_lock_held(&u.state_dir).unwrap_or(false))
     }
 
+    pub(crate) fn update_busy(&self) -> bool {
+        self.update_progress().is_some_and(|p| !p.stage.finished()) || self.update_running()
+    }
+
     pub fn public_update_progress(&self) -> Option<UpdateProgress> {
         self.update_progress().map(|p| self.public(p))
     }
@@ -395,6 +460,8 @@ impl Wf {
         let clean = |t: String| public_text(&self.t3.redact(t));
         p.error = p.error.map(clean);
         p.note = p.note.map(clean);
+        let to = p.to.as_deref().and_then(Version::parse);
+        p.notes = to.zip(crate::release::releases_url().ok()).map(|(v, from)| crate::release::notes_url(&from, &v));
         p
     }
 
@@ -410,12 +477,22 @@ impl Wf {
     }
 
     pub async fn start_update(&self) -> Result<UpdateProgress, Box<StartRefused>> {
+        self.start(None).await
+    }
+
+    pub(crate) async fn start(&self, automatic: Option<&Version>) -> Result<UpdateProgress, Box<StartRefused>> {
         let u = self.updater().ok_or_else(|| Box::new(StartRefused::Unavailable))?;
         let shown = |p: Option<UpdateProgress>| p.map(|p| self.public(p));
         let Ok(_gate) = u.gate.try_lock() else {
             return Err(Box::new(StartRefused::Busy(shown(progress(&u.state_dir)))));
         };
         let dir = &u.state_dir;
+        if automatic.is_none()
+            && let Some(p) = progress(dir).filter(|p| p.automatic && p.stage == UpdateStage::Waiting)
+        {
+            self.auto.stop_waiting(&p.id);
+            return Ok(self.public(p));
+        }
         let failed = |e: anyhow::Error| {
             Box::new(StartRefused::Failed(public_text(&self.t3.redact(format!("{e:#}"))), shown(progress(dir))))
         };
@@ -431,15 +508,22 @@ impl Wf {
         if let Some(p) = read_progress(dir).filter(UpdateProgress::launching) {
             return Err(Box::new(StartRefused::Busy(shown(Some(p)))));
         }
-        let to = self.release.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let to = to.filter(|v| *v > Version::current()).map(|v| v.to_string());
         crate::release::releases_url().map_err(failed)?;
-        let started = UpdateProgress::new(UpdateStage::Started, to);
+        let to = match automatic {
+            Some(v) => {
+                crate::auto_update::record_attempt(dir, v).map_err(failed)?;
+                Some(v.clone())
+            }
+            None => self.release.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        };
+        let to = to.filter(|v| *v > Version::current()).map(|v| v.to_string());
+        let mut started = UpdateProgress::new(UpdateStage::Started, to);
+        started.automatic = automatic.is_some();
         write_progress(dir, &started).map_err(failed)?;
         drop(lock);
         self.changed();
         self.watch_update();
-        let job = UpdateJob::new(u.exe.clone(), dir.clone(), u.port, &started.id);
+        let job = UpdateJob::new(u.exe.clone(), dir.clone(), u.port, &started.id, started.automatic);
         let launched = match tokio::time::timeout(LAUNCH_DEADLINE, u.launcher.launch(&job)).await {
             Ok(r) => r,
             Err(_) => Err(anyhow::anyhow!("the service manager did not answer in {}s", LAUNCH_DEADLINE.as_secs())),
@@ -462,7 +546,7 @@ impl Wf {
         Ok(started)
     }
 
-    fn watch_update(&self) {
+    pub(crate) fn watch_update(&self) {
         if tokio::runtime::Handle::try_current().is_err() || self.update_watch.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -473,15 +557,18 @@ impl Wf {
                 let Some(wf) = me.upgrade() else { return };
                 let now = wf.update_progress();
                 if now != last {
+                    log_end(last.as_ref(), now.as_ref());
                     wf.changed();
                     last = now.clone();
                 }
                 let settled =
                     |p: &Option<UpdateProgress>| p.as_ref().is_none_or(|p| p.stage.finished()) && !wf.update_running();
                 if settled(&now) {
+                    wf.drain.release();
                     wf.update_watch.store(false, Ordering::Release);
                     let again = wf.update_progress();
                     if again != last {
+                        log_end(last.as_ref(), again.as_ref());
                         wf.changed();
                         last = again.clone();
                     }

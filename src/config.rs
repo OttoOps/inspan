@@ -372,6 +372,7 @@ pub struct Config {
     pub limit_hold_minutes: u64,
     pub update_check: bool,
     pub update_push: bool,
+    pub auto_update: bool,
     #[serde(default)]
     pub flow: Option<FlowConfig>,
     #[serde(default)]
@@ -983,6 +984,7 @@ pub fn builtin_defaults() -> Value {
         "limitHoldMinutes": 60,
         "updateCheck": true,
         "updatePush": true,
+        "autoUpdate": false,
         "roles": {
             "overseer": {"children": {"ticket": {
                 "down": 75, "stall": 480,
@@ -1081,6 +1083,10 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn installs_releases(&self) -> bool {
+        self.update_check && self.auto_update
+    }
+
     pub fn decision_provider(&self) -> crate::decide::DecisionProvider {
         self.decisions.resolved(&self.typesafe)
     }

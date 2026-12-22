@@ -818,6 +818,19 @@ describe("SettingsDialog navigation", () => {
     expect(runs.closest(".conf-field")).toHaveTextContent("Needs restart");
   });
 
+  it("offers automatic updates, off by default, and says the service restarts by itself", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "Runtime" }));
+    const toggle = screen.getByLabelText("Install new releases automatically");
+    expect(toggle).not.toBeChecked();
+    expect(toggle.closest(".conf-field")).toHaveTextContent("Inspan waits until no tool calls are running, then installs the release and restarts by itself.");
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+  });
+
   it("keeps the workflow slots mounted while open and tells them when they show", async () => {
     const user = userEvent.setup();
     renderDialog();

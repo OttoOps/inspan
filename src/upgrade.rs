@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
+use crate::auto_update::{self, MayRestart};
 use crate::board_update::{Reporter, UpdateJob, UpdateStage};
 use crate::config_edit::Document;
 use crate::github_app::Secret;
@@ -15,6 +16,7 @@ const HEALTH_WAIT: Duration = Duration::from_secs(45);
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(300);
 const LOCK_PATIENCE: Duration = Duration::from_secs(3);
 const SKILLS_WAIT: Duration = Duration::from_secs(60);
+const READY_PATIENCE: Duration = Duration::from_secs(60);
 
 pub struct Opts {
     pub check: bool,
@@ -1848,7 +1850,7 @@ async fn board_is_the_service(port: u16, exe: &Path) -> Result<()> {
     }
     let m = match manager().await {
         Some(m) if active(m).await => m,
-        _ => bail!("the board that asked for this update is not run by the {} service; {}", platform::BIN, elsewhere()),
+        _ => bail!("the board on 127.0.0.1:{port} is not run by the {} service; {}", platform::BIN, elsewhere()),
     };
     if m == Manager::Task && port != task_port() {
         bail!(
@@ -1871,6 +1873,60 @@ async fn board_is_the_service(port: u16, exe: &Path) -> Result<()> {
     }
 }
 
+pub(crate) async fn cannot_update(exe: &Path, port: u16) -> Option<String> {
+    if cargo_build(exe) {
+        return Some(
+            "this Inspan was built from a checkout; pull it and run deploy/install.sh --from-source instead"
+                .to_string(),
+        );
+    }
+    if TARGET.is_none() {
+        return Some("there is no release build for this platform".to_string());
+    }
+    board_is_the_service(port, exe).await.err().map(|e| format!("{e:#}"))
+}
+
+async fn ask_to_restart(client: &reqwest::Client, port: u16, id: &str) -> Option<MayRestart> {
+    let url = format!("http://127.0.0.1:{port}/update/ready");
+    let r = client.post(&url).json(&serde_json::json!({"id": id})).send().await.ok()?;
+    let v: serde_json::Value = r.error_for_status().ok()?.json().await.ok()?;
+    serde_json::from_value(v["answer"].clone()).ok()
+}
+
+async fn quiet_to_restart(port: u16, progress: &Reporter, want: &Version) -> Result<bool> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()?;
+    let mut waited = false;
+    let mut answered = Instant::now();
+    loop {
+        match ask_to_restart(&client, port, progress.id()).await {
+            Some(MayRestart::Go) => {
+                if waited {
+                    progress.stage(UpdateStage::Downloading, want);
+                }
+                return Ok(true);
+            }
+            Some(MayRestart::Cancel) => return Ok(false),
+            Some(MayRestart::Wait) => {
+                answered = Instant::now();
+                if !waited {
+                    println!("Tool calls started during the download; waiting until none is running.");
+                    progress.stage(UpdateStage::Waiting, want);
+                    waited = true;
+                }
+            }
+            None if answered.elapsed() > READY_PATIENCE => {
+                bail!("the service on 127.0.0.1:{port} stopped answering; nothing was installed")
+            }
+            None => {}
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 pub async fn run(o: Opts) -> Result<()> {
     let Some(progress) = &o.progress else { return update(&o, None).await };
     let _lock = match lock_updates_patiently(&o.state_dir).await {
@@ -1885,6 +1941,9 @@ pub async fn run(o: Opts) -> Result<()> {
             "The board no longer waits for this update (a newer request replaced it, or it waited too long to start); nothing to do."
         );
         return Ok(());
+    }
+    if progress.automatic() {
+        println!("The service started this update by itself (autoUpdate).");
     }
     let r = update(&o, Some(progress)).await;
     progress.finish(&r);
@@ -1922,6 +1981,15 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         true => None,
         false => Some(lock_updates(&default_dir)?),
     };
+    let automatic = progress.filter(|p| p.automatic());
+    if let Some(p) = automatic
+        && !auto_update::settle_attempt(&o.state_dir, p.target().as_ref(), &want, &current)?
+    {
+        let why = format!("inspan {want} was already tried automatically");
+        println!("Nothing to do: {why}.");
+        p.cancel(&why);
+        return Ok(());
+    }
     let mut exe = own_exe()?;
     if progress.is_some() {
         board_is_the_service(o.port, &exe).await?;
@@ -1998,6 +2066,14 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     let says = reported_version(&new).await?;
     if !reports_version(&says, &want) {
         bail!("the binary in {name} reports {says:?}, not inspan {want}");
+    }
+    if let Some(p) = automatic
+        && !quiet_to_restart(o.port, p, &want).await?
+    {
+        auto_update::forget(&o.state_dir, &want)?;
+        println!("Automatic updates were turned off; nothing was installed.");
+        p.cancel("automatic updates were turned off");
+        return Ok(());
     }
 
     let found = manager().await;
@@ -2081,6 +2157,11 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         );
     }
 
+    if want < current
+        && let Err(e) = auto_update::mark_tried(&o.state_dir, &current)
+    {
+        eprintln!("warn: automatic updates may install {current} again: {e:#}");
+    }
     let swap = Swap::install(&exe, &new)?;
     println!("Installed inspan {want} at {}", exe.display());
     let refresh_shim = || {
@@ -2168,6 +2249,9 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
             }
         }
         Err(e) => {
+            if let Err(e) = auto_update::mark_tried(&o.state_dir, &want) {
+                eprintln!("warn: could not record that {want} rolled back: {e:#}");
+            }
             let undone = swap.roll_back();
             let old_binary = undone.is_ok();
             let back = async {
@@ -2240,7 +2324,7 @@ pub fn systemd_run_args(job: &UpdateJob, unit: &str) -> Vec<String> {
         "--quiet".to_string(),
         "--property=Type=exec".to_string(),
         format!("--unit={unit}"),
-        "--description=inspan update started from the board".to_string(),
+        format!("--description=inspan update started {}", job.started_by()),
     ];
     if let Some(cwd) = &job.cwd {
         args.push(format!("--working-directory={}", plain(cwd)));
@@ -2300,18 +2384,20 @@ pub fn update_task_script(job: &UpdateJob) -> Result<String> {
     let exe = plain(&job.exe);
     let args = job.args.iter().map(|a| cmd_quote(a)).collect::<Result<Vec<_>>>()?.join(" ");
     let cwd = job.cwd.as_ref().map(|d| format!(" -WorkingDirectory {}", ps_quote(&plain(d)))).unwrap_or_default();
+    let limit = if job.automatic { "([TimeSpan]::Zero)" } else { "(New-TimeSpan -Hours 1)" };
     Ok(format!(
         "$ErrorActionPreference = 'Stop'; \
          $user = \"$env:USERDOMAIN\\$env:USERNAME\"; \
          $action = New-ScheduledTaskAction -Execute {} -Argument {}{cwd}; \
          $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited; \
          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries \
-         -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew; \
+         -ExecutionTimeLimit {limit} -MultipleInstances IgnoreNew; \
          Register-ScheduledTask -TaskName '{UPDATE_TASK}' -Action $action -Principal $principal -Settings $settings \
-         -Description 'inspan: update started from the board (inspan update)' -Force | Out-Null; \
+         -Description 'inspan: update started {} (inspan update)' -Force | Out-Null; \
          Start-ScheduledTask -TaskName '{UPDATE_TASK}'",
         ps_quote(&exe),
         ps_quote(&args),
+        job.started_by(),
     ))
 }
 
@@ -2880,6 +2966,7 @@ mod tests {
             env: vec![("PATH".into(), "/home/a/.local/bin:/usr/bin".into())],
             state_dir: PathBuf::from("/home/a/$HOME & co"),
             cwd: Some(PathBuf::from("/home/a/work")),
+            automatic: false,
         }
     }
 
@@ -2908,6 +2995,20 @@ mod tests {
                 "u1",
             ]
         );
+    }
+
+    #[test]
+    fn an_automatic_update_is_named_as_one_to_the_service_manager() {
+        let automatic = UpdateJob { automatic: true, ..job() };
+        let args = systemd_run_args(&automatic, "inspan-update-1");
+        assert!(
+            args.contains(&"--description=inspan update started by the service (autoUpdate)".to_string()),
+            "{args:?}"
+        );
+        let script = update_task_script(&automatic).unwrap();
+        assert!(script.contains("'inspan: update started by the service (autoUpdate) (inspan update)'"), "{script}");
+        assert!(script.contains("-ExecutionTimeLimit ([TimeSpan]::Zero)"), "it may wait hours for calls: {script}");
+        assert!(update_task_script(&job()).unwrap().contains("-ExecutionTimeLimit (New-TimeSpan -Hours 1)"));
     }
 
     #[test]

@@ -17,10 +17,14 @@ import {
   callsLine,
   driftOf,
   forgetReloaded,
+  installsItself,
   markReloaded,
   reloadedFor,
+  runningCalls,
   sessionStore,
+  unattendedResult,
   UPDATE_HIDDEN_KEY,
+  UPDATE_SEEN_KEY,
   updateFinished,
   updateProgress,
   updateRefusal,
@@ -30,17 +34,17 @@ import {
   type UpdateView,
 } from "./service";
 
-function readHidden(storage: PrefStorage | null): string {
+function readPref(storage: PrefStorage | null, key: string): string {
   try {
-    return storage?.getItem(UPDATE_HIDDEN_KEY) ?? "";
+    return storage?.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
 
-function saveHidden(storage: PrefStorage | null, version: string): void {
+function savePref(storage: PrefStorage | null, key: string, value: string): void {
   try {
-    storage?.setItem(UPDATE_HIDDEN_KEY, version);
+    storage?.setItem(key, value);
   } catch {
     return;
   }
@@ -156,6 +160,7 @@ const reloadPage = () => window.location.reload();
 const STEPS: readonly [UpdateStage, string][] = [
   ["started", "Start"],
   ["downloading", "Download and check"],
+  ["waiting", "Wait for tool calls"],
   ["restarting", "Restart"],
   ["done", "Done"],
 ];
@@ -166,20 +171,40 @@ function stageLine(p: UpdateProgress, to: string, from: string, now: string | nu
       return `Starting the update to ${to}.`;
     case "downloading":
       return `Downloading ${to} and checking it.`;
+    case "waiting":
+      return `Inspan ${to} is downloaded. It installs once no tool calls are running.`;
     case "restarting":
       return offline ? `Restarting the service on ${to}. Waiting for it to come back.` : `Restarting the service on ${to}.`;
     case "done":
       return p.error ? `Inspan now runs ${now || to}, but the workflow skills did not sync: ${p.error}` : `Inspan now runs ${now || to}.`;
     case "failed":
-      return `The update failed: ${p.error ?? "no reason given"}. Inspan ${p.from || from} keeps running.`;
+      return `The ${p.automatic ? "automatic update" : "update"} failed: ${p.error ?? "no reason given"}. Inspan ${p.from || from} keeps running.`;
+    case "cancelled":
+      return `The update to ${to} was cancelled: ${p.note ?? "no reason given"}.`;
   }
 }
 
-function Steps({ stage }: { stage: UpdateStage }) {
-  const at = STEPS.findIndex(([s]) => s === stage);
+function automaticLine({ automatic, latest }: UpdateOffer): string | null {
+  switch (automatic?.state) {
+    case "ready":
+      return "It installs by itself, and the service restarts.";
+    case "waiting":
+      return "It installs by itself once no tool calls are running, and the service restarts.";
+    case "tried":
+      return `Inspan already tried ${latest} once, so it won't install it by itself again. The next release still installs by itself.`;
+    case "unavailable":
+      return `Inspan can't install releases by itself here${automatic.reason ? `: ${automatic.reason}` : ""}.`;
+    default:
+      return null;
+  }
+}
+
+function Steps({ stage, automatic }: Pick<UpdateProgress, "stage" | "automatic">) {
+  const steps = STEPS.filter(([s]) => s !== "waiting" || automatic);
+  const at = steps.findIndex(([s]) => s === stage);
   return (
     <ol className="upd-steps">
-      {STEPS.map(([s, name], i) => {
+      {steps.map(([s, name], i) => {
         const state = i < at || stage === "done" ? "done" : i === at ? "now" : "todo";
         return (
           <li key={s} data-state={state} aria-current={state === "now" ? "step" : undefined}>
@@ -220,7 +245,8 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   const offline = useBoard((s) => s.connection !== "live");
   const running = typeof service?.version === "string" && service.version ? service.version : null;
   const [page, setPage] = useState<string | null>(() => readPageVersion());
-  const [hidden, setHidden] = useState(() => readHidden(storage));
+  const [hidden, setHidden] = useState(() => readPref(storage, UPDATE_HIDDEN_KEY));
+  const [seen, setSeen] = useState(() => readPref(storage, UPDATE_SEEN_KEY));
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "offer" });
   const [said, say] = useState("");
@@ -242,6 +268,8 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   if (found?.kind === "offer") lastOffer.current = found;
 
   const live = auth ? null : updateProgress(service?.update);
+  const installsNext = found?.kind === "offer" && installsItself(found);
+  const result = installsNext ? null : unattendedResult(live, running, seen);
   let followed: UpdateProgress | null = null;
   if (phase.kind === "follow") {
     const cur = phase.first;
@@ -260,7 +288,10 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
       });
     }
     followed = next ?? cur;
-  } else if (phase.kind !== "confirm" && phase.kind !== "sending" && live && !updateFinished(live)) {
+  } else if (
+    live &&
+    ((phase.kind !== "confirm" && phase.kind !== "sending" && !updateFinished(live)) || (phase.kind === "offer" && result?.stage === "failed"))
+  ) {
     setPhase({ kind: "follow", id: live.id, first: live, before: [], mine: false });
     followed = live;
   }
@@ -271,7 +302,9 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   if (
     phase.kind === "follow" &&
     progress &&
-    ((progress.stage === "done" && found?.kind === "offer") || (progress.stage === "failed" && !phase.mine && hidden !== "" && progress.to === hidden))
+    (progress.stage === "cancelled" ||
+      (progress.stage === "done" && found?.kind === "offer") ||
+      (progress.stage === "failed" && !phase.mine && progress.id !== result?.id && ((hidden !== "" && progress.to === hidden) || progress.automatic)))
   ) {
     setPhase({ kind: "offer" });
   }
@@ -279,7 +312,8 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     progress !== null &&
     phase.kind === "follow" &&
     progress.stage !== "done" &&
-    (phase.mine || !updateFinished(progress) || !hidden || progress.to !== hidden);
+    progress.stage !== "cancelled" &&
+    (phase.mine || !updateFinished(progress) || !hidden || progress.to !== hidden || progress.id === result?.id);
   const tracked: UpdateView | null =
     !auth && progress && keep
       ? {
@@ -287,43 +321,57 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
           current: progress.from || running || "",
           latest: progress.to ?? "",
           command: lastOffer.current?.command ?? "inspan update",
-          notes: lastOffer.current && lastOffer.current.latest === progress.to ? lastOffer.current.notes : null,
+          notes: progress.notes ?? (lastOffer.current && lastOffer.current.latest === progress.to ? lastOffer.current.notes : null),
+          automatic: null,
         }
       : null;
   const view = found ?? tracked;
   const offer = view?.kind === "offer" ? view : null;
-  if (open && !offer) setOpen(false);
-  const shown = open && offer !== null;
+  const installed = !view && result?.stage === "done" ? result : null;
+  if (open && !offer && !installed) setOpen(false);
+  const shown = open && (offer !== null || installed !== null);
   const latest = offer?.latest ?? "";
-  const calls = callsLine(useRestart(store, service?.restart, shown && (phase.kind === "confirm" || phase.kind === "sending")));
+  const asking = phase.kind === "confirm" || phase.kind === "sending";
+  const waiting = progress?.stage === "waiting" || (!asking && !progress && found?.kind === "offer" && found.automatic?.state === "waiting");
+  const restart = useRestart(store, service?.restart, shown && (asking || waiting));
+  const calls = asking ? callsLine(restart) : waiting ? runningCalls(restart) : null;
 
   const failed = progress?.stage === "failed";
   const to = progress?.to || latest || "the latest release";
   const line = progress ? stageLine(progress, to, offer?.current ?? "", running, offline) : "";
   const label = !view
-    ? ""
+    ? installed
+      ? `Updated to ${installed.to}`
+      : ""
     : view.kind === "reload"
       ? `Reload for ${view.version}`
-      : inFlight
-        ? `Updating to ${to}`
-        : failed
-          ? `Update to ${to} failed`
-          : `Update to ${view.latest || to}`;
+      : waiting
+        ? `Waiting to update to ${to}`
+        : inFlight
+          ? `Updating to ${to}`
+          : failed
+            ? `Update to ${to} failed`
+            : `Update to ${view.latest || to}`;
 
   const current = running !== null && running === page;
   useEffect(() => {
     if (current) forgetReloaded(session);
   }, [current, session]);
-  const updating = live !== null && !updateFinished(live);
+  const updating = live !== null && !updateFinished(live) && live.stage !== "waiting";
   const reloadTarget = view?.kind === "reload" && !updating && !offline ? view.version : null;
   useAutoReload(reloadTarget, session, store, { reload, composer, dictation, plan, edits });
   const reloadedOnce = view?.kind === "reload" && reloadedFor(session).includes(view.version);
 
-  const fresh = found?.kind === "offer" ? found.latest : "";
+  const fresh =
+    found?.kind === "offer"
+      ? `Inspan ${found.latest} is available.${installsNext ? ` ${automaticLine(found)}` : ""}`
+      : installed
+        ? `Inspan updated itself to ${installed.to}.`
+        : "";
   useEffect(() => {
     if (!fresh || announced.current === fresh) return;
     announced.current = fresh;
-    say(`Inspan ${fresh} is available.`);
+    say(fresh);
   }, [fresh]);
 
   const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : line;
@@ -351,6 +399,10 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
 
   const dismiss = () => {
     setOpen(false);
+    if (result && (installed || progress?.id === result.id)) {
+      savePref(storage, UPDATE_SEEN_KEY, result.id);
+      setSeen(result.id);
+    }
     if (phase.kind === "confirm" || phase.kind === "manual" || phase.kind === "error" || busy || (progress && updateFinished(progress))) {
       setPhase({ kind: "offer" });
     }
@@ -366,7 +418,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
 
   const hide = () => {
     if (!offer) return;
-    saveHidden(storage, offer.latest);
+    savePref(storage, UPDATE_HIDDEN_KEY, offer.latest);
     setHidden(offer.latest);
     setOpen(false);
     say(`Hidden until a release after ${offer.latest}.`);
@@ -460,11 +512,21 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     if (progress) {
       return (
         <>
-          <p>Updating Inspan to {to}.</p>
-          <Steps stage={progress.stage} />
+          <p>
+            {progress.automatic ? "Inspan is updating itself" : "Updating Inspan"} to {to}.
+          </p>
+          <Steps stage={progress.stage} automatic={progress.automatic} />
           <p className="upd-now" data-focus="" tabIndex={-1}>
             {line}
           </p>
+          {waiting ? (
+            <>
+              {calls ? <p>{calls}</p> : null}
+              <button type="button" className="pbtn upd-go" onClick={() => setPhase({ kind: "confirm" })}>
+                Update now
+              </button>
+            </>
+          ) : null}
           {progress.note ? <p className="upd-note">{progress.note}</p> : null}
           {progress.stage === "done" ? null : <p className="upd-note">The board reconnects by itself once the service restarts.</p>}
           {notes ? <div className="pop-row">{notes}</div> : null}
@@ -502,46 +564,73 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
         <p>
           Inspan {o.latest} is out; you run {o.current}.
         </p>
+        {automaticLine(o) ? <p>{automaticLine(o)}</p> : null}
+        {calls ? <p>{calls}</p> : null}
         <div className="pop-row upd-acts">
           <button type="button" className="pbtn upd-go" data-focus="" onClick={() => setPhase({ kind: "confirm" })}>
             Update now
           </button>
         </div>
         {fallback("Or run this in a terminal. The board reconnects by itself once the service restarts.")}
-        <button type="button" className="pbtn quiet" onClick={hide}>
-          Hide until the next release
-        </button>
+        {installsItself(o) ? null : (
+          <button type="button" className="pbtn quiet" onClick={hide}>
+            Hide until the next release
+          </button>
+        )}
       </>
     );
   };
 
+  const installedBody = (p: UpdateProgress) => (
+    <>
+      <h2>Inspan updated itself to {p.to}</h2>
+      <p>
+        It ran {p.from} before.{p.error ? ` The workflow skills did not sync: ${p.error}` : ""}
+      </p>
+      {p.note ? <p className="upd-note">{p.note}</p> : null}
+      <div className="pop-row upd-acts">
+        <button type="button" className="pbtn" onClick={() => close(true)}>
+          Dismiss
+        </button>
+        {p.notes ? (
+          <a href={p.notes} target="_blank" rel="noopener noreferrer">
+            Release notes
+          </a>
+        ) : null}
+      </div>
+    </>
+  );
+
+  const popup = view?.kind !== "reload";
+  const tip = () => {
+    if (!view) return `Inspan updated itself to ${installed?.to ?? ""}.`;
+    if (view.kind === "reload") {
+      return reloadedOnce
+        ? `Inspan now runs ${view.version}, but the board reloaded itself once and still got the page from ${page ?? "an older version"}. Reload to try again.`
+        : `Inspan now runs ${view.version}; this page came from ${page ?? "an older version"}. Reload to get the new board.`;
+    }
+    if (inFlight) return line || `Inspan is updating to ${to}.`;
+    if (failed) return line;
+    return [`Inspan ${view.latest} is out; you run ${view.current}.`, automaticLine(view)].filter(Boolean).join(" ");
+  };
+
   return (
-    <span className="upd" ref={wrap} data-empty={view ? undefined : ""}>
+    <span className="upd" ref={wrap} data-empty={view || installed ? undefined : ""}>
       <span className="sr" role="status">
         {said}
       </span>
-      {view ? (
+      {view || installed ? (
         <button
           ref={btn}
           type="button"
-          className={view.kind === "reload" ? "hbtn is-go" : "hbtn"}
-          aria-expanded={view.kind === "offer" ? shown : undefined}
-          aria-controls={view.kind === "offer" ? id : undefined}
-          aria-haspopup={view.kind === "offer" ? "true" : undefined}
+          className={popup ? "hbtn" : "hbtn is-go"}
+          aria-expanded={popup ? shown : undefined}
+          aria-controls={popup ? id : undefined}
+          aria-haspopup={popup ? "true" : undefined}
           aria-label={label}
-          title={
-            view.kind === "reload"
-              ? reloadedOnce
-                ? `Inspan now runs ${view.version}, but the board reloaded itself once and still got the page from ${page ?? "an older version"}. Reload to try again.`
-                : `Inspan now runs ${view.version}; this page came from ${page ?? "an older version"}. Reload to get the new board.`
-              : inFlight
-                ? line || `Inspan is updating to ${to}.`
-                : failed
-                  ? line
-                  : `Inspan ${view.latest} is out; you run ${view.current}.`
-          }
+          title={tip()}
           onClick={() => {
-            if (view.kind === "reload") return reload();
+            if (view?.kind === "reload") return reload();
             if (shown) return close(true);
             setOpen(true);
             if (!inFlight && phase.kind !== "sending" && found?.kind === "offer") void store.settings.checkUpdate().catch(() => {});
@@ -551,7 +640,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
           <span className="hl">{label}</span>
         </button>
       ) : null}
-      {shown && offer ? (
+      {shown && (offer || installed) ? (
         <div
           className="pop upd-pop"
           id={id}
@@ -562,7 +651,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
           tabIndex={-1}
           onKeyDown={escapeCloses(() => close(true))}
         >
-          {body(offer)}
+          {offer ? body(offer) : installed ? installedBody(installed) : null}
         </div>
       ) : null}
     </span>

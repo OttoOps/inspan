@@ -1632,7 +1632,6 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 server::bind(port.port).await.with_context(|| format!("binding 127.0.0.1:{}", port.port))?;
             tracing::info!(%addr, store = %app.store.path().display(), "inspan serving MCP at /mcp");
             tokio::spawn(warm_up(app.clone()));
-            release::watch::spawn(app.wf.clone(), state_dir(&state));
             if port.port != 0 {
                 app.wf.set_updater(
                     inspan::board_update::Updater::new(
@@ -1644,6 +1643,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     .also_lock(platform::state_dir()),
                 );
             }
+            release::watch::spawn(app.wf.clone(), state_dir(&state));
             if !no_watcher {
                 watcher::spawn(app.clone());
             }

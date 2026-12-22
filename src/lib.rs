@@ -3,6 +3,7 @@ pub mod agent_github;
 pub mod agent_link;
 pub mod app;
 pub mod ask_local;
+pub mod auto_update;
 pub mod bench;
 #[cfg(test)]
 mod bindings;
