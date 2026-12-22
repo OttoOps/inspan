@@ -325,9 +325,9 @@ export function readyWhy(queue: readonly Pick<FlowIssue, "wait">[]): string {
   const act = n("act");
   const next = n("next");
   const hold = n("hold");
-  const offered = queue.every((i, k) => tones[k] !== "next" || i.wait?.kind === "offerNext");
-  const starts = offered ? "offered" : next === 1 ? "starts" : "start";
-  const why = [act ? `${act} ${act === 1 ? "needs" : "need"} you` : "", next ? `${next} ${starts} next` : "", hold ? `${hold} waiting` : ""].filter(Boolean);
+  const offers = queue.filter((i, k) => tones[k] === "next" && i.wait?.kind === "offerNext").length;
+  const starts = next - offers;
+  const why = [act ? `${act} ${act === 1 ? "needs" : "need"} you` : "", starts ? `${starts} ${starts === 1 ? "starts" : "start"} next` : "", offers ? `${offers} offered next` : "", hold ? `${hold} waiting` : ""].filter(Boolean);
   return why.length === 1 ? why[0]! : `${queue.length} · ${why.join(", ")}`;
 }
 

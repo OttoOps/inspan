@@ -276,6 +276,37 @@ test("moves only a newly taken flow slot, with no motion on a refresh, a freed s
   expect(await moves()).toBe("acme/widgets#9");
 });
 
+test("scrolls a long rack to the slot it explains", async ({ page }) => {
+  const used = 60;
+  const picked = 130;
+  const running = Array.from({ length: used }, (_, k) => ({ ...ref(101 + k), thread: null, link: null }));
+  const blocked = [4, 5].map((n) => ({ ...issue(n), blockers: [ref(picked)], moreBlockers: false, external: false, wait: why("blocker", "work", `widgets#${picked} closes`, [to.issue(picked)]) }));
+  await serveQueue(page, flow({ active: used, free: 0, maxTickets: used, running, blocked, capacity: capOf({ flow: { used, cap: used, free: 0 }, free: 0 }), graph: { nodes: [node(picked), node(4), node(5)], edges: [], warnings: [] } }));
+  await page.goto("#queue");
+  const tile = page.locator('.qm-cell[aria-pressed="true"]');
+  await expect(tile).toHaveAttribute("data-key", `acme/widgets#${picked}`);
+  const offCentre = () => tile.evaluate((el) => {
+    const a = el.getBoundingClientRect();
+    const b = el.parentElement!.getBoundingClientRect();
+    return Math.abs(a.top + a.height / 2 - b.top - b.height / 2);
+  });
+  await expect.poll(offCentre).toBeLessThan(8);
+  expect(await page.locator(".qm-cells").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+});
+
+test("draws free slots at every width, with or without a ticket in the rack", async ({ page }) => {
+  const state = flow({ running: [{ ...ref(8), thread: null, link: null }] });
+  await serveQueue(page, state);
+  await page.goto("#queue");
+  await expect(page.locator(".qm-cell")).toBeVisible();
+  await expect(page.locator(".qm-open")).toBeVisible();
+  Object.assign(state, { running: [], active: 0, free: 2, capacity: capOf({ flow: { used: 0, cap: 2, free: 2 }, free: 2 }) });
+  await pane(page, "flow").getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
+  await expect(page.locator(".qm-cell")).toHaveCount(0);
+  await expect(page.locator(".qm-open")).toHaveCount(2);
+  await expect(page.locator(".qm-open").last()).toBeVisible();
+});
+
 test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
   const { flowReads, forcedReads } = await serveQueue(page);
   await page.goto("#queue");

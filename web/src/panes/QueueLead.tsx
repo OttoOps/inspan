@@ -122,8 +122,7 @@ export function QueueLead() {
   const now = useSteady(computed, PRESS_ONLY);
   const lead = lastRead(shown.lead, now, cards ?? NO_CARDS);
   const v = shown.v;
-  const slots = lead.slots;
-  const mapNow = useMemo(() => (slots && fresh ? { v: fresh, slots } : null), [slots, fresh]);
+  const mapNow = useMemo(() => (computed.slots && fresh ? { v: fresh, slots: computed.slots } : null), [computed, fresh]);
   const map = useSteady(mapNow, PRESS_ONLY);
 
   useLayoutEffect(() => {

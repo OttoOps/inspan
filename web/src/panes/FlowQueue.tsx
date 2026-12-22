@@ -254,7 +254,8 @@ function WaitGo({ l, row, near, group, source }: { l: WaitLink; row: RowIssue; n
 }
 
 function WaitLine({ w, row, said, sharedAction, closures, hasReasonFact = false }: { w: WaitReason | null | undefined; row: RowIssue; said: boolean; sharedAction: boolean; closures: boolean; hasReasonFact?: boolean }) {
-  const refused = useContext(WaitActs)?.refused;
+  const act = useContext(WaitActs);
+  const refused = act?.refused;
   if (!w) {
     if (said || hasReasonFact) return null;
     return (
@@ -278,9 +279,12 @@ function WaitLine({ w, row, said, sharedAction, closures, hasReasonFact = false 
       {closures ? <span className="fq-closure" aria-hidden="true">{links.length === 1 ? "Must close first" : "All must close first"}</span> : null}
       {links.length ? (
         <span className="fq-gos" role="group" aria-label={`Act on ${row.label}`}>
-          {links.map((l) => (
-            <WaitGo key={l.kind === "issue" ? `issue:${issueId(l.ref)}` : l.kind === "pr" ? `pr:${l.pr.repo}#${l.pr.number}` : l.kind === "setting" ? `setting:${l.key}` : `${l.kind}:${l.id}`} l={l} row={row} near={near} source={closures} />
-          ))}
+          {links.map((l) => {
+            const key = l.kind === "issue" ? `issue:${issueId(l.ref)}` : l.kind === "pr" ? `pr:${l.pr.repo}#${l.pr.number}` : l.kind === "setting" ? `setting:${l.key}` : `${l.kind}:${l.id}`;
+            const slot = closures && l.kind === "issue" ? act?.slots.get(refKey(issueId(l.ref))) : undefined;
+            const go = <WaitGo key={key} l={l} row={row} near={near} source={closures} />;
+            return slot ? <span key={key} className="fq-ref">{go} <SlotBadge slot={slot} /></span> : go;
+          })}
         </span>
       ) : null}
       {refused && refused.key === issueId(row) ? (
@@ -672,7 +676,7 @@ export function FlowQueue() {
     return { ready, blocked, skipped };
   }, [v, waitOf]);
   const live = useSteady(read.live, PRESS_ONLY);
-  const launch = useSteady(fresh?.launch, PRESS_ONLY);
+  const latest = useSteady(fresh, PRESS_ONLY);
   const slotsNow = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live]);
   const slots = useSteady(slotsNow, PRESS_ONLY);
   const canSet = !!settings && settings.access !== "models";
@@ -824,6 +828,8 @@ export function FlowQueue() {
   const cap = capacityOf(v);
   const waits = readyRows.map((r) => r.wait);
   const upNext = nextUp(v);
+  const nextNow = latest && nextUp(latest);
+  const confirmed = live && !!upNext && !!nextNow && issueId(nextNow) === issueId(upNext);
   const readyShare = sharedWait(waits);
   const unknown = waits.length >= SHARE_MIN && waits.every(w => !w);
   const setting = sharedSetting(waits);
@@ -903,7 +909,7 @@ export function FlowQueue() {
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (
-                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} first={r.i !== upNext ? undefined : live && launch !== "off" ? "live" : "stale"} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
+                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} first={r.i !== upNext ? undefined : confirmed ? "live" : "stale"} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
           ) : filter.on && v.queue.length ? (

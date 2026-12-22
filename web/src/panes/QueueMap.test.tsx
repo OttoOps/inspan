@@ -174,6 +174,9 @@ describe("Queue map", () => {
     expect(row.querySelector(".fq-first")).toHaveTextContent("Up next");
     expect(within(row).getByRole("button", { name: /Inspect widgets#4/ })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^Dependencies/ })).toHaveLength(1);
+    const live = (n: number) => [...document.querySelectorAll(`.fq-row[data-key="${id(n)}"] .fq-live`)].map((el) => el.textContent);
+    expect(live(5)).toEqual(["Merge #81"]);
+    expect(live(6)).toEqual([]);
   });
 
   it("draws only the tickets that take a flow slot", async () => {
@@ -325,6 +328,31 @@ describe("Queue map", () => {
     expect(document.querySelector(".qm-launch")).toHaveTextContent("Launch off");
     expect(document.querySelector(".ql")).toHaveAttribute("data-kind", "manual");
     expect(document.querySelector(".ql-answer")).not.toHaveAttribute("data-echo");
+  });
+
+  it("drops the next tag without moving the rows when another issue goes first under keyboard focus", async () => {
+    const queue = [issue(4, { wait: wait("starts") }), issue(7, { wait: wait("queued") })];
+    const { store, api } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: { ...using(1, 2, 1), queue } });
+    expect(document.querySelector(`.fq-row[data-key="${id(4)}"]`)).toHaveAttribute("data-first", "next");
+    act(() => screen.getByRole("button", { name: /^Inspect widgets#4/ }).focus());
+    vi.mocked(api.flow).mockResolvedValue({ ...using(1, 2, 1), queue: [issue(8, { wait: wait("starts") }), issue(4, { wait: wait("queued") }), issue(7, { wait: wait("queued") })] });
+    await act(() => store.refreshFlow({ force: true }));
+    expect(document.querySelector(`.fq-row[data-key="${id(4)}"]`)).toHaveAttribute("data-first", "stale");
+    expect(document.querySelector(".fq-first")).toBeNull();
+    act(() => (document.activeElement as HTMLElement).blur());
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(document.querySelector(".fq-row[data-first]")).toHaveAttribute("data-key", id(8));
+  });
+
+  it("counts the slots from the same read as the tiles while a blocked row holds the summary", async () => {
+    const blockedOnly = (used: number, running = [slot(1)]) => ({ ...using(used, 2, 2 - used, running), queue: [] });
+    const { store, api } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: blockedOnly(1) });
+    act(() => document.querySelector<HTMLElement>(`.fq-row[data-key="${id(5)}"] button`)!.focus());
+    vi.mocked(api.flow).mockResolvedValue(blockedOnly(0, []));
+    await act(() => store.refreshFlow({ force: true }));
+    expect(document.querySelector(".ql-used")).toHaveTextContent("0/2 2 free");
+    expect(document.querySelectorAll(".qm-open")).toHaveLength(2);
+    expect(document.querySelector(".qm-cell")).toBeNull();
   });
 
   it("drops the next tag without moving the rows when launch goes off under keyboard focus", async () => {
