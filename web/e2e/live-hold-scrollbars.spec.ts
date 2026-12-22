@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, gateCards, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
+import { boardState, gateCards, liveStream, pane, phoneSection, serveBoard, slot, watchCsp } from "./board";
 import { BLOCKER, evidenceBoard } from "./evidence";
 
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
@@ -71,19 +71,19 @@ const item = (n: number) => ({
 });
 
 test("the scrollbar below held PRs leaves the filters still", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 420 });
+  await page.setViewportSize({ width: 390, height: 340 });
   const first = { ...boardState(), tree: [item(10), item(11)] };
   const emit = await liveStream(page, first);
   await serveBoard(page, first);
   await page.goto("./");
-  await page.getByRole("tab", { name: /^PRs/ }).click();
+  await phoneSection(page, /^PRs/);
   const box = pane(page, "prs");
   const overflow = () => box.locator(".pane-body").evaluate((el) => el.scrollHeight > el.clientHeight);
   const spare = await box.locator(".pane-body").evaluate((el) => {
     const bottom = el.querySelector(".pr-pane")!.getBoundingClientRect().bottom;
     return Math.floor(el.getBoundingClientRect().bottom - bottom - parseFloat(getComputedStyle(el).paddingBottom));
   });
-  await page.setViewportSize({ width: 390, height: 420 - spare + 3 });
+  await page.setViewportSize({ width: 390, height: 340 - spare + 3 });
   await frames(page, 5);
   const filters = () => box.locator(".pr-seg-btn").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
   await box.locator(".pr-row").first().hover();
@@ -104,7 +104,7 @@ for (const id of ["prs", "issues"]) {
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
-    await page.getByRole("tab", { name: id === "prs" ? /^PRs/ : /^Issues/ }).click();
+    await phoneSection(page, id === "prs" ? /^PRs/ : /^Issues/);
     const box = pane(page, id);
     const head = box.locator(".ix-hd").first();
     if (id === "issues" && (await head.getAttribute("aria-expanded")) === "false") await head.click();
@@ -136,7 +136,7 @@ test("keeps a retitled row's height while Issues in progress holds and its scrol
   const emit = await liveStream(page, first);
   await serveBoard(page, first);
   await page.goto("./");
-  await page.getByRole("tab", { name: /^Issues/ }).click();
+  await phoneSection(page, /^Issues/);
   const box = pane(page, "issues");
   const head = box.locator(".ix-hd").first();
   await expect(head).toBeVisible();
@@ -144,6 +144,8 @@ test("keeps a retitled row's height while Issues in progress holds and its scrol
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const top = box.locator('.ix-row[data-key="th-10"]');
   const below = box.locator('.ix-row[data-key="th-11"]');
+  await below.locator(".ix-open").click();
+  await below.locator(".story").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
   await expect(top).toBeVisible();
   const list = box.locator(".ix-list");
   const geom = () => list.evaluate((el: HTMLElement) => ({ w: el.clientWidth, h: el.clientHeight, sh: el.scrollHeight }));

@@ -264,8 +264,6 @@
 .phone-page[role="tabpanel"] :is(.phone-pane, .pane-body) { overflow: visible; }
 .phone-heading { padding: 10px 14px 0; border-top: 1px solid var(--border); font: 700 14px/18px var(--sans); }
 
-.phone-pane :is(.ix-pane, .pr-pane)[data-news-below]:not([data-short]):has(> :is(.ix-list, .pr-list):last-child)::after { content: none; }
-
 @media (max-width: 720px) {
   .bench[data-sidebar] { grid-template-columns: minmax(0, 1fr); }
   .sidebar { display: none; }
