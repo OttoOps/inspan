@@ -441,7 +441,10 @@ the same things.
   that resolves or changes leaves a dashed line of its own height in its
   place, a card whose rank changes keeps its slot, and a new question or
   answer on a card waits behind an "N updates" button on that line, which
-  shows it on its card and focuses that card while the rest stays held. A
+  shows it on its card and focuses that card while the rest stays held. The
+  dashed line of a card you answered in the first row says where the work went,
+  such as "Merge sent widgets#12". The first card in Up next then takes that
+  place, once the pointer has moved if it was resting there. A
   question sent from this page shows on its card at once. The Top bottleneck
   badge stays on the card that had it. A refused answer shows on the same line as a
   count, such as "1 reply not sent", which opens the full notices, and when
