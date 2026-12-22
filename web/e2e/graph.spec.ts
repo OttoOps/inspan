@@ -166,7 +166,16 @@ test("adds a blocker from the inspector and draws it on the graph", async ({ pag
   await expect(edge$(page, "blockedBy", 2, 3)).toHaveCount(0);
   await node$(page, 2).click();
   const dlg = page.getByRole("dialog");
-  await dlg.getByRole("combobox", { name: "Add blocker" }).fill(id(3));
+  const editor = dlg.getByRole("button", { name: "Edit blockers, parent, track & priority" });
+  await expect(editor).toHaveAttribute("aria-expanded", "false");
+  await editor.click();
+  const blocker = dlg.getByRole("combobox", { name: "Add blocker" });
+  await blocker.fill(id(3));
+  await editor.click();
+  await expect(blocker).toBeHidden();
+  expect(posts).toHaveLength(0);
+  await editor.press("Enter");
+  await expect(blocker).toHaveValue(id(3));
   await dlg.getByRole("button", { name: "Add", exact: true }).click();
   await expect(dlg.getByText("Linked blockedBy link.")).toBeVisible();
   expect(posts.map((r) => r.postDataJSON())).toEqual([{ action: "add", from: id(2), to: id(3), kind: "blockedBy" }]);

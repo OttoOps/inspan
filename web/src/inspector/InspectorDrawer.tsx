@@ -527,7 +527,7 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
             </div>
           ))
         ) : (
-          <p className="insp-meta">No blockers, unlocks, parent or sub-issues.</p>
+          <p className="insp-meta">No dependencies recorded.</p>
         )}
         <SuggestedLinks key={n.id} n={n} s={deps.suggested} env={env} />
       </div>
