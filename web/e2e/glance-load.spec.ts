@@ -501,7 +501,7 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
         await shoot(page, `after-glance-1280x800-zoom-${zoom}`);
       }
       const inv = ini(page).locator(".ini-inv-row[data-inv]");
-      const stall = inv.filter({ hasText: "Silent 6h" });
+      const stall = inv.filter({ hasText: phone ? "Stalled 6h" : "Silent 6h" });
       if (phone) {
         await stall.scrollIntoViewIfNeeded();
         await expect.poll(() => shownIn(stall), "the stall row shows whole on the Initiatives tab").toBe(true);
@@ -587,8 +587,10 @@ test.describe("the phone keeps Stacked Dispatch under the same load", () => {
           if (theme === "dark" && due === 1 && (id === "needs" || id === "initiatives")) await shoot(page, `phone-390x844-1-due-${id}`);
         }
         await page.getByRole("tab", { name: /^Initiatives/ }).click();
-        await expect(effort(page, STALLED)).toBeVisible();
-        await effort(page, STALLED).locator(".ini-name").tap();
+        const stalled = ini(page).locator(`[data-init="${STALLED}"]`);
+        await expect(stalled).toBeVisible();
+        await expect(stalled).toContainText("Stalled 6h");
+        await stalled.getByRole("button", { name: /^Inspect .+ in Docs refresh/ }).tap();
         await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText("Docs refresh");
         await noSideways(page);
         await drawer(page).getByRole("button", { name: "Close details" }).tap();

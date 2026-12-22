@@ -434,7 +434,8 @@ function roomFor(act: HTMLElement): number {
   if (!body?.dataset.room || !content || !first || !item) return Number.POSITIVE_INFINITY;
   const s = getComputedStyle(body);
   const above = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
-  const thread = Math.max(0, ...itemsOf(item.parentElement).flatMap(peer => {
+  const peers = item.parentElement?.querySelector(".nc[data-brief]") ? itemsOf(item.parentElement) : [item];
+  const thread = Math.max(0, ...peers.flatMap(peer => {
     if (peer.offsetTop !== item.offsetTop) return [];
     const asked = peer.querySelector<HTMLElement>(".nc-asked");
     if (!asked) return [];

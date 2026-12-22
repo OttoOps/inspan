@@ -111,6 +111,9 @@ function InvCells({ x, on, inspect, trace, project }: {
 }) {
   const row = project?.combined ? project.row : null;
   const ask = row?.asks[0];
+  const target = invTarget(x);
+  const same = row && target.kind === "init";
+  const label = `Inspect ${x.work} in ${x.name}`;
   const cause = row?.why ?? "";
   const detail = cause.startsWith(x.reason + " · ") ? cause.slice(x.reason.length + 3) : cause;
   const hint = row?.silent != null ? detail.replace(/^No progress in [^.]+\. /, "") : detail;
@@ -124,8 +127,14 @@ function InvCells({ x, on, inspect, trace, project }: {
       <span className={`ini-inv-why num ${INV_SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
         {row ? <ProjectStatus x={row} /> : <Mark state={INV_SHAPE[x.kind]} word={why} />}
       </span>
-      {row && invTarget(x).kind !== "init" ? (
-        <button type="button" className="ini-inv-name ini-project" aria-label={`View project ${row.name}`} aria-haspopup="dialog" onClick={e => inspect({ kind: "init", key: row.id, includeRollup: true }, e.currentTarget)}>
+      {row ? (
+        <button
+          type="button"
+          className={`ini-inv-name ini-project${same ? " ini-inv-go" : ""}`}
+          aria-label={same ? label : `View project ${row.name}`}
+          aria-haspopup="dialog"
+          onClick={(e) => inspect({ kind: "init", key: row.id, includeRollup: true }, e.currentTarget)}
+        >
           {row.short || x.name}<Icon name="chevron" small />
         </button>
       ) : <span className="ini-inv-name">{x.name}</span>}
@@ -154,9 +163,11 @@ function InvCells({ x, on, inspect, trace, project }: {
             Trace
           </button>
         ) : null}
-        <button type="button" className="ini-inv-btn ini-inv-go" aria-label={`Inspect ${x.work} in ${x.name}`} aria-pressed={on} onClick={(e) => inspect(invTarget(x), e.currentTarget)}>
-          Inspect
-        </button>
+        {!same ? (
+          <button type="button" className="ini-inv-btn ini-inv-go" aria-label={label} aria-pressed={on} onClick={(e) => inspect(target, e.currentTarget)}>
+            Inspect
+          </button>
+        ) : null}
       </span>
     </>
   );
