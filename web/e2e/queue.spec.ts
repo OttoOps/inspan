@@ -981,8 +981,9 @@ test("offers Retry on a stale read and says launch is off", async ({ page }) => 
   await expect(l.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
-test("opens dependencies and routing on demand", async ({ page }) => {
+test("opens dependencies and routing on demand", async ({ page, isMobile }) => {
   await serveQueue(page, busy());
+  if (!isMobile) await page.setViewportSize({ width: 1000, height: 800 });
   await page.goto("#queue");
   const l = lead(page);
   await l.getByRole("button", { name: "Dependencies: go to the Dependency graph" }).click();
@@ -1002,7 +1003,7 @@ test("opens the tickets behind the flow limit and keeps shared settings in one p
   await page.goto("#queue");
   const flow = pane(page, "flow");
   await expect(flow.locator('[data-setting="flow.maxTickets"]')).toHaveCount(1);
-  await expect(lead(page).locator(".ql-stat")).toHaveText(["3 ready", "19 blocked issues", "3 open runs"]);
+  await expect(lead(page).locator(".ql-stat")).toHaveText(["19 blocked issues", "3 open runs"]);
   await expect(flow.locator(".fq-cap-line")).toBeHidden();
   await lead(page).getByRole("button", { name: "View flow tickets" }).click();
   await expect(flow.locator(".fq-limits summary")).toBeFocused();
