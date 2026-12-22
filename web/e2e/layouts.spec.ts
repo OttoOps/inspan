@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, fromMenu, gateCards, holdStream, liveStream, menuItem, PICKED_AT, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, fromMenu, gateCards, holdStream, liveStream, menuItem, phoneSection, PICKED_AT, pickLayout, sectionSheet, serveBoard, serveLayouts, watchCsp } from "./board";
 import { flowOf } from "./flow";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -630,11 +630,11 @@ test.describe("desktop", () => {
     const puts = layouts.puts.length;
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(page.locator("nav.phone-bar")).toBeVisible();
     await expect((await menuItem(page, "Show text labels"))).toBeVisible();
     await expect(page.getByRole("menuitemcheckbox", { name: "Edit layout" })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await page.getByRole("tab", { name: /Initiatives/ }).click();
+    await phoneSection(page, /^Initiatives/);
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "initiatives");
 
     await page.setViewportSize({ width: 1400, height: 900 });
@@ -1096,28 +1096,31 @@ test.describe("Initiatives takes the height you give it", () => {
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
 
-  test("shows one pane at a time under a tab bar", async ({ page }) => {
+  test("shows one pane at a time above the bar", async ({ page }) => {
     await open(page, 390);
-    const bar = page.getByRole("tablist", { name: "Board sections" });
-    await expect(bar).toBeVisible();
-    await expect(page.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("nav.phone-bar")).toBeVisible();
+    await expect((await sectionSheet(page)).getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");
     await expect(page.locator(".dv-dockview")).toHaveCount(0);
 
-    await page.getByRole("tab", { name: /Issues in progress/ }).click();
+    await phoneSection(page, /^Issues in progress/);
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "issues");
-    await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("tab", { name: /PRs in progress/ })).toBeFocused();
+    const sheet = await sectionSheet(page);
+    await expect(sheet.getByRole("tab", { name: /^Issues in progress/ })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(sheet.getByRole("tab", { name: /^PRs in progress/ })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(sheet).toBeHidden();
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "prs");
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(layouts.puts).toEqual([]);
   });
 
-  test("keeps the tab bar when nothing is saved for any width class", async ({ page }) => {
+  test("keeps the bar when nothing is saved for any width class", async ({ page }) => {
     layouts = new FakeLayouts(null);
     await open(page, 390);
-    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(page.locator("nav.phone-bar")).toBeVisible();
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");
     await expect(page.locator(".dv-dockview")).toHaveCount(0);
     await expect(page.locator(".nc-glance")).toHaveCount(0);
@@ -1131,8 +1134,8 @@ test.describe("phone", () => {
     await expect(needs.locator(".all-clear")).toBeVisible();
     for (const count of [1, 2, 6]) {
       await emit(gateCards(count));
-      await expect(needs.locator("article.nc")).toHaveCount(count > 4 ? 1 : count);
-      const jumps = count > 4 ? count - 1 : 0;
+      await expect(needs.locator("article.nc")).toHaveCount(1);
+      const jumps = count - 1;
       await expect(needs.locator(".nc-jump")).toHaveCount(jumps);
       for (const jump of await needs.locator(".nc-jump").all()) await expect(jump).toBeVisible();
       expect(await firstRowWhole(page)).toBe(true);

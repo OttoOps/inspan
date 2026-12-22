@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { FakeLayouts, holdStream, pinFonts, serveBoard } from "./board";
+import { FakeLayouts, holdStream, phoneSection, pinFonts, serveBoard } from "./board";
 import { asksFor, INITIATIVES, loadBoard, loadFlow, loadTree, STALLED } from "./load";
 
 type Said = Record<string, { status: string; why: string }>;
@@ -96,7 +96,7 @@ async function readGlance(browser: Browser, board: object, flow: object, isMobil
   const own = await browser.newContext({ viewport: isMobile ? { width: 390, height: 844 } : { width: 1440, height: 1400 } });
   const page = await own.newPage();
   await open(page, board, flow, "glance");
-  if (isMobile) await page.getByRole("tab", { name: "Glance", exact: true }).click();
+  if (isMobile) await phoneSection(page, "Glance");
   const lanes: Record<string, { state: string; why: string }> = {};
   const filters = page.getByRole("group", { name: "Filter by initiative status" });
   await expect(filters).toBeVisible();
@@ -129,7 +129,7 @@ test("gives each project the same status and reason in every view of one board",
   if (!isMobile) await page.setViewportSize({ width: 1440, height: 2400 });
   await open(page, board, flow, "stacked-dispatch");
 
-  if (isMobile) await view(page, "Initiatives");
+  if (isMobile) await phoneSection(page, /^Initiatives/);
   await expect(page.locator('[data-pane="initiatives"] tr[data-init]').first()).toBeVisible();
   const dispatch = await read(page, '[data-pane="initiatives"] [data-init]', ".ini-c-health .mark-line, .ini-inv-why .mark-line", ".ini-why, .ini-inv-sub");
   expect(Object.keys(dispatch).sort()).toEqual(ids);
@@ -139,7 +139,7 @@ test("gives each project the same status and reason in every view of one board",
   expect(dispatch[STALLED]).toEqual({ status: "Stalled 6h", why: "No progress in 6h. Cause unknown." });
 
   expect.soft(await readInspector(page, ids), "Inspector").toEqual(dispatch);
-  if (isMobile) await view(page, "Issues");
+  if (isMobile) await phoneSection(page, /^Issues/);
   await expect(page.locator(".ix-hd-s").first()).toBeVisible();
   expect.soft(await readIssues(page), "Issues").toEqual(dispatch);
 

@@ -811,6 +811,7 @@ a.nf-thread:hover { color: var(--accent); }
     opacity: 0.84;
   }
   .solo-pane .ni-row .ni-acts {
+    z-index: 1;
     background: var(--surface-hover);
     padding-left: 10px;
     opacity: 0;

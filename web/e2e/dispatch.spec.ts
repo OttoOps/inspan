@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, contrast, FakeLayouts, fits, fromMenu, holdStream, liveStream, pane, pickLayout, searchBox, serveBoard, shown, slot, watchCsp } from "./board";
+import { boardState, contrast, FakeLayouts, fits, fromMenu, holdStream, liveStream, pane, phoneSection, pickLayout, searchFor, sectionSheet, serveBoard, showEveryDecision, shown, slot, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -122,8 +122,6 @@ function busyBoard() {
 async function sectionsFit(page: Page) {
   await tabsFit(page);
   await noSideScroll(page);
-  const bar = page.getByRole("tablist", { name: "Board sections" });
-  expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 }
 
 function countedBoard() {
@@ -160,8 +158,18 @@ async function viewsWhole(page: Page) {
   for (const t of await page.getByRole("tablist", { name: "Board views" }).getByRole("tab").all()) {
     const n = t.locator(".vtab-n");
     if (!(await n.count())) continue;
-    expect((await box(t.locator(".vtab-t"))).x + (await box(t.locator(".vtab-t"))).width, `${await t.textContent()} label clear of its count`).toBeLessThanOrEqual((await box(n)).x + 0.5);
+    const label = await box(t.locator(".vtab-t"));
+    const count = await box(n);
+    const clear = count.y + count.height <= label.y + 0.5 || count.x >= label.x + label.width - 0.5;
+    expect(clear, `${await t.textContent()} label clear of its count`).toBe(true);
   }
+}
+
+async function expectSection(page: Page, name: string | RegExp) {
+  const sheet = await sectionSheet(page);
+  await expect(sheet.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(sheet).toBeHidden();
 }
 
 async function noSideScroll(page: Page) {
@@ -174,19 +182,49 @@ async function box(l: Locator) {
   return b;
 }
 
-async function tabsFit(page: Page) {
-  const width = page.viewportSize()!.width;
-  for (const list of ["Board views", "Board sections"]) {
-    const tabs = page.getByRole("tablist", { name: list }).getByRole("tab");
-    await expect(tabs).toHaveCount(list === "Board sections" ? 5 : 4);
-    for (const t of await tabs.all()) {
-      const b = await box(t);
-      expect(b.x, `${list} tab left`).toBeGreaterThanOrEqual(0);
-      expect(b.x + b.width, `${list} tab right`).toBeLessThanOrEqual(width + 0.5);
-      expect(b.height, `${list} tab height`).toBeGreaterThanOrEqual(40);
-      expect(await t.locator(".vtab-t, .phone-tab-label").evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${await t.textContent()} label whole`).toBe(true);
-    }
+const phoneBar = (page: Page) => page.locator("nav.phone-bar");
+
+async function wholeTargets(page: Page, targets: Locator, label: string, words: string) {
+  const { width, height } = page.viewportSize()!;
+  for (const t of await targets.all()) {
+    const b = await box(t);
+    const name = `${label} ${await t.textContent()}`;
+    expect(b.x, `${name} left`).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width, `${name} right`).toBeLessThanOrEqual(width + 0.5);
+    expect(b.y + b.height, `${name} bottom`).toBeLessThanOrEqual(height + 0.5);
+    expect(b.height, `${name} height`).toBeGreaterThanOrEqual(44);
+    expect(b.width, `${name} width`).toBeGreaterThanOrEqual(44);
+    for (const w of await t.locator(words).all()) expect(await w.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${name} label whole`).toBe(true);
   }
+}
+
+async function viewsFit(page: Page) {
+  const views = page.getByRole("tablist", { name: "Board views" }).getByRole("tab");
+  await expect(views).toHaveCount(4);
+  await wholeTargets(page, views, "view", ".vtab-t");
+  const tools = phoneBar(page).getByRole("button", { name: /^(Search and filters|Launch|Menu)/ });
+  await expect(tools).toHaveCount(3);
+  await wholeTargets(page, tools, "tool", ".icon-btn-text");
+  const tops = await Promise.all([...(await views.all()), ...(await tools.all())].map(async (t) => Math.round((await box(t)).y)));
+  expect(new Set(tops).size, "rows of the bar").toBe(1);
+}
+
+async function tabsFit(page: Page) {
+  await viewsFit(page);
+  const sheet = await sectionSheet(page);
+  await expect.poll(() => sheet.evaluate((el) => el.getAnimations().length)).toBe(0);
+  const list = sheet.getByRole("tablist", { name: "Board sections" });
+  await expect(list.getByRole("tab")).toHaveCount(5);
+  await wholeTargets(page, list.getByRole("tab"), "section", ".phone-tab-label, .num");
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(sheet).toBeHidden();
+}
+
+async function lowBar(page: Page) {
+  const bar = await box(phoneBar(page));
+  expect(bar.y + bar.height).toBeCloseTo(page.viewportSize()!.height, 0);
+  expect(bar.height).toBeLessThanOrEqual(80);
 }
 
 async function answersInView(page: Page, tile: Locator) {
@@ -332,7 +370,7 @@ test.describe("desktop", () => {
     expect(t && badge && Math.abs(t.y - badge.y) < 6 && badge.x >= t.x + t.width).toBe(true);
     await fits(page, "prs");
     await slot(page, "prs", 240);
-    await expect.poll(() => shown(row.locator(".pr-m"))).toBe(false);
+    await expect.poll(() => shown(row.locator(".jr"))).toBe(false);
     await fits(page, "prs");
   });
 
@@ -416,7 +454,8 @@ test.describe("desktop", () => {
     await expect(pane(page, "initiatives")).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(phoneBar(page)).toBeVisible();
+    await tabsFit(page);
     await expect(page.locator(".dv-dockview")).toHaveCount(0);
     await noSideScroll(page);
 
@@ -448,9 +487,9 @@ test.describe("desktop", () => {
     const before = await boxes();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(phoneBar(page)).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
-    await page.getByRole("tab", { name: /^Initiatives/ }).click();
+    await phoneSection(page, /^Initiatives/);
     await noSideScroll(page);
 
     await page.setViewportSize({ width: 1400, height: 1000 });
@@ -521,8 +560,8 @@ test.describe("phone", () => {
     const base = phoneBoard(extra);
     const posts = await open(page, { ...base, service: { ...base.service, undoSecs: 30 } });
     await firstTile(page).getByRole("button", { name: "approve, reply to c2 gizmo#30" }).tap();
-    await page.getByRole("tab", { name: "Glance" }).tap();
-    const panel = page.getByRole("tabpanel", { name: "Glance" });
+    await phoneSection(page, "Glance");
+    const panel = page.getByRole("tabpanel", { name: "Glance", exact: true });
     const blocked = panel.locator('.pg-summary button[data-state="blocked"]');
     if (filtered) await blocked.press("Enter");
     const undo = panel.getByRole("button", { name: /^Undo reply/ });
@@ -537,8 +576,8 @@ test.describe("phone", () => {
 
   test("Glance folds two decisions again from the keyboard", async ({ page }) => {
     await open(page, phoneBoard());
-    await page.getByRole("tab", { name: "Glance" }).tap();
-    const panel = page.getByRole("tabpanel", { name: "Glance" });
+    await phoneSection(page, "Glance");
+    const panel = page.getByRole("tabpanel", { name: "Glance", exact: true });
     const show = panel.getByRole("button", { name: "Show all 2" });
     await show.press("Enter");
     await expect(panel.locator('article[data-card="c2"]')).toBeFocused();
@@ -551,7 +590,7 @@ test.describe("phone", () => {
 
   test("Back from a phone Glance decision reveals the initiative in a wider layout", async ({ page }) => {
     await open(page, phoneBoard(), new FakeLayouts("classic-3-column"));
-    await page.getByRole("tab", { name: "Glance" }).tap();
+    await phoneSection(page, "Glance");
     const ask = page.locator('tr[data-init="epic:acme/widgets#12"] [data-ask="c1"]');
     await ask.tap();
     await expect(page.locator('article[data-card="c1"]')).toBeFocused();
@@ -567,25 +606,26 @@ test.describe("phone", () => {
     const emit = await liveStream(page, state);
     await serveBoard(page, state);
     await page.goto("./");
-    await page.getByRole("tab", { name: "Glance" }).tap();
+    await phoneSection(page, "Glance");
     await page.locator('.pg-question[data-ask="c2"]').tap();
     await expect(page.locator('article[data-card="c2"]')).toBeFocused();
     const next = phoneBoard([{ ...state.cards[0]!, id: "c9", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9" }]);
     await emit({ ...next, rev: 2 });
-    await page.getByRole("tab", { name: /^Needs you, .*select to show$/ }).tap();
-    await expect(page.locator('article[data-card="c9"]')).toBeVisible();
+    await expect(page.locator("#vtab-dispatch")).toHaveAccessibleName(/^Dispatch, Needs you, choose section, .*1 new/);
+    await phoneSection(page, /^Needs you, .*1 new/);
+    await expect(pane(page, "needs").getByText("ledger#41").first()).toBeVisible();
     await page.reload();
-    await expect(page.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+    await expectSection(page, /^Needs you/);
   });
 
   test("Back retraces a decision jump from Issues and then one from Glance", async ({ page }) => {
     await open(page, phoneBoard());
-    await page.getByRole("tab", { name: "Glance" }).tap();
+    await phoneSection(page, "Glance");
     const initiative = page.locator('tr[data-init="epic:acme/widgets#12"] [data-ask="c1"]');
     const card = page.locator('article[data-card="c1"]');
     await initiative.tap();
     await expect(card).toBeFocused();
-    await page.getByRole("tab", { name: /^Issues in progress/ }).tap();
+    await phoneSection(page, /^Issues in progress/);
     const issue = pane(page, "issues").locator('[data-ask="c1"]').first();
     await issue.tap();
     await expect(card).toBeFocused();
@@ -597,23 +637,24 @@ test.describe("phone", () => {
 
   test("Back returns to the Glance initiative and switching sections keeps an unsent draft", async ({ page }) => {
     const posts = await open(page, phoneBoard());
-    const glance = page.getByRole("tab", { name: "Glance" });
-    await glance.tap();
+    const glance = page.getByRole("tabpanel", { name: "Glance", exact: true });
+    await phoneSection(page, "Glance");
     const ask = page.locator('tr[data-init="epic:acme/widgets#12"] [data-ask="c1"]');
     await ask.tap();
     const card = page.locator('article[data-card="c1"]');
     await expect(card).toBeFocused();
     await page.goBack();
-    await expect(glance).toHaveAttribute("aria-selected", "true");
+    await expect(glance).toBeVisible();
     await expect(ask).toBeFocused();
-    await page.getByRole("tab", { name: /^Needs you/ }).tap();
+    await phoneSection(page, /^Needs you/);
+    await showEveryDecision(page);
     await card.getByRole("button", { name: /^Reply in your own words/ }).tap();
     const draft = card.getByRole("textbox");
     await draft.fill("Check the staging build");
-    await glance.tap();
+    await phoneSection(page, "Glance");
     await expect(draft).toHaveValue("Check the staging build");
-    await page.getByRole("tab", { name: /^PRs in progress/ }).tap();
-    await glance.tap();
+    await phoneSection(page, /^PRs in progress/);
+    await phoneSection(page, "Glance");
     await expect(draft).toHaveValue("Check the staging build");
     expect(posts).toEqual([]);
   });
@@ -623,10 +664,9 @@ test.describe("phone", () => {
       await page.setViewportSize({ width, height });
       const layouts = new FakeLayouts();
       await open(page, phoneBoard(), layouts);
-      const glance = page.getByRole("tab", { name: "Glance" });
-      await expect(glance).toBeInViewport();
-      await glance.tap();
-      const panel = page.getByRole("tabpanel", { name: "Glance" });
+      await expect(page.locator("#vtab-dispatch")).toBeInViewport({ ratio: 1 });
+      await phoneSection(page, "Glance");
+      const panel = page.getByRole("tabpanel", { name: "Glance", exact: true });
       await expect(panel.locator(".nc-glance")).toContainText("2 due");
       const running = panel.locator('.pg-work[data-work="epic:acme/widgets#12"]');
       await expect(running).toContainText("acme/widgets#12");
@@ -657,15 +697,17 @@ test.describe("phone", () => {
       await page.goBack();
       await expect(row.locator(".ini-go")).toBeFocused();
       await page.reload();
-      await expect(glance).toHaveAttribute("aria-selected", "true");
+      await expect(panel).toBeVisible();
+      await expectSection(page, "Glance");
       await lead.tap();
       await expect(page.locator('article[data-card="c2"]')).toBeFocused();
-      await expect(page.locator("article.nc")).toHaveCount(2);
+      await expect(page.locator("article.nc")).toHaveCount(1);
+      await expect(pane(page, "needs").locator(".nc-jump")).toHaveCount(1);
       await expect(panel).toHaveCount(0);
-      await glance.tap();
-      await page.getByRole("tab", { name: /^Needs you/ }).tap();
+      await phoneSection(page, "Glance");
+      await phoneSection(page, /^Needs you/);
       await page.reload();
-      await expect(page.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+      await expectSection(page, /^Needs you/);
       expect(layouts.puts).toEqual([]);
     });
   }
@@ -677,9 +719,13 @@ test.describe("phone", () => {
     const t = await box(tile);
     expect(t.y).toBeLessThan(200);
     await answersInView(page, tile);
-    await answersInView(page, pane(page, "needs").locator("article.nc").nth(1));
+    await expect(pane(page, "needs").locator(".nc-jump")).toBeInViewport({ ratio: 1 });
     await tabsFit(page);
     await noSideScroll(page);
+    await showEveryDecision(page);
+    const second = pane(page, "needs").locator('article.nc[data-card="c1"]');
+    await second.scrollIntoViewIfNeeded();
+    await answersInView(page, second);
   });
 
   for (const [width, height] of [
@@ -687,7 +733,7 @@ test.describe("phone", () => {
     [390, 844],
     [430, 932],
   ] as const) {
-    test(`reaches every Dispatch section in one tap at ${width} px`, async ({ page }) => {
+    test(`reaches every Dispatch section from the thumb bar in two taps at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await open(page, phoneBoard());
       expect((await box(firstTile(page))).y).toBeLessThan(200);
@@ -700,59 +746,50 @@ test.describe("phone", () => {
         [/^PRs in progress/, "prs"],
         [/^Needs you/, "needs"],
       ] as const) {
-        await page.getByRole("tab", { name }).tap();
+        await page.locator("#vtab-dispatch").tap();
+        await page.getByRole("dialog", { name: "Dispatch", exact: true }).getByRole("tab", { name }).tap();
         await expect(page.locator("[role=tabpanel][data-pane]:visible")).toHaveAttribute("data-pane", id);
         await noSideScroll(page);
       }
-      const bar = await box(page.getByRole("tablist", { name: "Board sections" }));
-      expect(bar.x + bar.width).toBeLessThanOrEqual(width + 0.5);
-      expect(await page.getByRole("tablist", { name: "Board sections" }).evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     });
   }
 
   for (const width of [320, 390]) {
-    test(`keeps the section tabs in one place along the bottom, with three rows of controls above every section at ${width} px`, async ({ page }) => {
+    test(`keeps the bar in one place along the bottom, with one row of controls above every section at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await open(page, phoneBoard());
-      const bar = page.getByRole("tablist", { name: "Board sections" });
+      const bar = phoneBar(page);
       const at = await box(bar);
       expect(at.y + at.height).toBeCloseTo(844, 0);
       for (const name of [/^Glance/, /^Needs you/, /^Initiatives/, /^Issues in progress/, /^PRs in progress/]) {
-        await bar.getByRole("tab", { name }).tap();
-        await expect(bar.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
-        expect(await box(bar), `${name} tabs`).toEqual(at);
+        await phoneSection(page, name);
+        await expectSection(page, name);
+        expect(await box(bar), `${name} bar`).toEqual(at);
         const content = await box(page.locator(`[role=tabpanel][id^="phone-panel-"]:visible`));
         expect(content.y + content.height, `${name} content`).toBeLessThanOrEqual(at.y + 0.5);
         const rows = await page.locator(".app button:visible, .app [role=tab]:visible").evaluateAll((els, top) => {
           const mid = els.map((e) => e.getBoundingClientRect()).filter((r) => r.bottom <= top + 0.5).map((r) => (r.top + r.bottom) / 2).sort((a, b) => a - b);
           return mid.filter((y, i) => i === 0 || y - mid[i - 1]! > 16).length;
         }, content.y);
-        expect(rows, `${name} rows of controls`).toBeLessThanOrEqual(3);
+        expect(rows, `${name} rows of controls`).toBeLessThanOrEqual(1);
       }
-      await bar.getByRole("tab", { selected: true }).focus();
-      await page.keyboard.press("Shift+Tab");
-      await expect(page.locator(".phone-page :focus")).toHaveCount(1);
+      await bar.getByRole("button", { name: "Menu", exact: true }).focus();
+      await page.keyboard.press("Tab");
+      await expect(page.locator("main :focus, .tele :focus")).toHaveCount(1);
     });
   }
 
-  test("keeps every section tab on one row in a wide system font", async ({ page }) => {
+  test("keeps every tab whole and the bar on one row in a wide system font", async ({ page }) => {
     await open(page, phoneBoard());
     await page.evaluate(() => document.documentElement.style.setProperty("--sans", 'Verdana, "DejaVu Sans", sans-serif'));
     await tabsFit(page);
-    const tabs = await page.getByRole("tablist", { name: "Board sections" }).getByRole("tab").all();
-    const tops = await Promise.all(tabs.map(async (t) => Math.round((await box(t)).y)));
-    expect(new Set(tops).size).toBe(1);
   });
 
-  test("keeps the tab rows and the first decision in view in landscape", async ({ page }) => {
+  test("keeps the bar and the first decision in view in landscape", async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await open(page, phoneBoard());
-    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
     await expect(page.locator(".dv-dockview")).toHaveCount(0);
-    const top = await box(page.locator("header.top"));
-    const views = await box(page.getByRole("tablist", { name: "Board views" }));
-    expect(views.y + views.height).toBeLessThanOrEqual(top.y + top.height + 0.5);
-    expect(top.height).toBeLessThanOrEqual(56);
+    await lowBar(page);
     await answersInView(page, firstTile(page));
     await tabsFit(page);
     await noSideScroll(page);
@@ -801,12 +838,11 @@ test.describe("phone", () => {
   test("keeps three-digit counts and their totals on section tabs that fit at 320 px", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await open(page, busyBoard());
-    const needs = page.getByRole("tab", { name: "Needs you, 152" });
-    await expect(needs).toBeVisible();
-    await expect(needs.locator(".side-count")).toHaveText("99+");
+    const needs = (await sectionSheet(page)).getByRole("tab", { name: /^Needs you, 152\b/ });
+    await expect(needs.locator(".num").first()).toHaveText("152");
     await sectionsFit(page);
-    await (await searchBox(page)).fill("nothing matches this search");
-    await expect(page.getByRole("tab", { name: "Needs you, 0 of 152" })).toBeVisible();
+    await searchFor(page, "nothing matches this search");
+    await expect((await sectionSheet(page)).getByRole("tab", { name: /^Needs you, 0 of 152\b/ })).toBeVisible();
     await sectionsFit(page);
   });
 
@@ -823,14 +859,10 @@ test.describe("phone", () => {
     [568, 320],
     [667, 375],
   ] as const) {
-    test(`keeps the view tabs on the top row sideways at ${width} by ${height}`, async ({ page }) => {
+    test(`keeps the bar on one low row sideways at ${width} by ${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await open(page, phoneBoard());
-      await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
-      const top = await box(page.locator("header.top"));
-      const views = await box(page.getByRole("tablist", { name: "Board views" }));
-      expect(views.y + views.height).toBeLessThanOrEqual(top.y + top.height + 0.5);
-      expect(top.height).toBeLessThanOrEqual(56);
+      await lowBar(page);
       await tabsFit(page);
       await noSideScroll(page);
     });
@@ -850,7 +882,7 @@ test.describe("phone", () => {
     [320, 640, false],
     [320, 640, true],
   ] as const) {
-    test(`marks a held arrival on the Needs you tab without moving the cards at ${width} by ${height}${scrolled ? ", scrolled" : ""}`, async ({ page }) => {
+    test(`marks a held arrival on the Dispatch tab without moving the cards at ${width} by ${height}${scrolled ? ", scrolled" : ""}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       const base = dispatch().cards[0]!;
       const state = scrolled ? phoneBoard(Array.from({ length: 6 }, (_, i) => ({ ...base, id: `s${i}`, label: `widgets#${40 + i}`, ticket: `th-s${i}`, handle: `ms${i}`, token: `tok-s${i}` }))) : phoneBoard();
@@ -870,24 +902,28 @@ test.describe("phone", () => {
       const before = await boxes();
       const blocker = { ...base, id: "c9", kind: "blocker", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9", text: "CI is red", options: [] };
       await emit({ ...state, rev: 2, cards: [...state.cards, blocker], counts: { ...state.counts, cards: state.cards.length + 1 } });
-      const tab = page.getByRole("tab", { name: `Needs you, ${state.cards.length + 1}, 1 new - 1 blocker waiting, select to show` });
-      await expect(tab).toBeVisible();
+      const tab = page.locator("#vtab-dispatch");
+      await expect(tab).toHaveAccessibleName("Dispatch, Needs you, choose section, 1 new - 1 blocker waiting");
       await expect(tab.locator(".phone-tab-news")).toBeVisible();
       await expect(needs.locator(".nc-strip")).toBeHidden();
       await page.waitForTimeout(300);
       expect(await boxes()).toEqual(before);
       const t = await box(target);
       expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest(".nc-answer") !== null, [t.x + t.width / 2, t.y + t.height / 2])).toBe(true);
-      await tabsFit(page);
+      await viewsFit(page);
       await tab.tap();
+      const section = page.getByRole("dialog", { name: "Dispatch", exact: true }).getByRole("tab", { name: /^Needs you/ });
+      await expect(section).toHaveAccessibleName(new RegExp(`^Needs you, ${state.cards.length + 1}, .*1 new - 1 blocker waiting$`));
+      await section.tap();
+      await showEveryDecision(page);
       await expect(needs.locator('article.nc[data-card="c9"]')).toHaveCount(1);
-      await expect(page.getByRole("tab", { name: `Needs you, ${state.cards.length + 1}` })).toBeVisible();
+      await expect(tab).toHaveAccessibleName("Dispatch, Needs you, choose section");
       await expect(page.locator(".phone-tab-news")).toHaveCount(0);
       await noSideScroll(page);
     });
   }
 
-  test("puts a refused reply on the Needs you tab without moving a held card's answers", async ({ page }) => {
+  test("puts a refused reply on the Dispatch tab without moving a held card's answers", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     const base = phoneBoard();
     const state = { ...base, service: { ...base.service, undoSecs: 1 } };
@@ -901,8 +937,10 @@ test.describe("phone", () => {
     });
     await page.goto("./");
     const needs = pane(page, "needs");
+    await expect(firstTile(page)).toBeVisible();
+    await showEveryDecision(page);
     await needs.getByRole("button", { name: "merge, reply to c1 widgets#13" }).tap();
-    const tile = firstTile(page);
+    const tile = needs.locator('article.nc[data-card="c2"]');
     const approve = tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" });
     await approve.focus();
     const answers = tile.locator(".nc-answer");
@@ -910,17 +948,16 @@ test.describe("phone", () => {
     const before = await boxes();
     const blocker = { ...state.cards[1]!, id: "c9", kind: "blocker", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9", text: "CI is red", options: [] };
     await emit({ ...state, rev: 2, cards: [...state.cards, blocker], counts: { ...state.counts, cards: state.cards.length + 1 } });
-    const tab = page.getByRole("tab", { name: /^Needs you, 3, 1 new - 1 blocker waiting, 1 reply not sent, select to show$/ });
-    await expect(tab).toBeVisible({ timeout: 8000 });
+    const tab = page.locator("#vtab-dispatch");
+    await expect(tab).toHaveAccessibleName("Dispatch, Needs you, choose section, 1 new - 1 blocker waiting, 1 reply not sent", { timeout: 8000 });
     await expect(tab.locator(".phone-tab-news")).toHaveAttribute("data-urgent", "");
-    await expect(tab.locator(".phone-tab-stuck")).toHaveText("1 to check");
     expect(posts.some((u) => u.includes("/c1/"))).toBe(true);
     expect(await boxes()).toEqual(before);
     const a = await box(approve);
     expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest(".nc-answer")?.getAttribute("aria-label") ?? null, [a.x + a.width / 2, a.y + a.height / 2])).toBe("approve, reply to c2 gizmo#30");
   });
 
-  test("keeps 40 px view tabs on a short phone held upright", async ({ page }) => {
+  test("keeps 44 px view tabs on a short phone held upright", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 480 });
     await open(page, countedBoard());
     await tabsFit(page);
@@ -1068,8 +1105,7 @@ test.describe("phone", () => {
     const base = dispatch().cards[0]!;
     const blocker = { ...base, id: "c9", kind: "blocker", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9", text: "CI is red", options: [], at: new Date(Date.now() - 3_600_000).toISOString() };
     await emit({ ...state, rev: 2, cards: [blocker, ...state.cards], counts: { ...state.counts, cards: state.cards.length + 1 } });
-    const tab = page.getByRole("tab", { name: /^Needs you, .*select to show$/ });
-    await tab.tap();
+    await phoneSection(page, /^Needs you, .*1 new/);
     await expect(needs.locator('article.nc[data-card="c9"]')).toHaveCount(1);
     await page.waitForFunction((y) => {
       const b = document.querySelector('article.nc[data-card="c2"] .nc-undo')?.getBoundingClientRect();
@@ -1083,7 +1119,7 @@ test.describe("phone", () => {
     expect(posts).toEqual([]);
   });
 
-  test("keeps 40 px view tabs when a short landscape header wraps them", async ({ page }) => {
+  test("keeps 44 px view tabs on one row on a short, narrow screen", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 320 });
     await open(page, countedBoard());
     await tabsFit(page);
@@ -1137,7 +1173,7 @@ test.describe("phone", () => {
 
   test.describe("at 130 percent text size", () => {
     async function enlarge(page: Page) {
-      const label = page.getByRole("tab", { name: /^Needs you/ }).locator(".phone-tab-label");
+      const label = page.locator("#vtab-issues .vtab-t");
       const before = (await box(label)).width;
       await page.evaluate(() => {
         for (const p of ["-webkit-text-size-adjust", "text-size-adjust"]) document.documentElement.style.setProperty(p, "130%", "important");
@@ -1146,7 +1182,7 @@ test.describe("phone", () => {
     }
 
     for (const width of [320, 390]) {
-      test(`keeps every view and section one tap away with counted tabs at ${width} px`, async ({ page }) => {
+      test(`keeps every view one tap away and every section two with counted tabs at ${width} px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 700 });
         await open(page, countedBoard());
         await enlarge(page);
@@ -1159,7 +1195,7 @@ test.describe("phone", () => {
           [/^Initiatives/, "initiatives"],
           [/^Needs you/, "needs"],
         ] as const) {
-          await page.getByRole("tab", { name }).tap();
+          await phoneSection(page, name);
           await expect(page.locator("[role=tabpanel][data-pane]:visible")).toHaveAttribute("data-pane", id);
         }
         await answersInView(page, firstTile(page));
@@ -1176,9 +1212,9 @@ test.describe("phone", () => {
     });
   });
 
-  test("shows both panes from the tab bar without sideways scroll", async ({ page }) => {
+  test("shows both panes from the section sheet without sideways scroll", async ({ page }) => {
     await open(page);
-    await page.getByRole("tab", { name: /Initiatives/ }).click();
+    await phoneSection(page, /^Initiatives/);
     const row = page.locator('tr[data-init="epic:acme/widgets#12"]');
     await expect(row).toBeVisible();
     await expect.poll(() => row.evaluate((el) => getComputedStyle(el).display)).toBe("grid");
@@ -1201,7 +1237,7 @@ test.describe("phone", () => {
     expect(await go.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-    await page.getByRole("tab", { name: /PRs in progress/ }).click();
+    await phoneSection(page, /^PRs in progress/);
     const pr = page.locator('[data-key="pr:https://github.com/acme/widgets/pull/82"]');
     await expect(pr.locator(".ask-link")).toHaveText("View decision");
     await expect.poll(() => pr.locator(".pr-t").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
@@ -1224,7 +1260,7 @@ for (const target of ["request", "initiative"] as const) test(`keeps focus on a 
   await serveBoard(page, state, new FakeLayouts("glance"));
   const emit = await liveStream(page, state);
   await page.goto("./");
-  if (isMobile) await page.getByRole("tab", { name: "Glance" }).tap();
+  if (isMobile) await phoneSection(page, "Glance");
   const hero = page.locator(".pg-hero");
   const status = hero.locator(`.pg-summary button[data-state="${gate ? "needs" : "blocked"}"]`);
   const request = page.locator('.pg-question[data-ask="c2"]');

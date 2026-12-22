@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fromMenu, pane, watchCsp } from "./board";
+import { fromMenu, pane, phoneSection, watchCsp } from "./board";
 import { contrastMisses, overflow, overlaps, serveCrossRepo, serveParity, setPrefs } from "./parity";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -226,7 +226,7 @@ test("a link back on the phone switches to Needs you, and Back returns to the ro
   await setPrefs(page, "dark", "dispatch");
   await serveCrossRepo(page);
   await page.goto("./");
-  await page.getByRole("tab", { name: /PRs in progress/ }).click();
+  await phoneSection(page, /^PRs in progress/);
   const from = pane(page, "prs").getByRole("button", { name: "View the decision for PR acme/storefront#807 in Needs you" });
   await from.click();
   await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");

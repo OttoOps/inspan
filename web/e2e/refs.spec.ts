@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, gateCards, liveStream, pane, searchBox, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, liveStream, pane, searchFor, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -206,7 +206,7 @@ test("a newer ticket jump wins over an older one still looking for its row", asy
   };
   await serveBoard(page, state);
   await page.goto("./");
-  await (await searchBox(page)).fill("gizmo");
+  await searchFor(page, "gizmo");
   const tile = pane(page, "needs").locator("article.nc").first();
   await expect(tile.getByRole("button", { name: "Show gizmo#30 in Issues in progress" })).toBeVisible();
   await tile.evaluate((el) => {

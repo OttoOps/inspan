@@ -254,7 +254,7 @@ export async function liveStream(page: Page, state: unknown): Promise<(next: unk
 
 export const pane = (page: Page, id: string) => page.locator(`[data-pane="${id}"]`);
 
-export async function phoneSection(page: Page, name: string | RegExp): Promise<void> {
+export async function sectionSheet(page: Page): Promise<Locator> {
   const sheet = page.getByRole("dialog", { name: "Dispatch", exact: true });
   if (!(await sheet.isVisible())) {
     const dispatch = page.locator("#vtab-dispatch");
@@ -262,6 +262,12 @@ export async function phoneSection(page: Page, name: string | RegExp): Promise<v
     await expect(dispatch).toHaveAttribute("aria-haspopup", "dialog");
     await dispatch.click();
   }
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+export async function phoneSection(page: Page, name: string | RegExp): Promise<void> {
+  const sheet = await sectionSheet(page);
   await sheet.getByRole("tab", { name }).click();
   await expect(sheet).toBeHidden();
 }
@@ -280,6 +286,14 @@ export async function openFilters(page: Page): Promise<void> {
 export async function searchBox(page: Page): Promise<Locator> {
   await openFilters(page);
   return page.getByRole("searchbox", { name: "Search the board" });
+}
+
+export async function searchFor(page: Page, text: string): Promise<void> {
+  await (await searchBox(page)).fill(text);
+  const sheet = page.getByRole("dialog", { name: "Search and filters" });
+  if (!(await sheet.isVisible())) return;
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(sheet).toBeHidden();
 }
 
 export async function slot(page: Page, id: string, width: number) {
