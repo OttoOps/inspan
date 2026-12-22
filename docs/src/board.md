@@ -201,7 +201,7 @@ neutral count and flag a decision with the diamond and words beside it in
 the pane header,
 while red still marks a blocker: an initiative with an open blocker, error or
 escalation card turns the Initiatives count red, and a failed or blocked
-ticket turns the Issues in progress count red. A failed worker or a blocked
+ticket with no card in Needs you turns the Issues in progress count red. A failed worker or a blocked
 dependency also turns the Initiatives count red, in every preset and on the
 phone section bar. PRs in progress
 counts stay neutral, since a failing PR shows on its row. The phone section bar and the
@@ -255,13 +255,14 @@ as `Stalled` with `6h`. The status covers all of the initiative's work, so a
 filter that hides a ticket or a card doesn't change it. A state that every
 row of a group shares is said once in the group's header.
 
-Rows are short at rest: a mark, a title, its state and its actions. Rest the
-pointer on a row for a moment, or move keyboard focus to it, and a second line
-fades in under the title with the rest, such as the worker, its branch and how
-long it has run. The title does not move. Needs you never hides anything this
-way. **Show text labels** in the top bar's Menu keeps every second line up, and
-on a touch screen a tap on the row opens the same details in
-[the inspector](#the-inspector).
+Rows are short at rest: a mark, a title, its state and its actions, with the
+reference and the age in grey under the title. What went wrong, what work is
+waiting for and a failing pull request always show too. Rest the pointer on a
+row for a moment, or move keyboard focus to it, and the rest of that second
+line fades in, such as the worker, its branch and the project. The title does
+not move. Needs you never hides anything this way. **Show text labels** in the
+top bar's Menu keeps every second line whole, and on a touch screen a tap on
+the row opens the same details in [the inspector](#the-inspector).
 
 Movement always carries a fact:
 
@@ -653,7 +654,8 @@ the same things.
 
   A worker's pill shows the number with the same mark and color, and its
   tooltip says the state. A worker's pill for a PR that is `failing`, `CI
-  failing` or in `conflict` also shows that word, such as `#70 failing`.
+  failing` or in `conflict` turns red with the triangle and also shows that
+  word, such as `#70 failing`.
 - **PRs in progress.** One row per pull request on an open ticket, and one per
   worker still building with no pull request yet, keyed by the pull request's
   URL so two repositories never share a row. A row shows `PR #283` or
@@ -865,9 +867,9 @@ a launch action. A deliberate relaunch of an open issue whose prior coverage
 ended lives in [the inspector](#the-inspector) and requires a current open
 GitHub check and an explicit `owner/repo#n` target. Explicitly reviewed
 selections can be dismissed locally without touching GitHub, with partial
-failure recovery and Show dismissed/Restore. With a mouse, the filing details
-are the row's second line and show when you rest on it, and a grey dot marks a
-report filed in the last 24 hours. The dot gives way to the checkbox when you
+failure recovery and Show dismissed/Restore. The row's second line
+holds its reference and age, and adds the thread that filed it when you rest
+the pointer on the row. A grey dot marks a report filed in the last 24 hours. The dot gives way to the checkbox when you
 point at the row or start selecting.
 [Triage](#triage) covers what each button does.
 
