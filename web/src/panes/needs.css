@@ -570,8 +570,10 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
   background: var(--surface-2);
   @container pane (min-width: 610px) {
     .pane-bar { position: relative; top: calc(50% - var(--pane-bar) / 2); border-bottom-color: transparent; }
-    .pane-body { display: flex; align-items: center; padding-inline-start: max(154px, 19ch); overflow: visible; }
-    .nc-pane { transform: translateY(calc(var(--pane-bar) / -2)); }
+    .pane-body {
+      position: relative; top: calc(var(--pane-bar) / -2); margin-inline: max(142px, 18ch) min(40%, 270px);
+      display: flex; align-items: center; overflow: visible;
+    }
     .all-clear { font-weight: 500; color: var(--fg-2); }
     .all-clear .ico { color: var(--done); }
   }
