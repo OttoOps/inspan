@@ -2013,6 +2013,20 @@ async fn a_move_cut_off_while_settling_the_old_thread_settles_it_without_a_repor
 }
 
 #[tokio::test]
+async fn a_failed_resume_is_still_reported_when_the_settle_is_cut_off() {
+    let mut h = moving("auto");
+    h.fake.fail_tool("t3_thread_send");
+    let old = cut_off_at(&mut h, 73, "t3_thread_organize").await;
+
+    let actions = mark(&h).await;
+
+    let cards = report_cards(&h);
+    assert_eq!(cards.len(), 1, "{actions:?}");
+    assert!(cards[0].text.contains("may not have been resumed"), "{}", cards[0].text);
+    assert_eq!((transfers(&h), settles(&h, &old)), (1, 1));
+}
+
+#[tokio::test]
 async fn a_move_cut_off_before_it_resumed_the_fork_is_reported_once() {
     let mut h = moving("auto");
     let old = cut_off_at(&mut h, 69, "t3_thread_send").await;
