@@ -1,0 +1,131 @@
+import { useLayoutEffect, useRef } from "react";
+import { Icon, type IconName } from "../layout/icons";
+import { still, timing } from "../layout/spring";
+import "./decision.css";
+import type { Behind, Check, Fate, Sign, Verdict } from "./decisionFacts";
+import { Glyph, type MarkState } from "./Mark";
+
+const SIGN: Readonly<Record<Exclude<Sign, "unknown" | "plain">, MarkState>> = { pass: "done", fail: "fail", run: "pr-review" };
+
+function Unknown() {
+  return (
+    <svg className="mark-ico" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+      <path d="M3.6 4a2.4 2.4 0 1 1 3.5 2.1c-.8.4-1.1.8-1.1 1.6M6 10.2v.1" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function VerdictMark({ verdict }: { verdict: Verdict }) {
+  return (
+    <span className={`dc-verdict s-${verdict.mark}`} data-verdict={verdict.mark}>
+      {verdict.mark === "unknown" ? <Unknown /> : <Glyph state={verdict.mark} />}
+      {verdict.word}
+    </span>
+  );
+}
+
+export function Checks({ checks }: { checks: readonly Check[] }) {
+  if (!checks.length) return null;
+  return (
+    <span className="dc-checks">
+      {checks.map(({ sign, word }) => (
+        <span key={word} className="dc-check" data-sign={sign}>
+          {sign === "plain" ? null : sign === "unknown" ? <Unknown /> : <Glyph state={SIGN[sign]} />}
+          {word}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const CELLS = 16;
+
+export function BehindLine({ behind }: { behind: Behind }) {
+  const { name, done, total, open, holds, heldHere } = behind;
+  const left = total === null ? 0 : Math.max(0, total - done);
+  const cells = total !== null && total <= CELLS ? Array.from({ length: total }, (_, i) => (i < done ? "done" : i === done ? "here" : i <= done + heldHere ? "held" : "left")) : [];
+  return (
+    <span className="dc-behind">
+      {holds ? <b className="dc-holds num">Holds up {holds}</b> : null}
+      {name ? <span className="dc-line">{name}</span> : null}
+      {cells.length ? (
+        <span className="dc-cells" aria-hidden="true">
+          {cells.map((c, i) => <i key={i} data-cell={c} />)}
+        </span>
+      ) : null}
+      {name ? <span className="dc-left num">{total === null ? `${open} open` : `${left} left`}</span> : null}
+    </span>
+  );
+}
+
+const FATE_ICON: Readonly<Record<Exclude<Fate, "main">, IconName>> = { hold: "pause", worker: "replyArrow", drop: "drop", dismiss: "dismiss" };
+
+export function FateGlyph({ fate }: { fate: Fate }) {
+  return (
+    <span className="dc-fate" data-fate={fate} aria-hidden="true">
+      {fate === "main" ? <Glyph state="pr-merged" /> : <Icon name={FATE_ICON[fate]} small />}
+    </span>
+  );
+}
+
+export interface Sent {
+  key: string;
+  what: string;
+  fate: Fate;
+  landed: boolean;
+}
+
+const SENT_WORD: Readonly<Record<Fate, [string, string]>> = {
+  main: ["Merge sent", "Merged"],
+  hold: ["Held", "Held"],
+  worker: ["Back to worker", "Back to worker"],
+  drop: ["Drop sent", "Dropped"],
+  dismiss: ["Dismissed", "Dismissed"],
+};
+
+const TRAIL = 3;
+
+export function sentWord(s: Pick<Sent, "fate" | "landed">): string {
+  return SENT_WORD[s.fate][s.landed ? 1 : 0];
+}
+
+function fly(from: DOMRect, to: HTMLElement) {
+  if (still() || typeof to.animate !== "function") return;
+  const end = to.getBoundingClientRect();
+  if (!end.width || !from.width) return;
+  const ghost = to.cloneNode(true) as HTMLElement;
+  ghost.classList.add("dc-ghost");
+  ghost.setAttribute("aria-hidden", "true");
+  document.body.append(ghost);
+  ghost.style.setProperty("--x", `${end.left}px`);
+  ghost.style.setProperty("--y", `${end.top}px`);
+  const x = from.left - end.left;
+  const y = from.top - end.top;
+  const flight = ghost.animate([{ transform: `translate(${x}px, ${y}px) scale(1.5)` }, { transform: "none" }], timing("slow"));
+  to.animate([{ opacity: 0 }, { opacity: 0 }], timing("slow"));
+  flight.onfinish = flight.oncancel = () => ghost.remove();
+}
+
+function TrailItem({ sent, from }: { sent: Sent; from: DOMRect | undefined }) {
+  const el = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    if (from && el.current) fly(from, el.current);
+  }, []);
+  return (
+    <li ref={el} className="dc-sent" data-fate={sent.fate} data-landed={sent.landed ? "" : undefined}>
+      <FateGlyph fate={sent.fate} />
+      <span>{sentWord(sent)}</span> <span className="dc-sent-what num">{sent.what}</span>
+    </li>
+  );
+}
+
+export function Trail({ sent, flights }: { sent: readonly Sent[]; flights: ReadonlyMap<string, DOMRect> }) {
+  if (!sent.length) return null;
+  const older = sent.slice(0, -TRAIL);
+  return (
+    <ol className="dc-trail" aria-label="Your answers">
+      {older.length ? <li className="dc-more num" title={older.map((s) => `${sentWord(s)} ${s.what}`).join(", ")}>+{older.length}<span className="sr"> earlier: {older.map((s) => `${sentWord(s)} ${s.what}`).join(", ")}</span></li> : null}
+      {sent.slice(-TRAIL).map((s) => <TrailItem key={s.key} sent={s} from={flights.get(s.key)} />)}
+    </ol>
+  );
+}

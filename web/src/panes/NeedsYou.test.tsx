@@ -2227,14 +2227,14 @@ describe("Needs you pane", () => {
     await tick(5000);
     await emit(boardState({ rev: 2, cards: [card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
     expect(screen.getByRole("article")).toHaveAttribute("data-card", "c2");
-    expect(screen.getByRole("group", { name: "c1 resolved" })).toHaveFocus();
+    expect(screen.getByRole("group", { name: "Merge sent widgets#12" })).toHaveFocus();
     await tick(IDLE_MS * 5);
-    expect(screen.getByRole("group", { name: "c1 resolved" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Merge sent widgets#12" })).toBeInTheDocument();
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(screen.queryByRole("group", { name: "c1 resolved" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Merge sent widgets#12" })).toBeNull();
     expect(screen.getByRole("article")).toHaveFocus();
     vi.restoreAllMocks();
   });
@@ -3789,7 +3789,7 @@ describe("Needs you decision target", () => {
       }),
     );
     expect(target("k")).toHaveTextContent("Your call on issue acme/widgets#12");
-    expect(within(tile("k")).getByText("Blocker")).toHaveClass("nc-kind");
+    expect(within(tile("k")).getByText("Blocker")).toHaveClass("dc-verdict");
     expect(target("j")).toHaveTextContent("Your call on issue PROJ-7");
     expect(target("n")).toHaveTextContent("No target named. See Full message.");
   });
