@@ -279,7 +279,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Small glyphs and a number before a row's state | One glyph per live worker on the ticket, each in its own state |
 | Row grows a story under itself | The story belongs to that row: stage, crew, checks, latest message and actions |
 | Marks above, on and below the Activity hour rail | Events across the last hour in true time: green merges and blue progress rise above, amber decisions sit on the rail, red failures drop below |
-| Horizontal thread across an Activity row | One ticket's milestones across the last hour (and before the `>1h` break), aligned under the same clock |
+| Horizontal thread across an Activity row | One ticket's milestones across the last hour (and before the `>1h` break), aligned under the same clock. The words below give the first and last milestone and the time between them |
 | Dashed vertical line across the Activity clock | When you last visited; everything to its right is new since then |
 | Time break between Activity rows | Nothing happened on the board for 15 minutes or more |
 | Three-bar meter beside a Triage report | Severity cue from report kind and title wording (3 red bars: severe broken cue; 2 red: broken; 1 blue: improvement; muted tick: upkeep or handled) |
