@@ -80,8 +80,9 @@ A network failure uses up a release's one attempt, the same as a bad release
 does, because the updater can't always tell the two apart. That machine stays
 on its old release until someone updates it or the next release comes out.
 
-Automatic updates don't work on a machine without a signed-in `gh` 2.49 or
-later. The board says so, and **Update now** still works there.
+Automatic updates don't work on a machine without `gh` 2.49 or later, signed in
+with `gh auth login` or through the GitHub App. The board says so, and
+**Update now** still works there.
 
 Turning the setting off has no effect once the updater is replacing the
 binary.

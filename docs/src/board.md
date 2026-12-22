@@ -3127,11 +3127,12 @@ An automatic update installs a release only after `gh attestation verify`
 confirms that `OttoOps/inspan` built it. **Update now** and `inspan update` skip
 that check when `gh` can't run it, and an automatic update never does. It needs
 `gh` 2.49 or later with its own login, from `gh auth login` or the
-[GitHub App](github-app.md). A `GH_TOKEN` or `GITHUB_TOKEN` in the service's
-environment doesn't count, because the update doesn't receive it. Until `gh`
-can run the check, the panel says what is missing and the release stays an
-offer. The service looks again every five minutes, so automatic updates start
-soon after you sign in.
+[GitHub App](github-app.md). On Linux and macOS, a `GH_TOKEN` or `GITHUB_TOKEN`
+in the service's environment doesn't count, because the update doesn't receive
+it. On Windows the update runs with your user environment, so a token set there
+does. Until `gh` can run the check, the panel says what is missing and the
+release stays an offer. The service looks again every five minutes, so
+automatic updates start soon after you sign in.
 
 While it waits, the header reads **Waiting to update to X.Y.Z**, even in a
 browser that hid that release, and the panel counts the running calls.

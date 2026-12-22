@@ -2112,7 +2112,7 @@ async fn reconcile_retry_routes_to_ticket_when_merge_gate_is_never() {
     assert!(!h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().waiting);
 }
 
-mod app_author {
+pub(crate) mod app_author {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
@@ -2127,7 +2127,7 @@ mod app_author {
 
     use super::*;
 
-    fn test_rsa_key() -> &'static str {
+    pub(crate) fn test_rsa_key() -> &'static str {
         static KEY: OnceLock<String> = OnceLock::new();
         KEY.get_or_init(|| {
             let out = std::process::Command::new("openssl")

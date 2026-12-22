@@ -186,8 +186,12 @@ fn fake_gh(env: &Env, attestation: &str) {
 }
 
 fn write_gh(env: &Env, attestation: &str) {
+    write_gh_with(env, "exit 0", attestation);
+}
+
+fn write_gh_with(env: &Env, auth: &str, attestation: &str) {
     let script =
-        format!("#!/bin/sh\ncase \"$1\" in\n  auth) exit 0 ;;\n  attestation) {attestation} ;;\nesac\nexit 1\n");
+        format!("#!/bin/sh\ncase \"$1\" in\n  auth) {auth} ;;\n  attestation) {attestation} ;;\nesac\nexit 1\n");
     inspan::fake::write_executable(&env.path().join("gh"), &script);
 }
 
@@ -1640,6 +1644,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             &path.join("systemd-run"),
             &format!(
                 r#"#!/bin/sh
+unset GH_TOKEN GITHUB_TOKEN
 setsid=$(PATH=/usr/bin:/bin command -v setsid)
 echo "$*" >> '{fake}/runs'
 while [ $# -gt 0 ]; do
@@ -1768,6 +1773,57 @@ done
             svc.until("installed once gh can verify it", |s| healthz(s.port).as_deref() == Some(NEW)).await;
             assert_eq!(svc.runs(), 1);
         }
+    }
+
+    async fn github_app_api(token: &'static str) -> String {
+        let minted = move || async move {
+            let expires = jiff::Timestamp::now() + jiff::SignedDuration::from_mins(60);
+            let body = serde_json::json!({
+                "token": token, "expires_at": expires.to_string(), "permissions": {"metadata": "read"},
+                "repository_selection": "all"
+            });
+            (StatusCode::CREATED, axum::Json(body))
+        };
+        let app = Router::new().route("/app/installations/{id}/access_tokens", axum::routing::post(minted));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_token_in_the_services_environment_does_not_count_and_does_not_hide_the_github_app() {
+        let (svc, _releases) = self_updating_with(None, NEW, STUB).await;
+        svc.until_shown("unavailable").await;
+        write_gh_with(
+            &svc.env,
+            r#"[ -n "$GH_TOKEN" ]; exit"#,
+            r#"case "$*" in *--help) exit 0 ;; esac; [ "$GH_TOKEN" = ghs_app ]; exit"#,
+        );
+        let service = svc.fake().join("service");
+        let script =
+            std::fs::read_to_string(&service).unwrap().replace("RUST_LOG=info", "RUST_LOG=info GH_TOKEN=ghp_env");
+        inspan::fake::write_executable(&service, &script);
+        svc.restart();
+        svc.until("the token does not count", |s| {
+            let reason = health(s.port).map(|h| h["update"]["automatic"]["reason"].to_string()).unwrap_or_default();
+            reason.contains("does not receive GH_TOKEN")
+        })
+        .await;
+        assert_eq!(svc.runs(), 0);
+
+        let key = svc.env.dir.path().join("app.pem");
+        std::fs::write(&key, crate::pr_events::app_author::test_rsa_key()).unwrap();
+        svc.configure(serde_json::json!({
+            "autoUpdate": true, "cpuBudgetMs": 60000,
+            "githubApp": {
+                "appId": 12345, "privateKeyPath": key, "installations": {"ottoops": 11},
+                "apiUrl": github_app_api("ghs_app").await
+            }
+        }));
+        svc.restart();
+        svc.until("installed with the App's token", |s| healthz(s.port).as_deref() == Some(NEW)).await;
+        assert_eq!(svc.runs(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -183,13 +183,9 @@ async fn ok(cmd: &str, args: &[&str]) -> bool {
     quiet(cmd, args).await.is_some_and(|o| o.status.success())
 }
 
-async fn repo_token() -> Result<Option<Secret>, String> {
-    let Some((owner, name)) = crate::github_app::split_repo(REPO) else { return Ok(None) };
-    crate::github_app::own_call_token(owner, &[name]).await
-}
-
 async fn app_token() -> Option<Secret> {
-    match repo_token().await {
+    let (owner, name) = crate::github_app::split_repo(REPO)?;
+    match crate::github_app::own_call_token(owner, &[name]).await {
         Ok(token) => token,
         Err(reason) => {
             println!("{}", crate::github_app::fallback_line(&reason, "gh uses your own GitHub login"));
@@ -200,10 +196,11 @@ async fn app_token() -> Option<Secret> {
 
 const OLD_GH: &str = "unknown command \"attestation\"";
 const AUTH_TOKEN: [&str; 4] = ["auth", "token", "--hostname", "github.com"];
-const TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
-pub(crate) fn token_in_env() -> bool {
-    TOKENS.iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+/// Whether this process has a GitHub token that the detached update won't get. On Windows the
+/// update runs as a scheduled task, with the same user environment as the service's own task.
+fn update_loses_token() -> bool {
+    !cfg!(windows) && crate::github_app::token_in_env()
 }
 
 #[derive(Clone, Copy)]
@@ -239,9 +236,9 @@ impl NoCheck {
 
     fn unattended(self) -> String {
         let (missing, fix) = match self {
-            NoCheck::Login if token_in_env() => (
-                "an automatic update does not receive GH_TOKEN or GITHUB_TOKEN, and gh has no login of its own",
-                "run gh auth login",
+            NoCheck::Login if update_loses_token() => (
+                "an automatic update does not receive GH_TOKEN or GITHUB_TOKEN, and gh is missing or has no login of its own",
+                "install gh and run gh auth login",
             ),
             NoCheck::Login => ("gh is missing or not signed in", "install gh and run gh auth login"),
             NoCheck::Command => ("gh has no attestation command (it came in gh 2.49.0)", "upgrade gh"),
@@ -253,7 +250,7 @@ impl NoCheck {
 async fn has_own_login() -> bool {
     let mut gh = quiet_command("gh", &AUTH_TOKEN);
     if !cfg!(windows) {
-        TOKENS.iter().for_each(|k| {
+        crate::github_app::TOKENS.iter().for_each(|k| {
             gh.env_remove(k);
         });
     }
@@ -267,11 +264,16 @@ async fn missing_for_provenance() -> Option<NoCheck> {
         Ok(o) if String::from_utf8_lossy(&o.stderr).contains(OLD_GH) => return Some(NoCheck::Command),
         Ok(_) => {}
     }
-    (!has_own_login().await && !matches!(repo_token().await, Ok(Some(_)))).then_some(NoCheck::Login)
+    if has_own_login().await {
+        return None;
+    }
+    let (owner, name) = crate::github_app::split_repo(REPO)?;
+    let app = crate::github_app::call_token_without_env(owner, &[name]).await;
+    (!matches!(app, Ok(Some(_)))).then_some(NoCheck::Login)
 }
 
-/// Why an automatic update could not check a release's build provenance here, judged without the
-/// tokens in this process's environment, which the update's own process does not get.
+/// Why an automatic update could not check a release's build provenance here, judged with the
+/// GitHub logins that the update's own process will have.
 pub(crate) async fn cannot_verify() -> Option<String> {
     match tokio::time::timeout(GH_WAIT, missing_for_provenance()).await {
         Ok(missing) => missing.map(NoCheck::unattended),
