@@ -4582,11 +4582,25 @@ nothing for it.
 
 ### Planning work
 
-**Plan work** in the Queue summary opens the planner, a dialog that fills the
-screen on a phone. It queues issues or launches them now without the
-dependency graph, and it changes nothing until you press an action.
+**Plan work** in the Queue summary opens the planner, a drawer beside the
+queue that fills the screen on a phone. It queues issues or launches them now
+without the dependency graph, and it changes nothing until you press an
+action.
 
-The top of the planner says how work starts under the current config:
+From top to bottom it shows the search box, the issues you picked, the issues
+you can pick, and a bar that stays in view:
+
+- how many tickets still fit, with one block per ticket the board allows. The
+  ones your picks would start light up before you press;
+- the flow's slots in use, as in `Flow 11/13`;
+- **Add to the queue** and **Launch now**, each with what it will do: where the
+  issues join the queue, which queued issues a launch skips ahead of, how many
+  free places it uses, and in amber when it starts an issue whose blockers are
+  still open.
+
+The button at the top right says how the flow launches (Ask to launch, Auto
+launch or Launch off, or that the flow or its queue is off). Press it to read
+the rules under the current config:
 
 - what `flow.launch` does when a flow slot frees: `ask` raises a launch card
   in Needs you for the first ready issue in the queue, while an active flow
@@ -4619,6 +4633,11 @@ reference, title and place (Ready,
 Waiting, Skipped, Running, Not queued or Open); tap or click one to pick it,
 and again to drop it. `Enter` picks the typed references, or picks or drops
 the only match.
+
+The list comes in groups: **Ready in the queue** in the order the flow takes
+them, **Not queued** with the place each would join at, **Held & waiting** with
+what holds each one, and **Already on the board**, folded to its counts until
+you open it or search.
 
 Each picked issue shows:
 
