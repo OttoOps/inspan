@@ -254,6 +254,7 @@ test("holds the first flow read in place, then fills it without moving the lead"
   expect(await panes()).toEqual(before);
   const planNow = (await plan.boundingBox())!;
   expect(Math.abs(planNow.y - planAt.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(planNow.x - planAt.x)).toBeLessThanOrEqual(1);
 });
 
 test("names a failed first read, retries it, then marks a stale read that cannot launch", async ({ page }) => {

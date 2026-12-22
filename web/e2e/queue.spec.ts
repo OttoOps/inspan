@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, gateCards, liveStream, pane, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, liveStream, pane, pinFonts, searchBox, searchFor, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -635,7 +635,7 @@ test.describe("Flow run member waits", () => {
     await ask.click();
     await expect(page).toHaveURL(/#dispatch$/);
     await expect(pane(page, "needs").locator('article.nc[data-card="b7"]')).toBeFocused();
-    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(3);
+    await expect(pane(page, "needs").locator("article.nc, .nc-jump")).toHaveCount(3);
     await page.goBack();
     await expect(page).toHaveURL(/#queue$/);
     await expect(ask).toBeFocused();
@@ -950,7 +950,7 @@ test("puts focus on the summary when Back returns after the offer is gone", asyn
   await page.goto("#queue");
   await lead(page).getByRole("button", { name: "Answer in Needs you: launch card a5" }).click();
   await expect(pane(page, "needs").locator('article.nc[data-card="a5"]')).toBeFocused();
-  await (await searchBox(page)).fill("every tenant 2");
+  await searchFor(page, "every tenant 2");
   await page.goBack();
   await expect(page).toHaveURL(/#queue$/);
   const l = lead(page);
@@ -959,16 +959,16 @@ test("puts focus on the summary when Back returns after the offer is gone", asyn
   await expect(l).toBeFocused();
 });
 
-test("says so when the filter hides the offered launch card", async ({ page }) => {
+test("says so when the filter hides the offered launch card", async ({ page, isMobile }) => {
   await serveQueue(page, busy({ offered: true }), [offer(1)]);
   await page.goto("#queue");
-  await (await searchBox(page)).fill("quarterly audit");
+  await searchFor(page, "quarterly audit");
   const l = lead(page);
   await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("19/19 blocked issues");
   await expect(l.locator('[data-part="outcome"]')).toHaveText("Offered a free slot. Answer its launch card in Needs you.");
   await l.getByRole("button", { name: "Answer in Needs you: launch card a5" }).click();
   await expect(page).toHaveURL(/#queue$/);
-  await expect(page.locator(".fbar .fb-clear")).toBeFocused();
+  await expect(page.getByRole("button", { name: isMobile ? "Search and filters, 1 on" : /^Clear filters/ })).toBeFocused();
   await expect(page.getByText("The filter hides the decision for widgets#1 in Needs you. Clear the filter to answer it.")).toBeAttached();
 });
 
@@ -1031,8 +1031,7 @@ test("shows how to begin on an empty board", async ({ page }) => {
 test("tells a filter with no ready match from an empty queue", async ({ page }) => {
   await serveQueue(page, busy());
   await page.goto("#queue");
-  const box = await searchBox(page);
-  await box.fill("bottleneck-that-matches-nothing");
+  await searchFor(page, "bottleneck-that-matches-nothing");
   const l = lead(page);
   await expect(l.locator('[data-part="outcome"]')).toHaveText("No ready issues match the filter. 2 issues are ready in all.");
   await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("0/19 blocked issues");
@@ -1042,7 +1041,7 @@ test("tells a filter with no ready match from an empty queue", async ({ page }) 
 
   await serveQueue(page, busy({ ready: 0, blocked: 0, open: 0 }));
   await page.reload();
-  await (await searchBox(page)).fill("bottleneck-that-matches-nothing");
+  await searchFor(page, "bottleneck-that-matches-nothing");
   await expect(l.locator('[data-part="outcome"]')).toHaveText(/^The queue is empty\./);
 });
 test("explains a flow queue that is off and still offers Plan work", async ({ page }) => {
@@ -1109,14 +1108,14 @@ test.describe("Wait rows", () => {
     const f = flow({ queue: [issue(2, { title: "Rename the cache", wait: why("offered", "person", "a person answers launch card a5: it holds a free flow slot", [to.card("a5")]) })] });
     await serveQueue(page, f, [offer(2)]);
     await page.goto("#queue");
-    await (await searchBox(page)).fill("cache");
+    await searchFor(page, "cache");
     await expect(pane(page, "flow").locator('[data-part="scope"]')).toHaveText(/^Filtered: 1 of 1/);
     const go = row(page, "acme/widgets#2").getByRole("button", { name: "Answer launch card a5 for widgets#2 in Needs you" });
     await press(go, isMobile);
     await expect(page).toHaveURL(/#queue$/);
     await expect(pane(page, "flow").locator('[data-part="refused"]')).toHaveText("The filter hides the decision for widgets#2 in Needs you. Clear the filter to answer it.");
     await expect(row(page, "acme/widgets#2").locator('[data-part="refused"]')).toBeVisible();
-    await (await searchBox(page)).fill("");
+    await searchFor(page, "");
     await expect(pane(page, "flow").locator('[data-part="refused"]')).toHaveCount(0);
   });
 

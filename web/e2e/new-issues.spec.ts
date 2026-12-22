@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { boardState, contrast, fromMenu, liveStream, openFilters, pane, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
 import { longPress } from "./touch";
 
@@ -135,6 +135,31 @@ async function openIssues(page: Page, s = state()): Promise<void> {
 }
 
 const row = (page: Page, id: string) => pane(page, "newIssues").locator(`.ni-row[data-key="${id}"]`);
+const wide = (page: Page) => page.viewportSize()!.width >= 1040;
+
+async function focusReport(page: Page, id: string): Promise<void> {
+  const r = row(page, id);
+  if ((await r.getAttribute("data-active")) === "true") return;
+  await r.locator(".ni-sev-col").click();
+  await expect(r).toHaveAttribute("data-active", "true");
+}
+
+async function openReport(page: Page, id: string): Promise<void> {
+  await focusReport(page, id);
+  await row(page, id).locator(".ni-sev-col").click();
+}
+
+const deck = (page: Page, label: string) => pane(page, "newIssues").getByRole("complementary", { name: `Focused report: ${label}` });
+
+async function reportAct(page: Page, id: string, verb: "Launch" | "Dismiss" | "Restore" | "Review status of", label: string): Promise<Locator> {
+  if (wide(page)) await row(page, id).hover();
+  else {
+    await focusReport(page, id);
+    return pane(page, "newIssues").getByRole("button", { name: `${verb} focused report ${label}`, exact: true });
+  }
+  return row(page, id).getByRole("button", { name: verb === "Launch" ? `Launch a ticket for ${label}` : `${verb} ${label}`, exact: true });
+}
+
 const status = (page: Page) => pane(page, "newIssues").locator(".ni-pane > [role=status]");
 
 test("switches to Triage by tab, digit, g n and #issues hash, and survives reload", async ({ page }) => {
@@ -216,13 +241,13 @@ test("launches clean triage items, shows Review status on open-with-merged-PR, a
   let fail = false;
   const seen = await serveActions(page, () => (fail ? { ok: false, error: "launch cap reached", card: "c7" } : { ok: true }));
   await openIssues(page);
-  await row(page, "n1").getByRole("button", { name: "Launch a ticket for widgets#21" }).click();
+  await (await reportAct(page, "n1", "Launch", "widgets#21")).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n1/launch"]);
   await expect(status(page)).toHaveText("Launched widgets#21.");
 
   // Open issue with a merged PR: Review status, never Launch anyway on the row!
   await expect(row(page, "n2").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
-  await row(page, "n2").getByRole("button", { name: "Review status of widgets#22" }).click();
+  await (await reportAct(page, "n2", "Review status of", "widgets#22")).click();
   const dlg = page.getByRole("dialog", { name: "Wire the export button" });
   await expect(dlg).toBeVisible();
   await expect(dlg.getByRole("link", { name: "View PR #88 for widgets#22 on GitHub" })).toHaveText("View PR #88");
@@ -232,7 +257,7 @@ test("launches clean triage items, shows Review status on open-with-merged-PR, a
   await page.keyboard.press("Escape");
 
   fail = true;
-  await row(page, "n3").getByRole("button", { name: "Launch a ticket for gizmo#7" }).click();
+  await (await reportAct(page, "n3", "Launch", "gizmo#7")).click();
   await expect(pane(page, "newIssues").getByRole("alert")).toContainText("launch cap reached (card c7)");
   await pane(page, "newIssues").getByRole("alert").getByRole("button", { name: "Close" }).click();
   await expect(pane(page, "newIssues").getByRole("alert")).toHaveCount(0);
@@ -242,7 +267,7 @@ test("dismisses, shows dismissed and restores", async ({ page }) => {
   const seen = await serveActions(page);
   await openIssues(page);
   const p = pane(page, "newIssues");
-  await row(page, "n3").getByRole("button", { name: "Dismiss gizmo#7" }).click();
+  await (await reportAct(page, "n3", "Dismiss", "gizmo#7")).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n3/dismiss"]);
   await expect(status(page)).toHaveText("Dismissed gizmo#7.");
   const flip = p.getByRole("button", { name: "Show 1 dismissed issue" });
@@ -251,7 +276,7 @@ test("dismisses, shows dismissed and restores", async ({ page }) => {
   await expect(p.locator(".ni-row")).toHaveCount(1);
   await expect(row(page, "n4")).toContainText("dismissed");
   await expect(row(page, "n4").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
-  await row(page, "n4").getByRole("button", { name: "Restore ledger#3" }).click();
+  await (await reportAct(page, "n4", "Restore", "ledger#3")).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toContain("/api/new-issues/n4/restore");
   await expect(status(page)).toHaveText("Restored ledger#3.");
   await p.getByRole("button", { name: "Show triage" }).click();
@@ -345,7 +370,7 @@ test("selects reviewed items, handles partial dismissal failure and recovers via
 test("row context menu runs aligned actions by mouse and keyboard", async ({ page }) => {
   const seen = await serveActions(page);
   await openIssues(page);
-  await row(page, "n1").locator(".ni-when").click({ button: "right" });
+  await row(page, "n1").locator(".ni-sev-col").click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Actions for widgets#21" });
   await expect(menu.getByRole("menuitem")).toHaveText(["Inspect", "Open on GitHub", "Open filing thread", "Launch", "Dismiss", "Copy reference"]);
   await expect(menu.getByRole("menuitem", { name: "Open issue widgets#21 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/21");
@@ -370,7 +395,7 @@ test("row context menu runs aligned actions by mouse and keyboard", async ({ pag
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
 
   await row(page, "n3").scrollIntoViewIfNeeded();
-  await row(page, "n3").locator(".ni-when").click({ button: "right" });
+  await row(page, "n3").locator(".ni-sev-col").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Inspect gizmo#7" }).click();
   await expect(page.getByRole("dialog", { name: "Document the gizmo API" })).toBeVisible();
 });
@@ -389,7 +414,7 @@ test("a touch long press opens a row's menu without inspecting it", async ({ pag
 test("inspector aligns with row and menu across clean, open-with-merged-PR, and dismissed items", async ({ page }) => {
   const seen = await serveActions(page);
   await openIssues(page);
-  await row(page, "n3").locator(".ni-when").click();
+  await openReport(page, "n3");
   const dlg = page.getByRole("dialog", { name: "Document the gizmo API" });
   await expect(dlg).toBeVisible();
   await expect(dlg.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Triage");
@@ -405,7 +430,7 @@ test("inspector aligns with row and menu across clean, open-with-merged-PR, and 
   await page.keyboard.press("Escape");
   await expect(dlg).toHaveCount(0);
 
-  await row(page, "n2").locator(".ni-when").click();
+  await openReport(page, "n2");
   const d2 = page.getByRole("dialog", { name: "Wire the export button" });
   await expect(d2.getByRole("heading", { name: /Previous coverage/ })).toBeVisible();
   await expect(d2.getByRole("button", { name: /^Launch/ })).toHaveCount(0);
@@ -413,7 +438,7 @@ test("inspector aligns with row and menu across clean, open-with-merged-PR, and 
   await page.keyboard.press("Escape");
 
   await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issue" }).click();
-  await row(page, "n4").locator(".ni-when").click();
+  await openReport(page, "n4");
   const d4 = page.getByRole("dialog", { name: "Old ledger cleanup" });
   await expect(d4.getByRole("button", { name: /^Launch/ })).toHaveCount(0);
   await d4.getByRole("button", { name: "Restore ledger#3" }).click();
@@ -573,15 +598,16 @@ test("mixed coverage on touch and keyboard: closed without PR, open with merged 
 
   // Open issue with merged PR -> Review status, no Launch button.
   await expect(row(page, "n3").locator(".ni-why")).toHaveText("PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.");
-  await expect(row(page, "n3").getByRole("button", { name: "Review status of gizmo#7" })).toBeVisible();
+  await expect(await reportAct(page, "n3", "Review status of", "gizmo#7")).toBeVisible();
   await expect(row(page, "n3").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
 
   // Unverified -> isolated in Unverified view, Review status, no Launch/Relaunch.
   await pick(/^Unverified/);
   await expect(p.locator(".ni-row")).toHaveCount(1);
-  await expect(row(page, "n8").getByRole("button", { name: "Review status of gizmo#14" })).toBeVisible();
+  const review = await reportAct(page, "n8", "Review status of", "gizmo#14");
+  await expect(review).toBeVisible();
   await expect(row(page, "n8").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
-  await row(page, "n8").getByRole("button", { name: "Review status of gizmo#14" }).click();
+  await review.click();
   const unvDlg = page.getByRole("dialog", { name: "Missing issue on GitHub" });
   await expect(unvDlg.getByRole("button", { name: /^Launch|^Relaunch/ })).toHaveCount(0);
   await expect(unvDlg).toContainText("Relaunch requires a current open check on GitHub.");
@@ -593,8 +619,12 @@ test("mixed coverage on touch and keyboard: closed without PR, open with merged 
   await expect(p.locator(".pane-count")).toHaveText("3");
   const list = p.locator(".ni-list");
   expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  await expect(row(page, "n6").getByRole("link", { name: "Follow widgets#23 under ticket a-much-longer-repository-name-for-widgets#2024" })).toHaveText("Follow work");
-  const follow = row(page, "n2").getByRole("link", { name: "View PR #90 for widgets#22 on GitHub" });
+  await focusReport(page, "n6");
+  await expect(deck(page, "widgets#23").getByRole("link", { name: "Focused: Follow widgets#23 under ticket a-much-longer-repository-name-for-widgets#2024" })).toHaveText("Follow work");
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  if (wide(page)) await expect(row(page, "n2").getByRole("link", { name: "View PR #90 for widgets#22 on GitHub" })).toHaveText("View PR #90");
+  await focusReport(page, "n2");
+  const follow = deck(page, "widgets#22").getByRole("link", { name: "Focused: View PR #90 for widgets#22 on GitHub" });
   await expect(follow).toHaveText("View PR #90");
   await expect(follow).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
   await expect(row(page, "n2").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
@@ -611,14 +641,18 @@ test("mixed coverage on touch and keyboard: closed without PR, open with merged 
   await pick(/^Closed/);
   await expect(p.locator(".ni-row")).toHaveCount(2);
   await expect(row(page, "n5").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
-  await expect(row(page, "n5").locator(".ni-acts > *")).toHaveText(["Dismiss"]);
+  await focusReport(page, "n5");
+  await expect(deck(page, "gizmo#8").getByRole("button", { name: /Launch/ })).toHaveCount(0);
+  await expect(deck(page, "gizmo#8").getByRole("button", { name: "Dismiss focused report gizmo#8" })).toBeVisible();
+  if (wide(page)) await expect(row(page, "n5").locator(".ni-acts > *")).toHaveText(["Dismiss"]);
   await row(page, "n5").locator(".ni-t").click();
   const closedDlg = page.getByRole("dialog", { name: "Retire the old gizmo" });
   await expect(closedDlg.getByRole("button", { name: /^Launch|^Relaunch/ })).toHaveCount(0);
   await expect(closedDlg.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Issue", "Filing thread", "Dismiss"]);
   await page.keyboard.press("Escape");
 
-  await expect(row(page, "n7").getByRole("link", { name: "View PR #1090 for gizmo#9 on GitHub" })).toHaveText("View PR #1090");
+  await focusReport(page, "n7");
+  await expect(deck(page, "gizmo#9").getByRole("link", { name: "Focused: View PR #1090 for gizmo#9 on GitHub" })).toHaveText("View PR #1090");
   await expect(row(page, "n7").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
 
   await pick(/^All/);
@@ -672,7 +706,7 @@ test("context menu launches and restores, and a dismissal updates the list", asy
   const seen = await serveActions(page);
   const emit = await liveStream(page, state());
   await openIssues(page);
-  await row(page, "n1").locator(".ni-when").click({ button: "right" });
+  await row(page, "n1").locator(".ni-sev-col").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Launch a ticket for widgets#21" }).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n1/launch"]);
   await page.mouse.move(0, 0);
@@ -685,7 +719,7 @@ test("context menu launches and restores, and a dismissal updates the list", asy
   void n1;
   const p = pane(page, "newIssues");
   await p.getByRole("button", { name: "Show 2 dismissed issues" }).click();
-  await row(page, "n3").locator(".ni-when").click({ button: "right" });
+  await row(page, "n3").locator(".ni-sev-col").click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Actions for gizmo#7" });
   await expect(menu.getByRole("menuitem")).toHaveText(["Inspect", "Open on GitHub", "Open filing thread", "Restore", "Copy reference"]);
   await menu.getByRole("menuitem", { name: "Restore gizmo#7" }).click();
@@ -696,7 +730,7 @@ test("a live update holds the rows under the pointer so a click hits the row it 
   const seen = await serveActions(page);
   const emit = await liveStream(page, state());
   await openIssues(page);
-  const target = row(page, "n1").getByRole("button", { name: "Dismiss widgets#21" });
+  const target = await reportAct(page, "n1", "Dismiss", "widgets#21");
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -737,24 +771,24 @@ test("each action moves its issue once the board catches up", async ({ page }) =
     await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /Triage/ }).focus();
   };
 
-  await row(page, "n3").getByRole("button", { name: "Dismiss gizmo#7" }).click();
+  await (await reportAct(page, "n3", "Dismiss", "gizmo#7")).click();
   await away();
   await expect(row(page, "n3")).toHaveCount(0);
   await expect(p.locator(".ni-row")).toHaveCount(2);
 
-  await row(page, "n1").locator(".ni-when").click({ button: "right" });
+  await row(page, "n1").locator(".ni-sev-col").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Launch a ticket for widgets#21" }).click();
   await away();
   await expect(row(page, "n1")).toHaveCount(0);
 
   await p.getByRole("button", { name: "Show 2 dismissed issues" }).click();
   await expect(p.locator(".ni-row")).toHaveCount(2);
-  await row(page, "n3").locator(".ni-when").click();
+  await openReport(page, "n3");
   await page.getByRole("dialog", { name: "Document the gizmo API" }).getByRole("button", { name: "Restore gizmo#7" }).click();
   await page.keyboard.press("Escape");
   await away();
   await expect(row(page, "n3")).toHaveCount(0);
-  await row(page, "n4").locator(".ni-when").click({ button: "right" });
+  await row(page, "n4").locator(".ni-sev-col").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Restore ledger#3" }).click();
   await away();
   await expect(p.getByRole("button", { name: "Show triage" })).toHaveCount(0);
@@ -768,7 +802,7 @@ test("a row that leaves above the pointer keeps its height, so a click hits the 
   const seen = await serveActions(page);
   const emit = await liveStream(page, state());
   await openIssues(page);
-  const target = row(page, "n2").getByRole("button", { name: "Dismiss widgets#22" });
+  const target = await reportAct(page, "n2", "Dismiss", "widgets#22");
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -804,7 +838,7 @@ test("a row that gains cover badges above the pointer does not move the row it a
   const seen = await serveActions(page);
   const emit = await liveStream(page, state());
   await openIssues(page);
-  const target = row(page, "n3").getByRole("button", { name: "Dismiss gizmo#7" });
+  const target = await reportAct(page, "n3", "Dismiss", "gizmo#7");
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
@@ -834,7 +868,7 @@ test("the dismissed list stays put under the pointer when another client restore
   await openIssues(page);
   const p = pane(page, "newIssues");
   await p.getByRole("button", { name: "Show 1 dismissed issue" }).click();
-  const target = row(page, "n4").getByRole("button", { name: "Restore ledger#3" });
+  const target = await reportAct(page, "n4", "Restore", "ledger#3");
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -864,7 +898,7 @@ test("closing the only selected report during a pointer hold keeps the list stat
   await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
   await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toBeVisible();
 
-  const target = row(page, "n2").getByRole("button", { name: "Dismiss widgets#22" });
+  const target = await reportAct(page, "n2", "Dismiss", "widgets#22");
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
@@ -893,7 +927,7 @@ test("prepared Relaunch stops immediately if the board confirms the issue closed
   const seen = await serveActions(page);
   const emit = await liveStream(page, state());
   await openIssues(page);
-  await row(page, "n2").getByRole("button", { name: "Review status of widgets#22" }).click();
+  await (await reportAct(page, "n2", "Review status of", "widgets#22")).click();
   const dlg = page.getByRole("dialog", { name: "Wire the export button" });
   await dlg.getByRole("button", { name: "Relaunch acme/widgets#22" }).click();
   await expect(dlg.getByRole("button", { name: "Confirm relaunch acme/widgets#22" })).toBeVisible();
@@ -928,7 +962,7 @@ test("mixed live arrival and backlog update during a hold do not reflow the tool
   const emit = await liveStream(page, s0);
   await openIssues(page, s0);
 
-  const target = row(page, "n2").getByRole("button", { name: "Dismiss widgets#22" });
+  const target = await reportAct(page, "n2", "Dismiss", "widgets#22");
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
@@ -993,7 +1027,7 @@ test("closing an offscreen focused selected report during a pointer hold does no
   await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
   await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toBeVisible();
 
-  const target = row(page, "n2").getByRole("button", { name: "Dismiss widgets#22" });
+  const target = await reportAct(page, "n2", "Dismiss", "widgets#22");
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
