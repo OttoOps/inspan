@@ -265,7 +265,7 @@ test("offers the dismissed list from Triage zero state and from Activity when tr
   await serveBoard(page, closedOnly);
   await page.goto("#issues");
   const p = pane(page, "newIssues");
-  await expect(p.getByText("Triage is clear. Nothing waits for a decision.")).toBeVisible();
+  await expect(p.getByText("No reports to triage.")).toBeVisible();
   await p.locator(".ni-empty .ni-route").click();
   await expect(row(page, "n4")).toBeVisible();
 

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { PhoneTabsContext } from "../layout/context";
 import { Glide } from "../layout/glide";
 import { useSlotRoom } from "../layout/paneSlot";
+import { useOptionalComposer } from "../launch/ComposerProvider";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { launchAgainFailed } from "../api/board";
 import { forgeTag } from "../forge";
@@ -685,6 +686,20 @@ function Group({
   );
 }
 
+function EmptyTickets() {
+  const composer = useOptionalComposer();
+  return (
+    <p className="pane-note ix-empty" data-fit-row="">
+      No open tickets.{" "}
+      {composer ? (
+        <button type="button" className="ni-btn" data-quiet="" onClick={(e) => composer.show("launch", e.currentTarget)}>
+          Launch an issue
+        </button>
+      ) : "Launch an issue to start one."}
+    </p>
+  );
+}
+
 export function IssuesInProgress() {
   const now = useNow(AGE_TICK_MS);
   const view = useShownDispatch(now);
@@ -979,7 +994,7 @@ export function IssuesInProgress() {
   const ctl = (
     <div className="ix-ctl">
       {extra ? news : null}
-      <div className="ix-seg" role="group" aria-label="Group issues by">
+      <div className="ix-seg" data-idle={!frame.length && !unmatched && !held.length && !ghosts.length ? "" : undefined} role="group" aria-label="Group issues by">
         {TIX_BY.map((b) => (
           <button key={b} type="button" className="ix-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
             {BY_WORD[b]}
@@ -1090,9 +1105,9 @@ export function IssuesInProgress() {
             </div>
           ))}
         </div>
-      ) : (
-        <p className="pane-note ix-empty" data-fit-row="">{unmatched ? "No open tickets match the filter." : "No open tickets. Launch an issue to start one."}</p>
-      )}
+      ) : unmatched ? (
+        <p className="pane-note ix-empty" data-fit-row="">No open tickets match the filter.</p>
+      ) : <EmptyTickets />}
       {extra ? null : news}
       {menu}
       <Glide

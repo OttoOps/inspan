@@ -1197,15 +1197,13 @@ export function NewIssues() {
     ? gone.length
       ? `No dismissed issues match the filter (${gone.length} dismissed globally).`
       : "No dismissed issues."
-    : !open.length
-      ? "Triage is clear. No reported issues are waiting for a decision."
-      : show === "triage"
-        ? filter.on && globalCounts.triage
-          ? `No triage reports match the filter (${globalCounts.triage} waiting globally).`
-          : "Triage is clear. Nothing waits for a decision."
-        : filter.on && globalCounts[show]
-          ? `No ${word} reports match the filter (${globalCounts[show]} ${word} globally).`
-          : `No ${word} reports.`;
+    : show === "triage"
+      ? filter.on && globalCounts.triage
+        ? `No triage reports match the filter (${globalCounts.triage} waiting globally).`
+        : "No reports to triage."
+      : filter.on && globalCounts[show]
+        ? `No ${word} reports match the filter (${globalCounts[show]} ${word} globally).`
+        : `No ${word} reports.`;
 
   const clearShortcuts = !dismissed && show === "triage" && !filter.on && !shown.some((g) => g.rows.length);
 
@@ -1214,7 +1212,7 @@ export function NewIssues() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} filtered={filter.on} now={now} onLane={toLane} />
+      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} now={now} onLane={toLane} />
       <div className="ni-ctl">
         {dismissed ? null : (
           <div className="ni-seg ni-show" role="group" aria-label="Triage views">

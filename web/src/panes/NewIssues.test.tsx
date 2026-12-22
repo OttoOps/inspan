@@ -215,7 +215,7 @@ describe("Triage pane", () => {
 
   it("explains a clear inbox zero state and offers quick links to dismissed and other states", async () => {
     const { user } = await mount(issues({ newIssues: [] }));
-    expect(screen.getByText("Triage is clear. No reported issues are waiting for a decision.")).toBeInTheDocument();
+    expect(screen.getByText("No reports to triage.")).toBeInTheDocument();
     expect(screen.getByTestId("summary")).toHaveTextContent("0 Triage clear");
     await user.click(document.querySelector<HTMLElement>(".ni-empty .ni-route")!);
     expect(row("n4")).toBeInTheDocument();
@@ -655,7 +655,7 @@ describe("Triage pane", () => {
 
     it("shows Triage clear with quick links when routed and closed reports remain", async () => {
       const { user } = await mount(handled({ newIssues: handled().newIssues.filter((i) => i.disposition !== "triage") }));
-      expect(screen.getByText("Triage is clear. Nothing waits for a decision.")).toBeInTheDocument();
+      expect(screen.getByText("No reports to triage.")).toBeInTheDocument();
       expect(screen.getByTestId("summary")).toHaveTextContent("0 Triage clear");
       await user.click(within(document.querySelector<HTMLElement>(".ni-empty")!).getByRole("button", { name: /Routed/ }));
       expect(shown()).toEqual(["n2"]);

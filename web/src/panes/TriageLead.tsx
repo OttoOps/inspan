@@ -69,7 +69,6 @@ export function TriageLead({
   by,
   show,
   dismissed,
-  filtered,
   now,
   onLane,
 }: {
@@ -77,21 +76,13 @@ export function TriageLead({
   by: NewBy;
   show: NewShow;
   dismissed: boolean;
-  filtered: boolean;
   now: number;
   onLane: (to: Lane["to"], calm: boolean) => void;
 }) {
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
   const n = rows.length;
   const [one, many, tone] = SAYS[dismissed ? "dismissed" : show];
-  if (!n) {
-    const clear = !dismissed && show === "triage" && !filtered;
-    return (
-      <div className="ni-lead">
-        <Lead tone={clear ? "done" : "waiting"} focus={clear ? "All sorted" : 0} rest={clear ? "" : ` ${many}`} />
-      </div>
-    );
-  }
+  if (!n) return null;
   const times = rows.map(filedAt).filter(Number.isFinite);
   const today = times.filter((t) => now - t < DAY).length;
   const last = by === "newest" || n < 2 ? null : rows.reduce((a, b) => (filedAt(b) > filedAt(a) ? b : a));

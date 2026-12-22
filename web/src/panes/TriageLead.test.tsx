@@ -13,7 +13,7 @@ const show = (by: NewBy, onLane = vi.fn()) => {
     newIssue("late", "acme/widgets", 21, { title: "fix(feed): stop the double refresh", at: "2026-12-01T10:00:00Z" }),
   ];
   const groups = rows.map((r) => ({ id: r.repo ?? "", name: r.repo ?? "", rows: [r] }));
-  render(<TriageLead groups={groups} by={by} show="triage" dismissed={false} filtered={false} now={NOW} onLane={onLane} />);
+  render(<TriageLead groups={groups} by={by} show="triage" dismissed={false} now={NOW} onLane={onLane} />);
   return onLane;
 };
 
