@@ -90,9 +90,12 @@ describe("Issues in progress pane", () => {
       { flow },
     );
     const now = screen.getByRole("group", { name: "Moving now" });
-    expect(within(now).getAllByRole("button").map((b) => b.textContent)).toEqual(["page the feedwidgets#12"]);
+    const show = within(now).getByRole("button", { name: "1 issue running" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    await user.click(show);
     expect(row("th-12")).not.toBeVisible();
-    await user.click(within(now).getByRole("button"));
+    await user.click(within(now).getByRole("button", { name: /page the feed/ }));
+    expect(show).toHaveAttribute("aria-expanded", "false");
     expect(row("th-12")).toBeVisible();
     expect(row("th-12")).toContainElement(document.activeElement as HTMLElement);
   });
@@ -536,9 +539,9 @@ describe("Issues in progress pane", () => {
     const { user, api } = await mount({ tree });
     await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));
     expect(within(row("th-12")).queryByRole("button", { name: "Close widgets#12" })).toBeNull();
-    await user.click(within(row("th-12")).getByRole("button", { name: "Pause widgets#12" }));
+    await user.click(within(row("th-12")).getByRole("button", { name: "Pause ticket widgets#12" }));
     expect(api.pauseLink).toHaveBeenCalledWith("th-12", true);
-    await user.click(within(row("th-12")).getByRole("button", { name: "Resume widgets#12 PR 1/1" }));
+    await user.click(within(row("th-12")).getByRole("button", { name: "Resume worker widgets#12 PR 1/1" }));
     expect(api.pauseLink).toHaveBeenCalledWith("w-p", false);
     await user.click(within(row("th-7")).getByRole("button", { name: "Resume widgets#7" }));
     expect(api.pauseLink).toHaveBeenCalledWith("th-7", false);
@@ -902,6 +905,7 @@ describe("Issues in progress pane", () => {
           status: "running",
           link: "https://app.t3.codes/threads/p/th-12",
           pr: pr(81),
+          last: { kind: "note", head: "Ready for review" },
           workers: [worker("w-b", { label: "widgets#12 PR 2/2" }), worker("w-a", { label: "widgets#12 PR 1/2", status: "running" }), worker("w-c", { done: true, label: "widgets#12 PR 0" })],
         }),
       ];
@@ -909,10 +913,10 @@ describe("Issues in progress pane", () => {
       await user.click(head("repo:acme/widgets"));
       fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!, { clientX: 20, clientY: 30 });
       const menu = screen.getByRole("menu", { name: "Actions for widgets#12" });
-      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open thread", "Open PR #81", "Pause", "Show all workers", "Show finished workers"]);
+      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open thread", "Open PR #81", "Pause ticket", "Show all workers", "Show finished workers"]);
       expect(within(menu).getByRole("menuitem", { name: "Open thread widgets#12" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-12");
       expect(within(menu).getByRole("menuitem", { name: /^PR #81 / })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
-      await user.click(within(menu).getByRole("menuitem", { name: "Pause widgets#12" }));
+      await user.click(within(menu).getByRole("menuitem", { name: "Pause ticket widgets#12" }));
       expect(api.pauseLink).toHaveBeenCalledWith("th-12", true);
       fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!);
       await user.click(screen.getByRole("menuitem", { name: "Show all 3 workers for widgets#12" }));

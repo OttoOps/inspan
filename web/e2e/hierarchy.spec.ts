@@ -117,10 +117,10 @@ test("marks a stall and a failure with a shape and a word, apart from an expecte
   await expect(init.locator('[data-inv^="failed:"] .ini-inv-why [data-mark]')).toHaveAttribute("data-mark", "fail");
   await expect(init.locator('[data-inv^="failed:"] .ini-inv-why')).toHaveText(/^Worker failed/);
   const failed = pane(page, "issues").locator('.ix-row[data-key="th-relay-50"]');
-  await expect(failed.locator(".ix-side .mark.s-fail .mark-w")).toHaveText(/^failed$/i);
-  const pill = await failed.locator(".ix-side .mark.s-fail").evaluate((el) => getComputedStyle(el).borderTopStyle);
+  await expect(failed.locator(".ix-state .mark.s-fail .mark-w")).toHaveText(/^failed$/i);
+  const pill = await failed.locator(".ix-state .mark.s-fail").evaluate((el) => getComputedStyle(el).borderTopStyle);
   expect(pill).toBe("solid");
-  const healthy = pane(page, "issues").locator('.ix-row[data-key="th-relay-51"] .ix-side .mark.spill').first();
+  const healthy = pane(page, "issues").locator('.ix-row[data-key="th-relay-51"] .ix-state .mark.spill').first();
   expect(await healthy.evaluate((el) => [getComputedStyle(el).borderTopColor, getComputedStyle(el).backgroundColor])).toEqual(["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]);
   await expectedWaitIsNotFailure(page);
 });

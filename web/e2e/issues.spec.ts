@@ -106,6 +106,36 @@ async function listFits(page: Page) {
 
 const head = (page: Page, id: string) => pane(page, "issues").locator(`[data-group="${id}"] > .ix-hd`);
 
+test("keeps the worker and its ticket distinct on pause", async ({ page, isMobile }) => {
+  const posts: string[] = [];
+  await page.route(/\/api\/links\/.*\/pause$/, async (route) => {
+    posts.push(new URL(route.request().url()).pathname);
+    await route.fulfill({ json: { ok: true } });
+  });
+  const worker = { thread: "w-12", label: "widgets#12 PR 1/1", status: "running", done: false, upAt: ago(1) };
+  const state = { ...boardState(), tree: [ticket("widgets", 12, { workers: [worker], status: "running" })] };
+  await serveBoard(page, state);
+  await holdStream(page, state);
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: /^Issues/ }).click();
+  const ix = pane(page, "issues");
+  await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+  const r = row(page, "th-widgets-12");
+  const pauseWorker = r.getByRole("button", { name: "Pause worker widgets#12 PR 1/1", exact: true });
+  const pauseTicket = r.getByRole("button", { name: "Pause ticket widgets#12", exact: true });
+  await expect(pauseWorker.locator(".icon-btn-text")).toBeVisible();
+  await expect(pauseTicket.locator(".icon-btn-text")).toBeVisible();
+  if (isMobile) {
+    const [a, b] = await Promise.all([pauseWorker.boundingBox(), pauseTicket.boundingBox()]);
+    expect(a && b && a.height >= 44 && b.height >= 44 && a.y >= b.y + b.height).toBeTruthy();
+    await pauseWorker.tap();
+  } else await pauseWorker.click();
+  await expect.poll(() => posts).toEqual(["/api/links/w-12/pause"]);
+  if (isMobile) await pauseTicket.tap();
+  else await pauseTicket.click();
+  await expect.poll(() => posts).toEqual(["/api/links/w-12/pause", "/api/links/th-widgets-12/pause"]);
+});
+
 test.describe("desktop", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
 
@@ -153,7 +183,7 @@ test.describe("desktop", () => {
     await open(page);
     const ix = pane(page, "issues");
     await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
-    await row(page, "th-widgets-12").getByRole("button", { name: "Pause widgets#12", exact: true }).click();
+    await row(page, "th-widgets-12").getByRole("button", { name: "Pause ticket widgets#12", exact: true }).click();
     await row(page, "th-gizmo-30").getByRole("button", { name: "Resume gizmo#30" }).click();
     await row(page, "pending:ledger#41").getByRole("button", { name: "Retry the launch of ledger#41" }).click();
     await expect
@@ -212,7 +242,7 @@ test.describe("desktop", () => {
     await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
     const targets = {
       step: row(page, "th-widgets-12").locator(".ix-step"),
-      pill: row(page, "th-widgets-12").locator(".ix-side .mark-w"),
+      pill: row(page, "th-widgets-12").locator(".ix-state .mark-w"),
       note: row(page, "th-widgets-12").locator(".ix-note"),
       more: row(page, "th-widgets-12").locator(".ix-wdone .mark-w"),
       chip: row(page, "th-widgets-14").locator(".ix-chip"),
@@ -220,7 +250,7 @@ test.describe("desktop", () => {
       label: row(page, "th-widgets-13").locator(".ix-l a, .ix-l").first(),
       tag: row(page, "pending:ledger#41").locator(".ix-tag"),
       act: row(page, "th-gizmo-30").locator(".ix-act").first(),
-      paused: row(page, "th-gizmo-30").locator(".ix-side .mark-w"),
+      paused: row(page, "th-gizmo-30").locator(".ix-state .mark-w"),
       tally: head(page, "repo:acme/ledger").locator(".ix-hd-r"),
       sub: head(page, "epic:acme/widgets#12").locator(".ix-hd-sub"),
       seg: ix.locator(".ix-seg-btn[aria-pressed='true']"),
@@ -331,8 +361,8 @@ test.describe("icon row actions", () => {
     if (isMobile) await page.getByRole("tab", { name: /Issues in progress/ }).click();
     await pane(page, "issues").getByRole("button", { name: "Expand every group in Issues in progress" }).click();
     await fromMenu(page, "Show text labels");
-    const pause = row(page, "th-widgets-12").getByRole("button", { name: "Pause widgets#12", exact: true });
-    await expect(pause.locator(".icon-btn-text")).toHaveText("Pause");
+    const pause = row(page, "th-widgets-12").getByRole("button", { name: "Pause ticket widgets#12", exact: true });
+    await expect(pause.locator(".icon-btn-text")).toHaveText("Pause ticket");
     await expect(pause.locator(".icon-btn-text")).toBeVisible();
     if (isMobile) {
       const r = (await pause.boundingBox())!;
