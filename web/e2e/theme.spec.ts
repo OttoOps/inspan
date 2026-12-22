@@ -18,6 +18,15 @@ function computed(value: string): string | null {
   return c && c.a >= 1 ? `rgb(${c.r}, ${c.g}, ${c.b})` : null;
 }
 
+async function dropUnseenWords(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll<HTMLElement>(".app *")) {
+      const s = getComputedStyle(el);
+      if (s.position === "absolute" && s.clipPath === "inset(50%)") el.style.visibility = "hidden";
+    }
+  });
+}
+
 async function paintedColors(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const props = ["color", "backgroundColor", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "outlineColor", "fill", "stroke", "caretColor", "boxShadow"] as const;
@@ -62,6 +71,7 @@ for (const preset of BUILTIN_THEMES.filter((t) => t.id !== "dispatch")) {
         await page.waitForTimeout(150);
         const left = (await paintedColors(page)).filter((c) => stale.has(c));
         expect.soft(left, `${v.id}: dispatch colors still painted`).toEqual([]);
+        await dropUnseenWords(page);
         expect.soft(await contrastMisses(page, ".app"), `${v.id}: contrast`).toEqual([]);
       }
       expect(await csp()).toEqual([]);
