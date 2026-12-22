@@ -25,7 +25,7 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { capacityOf, doneOf, INV_SHAPE, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
-import { glancePortfolio, type GlanceList, type GlanceScope } from "./glance";
+import { glancePortfolio, glanceState, type GlanceList, type GlanceScope } from "./glance";
 import { GlanceOverview } from "./GlanceOverview";
 import { ProjectDisclosure, useProjectDetails } from "./GlanceProjectDetails";
 import { Mark, type MarkState } from "./Mark";
@@ -290,6 +290,7 @@ function Investigate({
                 data-kind={x.kind}
                 data-inspected={selected ? "true" : undefined}
                 aria-description={row?.why || undefined}
+                onClick={rowClick}
               >
                 <InvCells x={x} project={project} on={on} inspect={inspect} trace={trace} />
               </li>
@@ -322,10 +323,10 @@ type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
 type OnInspect = (id: string, from: HTMLElement) => void;
 
-const rowClick = (e: MouseEvent<HTMLTableRowElement>) => {
+const rowClick = (e: MouseEvent<HTMLElement>) => {
   const t = e.target as HTMLElement;
   if (e.defaultPrevented || e.button !== 0 || t.closest("a, button")) return;
-  const go = e.currentTarget.querySelector<HTMLButtonElement>(".ini-summary, .ini-go");
+  const go = e.currentTarget.querySelector<HTMLButtonElement>(".ini-summary, .ini-go, .ini-inv-go");
   if (!go) return;
   go.focus({ preventScroll: true });
   go.click();
@@ -505,8 +506,6 @@ interface ShownRow extends GlanceRow {
   why?: string;
 }
 
-const STOPPED: ReadonlySet<MarkState> = new Set(["fail", "alert", "pause", "wait"]);
-
 function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump; concise: boolean }) {
   const { progress: p, why = "" } = x;
   const asks = x.asks;
@@ -517,6 +516,7 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
   const aside = x.aside.text !== why ? x.aside.text : "";
   const said = why || aside.startsWith("Silent");
   const busy = asks.length > 0 || !!launch || (!!aside && !said);
+  const calm = !busy && ["moving", "done"].includes(glanceState(x));
   return (
     <tr className="peeks" data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-busy={busy ? "" : undefined} data-decide={decide ? "" : undefined} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
@@ -526,7 +526,7 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
         {why ? (
-          <span className={busy || STOPPED.has(x.mark) ? "ini-why" : "ini-why peek"} title={why}>
+          <span className={calm ? "ini-why peek" : "ini-why"} title={why}>
             {reason}
           </span>
         ) : null}

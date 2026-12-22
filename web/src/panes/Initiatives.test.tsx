@@ -567,6 +567,8 @@ describe("Needs investigation", () => {
     await user.click(screen.getByRole("button", { name: "Inspect ledger#20/#21 in acme/ledger" }));
     expect(inspected.at(-1)).toEqual({ kind: "init", key: "repo:acme/ledger" });
     expect(document.querySelector('[data-inv="silent:repo:acme/ledger"]')).toHaveAttribute("data-inspected", "true");
+    await user.click(document.querySelector('[data-inv="stuck:pending:widgets#14"] .ini-inv-why')!);
+    expect(inspected).toHaveLength(4);
   });
 
   it("names a failed worker beside a live one and inspects that worker", async () => {
@@ -1193,6 +1195,7 @@ describe("Initiatives in Glance", () => {
     await mount({ tree: [ticket(12, { gate: "waiting_for_legal", ...inferred("external_approval") })] })();
     expect(waits()).toEqual([]);
     expect(row("repo:acme/widgets").querySelector(".ini-why")).toHaveTextContent(/^widgets#12 idle 10m$/);
+    expect(row("repo:acme/widgets").querySelector(".ini-why")).not.toHaveClass("peek");
   });
 
   it("leaves order, health, counts, progress, capacity, asks, snoozes, investigations and actions alone with waits present or absent", async () => {

@@ -543,9 +543,11 @@ the same things.
 - **Issues in progress.** Each open ticket leads with its human title, the
   `humanTitle` in `/api/state`, beside its label as a code badge, and a status
   pill read from its workers: Paused, Failed, Stuck, Running, Launching,
-  Ready, Attention, In review, Waiting or Idle. Pause (or
-  Resume) and Close sit beside the pill as icon buttons, and a launch that has
-  not joined yet shows Retry and Drop there ([stuck launches](#stuck-launches)).
+  Ready, Attention, In review, Waiting or Idle. Point at a row or focus it and
+  Pause (or Resume) and Close appear beside the pill as icon buttons, or Retry
+  and Drop on a launch that has not joined yet ([stuck launches](#stuck-launches)).
+  **Show text labels** keeps them there, and on a touch screen a long press
+  opens them in the row's [menu](#context-menus).
   Each one's tooltip and accessible name say what it acts on, such as
   `Pause widgets#12`. A ticket split into pull requests shows
   `Step 3/4` beside the pill, and its tooltip adds how many have merged. When
