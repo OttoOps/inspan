@@ -62,16 +62,37 @@ function refList(list: readonly RefLike[], home: string | null, near: readonly R
   return list.flatMap((r, i): Seg[] => (i ? [", ", { ref: r, home, near }] : [{ ref: r, home, near }]));
 }
 
+const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+export function humanDate(iso: string): string {
+  const day = String(iso).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return Number.isNaN(d.getTime()) ? day : SHORT_DATE.format(d);
+}
+
+export function priorityWord(p: string | null | undefined): string | null {
+  if (!p || p === "none") return null;
+  return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+}
+
 export function dueOf(i: Pick<FlowIssue, "milestone">): string | null {
   const m = i.milestone;
   if (!m) return null;
   return m.dueOn ? `${m.title}, due ${String(m.dueOn).slice(0, 10)}` : m.title;
 }
 
+export function humanDueOf(i: Pick<FlowIssue, "milestone">): string | null {
+  const m = i.milestone;
+  if (!m) return null;
+  return m.dueOn ? `${m.title} · due ${humanDate(m.dueOn)}` : m.title;
+}
+
 export function readyFacts(i: FlowIssue): Seg[][] {
-  const out: Seg[][] = [[`priority: ${i.priority || "none"}`]];
+  const out: Seg[][] = [];
   if (i.unblockedBy.length) out.push(["unblocked by ", ...refList(i.unblockedBy, i.repo)]);
-  const due = dueOf(i);
+  const due = humanDueOf(i);
   if (due) out.push([due]);
   return out;
 }
@@ -158,7 +179,7 @@ export function closureOnly(b: BlockedIssue): boolean {
 
 export function blockedFacts(b: BlockedIssue, shared = false): Seg[][] {
   const segs = shared ? null : blockerSegs(b);
-  return [...(segs ? [segs] : []), [`priority: ${b.priority || "none"}`]];
+  return segs ? [segs] : [];
 }
 
 export function nodeOf(v: FlowView | null, i: Pick<RefLike, "repo" | "number">): GraphNode | null {
@@ -304,7 +325,9 @@ export function readyWhy(queue: readonly Pick<FlowIssue, "wait">[]): string {
   const act = n("act");
   const next = n("next");
   const hold = n("hold");
-  const why = [act ? `${act} ${act === 1 ? "needs" : "need"} you` : "", next ? `${next} ${next === 1 ? "starts" : "start"} next` : "", hold ? `${hold} waiting` : ""].filter(Boolean);
+  const offered = queue.every((i, k) => tones[k] !== "next" || i.wait?.kind === "offerNext");
+  const starts = offered ? "offered" : next === 1 ? "starts" : "start";
+  const why = [act ? `${act} ${act === 1 ? "needs" : "need"} you` : "", next ? `${next} ${starts} next` : "", hold ? `${hold} waiting` : ""].filter(Boolean);
   return why.length === 1 ? why[0]! : `${queue.length} · ${why.join(", ")}`;
 }
 

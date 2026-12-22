@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowTicket } from "../api/generated/FlowTicket";
 import { boardState, card, flowView } from "../test/fixtures";
 import { at, blocked, issue, ref, wait } from "../test/flow";
-import { mountPane, node, NOW, rollup, ticket } from "../test/tickets";
+import { mountPane, minsAgo, node, NOW, rollup, ticket } from "../test/tickets";
 import { GraphPane } from "../graph/Graph";
 import { FlowQueue } from "./FlowQueue";
 import { QueueLead } from "./QueueLead";
@@ -118,7 +118,58 @@ describe("Queue map", () => {
     expect(path).toHaveTextContent("widgets#6");
     expect(document.querySelector(".ql-item")).toHaveAttribute("data-key", id(4));
     await user.click(within(path).getByRole("button", { name: /Trace acme\/widgets#2/ }));
-    expect(path).toHaveTextContent("1 further downstream");
+    expect(path).toHaveTextContent("1 downstream");
+  });
+
+  it("marks idle slots past the stall threshold in violet and sorts longest idle ahead of active slots", async () => {
+    const oldIdle = ticket(1, { status: "idle", workers: [], upAt: minsAgo(5 * 24 * 60), lastProgressAt: minsAgo(5 * 24 * 60) });
+    const freshRun = ticket(2, { status: "running", workers: [], upAt: minsAgo(10), lastProgressAt: minsAgo(2) });
+    const overFlow = flowView({
+      active: 2, maxTickets: 1, free: 0, running: [slot(1), slot(2)],
+      queue: [], blocked: [],
+      capacity: { ...flow.capacity!, flow: { used: 2, cap: 1, free: 0 }, free: 0, heldBy: "flow" },
+      graph: { nodes: [node(1, "one"), node(2, "two")], edges: [], warnings: [] },
+    });
+    await mountPane(<QueueLead />, boardState({ flow: true, stallThresholdMins: 240, tree: [oldIdle, freshRun], cards: [] }), { flow: overFlow });
+    const buttons = within(screen.getByRole("group", { name: "Tickets occupying flow slots" })).getAllByRole("button");
+    expect(buttons[0]).toHaveAttribute("data-stale");
+    expect(buttons[0]).toHaveClass("s-pause");
+    expect(buttons[0]).toHaveTextContent(/Idle \d+d/);
+    expect(buttons[1]).toHaveTextContent("Run");
+    expect(document.querySelector(".qm")).toHaveAttribute("data-over");
+    expect(document.querySelector(".ql-used")).toHaveTextContent("2/1 1 over");
+  });
+
+  it("does not repeat the selected slot title in the bottleneck strip when both are the same issue", async () => {
+    const solo = flowView({
+      active: 1, maxTickets: 2, free: 1, running: [slot(1)],
+      queue: [], blocked: [waits(2, 1)],
+      graph: { nodes: [node(1, "one", { title: "Split sync engine" }), node(2, "one", { ticket: null })], edges: [], warnings: [] },
+    });
+    await mountPane(<QueueLead />, boardState({ flow: true, tree: [ticket(1, { status: "running", title: "Split sync engine" })], cards: [] }), { flow: solo });
+    const focus = document.querySelector(".qm-focus-bar")!;
+    expect(within(focus.querySelector<HTMLElement>(".qm-info")!).getAllByText("Split sync engine")).toHaveLength(1);
+    expect(within(focus.querySelector<HTMLElement>(".qp")!).getByText("Split sync engine")).toHaveClass("qp-own-t");
+    expect(within(screen.getByRole("region", { name: "Issue dependencies" })).getByText("1 unblocked on close")).toBeInTheDocument();
+  });
+
+  it("names the change a merge gate waits on", async () => {
+    const gate = card({ kind: "gate", ticket: "th-2", label: "widgets#2", text: "Merge gate: PR #152 is green. Merge?", prUrl: "https://github.com/acme/widgets/pull/152" });
+    await mountPane(<QueueLead />, { ...state, cards: [gate] }, { flow });
+    expect(screen.getByRole("button", { name: /Show acme\/widgets#2/ })).toHaveTextContent("Merge #152");
+  });
+
+  it("says the next issue once, in its queue row, and shows what each blocker is doing", async () => {
+    await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow });
+    const lead = document.querySelector<HTMLElement>(".ql-answer")!;
+    expect(lead).toHaveAttribute("data-echo");
+    expect(lead.querySelector(".ql-main")).toHaveClass("sr");
+    expect(lead.querySelector(".ql-main a, .ql-main button")).toBeNull();
+    const row = document.querySelector<HTMLElement>(`.fq-row[data-key="${id(4)}"]`)!;
+    expect(row).toHaveAttribute("data-first", "hold");
+    expect(row.querySelector(".fq-first")).toHaveTextContent("Up next");
+    expect(within(row).getByRole("button", { name: /Inspect widgets#4/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Dependencies/ })).toHaveLength(1);
   });
 
   it("draws only the tickets that take a flow slot", async () => {
@@ -159,6 +210,24 @@ describe("Queue map", () => {
   it("makes no capacity or release prediction from a stale read", async () => {
     await mountPane(<QueueLead />, state, { flow: { ...flow, stale: true } });
     expect(screen.getByText(/Order unconfirmed/)).toBeInTheDocument();
-    expect(document.querySelector(".qm, .qp")).toBeNull();
+    expect(document.querySelector(".qm-cell, .qp, .ql-used")).toBeNull();
+    expect(document.querySelector(".qm-head")).toHaveTextContent(/^Flow slots unknown$/);
+  });
+
+  it("keeps a bottleneck with many dependents to a few names until you ask for the rest", async () => {
+    const held = Array.from({ length: 20 }, (_, k) => k + 10);
+    const wide = flowView({
+      active: 1, maxTickets: 2, free: 1, running: [slot(1)],
+      queue: [], blocked: held.map((n) => waits(n, 1)),
+      graph: { nodes: [node(1, "one"), ...held.map((n) => node(n, "one", { ticket: null }))], edges: [], warnings: [] },
+    });
+    const { user } = await mountPane(<QueueLead />, state, { flow: wide });
+    const path = screen.getByRole("region", { name: "Issue dependencies" });
+    const names = () => within(path).getAllByRole("button", { name: /^Trace / });
+    expect(path).toHaveTextContent("20 unblocked on close");
+    expect(names()).toHaveLength(2);
+    await user.click(within(path).getByRole("button", { name: "Show 18 more" }));
+    expect(names()).toHaveLength(20);
+    expect(path).toHaveFocus();
   });
 });
