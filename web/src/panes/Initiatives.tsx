@@ -159,6 +159,44 @@ function InvCells({ x, on, inspect, trace, project }: {
   );
 }
 
+function MoreInvestigations({ list, keys, show }: {
+  list: RefObject<HTMLUListElement | null>;
+  keys: string;
+  show: (row: HTMLElement) => void;
+}) {
+  const [more, setMore] = useState(0);
+  const unseen = useRef(new Set<HTMLElement>());
+  useLayoutEffect(() => {
+    const root = list.current?.closest(".pane-body");
+    if (!root || !list.current || typeof IntersectionObserver === "undefined") return;
+    const hidden = unseen.current;
+    const watch = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const row = e.target as HTMLElement;
+        if (e.intersectionRatio < .99) hidden.add(row);
+        else hidden.delete(row);
+      }
+      setMore(hidden.size);
+    }, { root, threshold: .99 });
+    const rows = list.current.querySelectorAll("[data-inv]");
+    for (const row of rows) watch.observe(row);
+    return () => {
+      watch.disconnect();
+      hidden.clear();
+    };
+  }, [keys, list]);
+  if (!more) return null;
+  const reveal = () => {
+    const next = [...(list.current?.querySelectorAll<HTMLElement>("[data-inv]") ?? [])].find(el => unseen.current.has(el));
+    if (next) show(next);
+  };
+  return (
+    <button type="button" className="ini-inv-more" onClick={reveal} aria-label={`Show ${more} more ${more === 1 ? "investigation" : "investigations"}`}>
+      {more} more <Icon name="chevron" small />
+    </button>
+  );
+}
+
 function Investigate({
   items,
   projects,
@@ -182,6 +220,25 @@ function Investigate({
 }) {
   const trace = useTraceOnGraph();
   const head = useId();
+  const controller = useContext(WorkbenchContext);
+  const list = useRef<HTMLUListElement>(null);
+  const opened = useRef<HTMLElement | null>(null);
+  const show = (row: HTMLElement) => {
+    if (!controller) return;
+    opened.current = row;
+    controller.maximize("initiatives");
+    requestAnimationFrame(() => {
+      if (row.isConnected && controller.isMaximized("initiatives")) focusStop(row);
+    });
+  };
+  useLayoutEffect(() => {
+    if (!heading || !opened.current) return;
+    if (opened.current === document.activeElement) {
+      const title = heading.ownerDocument.getElementById(head);
+      if (title) focusStop(title, { preventScroll: true });
+    }
+    opened.current = null;
+  }, [heading, head]);
   if (!items.length && !t3) return null;
   const tally = pinned ? invTally(items.filter((x) => !x.gone).map((x) => x.x)) : "";
   const title = (
@@ -194,10 +251,15 @@ function Investigate({
     <>
       {pinned ? title : null}
       <section className="ini-inv" aria-labelledby={head}>
-        {pinned ? null : heading ? createPortal(title, heading) : title}
+        {pinned ? null : heading ? createPortal(
+          <div className="ini-inv-bar">
+            {title}
+            <MoreInvestigations list={list} show={show} keys={JSON.stringify(items.filter(x => !x.gone).map(x => x.key))} />
+          </div>, heading,
+        ) : title}
         {asOf ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{asOf}</p> : null}
         {t3 ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{t3}</p> : null}
-        <ul className="ini-inv-list">
+        <ul className="ini-inv-list" ref={list}>
           {items.map(({ key, x, gone }) => {
             if (gone) {
               return (

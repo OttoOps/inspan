@@ -400,7 +400,16 @@
   display: grid; grid-template-columns: minmax(0, min(50%, 612px)) minmax(0, 1fr); column-gap: 22px;
   align-items: stretch; row-gap: 0;
 }
-.pane-slot > .ini-inv-hd { margin-inline-end: auto; color: var(--fg-2); }
+.ini-inv-bar { display: flex; align-items: center; margin-inline-end: auto; }
+.ini-inv-bar .ini-inv-hd { color: var(--fg-2); }
+.ini-inv-more {
+  display: inline-flex; align-items: center; gap: 3px; min-height: 32px; padding: 0 6px;
+  color: var(--accent); background: transparent; border: 0; border-radius: var(--r-sm);
+  font: 600 13px/18px var(--sans); cursor: pointer;
+}
+.ini-inv-more:hover { background: var(--surface-hover); }
+.ini-inv-more .ico { transform: rotate(-90deg); }
+@media (pointer: coarse) { .ini-inv-more { min-height: 44px; } }
 .ini-pane[data-pattern="split"] :is(.ini-inv, .ini-tab, .ini-inv-list, tbody) {
   display: grid; grid-template-rows: subgrid; grid-row: 1 / -1; min-width: 0;
 }
