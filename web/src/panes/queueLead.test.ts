@@ -111,7 +111,7 @@ describe("queue landing summary", () => {
       topBottleneck: { issueId: "acme/widgets#5", initiativeId: "", directCount: 2, directIssues: [], transitiveCount: 2, transitiveIssues: [], crossScopeIssues: [] },
     });
     const l = lead(v);
-    expect(l).toMatchObject({ kind: "blocked", line: "Nothing can start yet: 2 issues wait on other work, and 2 runs are open.", waiting: 2, openRuns: 2, runs: 3 });
+    expect(l).toMatchObject({ kind: "blocked", line: "No issues ready: 2 issues wait on other work, and 2 runs are open.", waiting: 2, openRuns: 2, runs: 3 });
     expect(l.bottleneck?.label).toBe("widgets#5");
     expect(l.holds).toBe("2 issues");
     const one = { ...v, topBottleneck: { ...v.topBottleneck!, directCount: 1, directIssues: ["acme/widgets#4"], transitiveCount: 1, transitiveIssues: ["acme/widgets#4"] } };
@@ -129,7 +129,7 @@ describe("queue landing summary", () => {
       { wait: { ...pair, targets: [at.issue(5), at.issue(6, "other/widgets")] } },
       { blockers: [{ ...ref(5), url: "" }, ref(6)] },
     ]) expect(lead({ ...one, blocked: [{ ...row, ...extra }] }).blockers).toBeNull();
-    expect(lead({ ...v, blocked: [blocked(4)], runs: [] }).line).toBe("Nothing can start yet: 1 issue waits on other work.");
+    expect(lead({ ...v, blocked: [blocked(4)], runs: [] }).line).toBe("No issues ready: 1 issue waits on other work.");
   });
 
   it("keeps a held next issue but drops its slot promise when the read turns stale", () => {
@@ -212,7 +212,7 @@ describe("what holds the queue", () => {
   });
 
   it("splits a line into its headline and its reason without losing a character", () => {
-    expect(splitLine("Nothing can start yet: 3 issues wait on other work.")).toEqual(["Nothing can start yet", ": ", "3 issues wait on other work."]);
+    expect(splitLine("No issues ready: 3 issues wait on other work.")).toEqual(["No issues ready", ": ", "3 issues wait on other work."]);
     expect(splitLine("Ready. Waits until a ticket finishes: 2 of 2 in use.")).toEqual(["Ready", ". ", "Waits until a ticket finishes: 2 of 2 in use."]);
     expect(splitLine("Reading the flow queue.")).toEqual(["Reading the flow queue.", "", ""]);
   });

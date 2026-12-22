@@ -68,7 +68,7 @@ export const LEAD_OFF = "Flow is off";
 
 function waitLine(blocked: number, runs: number): string {
   const held = `${plural(blocked, "issue waits", "issues wait")} on other work`;
-  return runs ? `Nothing can start yet: ${held}, and ${plural(runs, "run is", "runs are")} open.` : `Nothing can start yet: ${held}.`;
+  return runs ? `No issues ready: ${held}, and ${plural(runs, "run is", "runs are")} open.` : `No issues ready: ${held}.`;
 }
 
 const OTHER_ISSUE: ReadonlySet<WaitKind> = new Set(["blocker", "moreBlockers", "unresolved", "cycle", "parentHeld"]);

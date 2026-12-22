@@ -255,7 +255,7 @@ test("fills and frees only the changed flow slot, with no motion on refresh or r
     await pane(page, "flow").getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
     await expect.poll(forcedReads).toBe(before + 1);
     await expect(meter.locator("[data-busy]")).toHaveCount(used);
-    await expect(page.locator(".ql-used")).toHaveText(`${used}/2 used`);
+    await expect(page.locator(".ql-used")).toHaveText(used === 2 ? "2/2 full" : `${used}/2 used`);
     await meter.evaluate(async (bar) => {
       await new Promise(requestAnimationFrame);
       await Promise.allSettled(bar.getAnimations({ subtree: true }).map((a) => a.finished));
@@ -861,7 +861,7 @@ for (const size of SIZES) {
       await serveQueue(page, busy({ ready: 0 }));
       await page.goto("#queue");
       const l = lead(page);
-      await expect(l.locator('[data-part="outcome"]')).toHaveText("Nothing can start yet: 19 issues wait on other work, and 3 runs are open.");
+      await expect(l.locator('[data-part="outcome"]')).toHaveText("No issues ready: 19 issues wait on other work, and 3 runs are open.");
       await expect(l.getByRole("button", { name: "Top bottleneck widgets#5: inspect it" })).toBeVisible();
       await landing(page);
       await l.getByRole("button", { name: /waiting on other work/ }).click();

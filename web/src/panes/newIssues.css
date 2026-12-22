@@ -170,6 +170,8 @@ a.ni-btn, a.ni-btn:hover { color: var(--fg); text-decoration: none; }
 .ni-err .ni-btn { height: 26px; }
 
 .ni-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ni-empty [data-sorted] { display: flex; align-items: center; gap: 6px; font: 600 14px/20px var(--sans); color: var(--fg); }
+.ni-empty [data-sorted] .ico { color: var(--done); }
 
 @container pane (max-width: 560px) {
   .ni-hd { padding-inline-end: 4px; }
