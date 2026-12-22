@@ -108,7 +108,7 @@ function collectOpenPrs(open: readonly Ticket[]) {
       const st = (pr.state || "open").toLowerCase();
       if (st === "merged" || st === "closed") continue;
       record(pr.url, prVerdict(pr), pr.readiness?.checks);
-      const repo = (t.repo ?? "").split("/").at(-1) ?? "";
+      const repo = /([^/]+)\/(?:-\/)?(?:pull|merge_requests|pull-requests)\/\d/.exec(pr.url)?.[1] ?? (t.repo ?? "").split("/").at(-1) ?? "";
       names.set(pr.url, `${repo}${changeNum(pr)}`);
     }
   }

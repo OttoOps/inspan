@@ -155,7 +155,7 @@ export function TriageFocus({
               </span>
               {st.word !== "open" || covers.length > 0 ? <Mark state={st.mark} word={st.word} pill /> : null}
               <span className="nf-age num" data-band={ageShape.band} title={stamp(when) ?? local ?? undefined}>
-                {i.dismissed ? `Dismissed ${ago || clock(local)}` : ago ? `Filed ${ago} ago` : clock(local)}
+                {i.dismissed ? `Dismissed ${ago || clock(local)}` : ago ? `Filed ${ago === "now" ? "just now" : `${ago} ago`}` : clock(local)}
               </span>
             </div>
             <h3 className="nf-title">{i.title || i.label}</h3>

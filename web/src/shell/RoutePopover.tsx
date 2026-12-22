@@ -17,7 +17,7 @@ export function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
     if (!el) return;
     const fit = () => {
       el.style.setProperty("--shift", "0px");
-      el.style.setProperty("--lift", "0px");
+      el.style.setProperty("--raise", "0px");
       const box = el.getBoundingClientRect();
       const over = Math.max(box.right, box.left + el.offsetWidth) - (document.documentElement.clientWidth - EDGE);
       if (over > 0) el.style.setProperty("--shift", `${Math.ceil(over)}px`);
@@ -25,7 +25,7 @@ export function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
       const want = Math.min(el.scrollHeight, MIN_ROOM, window.innerHeight - 2 * EDGE);
       const anchor = el.parentElement?.querySelector("button")?.getBoundingClientRect().bottom ?? 0;
       const lift = Math.max(0, Math.min(want - below, box.top - Math.max(EDGE, anchor + 4)));
-      if (lift > 0) el.style.setProperty("--lift", `${Math.ceil(lift)}px`);
+      if (lift > 0) el.style.setProperty("--raise", `${Math.ceil(lift)}px`);
       el.style.setProperty("--room", `${Math.max(0, Math.floor(below + lift))}px`);
     };
     refit.current = fit;

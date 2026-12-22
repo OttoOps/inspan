@@ -63,11 +63,13 @@ export function askedPr(card: PlacedCard, t: Ticket): LivePr | null {
   return prs.find((p) => said.has(prIdentity(p.url))) ?? null;
 }
 
+const moved = (pr: LivePr | null, head: string | null) => !!head && !!pr?.head && !pr.head.startsWith(head) && !head.startsWith(pr.head);
+
 export function mergeChecks(pr: LivePr | null, head: string | null): Check[] {
   const r = pr?.readiness;
   const out: Check[] = [];
   const unknown: string[] = [];
-  if (head && pr?.head && !pr.head.startsWith(head) && !head.startsWith(pr.head)) out.push({ sign: "fail", word: `New commits since ${head.slice(0, 7)}` });
+  if (moved(pr, head)) out.push({ sign: "fail", word: `New commits since ${head?.slice(0, 7)}` });
   if (r?.checks === "passing") out.push({ sign: "pass", word: "Checks pass" });
   else if (r?.checks === "failing") out.push({ sign: "fail", word: "Checks failing" });
   else if (r?.checks === "pending") out.push({ sign: "run", word: "Checks running" });
@@ -89,7 +91,7 @@ export function mergeChecks(pr: LivePr | null, head: string | null): Check[] {
 
 function mergeVerdict(pr: LivePr | null, head: string | null): Verdict {
   if (!pr) return NOT_KNOWN;
-  if (head && pr.head && !pr.head.startsWith(head) && !head.startsWith(pr.head)) return { mark: "alert", word: "Changed since it asked", ready: false };
+  if (moved(pr, head)) return { mark: "alert", word: "Changed since it asked", ready: false };
   const said = prVerdict(pr);
   const checks = pr.readiness?.checks;
   if (said === "ready" && checks !== "failing" && checks !== "pending" && checks !== "passing") return NO_CHECKS;
@@ -118,7 +120,7 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export function factsOf(card: PlacedCard, url: string | null, tree: readonly JsonValue[]): Facts {
   if (isMergeGate(card)) {
     const pr = treePr(url, tree);
-    const head = /\bat (?:head )?([0-9a-f]{7,40})\b/i.exec(card.text)?.[1] ?? null;
+    const head = /\bat (?:head )?([0-9a-f]{7,40})\b/i.exec(card.text)?.[1]?.toLowerCase() ?? null;
     return { verdict: mergeVerdict(pr, head), checks: mergeChecks(pr, head) };
   }
   const kind = tileKind(card);

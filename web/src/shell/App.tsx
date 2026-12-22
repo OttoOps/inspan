@@ -25,7 +25,7 @@ import { SKIN_WORD, type PrefStorage, type Prefs, type PrefsPatch } from "../the
 import { ThemeLibrary } from "../theme/library";
 import type { PickTarget } from "../theme/picker";
 import { PrefsContext } from "../theme/PrefsContext";
-import { singleKey } from "./keys";
+import { singleKey, setChord } from "./keys";
 import { lazyPart, PartGuard } from "./lazy";
 import { settingsWaiting } from "../settings/stashKey";
 import { loadShortcuts } from "./shortcuts";
@@ -574,6 +574,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
         const to = VIEWS.find((v) => v.go === e.key);
         window.clearTimeout(gWait.current);
         gWait.current = 0;
+        setChord(false);
         const pane = GO_PANES[e.key];
         const by = GROUP_KEYS[e.key];
         if ((to || pane || by) && composerOpen) closeComposer(true);
@@ -592,7 +593,11 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
       }
       if (e.key === "g") {
         window.clearTimeout(gWait.current);
-        gWait.current = window.setTimeout(() => (gWait.current = 0), G_MS);
+        setChord(true);
+        gWait.current = window.setTimeout(() => {
+          gWait.current = 0;
+          setChord(false);
+        }, G_MS);
         return;
       }
       if (e.key === FOCUS_KEY && (canFocus || focusOnRef.current) && singleKey(e, ".insp")) {
@@ -657,7 +662,13 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [prefs.theme, setPrefs, themes, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer, canFocus, toggleFocus]);
-  useEffect(() => () => window.clearTimeout(gWait.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(gWait.current);
+      setChord(false);
+    },
+    [],
+  );
 
   const store = useBoardStore();
   const seek = useRef(0);

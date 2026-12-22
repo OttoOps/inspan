@@ -239,7 +239,7 @@ a.hbtn { text-decoration: none; }
 .t-full { color: var(--fg); font-weight: 700; }
 .cap-pop {
   width: 392px; gap: 14px; padding: var(--sp-lg);
-  translate: calc(-1 * var(--shift, 0px)) calc(-1 * var(--lift, 0px)); max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain;
+  translate: calc(-1 * var(--shift, 0px)) calc(-1 * var(--raise, 0px)); max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain;
 }
 .cap-pop .lead-s { margin-top: 4px; }
 .cap-line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-sm); color: var(--fg-2); font: var(--w-ui) var(--fs-text)/18px var(--sans); }
@@ -299,7 +299,7 @@ a.hbtn { text-decoration: none; }
 .rdot[data-status="unread"] { background: linear-gradient(90deg, var(--fg-3) 50%, transparent 50%); border: 1.5px solid var(--fg-3); }
 .rdot[data-status="limited"] { background: var(--red); border-radius: 1px; }
 .rdot[data-status="unknown"] { background: transparent; border: 2px solid var(--fg-3); }
-.route-pop { translate: calc(-1 * var(--shift, 0px)) calc(-1 * var(--lift, 0px)); max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain; }
+.route-pop { translate: calc(-1 * var(--shift, 0px)) calc(-1 * var(--raise, 0px)); max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain; }
 .route[data-open]::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }
 .rrow { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 2px 8px; align-items: center; }
 .rrow .why { grid-column: 2; }

@@ -781,6 +781,13 @@ describe("Inspector drawer", () => {
     expect(needs.queryByText(/^Your call on/)).toBeNull();
   });
 
+  it("warns beside Merge when the card names more than one pull request", async () => {
+    const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", options: ["merge", "hold"], text: "PR #991 at d4db97c is green. PR #992 is green too. Merge or hold?" });
+    const { user } = await mount({ tree: [ticket(12)], cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    expect(drawer().querySelector(".insp-dc-unsure")).toHaveTextContent("See Full message.");
+  });
+
   it("shows the same specific review and both consequences as answerable choices on the ticket", async () => {
     const text = "decide each open review finding: fix it, or ship as is";
     const c = card({ ticket: "th-12", text, options: ["fix it", "ship as is"],

@@ -272,12 +272,11 @@ export function NeedsCalm({
 
   if (mode === "offline") {
     const stamp = offlineStamp(lastLiveAt);
-    const label = offline ? "Offline. Decisions unconfirmed." : "Snapshot stale. Decisions unconfirmed.";
     return (
       <div className="cm-needs" data-mode="offline" data-phone={phone ? "" : undefined} data-fit-row="">
         <p className="pane-note nc-none cm-verdict" role="status" tabIndex={-1} {...freeMark}>
           <CalmMark kind="offline" />
-          <span className="cm-verdict-text">{label}</span>
+          <span className="cm-verdict-text">Offline. Decisions unconfirmed.</span>
           {stamp ? <span className="cm-sub num">{stamp}</span> : null}
         </p>
       </div>
@@ -436,7 +435,8 @@ export function NeedsCalm({
               {away.events.length > 0 ? <AwayPulse events={away.events} /> : <Glyph state="done" />}
               <span className="num">{away.merges} merged · {away.windowMins === 60 ? "1h" : `${away.windowMins}m`}</span>
             </button>
-          ) : away.doneToSettle > 0 ? (
+          ) : null}
+          {away.doneToSettle > 0 && nextAction?.kind !== "settle" ? (
             <StatusChip state="pr-green" text={`${away.doneToSettle} to settle`} onClick={() => reveal("finished")} />
           ) : null}
           {moving.workers > 0 ? (

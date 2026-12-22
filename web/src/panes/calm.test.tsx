@@ -118,7 +118,7 @@ describe("calm board model", () => {
     expect(s.away.landed).toEqual(["ledger#305"]);
     expect(s.moving.workers).toBe(2);
     expect(s.moving.prsFailing).toBe(1);
-    expect(s.moving.broken).toBe("#410 CI failing");
+    expect(s.moving.broken).toBe("atlas#410 CI failing");
     expect(s.moving.prsReady).toBe(1);
     expect(s.moving.nextWake?.count).toBe(1);
     expect(s.nextAction).toEqual({ kind: "triage", label: "Triage 5 reports", count: 5, pane: "newIssues" });

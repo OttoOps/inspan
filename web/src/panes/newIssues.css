@@ -282,6 +282,7 @@
   padding: 5px 10px 5px 6px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
   cursor: pointer;
+  touch-action: pan-y;
   transform: translateX(var(--swipe-x, 0px));
 }
 .ni-row:last-child { border-bottom: 0; }

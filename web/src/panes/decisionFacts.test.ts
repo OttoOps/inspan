@@ -43,6 +43,13 @@ describe("decision facts", () => {
     expect(checks[0]).toEqual({ sign: "fail", word: "New commits since d4db97c" });
   });
 
+  it("reads a head the card writes in capitals as the same commit", () => {
+    const shouted = { ...gate, text: gate.text.replace("d4db97c", "D4DB97C") };
+    expect(shouted.text).not.toBe(gate.text);
+    const { verdict } = factsOf(shouted, url, [ticket(12, { pr: pr(81, { verdict: "ready", head: "d4db97c0000", readiness: clean }) })]);
+    expect(verdict.word).toBe("Ready to merge");
+  });
+
   it("says so when the board has no state for the pull request", () => {
     expect(factsOf(gate, url, []).verdict).toEqual({ mark: "unknown", word: "PR state not known", ready: false });
     expect(factsOf(gate, null, []).checks).toEqual([{ sign: "unknown", word: "Checks, conflicts, review and size not known" }]);

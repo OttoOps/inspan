@@ -9,6 +9,14 @@ export function modalOpen(doc: Document = document, except?: string): boolean {
   return [...doc.querySelectorAll('[aria-modal="true"]:not([hidden]), dialog[open]')].some((el) => !except || !el.matches(except));
 }
 
+let chord = false;
+
+export function setChord(open: boolean): void {
+  chord = open;
+}
+
+export const chordOpen = (): boolean => chord;
+
 const holds = new Set<() => boolean>();
 
 export function holdKeys(when: () => boolean): () => void {

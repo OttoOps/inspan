@@ -4,6 +4,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { RunCard } from "../api/generated/RunCard";
 import { DEFAULT_UNDO_SECS } from "../api/undo";
 import { useOpenRun } from "../graph/RunDialog";
+import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useAnswerDetail, useAnswerWhy } from "../panes/AnswerDetail";
 import { BehindLine, Checks, FateGlyph, VerdictMark } from "../panes/Decision";
@@ -28,7 +29,7 @@ import {
   tilePr,
   untok,
 } from "../panes/needs";
-import { ThreadLink } from "../panes/NeedsYou";
+import { boardPrUrl, ThreadLink } from "../panes/NeedsYou";
 import { RefText, RefTime } from "../panes/RefChip";
 import { useBoard, useBoardStore } from "../store/react";
 import { cardLabel, cardView, type Ctx } from "./model";
@@ -153,7 +154,10 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
   const k = cardView(c);
   const ask = useMemo(() => parseAsk(c), [c]);
   const pill = useMemo(() => tilePr(c), [c]);
-  const decision = useMemo(() => decisionOf(c, pill, ctx.board.tree), [c, pill, ctx.board.tree]);
+  const decision = useMemo(() => {
+    const url = pill?.tok && !pill.url ? boardPrUrl(ctx.board, { ...pill, tok: pill.tok }) : null;
+    return decisionOf(c, pill, ctx.board.tree, url);
+  }, [c, pill, ctx.board]);
   const facts = useMemo(() => factsOf(c, decision.url, ctx.board.tree), [c, decision.url, ctx.board.tree]);
   const behind = useMemo(() => (within ? null : behindOf(c, ctx.fx, ctx.board.tree)), [within, c, ctx.fx, ctx.board.tree]);
 
@@ -281,6 +285,14 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
             )}
             {headSha ? <span className="insp-dc-sha num">{`Head ${headSha}`}</span> : null}
           </p>
+          {decision.sure ? null : (
+            <p className="insp-dc-unsure">
+              <Icon name="warning" small />
+              <span>
+                {decision.text} <span className="nc-target-see">See Full message.</span>
+              </span>
+            </p>
+          )}
           {why ? (
             <p className="insp-dc-why">
               <RefText text={why} />
