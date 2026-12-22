@@ -2092,10 +2092,14 @@ than these figures, and inspan doesn't check it on a Mac.
   that fails its check.
 - **Reuse and retry.** A repeated install fetches nothing. An interrupted
   download keeps what arrived, and a retry resumes it. A successful install
-  deletes the archives it used, so a repair works offline only when the
-  verified archives are already in `unridden/downloads`, left by a failed or
-  cancelled job or copied there under their SHA-256 names. A cancelled or
-  failed install leaves the last working runtime and models in place.
+  deletes the archives it used, so a repair reuses archives only when the
+  verified ones are already in `unridden/downloads`, left by a failed or
+  cancelled job or copied there under their SHA-256 names. On the default
+  `linked` server those are the worker bundle and the model files, and a
+  repair with all of them cached needs no network. On the legacy `python`
+  server path, `uv` still builds the environment and can download CPython and
+  packages itself unless its own cache has them. A cancelled or failed install
+  leaves the last working runtime and models in place.
 - **Upgrades.** This release moves Sidepull from 0.5.0 to 0.6.1. A runtime
   built from older pins no longer counts as installed, so Local answers `unavailable` until **Repair runtime** in
   Settings, or any install, builds the new one. The model files stay when

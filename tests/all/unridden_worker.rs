@@ -1274,16 +1274,6 @@ mod linked {
         jiff::Timestamp::now().to_zoned_datetime(zone).date()
     }
 
-    fn find_socket(root: &std::path::Path) -> PathBuf {
-        for entry in std::fs::read_dir(root.join("run")).unwrap().flatten() {
-            let candidate = entry.path().join("api.sock");
-            if candidate.exists() {
-                return candidate;
-            }
-        }
-        panic!("no worker socket under {}", root.join("run").display());
-    }
-
     fn native_events(dir: &std::path::Path) -> Vec<Value> {
         std::fs::read_to_string(dir.join("events.jsonl"))
             .unwrap_or_default()
@@ -1742,7 +1732,7 @@ mod linked {
         assert_eq!(classify(f, "Running tests after opting out").await, "testing");
         assert!(wf.api_usage("unridden", None).unwrap().rubrics.get(inspan::activity::RUBRIC).is_some_and(|n| *n >= 1));
         assert_eq!(prepared_calls(wf), before);
-        let socket = find_socket(&f.root());
+        let socket = f.manager.worker_socket().unwrap();
         let path = format!("{}?day={}", inspan::unridden_prepared::route(), today());
         assert_eq!(post_uds(&socket, &path, br#""Running tests""#).await, 404);
         l.no_hosted_request();
@@ -1842,6 +1832,54 @@ mod linked {
     }
 
     #[tokio::test]
+    async fn a_queued_restart_keeps_a_worker_that_matches_the_live_server_again() {
+        let l = Local::new(UnriddenRunConfig::default()).await;
+        let f = &l.f;
+        let original = ready(&l).await;
+        crate::unridden::set_server(f, UnriddenServer::Linked).await;
+        let held = f.manager.hold_worker_ops().await;
+        assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
+        tokio::task::yield_now().await;
+        crate::unridden::set_server(f, UnriddenServer::Python).await;
+        let before = f.manager.worker();
+        drop(held);
+        tokio::task::yield_now().await;
+        let after = {
+            let _queued = f.manager.hold_worker_ops().await;
+            f.manager.worker()
+        };
+        f.manager.shutdown_worker().await;
+        l.no_hosted_request();
+        assert_eq!(before.pid, original.pid);
+        assert_eq!((after.state, after.pid), (WorkerState::Ready, original.pid), "{after:?}");
+    }
+
+    #[tokio::test]
+    async fn the_first_glance_report_after_a_server_switch_waits_for_the_new_worker() {
+        let script = r#"case "$1" in */venv/bin/python) exec "$@";; esac; shift; exec "$0" "$@""#;
+        let run = UnriddenRunConfig {
+            device: "cpu".into(),
+            launcher: vec!["/bin/sh".into(), "-c".into(), script.into(), env!("CARGO_BIN_EXE_inspan").into()],
+            ..Default::default()
+        };
+        let l = Local::new(run).await;
+        let dir = native_fake(&l.f.root().join("runtime").join(&l.f.runtimes()[0]), false);
+        std::fs::write(dir.join("control.json"), json!({ "modelId": GEMMA_API_MODEL }).to_string()).unwrap();
+        ready(&l).await;
+        assert!(native_launches(&dir).is_empty());
+        let (b, mock, client, _keys) = glancing(l, false).await;
+        crate::unridden::set_server(&b.f, UnriddenServer::Linked).await;
+        file_report(&b.f, 41, "Import crashes").await;
+        b.f.h.app.wf.scan_sense();
+        glance_idle(&b.f).await;
+        let metrics = b.f.h.app.wf.sense_metrics();
+        assert_eq!((metrics.calls, metrics.answered, metrics.errors), (1, 1, 0));
+        assert_eq!(native_launches(&dir).len(), 1);
+        assert_eq!((client.asked(), mock.requests()), (0, 0));
+        b.f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
     async fn a_server_switch_replaces_the_running_worker_on_the_next_start() {
         let keys = tempfile::tempdir().unwrap();
         let script = r#"case "$1" in */venv/bin/python) exec "$@";; esac; shift; exec "$0" "$@""#;
@@ -1907,7 +1945,7 @@ mod linked {
             let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
             assert_eq!(usage.rubrics.get(inspan::activity::RUBRIC), Some(&1));
             assert!(usage.rubrics.keys().all(|r| !r.starts_with("activity-p1-")));
-            let socket = find_socket(&f.root());
+            let socket = f.manager.worker_socket().unwrap();
             let path = format!("{}?day={}", inspan::unridden_prepared::route(), today());
             let status = post_uds(&socket, &path, br#""Running tests""#).await;
             assert_eq!(status, 404);
@@ -1931,7 +1969,7 @@ mod linked {
         let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
         assert_eq!(usage.rubrics.get(inspan::activity::RUBRIC), Some(&1));
         assert!(usage.rubrics.keys().all(|r| !r.starts_with("activity-p1-")));
-        let socket = find_socket(&f.root());
+        let socket = f.manager.worker_socket().unwrap();
         let path = format!("{}?day={}", inspan::unridden_prepared::route(), today());
         assert_eq!(post_uds(&socket, &path, br#""Running tests""#).await, 404);
         l.no_hosted_request();

@@ -948,7 +948,7 @@ async fn a_damaged_record_stops_installs_and_keeps_the_runtime() {
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     let runtime = f.runtimes();
     let twice = br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1,"stamp":null},"small":{"file":"c","sha256":"d","size":1,"stamp":null}},"active":null}"#;
-    for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"backup","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"0.4.0-cpu-0123456789abcdef01234567","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1}},"active":null}"#] {
+    for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"backup","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"0.4.0-cpu-0123456789abcdef01234567","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1}},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"0.4.0-cpu-0123456789abcdef01234567","server":"linked","uv":"","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"0.4.0-cpu-0123456789abcdef01234567","server":"linked","source":null,"uv":"","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"0.4.0-cpu-0123456789abcdef01234567","server":"linked","source":"","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"0.4.0-cpu-0123456789abcdef01234567","server":"linked","source":"","uv":null,"worker":"w"},"models":{},"active":null}"#] {
         std::fs::write(f.root().join("install.json"), damaged).unwrap();
         let refused = f.manager.install("large", None).await.unwrap_err();
         assert!(refused.to_string().contains("is damaged"), "{refused}");
@@ -2627,6 +2627,52 @@ async fn switching_to_python_on_a_python_free_runtime_needs_repair_then_provisio
 
 #[cfg(all(unix, feature = "unridden"))]
 #[tokio::test]
+async fn a_linked_worker_that_lost_its_execute_bit_needs_repair() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let old = f.runtimes();
+    let exe = |name: &str| f.root().join("runtime").join(name).join("worker/build/unridden-worker");
+    std::fs::set_permissions(exe(&old[0]), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let status = f.manager.status().await;
+    assert!(status.runtime.is_none() && status.builds_runtime, "{status:?}");
+    assert!(f.h.app.wf.unridden_installed().is_none());
+
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let repaired = f.runtimes();
+    assert_eq!(repaired.len(), 1);
+    assert_ne!(repaired, old);
+    assert_ne!(std::fs::metadata(exe(&repaired[0])).unwrap().permissions().mode() & 0o111, 0);
+    assert!(f.h.app.wf.unridden_installed().is_some());
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
+async fn a_worker_bundle_without_an_executable_worker_installs_nothing() {
+    let mut f = Fixture::new().await;
+    let bundle = tarball(
+        &[("build.json", b"{}", false), ("build/unridden-worker", b"elf", false), ("runtime/libggml.so", b"so", false)],
+        &["build.json", "build", "runtime"],
+    );
+    f.release.put("/worker-noexec.tar.gz", bundle.clone());
+    for w in f.manifest.runtime.workers.iter_mut().filter(|w| w.flavor == Flavor::Cpu) {
+        w.artifact.url = w.artifact.url.replace("/worker-cpu.tar.gz", "/worker-noexec.tar.gz");
+        w.artifact.size = bundle.len() as u64;
+        w.artifact.sha256 = sha(&bundle);
+    }
+    f.h.app.wf.set_unridden(Manager::with(f.root(), f.manifest.clone(), f.host.clone()));
+    f.manager = f.h.app.wf.unridden().unwrap();
+
+    let job = f.install("small").await;
+    let why = job.error.unwrap_or_default();
+    assert_eq!(job.stage, JobStage::Failed, "{why}");
+    assert!(why.contains("has no unridden-worker executable"), "{why}");
+    assert!(f.runtimes().is_empty());
+    assert!(f.h.app.wf.unridden_installed().is_none());
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
 async fn a_server_change_during_a_model_only_install_replaces_nothing() {
     let f = Fixture::new().await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
@@ -2682,7 +2728,7 @@ async fn an_offline_repair_is_served_entirely_from_the_download_cache() {
     let before = fp.downloads();
     let job = fp.install("small").await;
     assert_eq!(job.stage, JobStage::Done, "{job:?}");
-    assert_eq!(fp.downloads(), before, "offline python repair made zero network requests");
+    assert_eq!(fp.downloads(), before, "the offline python repair downloaded no pinned archive");
     assert!(fp.h.app.wf.unridden_installed().is_some());
     assert_ne!(fp.runtimes(), old_py);
 }

@@ -485,14 +485,14 @@ struct RuntimeRecord {
     dir: String,
     #[serde(default = "legacy_runtime")]
     server: UnriddenServer,
-    #[serde(default, with = "absent_as_empty")]
+    #[serde(with = "empty_as_absent")]
     source: Option<String>,
-    #[serde(default, with = "absent_as_empty")]
+    #[serde(with = "empty_as_absent")]
     uv: Option<String>,
     worker: String,
 }
 
-mod absent_as_empty {
+mod empty_as_absent {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
@@ -500,7 +500,7 @@ mod absent_as_empty {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-        Ok(Option::<String>::deserialize(d)?.filter(|v| !v.is_empty()))
+        Ok(Some(String::deserialize(d)?).filter(|v| !v.is_empty()))
     }
 }
 
@@ -993,7 +993,7 @@ impl Manager {
         let current = rt.version == pins.version && rt.commit == pins.commit;
         let worker_ok = WORKER_FILES.iter().all(|f| dir.join(f).is_file());
         let ready = match server {
-            UnriddenServer::Linked => current && worker_ok,
+            UnriddenServer::Linked => current && worker_runs(&dir),
             UnriddenServer::Python => {
                 current
                     && rt.server == UnriddenServer::Python
@@ -1900,13 +1900,14 @@ impl Manager {
                 }
                 let file = files.get(&worker.sha256).ok_or_else(|| anyhow!("{} was not downloaded", worker.id))?;
                 untar(job, file, &dir.join("worker"), 0).await?;
-                for (want, what) in WORKER_FILES
-                    .into_iter()
-                    .zip(["the worker bundle has no build.json", "the worker bundle has no unridden-worker executable"])
-                {
-                    if !dir.join(want).is_file() {
-                        return Err(anyhow!("{what}, so nothing was installed").into());
-                    }
+                if !dir.join(WORKER_FILES[0]).is_file() {
+                    return Err(anyhow!("the worker bundle has no build.json, so nothing was installed").into());
+                }
+                if !worker_runs(dir) {
+                    return Err(anyhow!(
+                        "the worker bundle has no unridden-worker executable, so nothing was installed"
+                    )
+                    .into());
                 }
                 Ok(())
             }
@@ -2461,6 +2462,10 @@ fn hexish(s: &str) -> bool {
 }
 
 const WORKER_FILES: [&str; 2] = ["worker/build.json", "worker/build/unridden-worker"];
+
+fn worker_runs(dir: &Path) -> bool {
+    dir.join(WORKER_FILES[0]).is_file() && crate::platform::is_executable(&dir.join(WORKER_FILES[1]))
+}
 const PYTHON_FILES: [&str; 3] = ["source/uv.lock", "uv/uv", "venv/bin/python"];
 const RUNTIME_FILES: [&str; 4] = ["source/uv.lock", "uv/uv", "worker/build.json", "worker/build/unridden-worker"];
 
