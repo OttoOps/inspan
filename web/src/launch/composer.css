@@ -1,5 +1,5 @@
 .cmp-scrim { position: fixed; inset: 0; z-index: 55; background: rgb(6 9 14 / 0.5); transition: opacity var(--spring-move); }
-.cmp-scrim[data-leaving] { opacity: 0; }
+.cmp-scrim[data-leaving] { z-index: 54; opacity: 0; }
 @starting-style { .cmp-scrim { opacity: 0; } }
 :root[data-theme="light"] .cmp-scrim { background: rgb(15 23 42 / 0.28); }
 
@@ -11,7 +11,7 @@
   border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-pop);
   animation: cmp-in 200ms ease-out; transition: translate var(--spring-move);
 }
-.cmp[data-leaving] { translate: 100%; }
+.cmp[data-leaving] { z-index: 59; translate: 100%; }
 .cmp[hidden] { display: none; }
 @keyframes cmp-in {
   from { transform: translateX(100%); }
