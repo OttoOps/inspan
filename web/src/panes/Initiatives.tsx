@@ -505,6 +505,8 @@ interface ShownRow extends GlanceRow {
   why?: string;
 }
 
+const STOPPED: ReadonlySet<MarkState> = new Set(["fail", "alert", "pause", "wait"]);
+
 function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump; concise: boolean }) {
   const { progress: p, why = "" } = x;
   const asks = x.asks;
@@ -524,7 +526,7 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
         {why ? (
-          <span className={busy ? "ini-why" : "ini-why peek"} title={why}>
+          <span className={busy || STOPPED.has(x.mark) ? "ini-why" : "ini-why peek"} title={why}>
             {reason}
           </span>
         ) : null}

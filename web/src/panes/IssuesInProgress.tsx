@@ -330,6 +330,7 @@ function Worker({
 }
 
 const PR_TROUBLE = new Set(["failing", "CI failing", "conflict"]);
+const STOPPED: ReadonlySet<string> = new Set(["fail", "pause", "wait"]);
 
 function samePill(chip: PrChip, pill: [MarkState, string] | null): boolean {
   return pill?.[0] === "pr-review" ? chip.word === "open" || chip.word === "review" : pill?.[0] === "pr-green" && chip.word === "ready";
@@ -376,8 +377,9 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const first = cards[0];
   const pinned = ctx.pin(r.key);
   const lone = wv.all.length === 1;
+  const troubled = wv.all.some((w) => (w.paused && canPause(w)) || (w.pr?.url !== t.pr?.url && PR_TROUBLE.has(prChip(w.pr)?.word ?? "")));
   const workers = wv.all.length ? (
-    <span className="ix-ws" data-wopen={wopen ? "" : undefined}>
+    <span className="ix-ws" data-rest={troubled ? "" : undefined} data-wopen={wopen ? "" : undefined}>
       {wv.shown.map((w) => (
         <Worker key={w.thread ?? w.label} w={w} t={t} cards={cards} inspect={target ? (worker, from) => open(from, worker) : null} ctx={ctx} />
       ))}
@@ -515,7 +517,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
           <span className="ix-note" data-run="" title={run}>{run}</span>
         ) : null}
         {note && ((!first && !run) || act) ? (
-          <span className="ix-note" title={by ? `${by}: ${note}` : note}>
+          <span className="ix-note" data-rest={STOPPED.has(st) ? "" : undefined} title={by ? `${by}: ${note}` : note}>
             {by ? <span className="ix-by">{by}:</span> : null}
             {by ? ` ${note}` : note}
           </span>

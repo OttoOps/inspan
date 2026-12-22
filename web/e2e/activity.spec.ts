@@ -109,6 +109,20 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+test("reaches a quiet row's earlier updates and full message by touch", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "a mouse shows them on hover");
+  const long = `${"checked every path in the importer and ".repeat(6)}found nothing`;
+  await serveBoard(page, state({ feed: [ev("t1", "widgets#9", 9, "built the parser", 1), ev("t2", "widgets#12", 12, long, 2), ev("t3", "widgets#12", 12, "review started", 5)] }));
+  await openActivity(page);
+  const row = pane(page, "activity").locator(".af-row[data-quiet]");
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button", { name: "Show 1 earlier from widgets#12" }).click();
+  await expect(row.locator(".af-earlier")).toContainText("Review started");
+  await row.getByRole("button", { name: "Show full update from widgets#12" }).click();
+  await expect(row.locator(".af-peek .af-msg")).toContainText("found nothing");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+});
+
 test("links the latest entry to its one pending decision by thread and returns to that entry", async ({ page }) => {
   const cards = gateCards(2).map((card, i) => ({ ...card, id: `c${i}`, ticket: i ? "th-9" : "other-9", label: "widgets#9", text: "Which format?" }));
   await serveBoard(page, state({ cards }));

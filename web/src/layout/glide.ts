@@ -91,8 +91,8 @@ export function useGlide({ root, rows, signature, paused = false, cue, slide = t
         continue;
       }
       if (slide && travels(key, old, spot)) row.animate([{ translate: `${shift(old.x, spot.x)}px ${shift(old.y, spot.y)}px` }, { translate: "0 0" }], timing("move"));
-      if (!word || old.says === spot.says) continue;
-      if (!row.matches(":hover, :focus-within")) turn(word, old.state, spot.state);
+      if (!word || old.says === spot.says || paused || row.matches(":hover, :focus-within")) continue;
+      turn(word.querySelector(".mark-ico") ?? word, old.state, spot.state);
       if (turned.length <= LOUD) afterglow(row, word);
     }
   }, [root, rows, signature, paused, cue, slide, push]);

@@ -702,6 +702,7 @@ describe("Issues in progress pane", () => {
     if (head("repo:acme/widgets").getAttribute("aria-expanded") === "false") await user.click(head("repo:acme/widgets"));
     const approved = within(row("th-50")).getByRole("link", { name: /^PR #70/ });
     expect(approved).toHaveTextContent(/^#70 failing$/);
+    expect(approved.closest(".ix-ws")).toHaveAttribute("data-rest");
     expect(approved.querySelector("[data-mark]")).toHaveAttribute("data-mark", "alert");
     expect(within(row("th-51")).getByRole("link", { name: /^PR #71/ })).toHaveTextContent(/^#71 CI failing$/);
   });

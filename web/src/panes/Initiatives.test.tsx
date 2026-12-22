@@ -181,6 +181,7 @@ describe("Initiatives pane", () => {
     expect(within(r).getByText("Stalled")).toBeInTheDocument();
     expect(r.querySelector(".ini-c-health")).toHaveTextContent(/^Stalled 5h$/);
     expect(r.querySelector(".ini-why")).toHaveTextContent("No progress in 5h. Cause unknown.");
+    expect(r.querySelector(".ini-why")).not.toHaveClass("peek");
     expect(r.querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#12/#13) · no card");
     expect(r.querySelector(".ini-att")).toHaveClass("a-stall");
     expect(screen.getByTestId("summary")).toHaveTextContent(/^1 \(folded: 1 to investigate\)$/);

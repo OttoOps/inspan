@@ -20,7 +20,7 @@
 .fb-cue { display: none; }
 @media (hover: hover) and (min-width: 641px) {
   .fb-pick[data-quiet] { display: flex; align-items: center; gap: 4px; transition: opacity var(--spring-tint); }
-  :root:not([data-labels="on"]) .fbar:not(:hover, :has(:focus-visible)) .fb-pick[data-quiet] { opacity: 0; }
+  :root:not([data-labels="on"]) .fbar:not(:hover, :has(:focus-visible)) .fb-pick[data-quiet] { opacity: 0; pointer-events: none; }
   :root:not([data-labels="on"]) .fb-cue { display: inline-flex; color: var(--fg-2); order: 1; transition: opacity var(--spring-tint); }
   .fbar:is(:hover, :has(:focus-visible)) .fb-cue { opacity: 0; }
   .fb-cue ~ :is(.fb-search, .fb-new, .fb-clear) { order: 2; }

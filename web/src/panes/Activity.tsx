@@ -15,7 +15,7 @@ import { useAttention } from "./attention";
 import { digest, feedTime, isFresh, isRoutine, routineText, sinceOf } from "./digest";
 import { useFeedVisit } from "./feedVisit";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { useInspector } from "./inspect";
+import { isInspected, useInspector } from "./inspect";
 import { useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
 import { Mark } from "./Mark";
@@ -52,7 +52,7 @@ function Line({ f, sub, from, lead = false, event, rest = false }: { f: FeedEntr
   const repeats = label && shown.startsWith(label) && !/\w/.test(shown[label.length] ?? "");
   return (
     <RefTime at={f.iso}>
-      <div className="af-update" data-rest={rest ? "" : undefined}>
+      <div className="af-update" data-rest={rest ? "" : undefined} data-touch={more ? "on" : undefined}>
         <p className="af-msg" title={plain(f.head ?? "") || undefined}>
           {label ? (
             <span className="af-act" data-activity={f.activity} title={`Activity at this update: ${phase}`}>{label}</span>
@@ -112,7 +112,7 @@ interface RowProps {
 }
 
 function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, asleep, jump }: RowProps) {
-  const { inspect } = useInspector();
+  const { current, inspect } = useInspector();
   const board = useBoard((s) => s.board);
   const names = useSense()?.names;
   const f = g.rows[0] as FeedEntry;
@@ -153,6 +153,7 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, as
     <button
       type="button"
       className="af-more af-history"
+      data-rest=""
       aria-expanded={open}
       aria-label={history}
       title={history}
@@ -166,6 +167,7 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, as
       className={quiet ? "af-row peeks" : "af-row"}
       data-quiet={quiet ? "" : undefined}
       data-open={open ? "" : undefined}
+      data-inspected={g.ticket && isInspected(current, { kind: "ticket", key: g.ticket, worker: null }) ? "true" : undefined}
       data-inline={inline ? "" : undefined}
       data-key={g.key}
       data-fresh={fresh ? "" : undefined}
