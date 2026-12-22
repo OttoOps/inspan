@@ -1986,13 +1986,11 @@ async fn an_old_thread_that_is_gone_or_put_away_ends_the_settle_retry() {
     }
 }
 
-#[tokio::test]
-async fn a_move_cut_off_before_it_resumed_the_fork_is_reported_once() {
-    let mut h = moving("auto");
-    let ticket = launch(&h, 69).await["thread"].as_str().unwrap().to_string();
-    limit_stop_on(&h, &ticket);
+async fn cut_off_at(h: &mut H, n: u64, tool: &str) -> String {
+    let old = launch(h, n).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(h, &old);
     let gate = Gate::new();
-    h.fake.fault(Rule::on("t3_thread_send").gate(&gate));
+    h.fake.fault(Rule::on(tool).gate(&gate));
     let app = h.app.clone();
     let pass = tokio::spawn(async move { app.wf.mark_limits().await });
     gate.arrived().await;
@@ -2000,6 +1998,24 @@ async fn a_move_cut_off_before_it_resumed_the_fork_is_reported_once() {
     assert!(pass.await.unwrap_err().is_cancelled());
     h.fake.clear_faults();
     h.reopen();
+    old
+}
+
+#[tokio::test]
+async fn a_move_cut_off_while_settling_the_old_thread_settles_it_without_a_report() {
+    let mut h = moving("auto");
+    let old = cut_off_at(&mut h, 72, "t3_thread_organize").await;
+
+    let actions = mark(&h).await;
+
+    assert!(report_cards(&h).is_empty(), "{actions:?}");
+    assert_eq!((transfers(&h), settles(&h, &old)), (1, 1));
+}
+
+#[tokio::test]
+async fn a_move_cut_off_before_it_resumed_the_fork_is_reported_once() {
+    let mut h = moving("auto");
+    let old = cut_off_at(&mut h, 69, "t3_thread_send").await;
 
     let actions = mark(&h).await;
 
@@ -2008,7 +2024,7 @@ async fn a_move_cut_off_before_it_resumed_the_fork_is_reported_once() {
     assert_eq!(cards[0].ticket.as_deref(), Some("fork:1"));
     assert_eq!(cards[0].link.as_deref(), Some("https://t3/fork:1"));
     assert!(cards[0].text.contains("may not have been resumed"), "{}", cards[0].text);
-    assert_eq!((transfers(&h), settles(&h, &ticket)), (1, 1));
+    assert_eq!((transfers(&h), settles(&h, &old)), (1, 1));
     mark(&h).await;
     assert_eq!(report_cards(&h).len(), 1);
 }

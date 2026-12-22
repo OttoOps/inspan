@@ -376,17 +376,20 @@ impl Wf {
         }
         let mut settle_failed = false;
         if new != *old {
-            let recorded = match self.harness().organize(old, Organize::Settle).await {
-                Ok(()) => self.store.unfinished_move_drop(old),
+            let left = UnfinishedMove { fork: new.clone(), link: link.clone(), resumed: true, report: None };
+            if let Err(e) = self.store.unfinished_move_put(old, &left) {
+                tracing::warn!("moved {old} to {new}, but recording that the fork was resumed failed: {e:#}");
+            }
+            match self.harness().organize(old, Organize::Settle).await {
+                Ok(()) => {
+                    if let Err(e) = self.store.unfinished_move_drop(old) {
+                        tracing::warn!("moved {old} to {new}, but recording that it settled failed: {e:#}");
+                    }
+                }
                 Err(e) => {
                     settle_failed = true;
                     warnings.push(format!("settling the old thread failed, so inspan keeps trying: {e}"));
-                    let left = UnfinishedMove { fork: new.clone(), link: link.clone(), resumed: true, report: None };
-                    self.store.unfinished_move_put(old, &left)
                 }
-            };
-            if let Err(e) = recorded {
-                tracing::warn!("moved {old} to {new}, but recording how far the move got failed: {e:#}");
             }
         }
         let mut out = json!({"moved": true, "from": old, "thread": new, "link": link, "instanceId": picked.instance_id,
