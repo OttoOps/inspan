@@ -2013,6 +2013,31 @@ async fn a_move_cut_off_while_settling_the_old_thread_settles_it_without_a_repor
 }
 
 #[tokio::test]
+async fn a_full_board_delays_the_cut_off_report_but_not_the_settle() {
+    let mut h = moving("auto");
+    let old = cut_off_at(&mut h, 74, "t3_thread_send").await;
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    let messages = || db.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0)).unwrap();
+    for id in inspan::wf::waiting_ids() {
+        let item = inspan::store::WaitingItem { id, text: "held".into(), from: None, link: None, at: T0.into() };
+        h.app.store.waiting_insert(BOARD, &item, None).unwrap();
+    }
+    let before = messages();
+
+    mark(&h).await;
+    mark(&h).await;
+    assert_eq!((settles(&h, &old), messages()), (1, before));
+
+    h.app.store.waiting_resolve(BOARD, "a1", None, T0).unwrap();
+    mark(&h).await;
+    mark(&h).await;
+    let cards: Vec<_> = report_cards(&h).into_iter().filter(|c| c.ticket.as_deref() == Some("fork:1")).collect();
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].text.contains("may not have been resumed"), "{}", cards[0].text);
+    assert_eq!(settles(&h, &old), 1);
+}
+
+#[tokio::test]
 async fn a_failed_resume_is_still_reported_when_the_settle_is_cut_off() {
     let mut h = moving("auto");
     h.fake.fail_tool("t3_thread_send");
