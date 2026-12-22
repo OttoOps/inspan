@@ -2067,10 +2067,12 @@ impl Wf {
         if held.is_empty() {
             return Ok(Vec::new());
         }
-        let mut unchecked = self.unchecked_github_repos();
-        unchecked.extend(self.lost_github_redirects().into_keys());
+        let unchecked = self.unchecked_github_repos();
+        let lost = self.lost_github_redirects();
+        let mut with_lost = lost.clone();
+        with_lost.extend(self.cached_run_renames(&held));
         let maps: Vec<HashMap<String, String>> =
-            [self.cached_run_renames(&held), self.cached_run_renames(held.iter().rev())]
+            [self.cached_run_renames(&held), self.cached_run_renames(held.iter().rev()), with_lost]
                 .into_iter()
                 .chain(held.iter().map(|r| self.cached_run_renames(std::iter::once(r))))
                 .collect();
@@ -2108,7 +2110,7 @@ impl Wf {
                     _ => break,
                 }
             }
-            let reaches = live.contains(&cur) || hops.iter().any(|h| live.contains(h));
+            let reaches = live.contains(&cur) || hops.iter().any(|h| live.contains(h) || lost.contains_key(h));
             if reaches { hops } else { Vec::new() }
         };
         let moved_away: HashSet<String> = held

@@ -6270,9 +6270,7 @@ impl Wf {
                         }
                         v["launched"] = r;
                     }
-                    _ if self.launch_taken(&i.url, i.node.as_deref()) => {
-                        let why = self.launch_deferral(&i.url, i.node.as_deref());
-                        let why = why.unwrap_or("another launch of it is under way");
+                    _ if let Some(why) = self.launch_deferral(&i.url, i.node.as_deref()) => {
                         self.flow_event(&format!("{by} deferred {}: {why}", i.label));
                         v["reason"] = json!(why);
                     }
