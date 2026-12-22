@@ -140,12 +140,13 @@ a.hbtn { text-decoration: none; }
 .ver-btn { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
 .ver-pop { width: max-content; letter-spacing: normal; overflow-wrap: anywhere; }
 .ver-pop:focus { outline: none; }
+.top:has(.ver-pop:not([hidden])) { z-index: 57; }
 .ver-pop[data-tip] { padding: 3px 8px; border-radius: var(--r-sm); font: 600 12px/16px var(--sans); }
 .ver-pop[data-tip]::before { content: ""; position: absolute; inset: -9px 0 auto; height: 9px; }
 @media (pointer: coarse) {
   .ver { inset-block: calc(50% - 22px); }
-  .brand > .ver { inset-inline: -9px; }
-  .brand .ver-pop { left: 9px; }
+  .brand > .ver { inset-inline: -10px -8px; }
+  .brand .ver-pop { left: 10px; }
 }
 .pbtn {
   display: inline-flex; align-items: center; justify-content: center;
