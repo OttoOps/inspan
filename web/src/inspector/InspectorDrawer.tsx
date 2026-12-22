@@ -635,9 +635,30 @@ function TicketHead({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
   );
 }
 
+function useHeldHeight(filled: boolean, held: boolean) {
+  const slot = useRef<HTMLDivElement>(null);
+  const last = useRef(0);
+  useLayoutEffect(() => {
+    const box = slot.current;
+    if (!box) return;
+    box.style.minBlockSize = held && last.current ? `${last.current}px` : "";
+    if (held) return;
+    const note = () => {
+      last.current = parseFloat(getComputedStyle(box).height) || 0;
+    };
+    note();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(note);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [filled, held]);
+  return slot;
+}
+
 function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; left: string; env: Env }) {
   const { ctx } = env;
   const cards = ticketCards(t, ctx, settled);
+  const askSlot = useHeldHeight(cards.length > 0, !!left);
   const workers = sortedWorkers(t, cards);
   const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
   const pr = ticketPr(t, fw, sub.pr);
@@ -722,16 +743,19 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
 
   return (
     <>
-      {left ? <p className="insp-gone">{left}</p> : null}
-
-      {cards.length ? (
-        <Sec uid={env.uid} name="needs" title="Needs you" n={cards.length} quietHead={cards.length === 1}>
-          <ul className="insp-list insp-dc-list">
-            {cards.map((c) => (
-              <CardItem key={c.id} c={c} inspected={sub.card === c.id && isTargetCard(sub, c)} env={env} />
-            ))}
-          </ul>
-        </Sec>
+      {left || cards.length ? (
+        <div ref={askSlot} className="insp-ask-slot">
+          {left ? <p className="insp-gone">{left}</p> : null}
+          {cards.length ? (
+            <Sec uid={env.uid} name="needs" title="Needs you" n={cards.length} quietHead={cards.length === 1}>
+              <ul className="insp-list insp-dc-list">
+                {cards.map((c) => (
+                  <CardItem key={c.id} c={c} inspected={sub.card === c.id && isTargetCard(sub, c)} env={env} />
+                ))}
+              </ul>
+            </Sec>
+          ) : null}
+        </div>
       ) : null}
 
       {actionsBar}
