@@ -259,6 +259,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Dot on the phone section or Menu | New items in that section or an answer waiting in Ask |
 | Drawer grows out of a row | The drawer belongs to that row |
 | The same ticket lights up in every pane | These rows are one piece of work |
+| Branch before a pull request | Open or draft with no check or review running; a clock means one is running |
 | Lines meeting at Flow slots | Each ticket uses one slot. The heavier line traces the ticket selected for details. |
 | Slot marks beside a project | Its occupied flow slots, in the same order as the list above. The outline follows the selected ticket. |
 | Branches from an issue | Issues waiting on it. Only the ones with no other known condition count as released when it closes. |

@@ -44,7 +44,7 @@ export function prChecks(pr: TreePr | null | undefined): [MarkState, string][] {
   const r = pr?.readiness;
   if (!r) return [];
   const out: [MarkState, string][] = [];
-  if (r.isDraft) out.push(["pr-review", "Draft"]);
+  if (r.isDraft) out.push(["pr-open", "Draft"]);
   if (r.checks === "passing") out.push(["done", "Checks passing"]);
   else if (r.checks === "failing") out.push(["alert", "Checks failing"]);
   else if (r.checks === "pending") out.push(["pr-review", "Checks running"]);

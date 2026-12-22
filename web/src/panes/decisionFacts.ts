@@ -88,7 +88,7 @@ function mergeVerdict(pr: LivePr | null, head: string | null): Verdict {
   if (said === "ready" && checks !== "failing" && checks !== "pending" && checks !== "passing") return NO_CHECKS;
   const v = said === "ready" && checks === "failing" ? "checksFailing" : said === "ready" && checks === "pending" ? "checksPending" : said;
   const known = MERGE_WORD[v];
-  if (known) return { mark: v === "merged" ? "pr-merged" : (PR_KIND[v]?.[1] ?? "pr-review"), word: known, ready: v === "ready" };
+  if (known) return { mark: v === "merged" ? "pr-merged" : (PR_KIND[v]?.[1] ?? "pr-open"), word: known, ready: v === "ready" };
   if (pr.readiness?.reviewDecision === "REVIEW_REQUIRED") return { mark: "pr-review", word: "Needs a review", ready: false };
   if (pr.readiness?.mergeStateStatus === "BLOCKED") return { mark: "alert", word: "Merge blocked", ready: false };
   return NOT_KNOWN;
