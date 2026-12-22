@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import type { IssueStep } from "../api/board";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { StaleReason } from "../api/generated/StaleReason";
 import { onForge } from "../forge";
 import { Icon } from "../layout/icons";
 import { TaskTitle } from "../layout/TaskTitle";
@@ -17,6 +18,7 @@ import type { ReportKind } from "./sense";
 import { titleOf, type Ticket } from "./tickets";
 import { ReportGlyph, SimilarGlyph, SlotCells } from "./TriageGlyphs";
 import {
+  overlapWord,
   reasonTooltip,
   repoPulseOf,
   severityOf,
@@ -53,6 +55,8 @@ export interface TriageFocusProps {
   cards: readonly PlacedCard[];
   room: LaunchRoom | null;
   undo: UndoEntry | null;
+  gone?: ReadonlyMap<string, string>;
+  left?: string | null;
   inline?: boolean;
   onAct: (i: NewIssueView, step: IssueStep, said: string) => void;
   onStep: (delta: -1 | 1) => void;
@@ -68,9 +72,9 @@ function escapeRe(s: string): string {
 }
 
 function Highlighted({ text, terms, cls }: { text: string; terms: readonly string[]; cls: string }) {
-  const clean = terms.filter((t) => t.trim().length >= 3);
+  const clean = terms.map((t) => t.trim()).filter((t) => t.length >= 2);
   if (!clean.length) return <>{text}</>;
-  const re = new RegExp(`(${clean.map(escapeRe).join("|")})`, "gi");
+  const re = new RegExp(`(?<![A-Za-z0-9])(${clean.map(escapeRe).join("|")})(?![A-Za-z0-9])`, "gi");
   const parts = text.split(re);
   if (parts.length <= 1) return <>{text}</>;
   return (
@@ -88,10 +92,16 @@ function Highlighted({ text, terms, cls }: { text: string; terms: readonly strin
   );
 }
 
+const STALE_WORD: Readonly<Record<StaleReason, string>> = {
+  failed: "The last GitHub check failed",
+  notFound: "GitHub no longer finds this issue",
+  identity: "GitHub now shows a different issue here",
+};
+
 function githubCheckLine(i: NewIssueView, now: number): { tone: "ok" | "warn" | "muted"; text: string } {
   const g = i.github;
   if (g?.stale) {
-    return { tone: "warn", text: `GitHub check stale (${g.stale.reason})` };
+    return { tone: "warn", text: STALE_WORD[g.stale.reason] };
   }
   if (g?.state === "open") {
     const checked = g.checkedAt ? age(g.checkedAt, now) : "";
@@ -131,7 +141,7 @@ export function TriageFocus({
   senseBy,
   now,
   busy,
-  stale,
+  stale: changed,
   frozen,
   severity,
   ageShape,
@@ -141,6 +151,8 @@ export function TriageFocus({
   cards,
   room,
   undo,
+  gone,
+  left = null,
   inline = false,
   onAct,
   onStep,
@@ -151,6 +163,7 @@ export function TriageFocus({
   onClearUndo,
 }: TriageFocusProps) {
   const { inspect } = useInspector();
+  const stale = changed || left !== null;
   const keysOn = useShortcutsOn();
   const L = newLabels(i);
   const st = statusOf(i);
@@ -164,6 +177,7 @@ export function TriageFocus({
   const launching = busy.includes(actKey(i.id, "launch"));
   const flipping = busy.includes(actKey(i.id, L.flipStep));
   const siblings = cluster ? cluster.members.filter((m) => m.id !== i.id) : [];
+  const here = new Set(rows.map((r) => r.id));
   const relatedThreads = new Set(related.map((r) => r.ticket.thread).filter((t): t is string => Boolean(t)));
   const pulse = repoPulseOf(i.repo, tickets, cards, rows, i.id, relatedThreads);
   const showWhy = Boolean(why && (i.disposition !== "triage" || i.reason !== "open" || covers.length > 0));
@@ -251,13 +265,13 @@ export function TriageFocus({
                 </span>
               </div>
               <h3 className="nf-title">
-                <Highlighted text={i.title || i.label} terms={severity.matchedText ? [severity.matchedText] : []} cls="nf-hit" />
+                <Highlighted text={i.title || i.label} terms={severity.tier >= 2 && severity.matchedText ? [severity.matchedText] : []} cls="nf-hit" />
               </h3>
             </>
           ) : null}
 
-          <p className="nf-reason" data-tier={severity.tier} title={tip}>
-            {severity.plainReason}
+          <p className="nf-reason" data-tier={left ? 0 : severity.tier} title={left ? undefined : tip}>
+            {left ? `No longer in this list: ${left}` : severity.plainReason}
           </p>
 
           <div className="nf-prov">
@@ -287,8 +301,8 @@ export function TriageFocus({
                 <span className="nf-box-title">
                   <SimilarGlyph />
                   <span>
-                    {siblings.length === 1 ? "Possible duplicate in " : `${siblings.length} similar reports in `}
-                    {cluster?.repo ? cluster.repo.split("/").pop() : "list"}
+                    {siblings.length === 1 ? "Possible duplicate" : `${siblings.length} similar reports`}
+                    {cluster?.repo ? ` in ${cluster.repo.split("/").pop()}` : " across repositories"}
                   </span>
                 </span>
                 <span className="nf-hedged">similar wording · guess</span>
@@ -300,14 +314,16 @@ export function TriageFocus({
                   const sibBusy = busy.includes(actKey(sib.id, sibL.flipStep));
                   return (
                     <li key={sib.id} className="nf-sim-row">
-                      <button type="button" className="nf-sim-go" onClick={() => onSelectId(sib.id)}>
+                      <button type="button" className="nf-sim-go" disabled={!here.has(sib.id)} onClick={() => onSelectId(sib.id)}>
                         <span className="nf-sim-l num">{sib.label}</span>
                         <span className="nf-sim-t">
                           {sib.title ? <TaskTitle text={sib.title} shared={cluster?.sharedPrefix ? `${cluster.sharedPrefix} ` : undefined} /> : sib.label}
                         </span>
                         {sibAge ? <span className="nf-sim-a num">{sibAge}</span> : null}
                       </button>
-                      {!i.dismissed ? (
+                      {!here.has(sib.id) ? (
+                        <span className="nf-mini nf-mini-gone">{gone?.get(sib.id) ?? "gone"}</span>
+                      ) : !i.dismissed ? (
                         <button
                           type="button"
                           className="nf-mini"
@@ -354,36 +370,36 @@ export function TriageFocus({
                   const title = titleOf(r.ticket) || label;
                   const thread = r.ticket.thread;
                   const noteAge = r.latestIso ? age(r.latestIso, now) : "";
-                  const glyphState = r.state === "fail" ? "fail" : r.state === "need" ? "need" : r.running ? "run" : r.state === "pause" ? "pause" : "idle";
-                  const glyphCls = r.state === "fail" ? "s-fail" : r.state === "need" ? "s-need" : r.running ? "s-run" : r.state === "pause" ? "s-pause" : "s-idle";
-                  const stateLabel = r.state === "fail" ? "blocked" : r.state === "need" ? "needs you" : null;
+                  const stateWord = overlapWord(r.state);
+                  const loud = r.state === "fail" || r.state === "need";
                   const inner = (
                     <div className="nf-rel-card">
                       <div className="nf-rel-top">
-                        <span className={`nf-rel-g ${glyphCls}`}>
-                          <Glyph state={glyphState} />
+                        <span className={`nf-rel-g s-${r.state}`} title={stateWord}>
+                          <Glyph state={r.state} />
                         </span>
-                        {stateLabel ? (
-                          <span className="nf-state-word" data-state={r.state}>
-                            {stateLabel}
-                          </span>
-                        ) : null}
+                        <span className={loud ? "nf-state-word" : "sr"} data-state={r.state}>
+                          {stateWord}
+                        </span>
                         <span className="nf-rel-l num">{label}</span>
                         <span className="nf-rel-t">
                           <Highlighted text={title} terms={r.sharedWords} cls="nf-match" />
                         </span>
                         {r.openPrs.length ? (
                           <span className="nf-rel-prs">
-                            {r.openPrs.slice(0, 2).map((p) => (
-                              <span key={p.number} className="nf-pr-pill num">{`PR #${p.number}`}</span>
+                            {r.openPrs.slice(0, 2).map((n) => (
+                              <span key={n} className="nf-pr-pill num">{`PR #${n}`}</span>
                             ))}
+                            {r.openPrs.length > 2 ? (
+                              <span className="nf-pr-pill num" title={r.openPrs.slice(2).map((n) => `PR #${n}`).join(", ")}>{`+${r.openPrs.length - 2} more`}</span>
+                            ) : null}
                           </span>
                         ) : null}
                       </div>
-                      {!inline && r.latestHead ? (
+                      {(!inline || r.matchedIn === "note") && r.latestHead ? (
                         <div className="nf-rel-note">
                           <span className="nf-rel-note-t">
-                            <Highlighted text={r.latestHead} terms={r.sharedWords} cls="nf-match" />
+                            <Highlighted text={r.latestHead} terms={r.noteWords} cls="nf-match" />
                           </span>
                           {noteAge ? <span className="nf-rel-note-a num">{noteAge}</span> : null}
                         </div>
@@ -396,7 +412,7 @@ export function TriageFocus({
                         <button
                           type="button"
                           className="nf-rel-btn"
-                          aria-label={`Inspect related ${stateLabel ?? (r.running ? "running" : "open")} ticket ${label}: ${title}`}
+                          aria-label={`Inspect related ${stateWord} ticket ${label}: ${title}`}
                           onClick={(e) => inspect({ kind: "ticket", key: thread, worker: null }, e.currentTarget)}
                         >
                           {inner}
@@ -446,7 +462,7 @@ export function TriageFocus({
               <button
                 type="button"
                 className="nf-btn nf-btn-go"
-                data-cap-full={room?.ticketFree === 0 ? "" : undefined}
+                data-cap-full={room?.free === 0 ? "" : undefined}
                 aria-label={stale ? `Launch focused report ${i.label}. ${STALE_SAID}` : `Launch focused report ${i.label}`}
                 aria-disabled={launching || stale || undefined}
                 title={stale ? STALE_SAID : room?.detail ?? undefined}
@@ -462,9 +478,9 @@ export function TriageFocus({
               type="button"
               className="nf-btn nf-btn-quiet"
               aria-label={`${L.flip} focused report ${i.label}`}
-              aria-disabled={flipping || undefined}
+              aria-disabled={flipping || left !== null || undefined}
               onClick={() => {
-                if (!flipping) onAct(i, L.flipStep, L.flipSaid);
+                if (!flipping && left === null) onAct(i, L.flipStep, L.flipSaid);
               }}
             >
               <span>{L.flip}</span>

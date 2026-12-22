@@ -1007,15 +1007,60 @@ test("changes waiting behind a hold never move the rows or the controls at any w
     await emit(s);
     await expect(row(page, "n9")).toHaveCount(0);
     await row(page, "n3").hover();
-    const places = () => p.locator(".ni-row, .ni-seg-btn").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    const places = () => p.locator(".ni-row, .ni-seg-btn, .lead-h").evaluateAll((els) => els.map((el) => [Math.round(el.getBoundingClientRect().left), Math.round(el.getBoundingClientRect().top)]));
     const before = await places();
     await emit(counted({ ...s, newIssues: [newer, ...s.newIssues] }));
     const more = p.getByRole("button", { name: "Show 1 live arrival in Triage" });
     await expect(more).toBeVisible();
     expect(await places(), `${width}px`).toEqual(before);
-    const [pill, controls] = [(await more.boundingBox())!, await p.locator(".ni-seg-btn, .ni-row").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))];
+    const [pill, controls] = [(await more.boundingBox())!, await p.locator(".ni-seg-btn, .ni-row, .lead-h").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))];
     expect(controls.filter((c) => c.left < pill.x + pill.width && c.right > pill.x && c.top < pill.y + pill.height && c.bottom > pill.y), `${width}px`).toEqual([]);
   }
+});
+
+test("a report waiting behind a hold on an empty list never covers the controls", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "phone", "Sets its own widths");
+  const bare = counted({ ...state(), newIssues: [] });
+  const emit = await liveStream(page, state());
+  await openIssues(page);
+  await page.mouse.move(0, 0);
+  const p = pane(page, "newIssues");
+  for (const width of [390, 720, 1280]) {
+    await page.mouse.move(0, 0);
+    await page.setViewportSize({ width, height: 800 });
+    await emit(bare);
+    await p.locator(".ni-ctl .ni-seg-btn").first().hover();
+    const newer = issue("n9", "acme/widgets", 99, { title: "Brand new live report", at: new Date().toISOString() });
+    await emit(counted({ ...bare, newIssues: [newer] }));
+    const more = p.getByRole("button", { name: "Show 1 live arrival in Triage" });
+    await expect(more, `${width}px`).toBeVisible();
+    const pill = (await more.boundingBox())!;
+    expect(pill.x + pill.width, `${width}px`).toBeLessThanOrEqual(width);
+    const controls = await p.locator(".ni-seg-btn, .lead-h").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+    expect(controls.filter((c) => c.left < pill.x + pill.width && c.right > pill.x && c.top < pill.y + pill.height && c.bottom > pill.y), `${width}px`).toEqual([]);
+  }
+});
+
+test("a tap on a control's visible face never lands on its neighbour", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "Touch only");
+  await openIssues(page);
+  const p = pane(page, "newIssues");
+  await p.getByRole("button", { name: "Select", exact: true }).tap();
+  const missed = await p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .nf-btn, .nf-icon").evaluateAll((els) =>
+    els
+      .filter((el) => el.getClientRects().length > 0)
+      .flatMap((el) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        const top = r.top + parseFloat(s.borderTopWidth) + 1;
+        const bottom = r.bottom - parseFloat(s.borderBottomWidth) - 1;
+        const x = r.left + r.width / 2;
+        const tall = (el.closest("label") ?? el).getBoundingClientRect().height;
+        const small = tall < 44 ? [`${el.textContent || el.className} is ${tall}px tall`] : [];
+        return [...small, ...[top, bottom].filter((y) => y < innerHeight && !el.contains(document.elementFromPoint(x, y))).map((y) => `${el.textContent || el.className} at ${Math.round(y)}`)];
+      }),
+  );
+  expect(missed).toEqual([]);
 });
 
 test("the phone keeps checkboxes behind Select, and Done puts them away with the selection", async ({ page }, testInfo) => {

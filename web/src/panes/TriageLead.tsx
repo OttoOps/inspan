@@ -10,45 +10,10 @@ import { ageShapeOf, clusterSimilar, type LaunchRoom } from "./triageJudge";
 import { SimilarGlyph } from "./TriageGlyphs";
 
 const DAY = 86_400_000;
-const LANES = 6;
 
-export interface Lane {
-  key: string;
-  name: string;
-  full: string;
-  count: number;
-  tone?: LeadTone;
-  to: { group: string } | { row: string };
-}
-
-const KIND_TONE: Readonly<Record<string, LeadTone>> = { broken: "blocked", experience: "news", upkeep: "waiting", unsorted: "waiting" };
+export type LaneTo = { group: string } | { row: string };
 
 const filedAt = (i: NewIssueView) => Date.parse((i.dismissed ? i.dismissedAt : i.at) ?? "");
-
-export function lanesOf(groups: readonly NewGroup[], by: NewBy, now: number): Lane[] {
-  if (by === "newest") {
-    const rows = groups.flatMap((g) => g.rows);
-    const bands: readonly [string, (t: number) => boolean][] = [
-      ["today", (t) => now - t < DAY],
-      ["this week", (t) => now - t >= DAY && now - t < 7 * DAY],
-      ["older", (t) => !(now - t < 7 * DAY)],
-    ];
-    return bands.flatMap(([name, fits]) => {
-      const hit = rows.filter((i) => fits(filedAt(i)));
-      return hit[0] ? [{ key: name, name, full: name, count: hit.length, to: { row: hit[0].id } }] : [];
-    });
-  }
-  if (by === "kind")
-    return groups.map((g) => ({ key: g.id, name: g.name.toLowerCase(), full: g.name, count: g.rows.length, tone: KIND_TONE[g.id] ?? "waiting", to: { group: g.id } }));
-  const last = (g: NewGroup) => (by === "repo" ? (g.name.split("/").pop() ?? g.name) : g.name);
-  const seen = new Map<string, number>();
-  for (const g of groups) seen.set(last(g), (seen.get(last(g)) ?? 0) + 1);
-  const lanes = groups.map((g) => ({ key: g.id, name: (seen.get(last(g)) ?? 0) > 1 ? g.name : last(g), full: g.name, count: g.rows.length, to: { group: g.id } }));
-  if (lanes.length <= LANES) return lanes;
-  const rest = lanes.slice(LANES - 1);
-  const word = `in ${rest.length} more`;
-  return [...lanes.slice(0, LANES - 1), { key: "+rest", name: word, full: word, count: rest.reduce((n, l) => n + l.count, 0), to: rest[0]!.to }];
-}
 
 const SAYS: Readonly<Record<NewShow | "dismissed", readonly [string, string, LeadTone]>> = {
   triage: ["to triage", "to triage", "news"],
@@ -77,7 +42,7 @@ export function TriageLead({
   now: number;
   room?: LaunchRoom | null;
   showRoom?: boolean;
-  onLane: (to: Lane["to"], calm: boolean) => void;
+  onLane: (to: LaneTo, calm: boolean) => void;
   right?: ReactNode;
 }) {
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
@@ -140,7 +105,7 @@ export function TriageLead({
                   <span className="ni-lead-room" data-tone={room.tone} title={room.detail}>
                     {" · "}
                     <span className="ni-lead-room-dot" aria-hidden="true" />
-                    {room.tone === "full" ? (room.ticketFree === 0 ? "cap full" : "exec full") : room.tone === "tight" ? `${room.launchable} slot left` : "room to start"}
+                    {room.tone === "full" ? "cap full" : room.tone === "tight" ? `${room.free} ${room.free === 1 ? "slot" : "slots"} left` : "room to start"}
                   </span>
                 ) : null}
                 {last ? (
