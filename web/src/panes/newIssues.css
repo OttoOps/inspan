@@ -30,6 +30,7 @@
 .ni-seg-btn:focus-visible, .ni-flip:focus-visible, .ni-more:focus-visible { outline-offset: -2px; }
 .ni-show .ni-seg-btn { gap: 6px; }
 .ni-by { margin-left: auto; }
+.ni-pane:has(.ni-empty) .ni-by:not(:focus-within) { display: none; }
 .ni-more { width: 104px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; border-radius: var(--r-pill); }
 .ni-seg-n { color: var(--fg-2); font-weight: 500; }
 .ni-by .ni-seg-btn, .ni-flip { font-size: 12.5px; }

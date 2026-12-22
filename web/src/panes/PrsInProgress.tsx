@@ -424,7 +424,7 @@ export function PrsInProgress() {
   const { counts, workers } = frame.current ?? v;
   const breakdown = (f: PrFilter) => prCount(counts[f], f === "merged" ? 0 : workers, true);
   const seg = (
-    <div className="pr-seg" role="group" aria-label="Which pull requests">
+    <div className="pr-seg" data-idle={mode === "active" && !filter.on && !counts.all && !groups.length && !held.length ? "" : undefined} role="group" aria-label="Which pull requests">
       {PR_FILTERS.map((f) => (
         <button
           key={f}

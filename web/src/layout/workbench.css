@@ -152,6 +152,7 @@
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;
 }
+.pane:not([data-folded]):has(.ix-seg[data-idle], .pr-seg[data-idle], .ini-empty) .pane-summary-text,
 .pane[data-folded="width"] .pane-summary-text { display: none; }
 
 @container pane (max-width: 600px) {

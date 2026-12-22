@@ -106,6 +106,23 @@ async function listFits(page: Page) {
 
 const head = (page: Page, id: string) => pane(page, "issues").locator(`[data-group="${id}"] > .ix-hd`);
 
+test("offers a manual launch on an empty board and takes no action on open", async ({ page, isMobile }) => {
+  await serveBoard(page, boardState());
+  const launches: string[] = [];
+  page.on("request", (r) => { if (r.url().endsWith("/api/launch")) launches.push(r.method()); });
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: /^Issues/ }).click();
+  const ix = pane(page, "issues");
+  await expect(ix.getByRole("group", { name: "Group issues by" })).toBeHidden();
+  const start = ix.getByRole("button", { name: "Launch an issue" });
+  await start.click();
+  const dlg = page.getByRole("dialog", { name: "Launch tickets" });
+  await expect(dlg.getByRole("textbox", { name: "Issues to launch, one per line" })).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  expect(launches).toEqual([]);
+});
+
 test("aligns idle and running tickets under their headings, with a first ticket to recognize", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone keeps inline status labels");
   await page.setViewportSize({ width: 1440, height: 900 });
