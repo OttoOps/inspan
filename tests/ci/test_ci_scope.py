@@ -70,9 +70,9 @@ class TestScope(RepoCase):
             stderr=subprocess.PIPE,
         )
         out = dict(line.split("=", 1) for line in text.splitlines())
-        macos = json.loads(out["macos"])
-        self.assertEqual(json.loads(out["macos_build"]), macos or event == "push")
-        return json.loads(out["code"]), json.loads(out["web"]), macos
+        code, macos = json.loads(out["code"]), json.loads(out["macos"])
+        self.assertEqual(json.loads(out["macos_build"]), macos or (code and event == "push"))
+        return code, json.loads(out["web"]), macos
 
     def test_backend_pr_keeps_native_checks_and_queue_checks_the_board(self) -> None:
         self.version("1.1.0")
@@ -148,6 +148,7 @@ class TestScope(RepoCase):
             self.write(path)
         self.commit()
         self.assertEqual(self.scope(), (False, False, False))
+        self.assertEqual(self.scope("push"), (False, False, False))
         self.base = self.git("rev-parse", "HEAD")
         self.version("1.1.0")
         self.write("CHANGELOG.md")

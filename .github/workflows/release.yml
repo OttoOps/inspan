@@ -299,6 +299,7 @@ jobs:
             dist/${{ env.ARCHIVE }}.tar.gz
             dist/${{ env.LEGACY }}.tar.gz
           if-no-files-found: error
+          overwrite: true
 
   build-on-mac:
     name: build on a Mac
