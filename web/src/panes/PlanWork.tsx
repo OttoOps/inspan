@@ -154,7 +154,7 @@ function RunLine({ pick, onRun, onShowRun }: { pick: RunPick; onRun: (t: GraphRu
 function fateTag(item: PlanItem): { mark: MarkState; text: string } {
   if (item.liveMark && item.liveWord) return { mark: item.liveMark, text: item.liveWord };
   if (item.state === "ready" && item.queueAt) return { mark: "pr-green", text: `Queue #${item.queueAt}` };
-  if (item.state === "optedOut" && item.add.ok && item.predictedAt) return { mark: "launch", text: `Joins #${item.predictedAt}` };
+  if (item.state === "optedOut" && item.add.ok && item.predictedAt) return { mark: MARK.optedOut, text: `Joins #${item.predictedAt}` };
   if (item.state === "blocked") return { mark: "fail", text: "Blocked" };
   return { mark: MARK[item.state], text: item.word };
 }
@@ -698,11 +698,6 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
                 </button>
               ) : null}
             </div>
-            {items.length > 1 ? (
-              <p className="pl-meta pl-multi">
-                Acts on each issue on its own. These issues are not an epic or a run.
-              </p>
-            ) : null}
             <ul className="mf pl-items">
               {items.map((i) => {
                 const node = i.github ? nodeById(v, i.ref) : null;
@@ -723,6 +718,11 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
                 );
               })}
             </ul>
+            {items.length > 1 ? (
+              <p className="pl-meta pl-multi">
+                Acts on each issue on its own. These issues are not an epic or a run.
+              </p>
+            ) : null}
           </section>
         ) : null}
       </div>
