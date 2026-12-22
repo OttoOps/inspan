@@ -63,7 +63,7 @@ function PhoneTab({
         </span>
       ) : null}
       {stuck ? (
-        <span className="phone-tab-stuck num" aria-hidden="true">
+        <span className="phone-tab-stuck num" data-due={!overview && spec.id === "needs" ? "" : undefined} aria-hidden="true">
           {!overview && spec.id === "needs" ? `${shown} due` : stuck}
         </span>
       ) : null}
