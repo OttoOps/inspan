@@ -6,7 +6,7 @@ import { edgeActs, edgeTuple } from "../graph/model";
 import { usePaneMemory } from "../panes/memory";
 import { edgeLabel } from "../panes/queue";
 import { useBoard } from "../store/react";
-import { GoneContext } from "./parts";
+import { Btn, GoneContext } from "./parts";
 
 const hasTrackLabel = (n: GraphNode) => n.labels.some((l) => /^track:/i.test(l) && l.slice(6).trim().length > 0);
 
@@ -126,6 +126,8 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
   const uid = useId();
   const box = useRef<HTMLDivElement>(null);
   const [field, setField] = usePaneMemory<FieldAsk | null>(FIELD_KEY, null);
+  const [expanded, setExpanded] = useState(false);
+  const open = expanded || field?.nodeId === n.id;
   const explicit = hasTrackLabel(n);
   const [blocker, setBlocker] = useState("");
   const [parent, setParent] = useState("");
@@ -151,6 +153,7 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
 
   useEffect(() => {
     if (!field || field.nodeId !== n.id) return;
+    setExpanded(true);
     setField(null);
     box.current?.querySelector<HTMLElement>(`[data-edit="${field.field}"]`)?.focus();
   }, [field, n.id, setField]);
@@ -213,70 +216,75 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
           <option key={t} value={t} />
         ))}
       </datalist>
-      {row("blocker", "Add blocker", "#42 or owner/repo#42", `${uid}-issues`, blocker, setBlocker, "Add", null, () => {
-        const val = blocker.trim();
-        if (!val) return;
-        void edits.edge(n.id, { action: "add", from: n.id, to: val, kind: "blockedBy" }).then((r) => {
-          announce(r);
-          if (r.res?.ok) setBlocker("");
-        });
-      })}
-      {row(
-        "parent",
-        "Parent",
-        "#10 or owner/repo#10",
-        `${uid}-issues`,
-        parent,
-        setParent,
-        "Set",
-        nativeParent ? (
-          <Busy busy={busy} quiet kind="parent-clear" label={`Clear parent ${label(nativeParent)}`} onClick={() => void edits.edge(n.id, { action: "remove", from: n.id, to: nativeParent, kind: "parent" }).then(announce)}>
-            Clear
-          </Busy>
-        ) : null,
-        () => {
-          const val = parent.trim();
+      <Btn className="insp-tog insp-edit-toggle" expanded={open} controls={`${uid}-fields`} onClick={() => setExpanded(!open)}>
+        Edit blockers, parent, track &amp; priority
+      </Btn>
+      <div id={`${uid}-fields`} className="insp-edit-fields" hidden={!open}>
+        {row("blocker", "Add blocker", "#42 or owner/repo#42", `${uid}-issues`, blocker, setBlocker, "Add", null, () => {
+          const val = blocker.trim();
           if (!val) return;
-          void edits.edge(n.id, { action: "add", from: n.id, to: val, kind: "parent" }).then((r) => {
+          void edits.edge(n.id, { action: "add", from: n.id, to: val, kind: "blockedBy" }).then((r) => {
             announce(r);
-            if (r.res?.ok) setParent("");
+            if (r.res?.ok) setBlocker("");
           });
-        },
-      )}
-      {row(
-        "track",
-        "Track",
-        "track slug",
-        `${uid}-tracks`,
-        track,
-        setTrack,
-        "Save",
-        explicit ? (
-          <Busy busy={busy} quiet kind="track-clear" label="Clear track" onClick={() => void edits.issue(n.id, { issue: n.id, track: null }).then(announce)}>
-            Clear
-          </Busy>
-        ) : null,
-        () => void edits.issue(n.id, { issue: n.id, track: track.trim() || null }).then(announce),
-      )}
-      <form className="insp-edit-row" data-edit-form="priority" onSubmit={submit(() => void edits.issue(n.id, { issue: n.id, priority: prio || null }).then(announce))}>
-        <label htmlFor={`${uid}-priority`}>Priority</label>
-        <span className="insp-edit-ctl">
-          <select id={`${uid}-priority`} data-edit="priority" value={prio} disabled={busy} onChange={(e) => setPrio(e.target.value)}>
-            <option value="">None</option>
-            <option value="high">high</option>
-            <option value="medium">medium</option>
-            <option value="low">low</option>
-          </select>
-          <Busy busy={busy} kind="priority">
-            Save
-          </Busy>
-          {n.priority ? (
-            <Busy busy={busy} quiet kind="priority-clear" label="Clear priority" onClick={() => void edits.issue(n.id, { issue: n.id, priority: null }).then(announce)}>
+        })}
+        {row(
+          "parent",
+          "Parent",
+          "#10 or owner/repo#10",
+          `${uid}-issues`,
+          parent,
+          setParent,
+          "Set",
+          nativeParent ? (
+            <Busy busy={busy} quiet kind="parent-clear" label={`Clear parent ${label(nativeParent)}`} onClick={() => void edits.edge(n.id, { action: "remove", from: n.id, to: nativeParent, kind: "parent" }).then(announce)}>
               Clear
             </Busy>
-          ) : null}
-        </span>
-      </form>
+          ) : null,
+          () => {
+            const val = parent.trim();
+            if (!val) return;
+            void edits.edge(n.id, { action: "add", from: n.id, to: val, kind: "parent" }).then((r) => {
+              announce(r);
+              if (r.res?.ok) setParent("");
+            });
+          },
+        )}
+        {row(
+          "track",
+          "Track",
+          "track slug",
+          `${uid}-tracks`,
+          track,
+          setTrack,
+          "Save",
+          explicit ? (
+            <Busy busy={busy} quiet kind="track-clear" label="Clear track" onClick={() => void edits.issue(n.id, { issue: n.id, track: null }).then(announce)}>
+              Clear
+            </Busy>
+          ) : null,
+          () => void edits.issue(n.id, { issue: n.id, track: track.trim() || null }).then(announce),
+        )}
+        <form className="insp-edit-row" data-edit-form="priority" onSubmit={submit(() => void edits.issue(n.id, { issue: n.id, priority: prio || null }).then(announce))}>
+          <label htmlFor={`${uid}-priority`}>Priority</label>
+          <span className="insp-edit-ctl">
+            <select id={`${uid}-priority`} data-edit="priority" value={prio} disabled={busy} onChange={(e) => setPrio(e.target.value)}>
+              <option value="">None</option>
+              <option value="high">high</option>
+              <option value="medium">medium</option>
+              <option value="low">low</option>
+            </select>
+            <Busy busy={busy} kind="priority">
+              Save
+            </Busy>
+            {n.priority ? (
+              <Busy busy={busy} quiet kind="priority-clear" label="Clear priority" onClick={() => void edits.issue(n.id, { issue: n.id, priority: null }).then(announce)}>
+                Clear
+              </Busy>
+            ) : null}
+          </span>
+        </form>
+      </div>
       <div className="insp-edit-msg" role="status" hidden={!pc && !fb} data-tone={pc ? "ok" : fb ? (fb.ok ? "ok" : "err") : undefined}>
         {pc ? (
           <>

@@ -560,6 +560,8 @@ describe("Dependency graph pane", () => {
     await user.click(btn(2));
     await settle();
     const dlg = screen.getByRole("dialog");
+    expect(within(dlg).queryByRole("combobox", { name: "Add blocker" })).toBeNull();
+    await user.click(within(dlg).getByRole("button", { name: "Edit blockers, parent, track & priority" }));
     await user.type(within(dlg).getByRole("combobox", { name: "Add blocker" }), "acme/widgets#3");
     await user.click(within(dlg).getByRole("button", { name: "Add" }));
     await settle();

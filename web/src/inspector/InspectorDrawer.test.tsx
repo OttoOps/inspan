@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, isInaccessible, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
@@ -1148,7 +1148,7 @@ describe("Inspector drawer", () => {
     const opener = await rowButton(user);
     await user.click(opener);
     const d = drawer();
-    const focusables = [...d.querySelectorAll<HTMLElement>("a[href], button")];
+    const focusables = [...d.querySelectorAll<HTMLElement>("a[href], button")].filter((node) => !isInaccessible(node));
     focusables[focusables.length - 1]!.focus();
     await user.tab();
     expect(focusables[0]).toHaveFocus();
