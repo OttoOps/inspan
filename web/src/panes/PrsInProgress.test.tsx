@@ -99,7 +99,7 @@ describe("PRs in progress pane", () => {
     expect(within(ready).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
     expect(within(ready).getByText("Port the pane")).toBeInTheDocument();
     expect(within(ready).getByText("Ready")).toBeInTheDocument();
-    expect(ready.querySelector(".pr-p")).toHaveTextContent("widgets#12 · Step 2/3 Ticket 12");
+    expect(ready.querySelector(".pr-p")).toHaveTextContent("widgets#12 · Step 2/3");
     expect(ready).toHaveAccessibleDescription("Ticket 12");
     expect(ready.querySelector(".pr-p")).toHaveAttribute("title", "acme/widgets#12 · Ticket 12");
     expect(within(ready).getByText("5m")).toBeInTheDocument();
@@ -676,9 +676,9 @@ describe("PRs in progress pane", () => {
     expect(css).toMatch(/\.pr-t \{[^}]*white-space: nowrap/);
     expect(css).toMatch(/\.pr-list \{[^}]*overflow: auto/);
     expect(blocks.get("max-width: 260px")).toMatch(/\.pr-seg \{ flex-direction: column; \}/);
-    expect(css).toMatch(/\.pr-2 \{[^}]*display: grid/);
+    expect(css).toMatch(/\.pr-list > \* \{ flex: none; \}/);
     expect(blocks.get("max-width: 420px")).toMatch(/\.pr-seg-btn \{[^}]*flex: 1 1 0/);
-    expect(blocks.get("max-width: 260px")).toMatch(/\.pr-age[^{]*\{ display: none; \}/);
+    expect(blocks.get("max-width: 260px")).toMatch(/\.pr-m \{ display: none; \}/);
   });
   describe("pull requests from threads inspan did not launch", () => {
     const loose = (n: number, overrides: Record<string, unknown> = {}) =>
