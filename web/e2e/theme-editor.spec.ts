@@ -169,7 +169,7 @@ test("restores the page on Escape and on Cancel without saving", async ({ page }
   editor = await editorFor(page, "linen", "Customize Linen…");
   await editor.getByRole("textbox", { name: "Canvas", exact: true }).fill("#202833");
   await expect(body(page)).toHaveCSS("background-color", rgb("#202833"));
-  await page.locator(".top").click({ position: { x: 4, y: 4 } });
+  await page.mouse.click(4, 4);
   await expect(editor).toBeVisible();
   await editor.getByRole("button", { name: "Cancel" }).click();
   await expect(editor).toBeHidden();
