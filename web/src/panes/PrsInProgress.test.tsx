@@ -171,8 +171,8 @@ describe("PRs in progress pane", () => {
     const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
     await mount({ tree: tree(), cards: [gate] });
     expect(groupIds()[0]).toBe("repo:acme/widgets");
-    const first = rowKeys(document.querySelector(".pr-list")!)[0];
-    expect(first).toBe(url(81));
+    expect(rowKeys(document.querySelector(".pr-list")!).slice(0, 2)).toEqual(["pr:https://github.com/acme/gizmo/pull/90", url(81)]);
+    expect(document.querySelector(".pr-row[data-priority]")).toHaveTextContent("CI failing");
     const gated = document.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
     expect(within(gated).getByText("Ready")).toBeInTheDocument();
     expect(within(gated).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toHaveTextContent("View decision");
@@ -367,7 +367,10 @@ describe("PRs in progress pane", () => {
   it("treats www.github.com and github.com as one forge", async () => {
     const gate = card({ ticket: "th-12", text: "Merge https://www.github.com/acme/widgets/pull/81 at d4db97c?" });
     await mount({ tree: tree(), cards: [gate] });
-    expect(within(group("repo:acme/widgets")).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toBeInTheDocument();
+    const gateRow = screen.getByRole("button", { name: "View the decision for PR #81 in Needs you" }).closest(".pr-row");
+    expect(gateRow).toHaveAttribute("data-key", url(81));
+    expect(gateRow).toHaveAttribute("data-priority", "repo:acme/widgets");
+    expect(gateRow).toHaveTextContent("acme/widgets");
   });
 
   it("folds quiet groups in Active, names their members, and remembers a fold per filter", async () => {
@@ -544,6 +547,21 @@ describe("PRs in progress pane", () => {
       act(() => screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ }).focus());
       await emit(boardState({ rev: 3, tree: ledger(pr(96), pr(95)) }));
       expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+    });
+
+    it("lands on the first urgent arrival in display order, preserving removed rows while held", async () => {
+      const gizmo = ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", pr: pr(90, { verdict: "checksFailing" }) });
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [...ledger(pr(95), pr(96), pr(97, { verdict: "failing" })), gizmo] }));
+      fireEvent.click(newButton()!);
+      const first = document.querySelector(".pr-row[data-priority]")!;
+      expect(first).toHaveFocus();
+      expect(screen.getByText("2 more PRs by project")).toBeVisible();
+      await emit(boardState({ rev: 3, tree: ledger(pr(95)) }));
+      expect(list().querySelectorAll(".pr-gone")).toHaveLength(3);
+      expect(screen.getByText("2 more PRs by project")).toBeVisible();
+      expect(list().querySelector(".pr-gone")).toHaveAttribute("data-key", first.getAttribute("data-key"));
     });
 
     it("opens a folded group to show the first held pull request", async () => {

@@ -243,6 +243,45 @@ test("links the same ticket across Dispatch without moving a control, scrolling 
   await expect(marked).toHaveCount(0);
 });
 
+test("leads with cross-project failures and ready decisions and holds their targets during a review", async ({ page, isMobile }) => {
+  const board = loadBoard(asksFor(6));
+  const emit = await open(page, board, "stacked-dispatch", isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  if (isMobile) await view(page, "PRs");
+  const urgent = page.locator(".pr-row[data-priority]");
+  const ids = urgent.locator(".pr-b");
+  await expect(ids).toHaveText(["PR #410", "PR #811", "PR #152", "PR #621"]);
+  await expect(page.locator(".pr-rest")).toHaveText("13 more PRs by project");
+  await expect(page.locator(".pr-list .pr-row")).toHaveCount(17);
+  const links = urgent.locator(".pr-ask");
+  await expect(links).toHaveText(["View decision", "View decision", "View decision"]);
+  const coords: number[] = [];
+  for (const link of await links.all()) {
+    await expect(link).toBeInViewport({ ratio: 1 });
+    const { x, height } = (await link.boundingBox())!;
+    expect(height).toBeGreaterThanOrEqual(isMobile ? 44 : 24);
+    coords.push(x);
+  }
+  expect(Math.max(...coords) - Math.min(...coords)).toBeLessThan(1);
+  const check = urgent.filter({ hasText: "PR #621" });
+  const link = check.locator(".pr-ask");
+  await link.focus();
+  const before = await link.boundingBox();
+  const tree = loadTree();
+  const worker = tree.find((t) => t.thread === "th-atlas-601")!.workers[0]!;
+  const failing = tree.find((t) => t.thread === "th-atlas-400")!.workers[0]!.pr!;
+  worker.pr = { ...failing, url: worker.pr!.url, number: 621 };
+  await emit({ ...board, tree, rev: 2 });
+  await expect(check).toContainText(/CI failing/i);
+  await expect(link).toBeFocused();
+  await expect(ids).toHaveText(["PR #410", "PR #811", "PR #152", "PR #621"]);
+  expect(await link.boundingBox()).toEqual(before);
+  await link.click();
+  await expect(page.locator('.nc[data-card="c6"]')).toBeFocused();
+  if (isMobile) await view(page, "PRs");
+  else await page.mouse.move(0, 0);
+  await expect(urgent.nth(1)).toContainText("PR #621");
+});
+
 test("a merge request points only at its own PR when two belong to the same ticket", async ({ page, isMobile }) => {
   test.skip(isMobile, "cross-pane view");
   const tree = loadTree();

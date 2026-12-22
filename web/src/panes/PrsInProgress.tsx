@@ -78,7 +78,7 @@ function targetOf(r: PrRow): InspectTarget | null {
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
-function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean; member: boolean }) {
+function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup; r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean; member: boolean }) {
   const { current, inspect } = useInspector();
   const target = targetOf(r);
   const badge = prBadge(r);
@@ -109,6 +109,7 @@ function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump
       data-fit-row=""
       data-key={r.key}
       data-kind={r.s.kind}
+      data-priority={project?.id}
       data-member={member ? "" : undefined}
       data-qualified={r.pr && badge.includes("/") ? "" : undefined}
       data-thread={r.t.thread ?? undefined}
@@ -118,7 +119,7 @@ function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump
       data-pinned={pinned ? "" : undefined}
       data-usual={usual ? "" : undefined}
       style={pinStyle(pinned)}
-      aria-label={`${badge}${tag}: ${full}, ${r.s.word}, of ${parent}`}
+      aria-label={`${badge}${tag}: ${full}, ${r.s.word}, of ${parent}${project ? `, ${project.name}` : ""}`}
       aria-description={subject}
       onClick={click}
     >
@@ -155,8 +156,9 @@ function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump
         ) : null}
       </div>
       <div className="pr-2">
-        <span className="pr-p" title={[r.t.issue ?? r.t.label, subject].filter(Boolean).join(" · ")} data-said={badge.endsWith(parent) ? "" : undefined}>
+        <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
           {parent}
+          {project ? <span className="pr-project"> · {project.name}</span> : null}
           {subject ? <span className="pr-parent-name"> {subject}</span> : null}
         </span>
         {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" /> : null}
@@ -200,6 +202,30 @@ function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stan
     return [{ ...(fresh.get(pg.id) ?? pg), rows, attention: rows.some(attentive), slots }];
   });
   return { groups, held: v.groups.flatMap((g) => g.rows.filter((r) => !kept.has(r.key)).map((r) => r.key)) };
+}
+
+function priorities(frame: PrGroup[] | null): PrRow[] {
+  if (!frame || frame.filter((g) => g.attention).length < 2) return [];
+  const rank = (r: PrRow) => r.s.kind === "blocked" || r.s.mark === "alert" ? 0 : r.s.mark === "pr-green" ? 1 : 2;
+  return frame.flatMap((g) => g.rows.filter(attentive)).sort((a, b) => rank(a) - rank(b));
+}
+
+function byPriority(groups: HeldGroup[], frame: PrGroup[] | null) {
+  const first: { slot: Slot; group: PrGroup }[] = [];
+  const order = new Map(priorities(frame).map((r, i) => [prId(r), i]));
+  if (!order.size) return { first, rest: groups };
+  const rest: HeldGroup[] = [];
+  for (const g of groups) {
+    const slots: Slot[] = [];
+    for (const slot of g.slots) {
+      const index = order.get(idOf(slot.key));
+      if (index === undefined) slots.push(slot);
+      else first[index] = { slot, group: g };
+    }
+    if (slots.length === g.slots.length) rest.push(g);
+    else if (slots.length) rest.push({ ...g, slots, rows: slots.flatMap((s) => "r" in s ? [s.r] : []) });
+  }
+  return { first, rest };
 }
 
 function GoneLine({ k, s }: { k: string; s: Stand }) {
@@ -367,6 +393,9 @@ export function PrsInProgress() {
 
   if (!v || !view) return <p className="pane-note">Loading the board.</p>;
   const { filter } = view;
+  const prioritize = mode === "active" && !filter.on;
+  const { first, rest } = byPriority(groups, prioritize ? frame.current?.groups ?? null : null);
+  const other = first.length && frame.current ? frame.current.groups.flatMap((g) => g.rows.filter((r) => !attentive(r))) : [];
   const foldKey = (g: PrGroup) => `${mode}${filter.on ? `?${filter.sig}` : ""}:${g.id}`;
 
   const track = (e: FocusEvent<HTMLDivElement>) => {
@@ -391,7 +420,8 @@ export function PrsInProgress() {
   const isOpen = (g: PrGroup) => (still ? wasOpen.current.get(g.id) : undefined) ?? settled(g);
   wasOpen.current = new Map(groups.map((g) => [g.id, isOpen(g)]));
   const showHeld = () => {
-    land.current = held[0] ?? null;
+    const lead = prioritize ? priorities(v.groups).find((r) => held.includes(r.key)) : null;
+    land.current = lead?.key ?? held[0] ?? null;
     const to = v.groups.find((g) => g.rows.some((r) => r.key === land.current));
     if (to && !settled(to)) setFolds(new Map(folds).set(foldKey(to), { open: true, att: to.attention }));
     frame.current = null;
@@ -484,7 +514,19 @@ export function PrsInProgress() {
           }}
           onFocusCapture={pins.reveal}
         >
-          {groups.map((g) => (
+          {first.map(({ slot, group }) =>
+            "r" in slot ? (
+              <Row key={idOf(slot.key)} r={slot.r} project={group} now={now} jump={jump} pin={pins.pin} member={false} usual={false} />
+            ) : (
+              <GoneLine key={`gone:${slot.key}`} k={slot.key} s={slot.gone} />
+            ),
+          )}
+          {other.length ? (
+            <div role="presentation" className="pr-rest">
+              {other.every((r) => r.pr) ? `${other.length} more ${other.length === 1 ? "PR" : "PRs"} by project` : `By project · ${prTally(other, true)}`}
+            </div>
+          ) : null}
+          {rest.map((g) => (
             <Group key={g.id} g={g} name={projects?.get(g.id)?.short} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} />
           ))}
         </div>
