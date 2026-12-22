@@ -500,28 +500,33 @@ board asks no model.
 weights that inspan later runs on this machine, so every download is pinned.
 
 - **Pinned digests.** Each file inspan fetches has a URL, size and sha256
-  compiled into the binary. A download is hashed as it arrives, discarded once
-  it passes its pinned size, and deleted when its digest doesn't match. Nothing
-  is unpacked or recorded until every file the install needs has passed. A
-  redirect from `https` to `http` is refused.
-- **Dependencies by hash.** Python and the API's packages are installed by the
-  pinned `uv` from the hashes in Sidepull's `uv.lock` and `uv`'s own Python
-  pins, with `--frozen` and `--no-build`, so nothing unpinned is installed or
-  compiled. `uv` runs with a cleared environment that keeps only `PATH`,
-  the temporary folder and the proxy and certificate variables, a `HOME` of
-  its own inside the install's staging folder, and `UV_NO_CONFIG=1`, so no uv
-  config, `.netrc`, index or token on the machine changes what it installs,
-  and no inspan or TypeSafe variable reaches it. `tar` gets only `PATH`, so
-  `TAR_OPTIONS` can't change how an archive unpacks.
+  compiled into the binary. On the default `linked` path inspan downloads only
+  the native worker bundle and the model weights; on the legacy `python` path
+  it also downloads Sidepull's source archive and `uv`. A download is hashed as
+  it arrives, discarded once it passes its pinned size, and deleted when its
+  digest doesn't match. Nothing is unpacked or recorded until every file the
+  install needs has passed. A redirect from `https` to `http` is refused.
+- **Dependencies by hash (legacy Python path).** The `linked` path installs no
+  source archive, runs no `uv` and downloads no Python packages. On the legacy
+  `python` path (builds without the linked provider, or
+  `decisions.unridden.server: "python"`), Python and the API's packages are
+  installed by the pinned `uv` from the hashes in Sidepull's `uv.lock` and
+  `uv`'s own Python pins, with `--frozen` and `--no-build`, so nothing unpinned
+  is installed or compiled. `uv` runs with a cleared environment that keeps
+  only `PATH`, the temporary folder and the proxy and certificate variables, a
+  `HOME` of its own inside the install's staging folder, and `UV_NO_CONFIG=1`,
+  so no uv config, `.netrc`, index or token on the machine changes what it
+  installs, and no inspan or TypeSafe variable reaches it. `tar` gets only
+  `PATH`, so `TAR_OPTIONS` can't change how an archive unpacks.
 - **No run, no key.** The install never runs the worker or loads a model, and
   never reads the TypeSafe key. A platform with no published worker bundle,
   such as an Intel Mac, is refused before anything is downloaded, and nothing
   hosted is used in its place. So is a Linux machine where inspan can't
   confirm the glibc version or `libgomp.so.1`, a Mac where it can't read the
   macOS version or the memory size, and any machine where it can't read the
-  free space. An Apple Silicon Mac gets the `metal` worker and the
-  `aarch64-apple-darwin` `uv`, each pinned like the Linux files, and the
-  install runs no `nvidia-smi` there.
+  free space. An Apple Silicon Mac gets the `metal` worker (and, on the legacy
+  `python` path, the `aarch64-apple-darwin` `uv`), each pinned like the Linux
+  files, and the install runs no `nvidia-smi` there.
 - **Settings checks.** The routes under `/api/settings/unridden` have the
   CSRF, origin and owner checks of every [settings route](#board-settings).
   A remote change is logged with the Tailscale login.
@@ -592,16 +597,23 @@ reads board questions, so inspan limits who can reach it and what it can see.
   sha256, which Sidepull checks before it loads the file, and inspan checks
   the digest the worker reports on its first answer and on every answer after
   it. A mismatch stops the worker.
+- **What runs.** On the default `linked` path, inspan spawns its own
+  `inspan unridden-worker` subcommand in the runtime's `worker` folder with no
+  `PYTHON*` environment variables. That child verifies the worker manifest,
+  executable and shared libraries against their SHA-256 digests before starting
+  the native `unridden-worker` binary. On the legacy `python` path, inspan runs
+  `venv/bin/python -m unridden.api.cli serve` in `source` at log level
+  `warning`.
 - **No content in diagnostics.** The worker's state, inspan's logs, the
   errors a decision returns and the usage record hold no state, question or
   answer text and no credential. Errors name counts and limits, such as how
   many options a choice had, and never repeat the worker's own error text.
-  The worker runs at log level `warning`, and its output goes to
-  `worker.log`, mode 0600, created new in that launch's private folder under
-  `unridden/run/`. Inspan clears only a real folder, not a link, that this
-  user owns with mode 0700. It keeps its own launch folder open and removes
-  files through it, so a path swapped for a link can't redirect a removal,
-  and never writes to or removes a file it did not create there.
+  On the legacy `python` path the worker runs at log level `warning`. Worker
+  output goes to `worker.log`, mode 0600, created new in that launch's private
+  folder under `unridden/run/`. Inspan clears only a real folder, not a link,
+  that this user owns with mode 0700. It keeps its own launch folder open and
+  removes files through it, so a path swapped for a link can't redirect a
+  removal, and never writes to or removes a file it did not create there.
 - **Settings checks.** The worker routes have the CSRF, origin and owner
   checks of every [settings route](#board-settings), and a remote change is
   logged with the Tailscale login. The test route sends only a fixed made-up

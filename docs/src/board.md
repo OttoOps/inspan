@@ -2643,10 +2643,11 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   already downloaded. An interrupted install can also reuse a whole partial
   download or model file it finds, so it may fetch less. Inspan checks every
   file against its sha256 before use: a download that doesn't match is
-  deleted and the install fails, and **Retry** fetches it again. The first install also fetches the runtime, so its list is longer, and
-  while no runtime is installed the card says that building it also downloads
-  CPython and the Python packages Sidepull's lock file pins. All of this comes from the
-  manifest built into inspan.
+  deleted and the install fails, and **Retry** fetches it again. The first
+  install also fetches the runtime, so its list is longer; on the legacy
+  `python` server path, when the install builds the runtime, the card notes
+  that building it also downloads CPython and the Python packages Sidepull's
+  lock file pins. All of this comes from the manifest built into inspan.
 - **Quantization.** A model with more than one quant gets a **Quantization**
   picker. It starts on the installed quant, else on the quant the install
   record names when the worker's device runs it, else on the quant inspan
@@ -6396,10 +6397,11 @@ install's status:
 | `memory` | This Mac's physical memory, in bytes, or `null` elsewhere and when inspan can't read it |
 | `runtime` | The installed runtime's `{version, flavor}`, or `null` |
 | `active` | The active model's id, or `null` |
-| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one the install record names when this machine runs it, else the one inspan picks here; an install without `quant` takes the same quant, except that it replaces an installed quant this machine no longer runs), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why an install of it would be refused here: the device of the worker an install builds can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Sidepull has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
+| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one the install record names when this machine runs it, else the one inspan picks here; an install without `quant` takes the same quant, except that it replaces an installed quant this machine no longer runs), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why an install of it would be refused here: the device of the worker an install builds can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Sidepull has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; on the `python` server path, building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
 | `job` | The latest install: `{id, model, quant, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
 | `removable` | Whether removing Sidepull may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
-| `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor or other pins than this machine now needs. `false` when the platform is refused |
+| `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor, server path or pin set than this machine now needs. `false` when the platform is refused |
+| `server` | The effective server path: `linked` (inspan's linked Rust worker server, needing no Python) or `python` (the legacy Python server) |
 
 `POST /api/settings/unridden/install` `{"model": "e4b"}` starts an install in
 the background and answers 202 with its `job`. Poll `GET` for progress. An
