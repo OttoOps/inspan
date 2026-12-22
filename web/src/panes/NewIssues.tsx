@@ -444,8 +444,8 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
           onChange={() => onToggle(i.id)}
         />
       </label>
-      <div className="ni-2 peek">
-        <span className="ni-l" title={refOf(i)}>
+      <div className="ni-2 peek-line">
+        <span className="ni-l" data-rest="" title={refOf(i)}>
           {gh ? (
             <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
               <RefText i={i} short={short} />
@@ -454,7 +454,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
             <RefText i={i} short={short} />
           )}
         </span>
-        <span className="ni-when">
+        <span className="ni-when" data-rest="">
           <span className="sr">{i.dismissed ? "dismissed" : "filed"} </span>
           <span className="num" title={stamp(when) ?? local ?? undefined}>
             {ago ? again ? <span className="ni-again">{ago}</span> : <Ago text={ago} /> : clock(local)}
@@ -526,7 +526,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
               if (!launching && !stale) act(i, "launch", L.launchSaid);
             }}
           >
-            {launching ? "Launching..." : <Cue icon="resume" word={L.launch} />}
+            {launching ? "Launching..." : <Cue icon="resume" word={L.launch} rest />}
           </button>
         ) : null}
         <button
@@ -539,7 +539,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
             if (!flipping) act(i, L.flipStep, L.flipSaid);
           }}
         >
-          <Cue icon={i.dismissed ? "restore" : "dismiss"} word={L.flip} />
+          <Cue icon={i.dismissed ? "restore" : "dismiss"} word={L.flip} rest />
         </button>
       </div>
     </div>
