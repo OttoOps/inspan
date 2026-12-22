@@ -168,4 +168,116 @@ describe("Full message from the drawer", () => {
     await vi.waitFor(() => expect(msg).toHaveTextContent("Now rebasing onto main after a newer commit."));
     expect(within(shown).getByRole("list", { name: "PRs in merge order" }).children).toHaveLength(2);
   });
+
+  it("retries loading a missing message body and renders the recovered message", async () => {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const message = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ body: "Recovered worker log.", from: "worker-1" });
+    const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), message });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    await act(async () => sources.last().emit("state", boardState({ cards: [card()] })));
+    await user.click(screen.getByRole("button", { name: "Open full message" }));
+    const dialog = await screen.findByRole("dialog", { name: "widgets#12" });
+    expect(await within(dialog).findByText("no message body")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+    expect(await within(dialog).findByText("Recovered worker log.")).toBeInTheDocument();
+    expect(message).toHaveBeenCalledTimes(2);
+  });
+
+  it("strips option bullets from rich messages with quotes and code blocks", async () => {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const body = [
+      "The bulk write failed on attempt 3.",
+      "",
+      "> Queue saturated on shard atlas-02.",
+      "",
+      "```json",
+      "{ \"batchSize\": 250 }",
+      "```",
+      "",
+      "**ACTION NEEDED:** Retry with a smaller batch, or drop the ticket?",
+      '- "retry": relaunches the worker',
+      '- "drop": closes widgets#12',
+    ].join("\n");
+    const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), message: vi.fn(async () => ({ body, from: "worker-2" })) });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    const blocker = card({ kind: "blocker", options: ["retry", "drop"], text: 'The bulk write failed. Retry, or drop the ticket?\n\n- "retry": relaunches the worker\n- "drop": closes widgets#12' });
+    await act(async () => sources.last().emit("state", boardState({ cards: [blocker] })));
+    await user.click(screen.getByRole("button", { name: "Open full message" }));
+    const dialog = await screen.findByRole("dialog", { name: "widgets#12" });
+    await vi.waitFor(() => expect(dialog.querySelector("blockquote")).not.toBeNull());
+    expect(dialog.querySelector("figure.fm-code-block pre code")).toHaveTextContent('"batchSize": 250');
+    const reader = dialog.querySelector(".fm-reader")!;
+    expect(reader).not.toHaveTextContent('"retry":');
+    expect(reader).not.toHaveTextContent('"drop":');
+    const call = within(dialog).getByRole("region", { name: "Your call" });
+    expect(call).toHaveTextContent("relaunches the worker");
+    expect(call).not.toHaveTextContent("relaunches the worker -");
+  });
+
+  it("shows Drop ticket cleanly and preserves a reply draft across close and reopen", async () => {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), message: vi.fn(async () => ({}) as never) });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    const blocker = card({ kind: "blocker", options: ["retry", "drop"], text: 'The reindex failed. Retry, or drop the ticket?\n\n- "retry": relaunches the worker\n- "drop": closes widgets#12' });
+    await act(async () => sources.last().emit("state", boardState({ cards: [blocker] })));
+    const open = screen.getByRole("button", { name: "Open full message" });
+    await user.click(open);
+    let dialog = await screen.findByRole("dialog", { name: "widgets#12" });
+    await vi.waitFor(() => expect(within(dialog).getByText("no message body")).toBeInTheDocument());
+    expect(within(dialog).getByRole("button", { name: "drop, reply to c1 widgets#12" })).toHaveTextContent("Drop ticket");
+    expect(dialog).not.toHaveTextContent(' - "retry":');
+    await user.click(within(dialog).getByRole("button", { name: "Reply" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Reply to c1 widgets#12" }), "Hold until noon");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(open);
+    dialog = await screen.findByRole("dialog", { name: "widgets#12" });
+    expect(within(dialog).getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveValue("Hold until noon");
+    expect(within(dialog).getByText("Draft saved")).toBeInTheDocument();
+  });
+
+  it("stays compact when there is nothing more to read beyond the card", async () => {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), cardContext: vi.fn(async () => ({ thread: "thread-1", handle: null, message: "" })) });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    await act(async () => sources.last().emit("state", boardState({ cards: [card({ handle: null })] })));
+    await user.click(screen.getByRole("button", { name: "Open full message" }));
+    const dialog = await screen.findByRole("dialog", { name: "widgets#12" });
+    expect(dialog).toHaveAttribute("data-compact");
+    expect(within(dialog).getByText("Nothing more to read beyond the card.")).toBeInTheDocument();
+  });
 });
