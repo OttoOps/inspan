@@ -38,3 +38,18 @@ it("closes Launch and Ask when its grip is pulled down, and leaves the mode alon
   expect(close).toHaveBeenCalledOnce();
   expect(mode).not.toHaveBeenCalled();
 });
+
+it("lets go of a sheet once a key is pressed", () => {
+  const close = vi.fn();
+  render(<Page close={close} mode={() => {}} />);
+  const grip = screen.getByText("Ask");
+  const sheet = grip.closest("aside")!;
+  fireEvent.pointerDown(grip, { pointerId: 1, isPrimary: true, button: 0, clientY: 100 });
+  fireEvent.pointerMove(grip, { pointerId: 1, isPrimary: true, clientY: 160 });
+  expect(sheet).toHaveAttribute("data-dragging");
+  fireEvent.keyDown(document.querySelector(".cmp-x")!, { key: "Escape" });
+  expect(sheet).not.toHaveAttribute("data-dragging");
+  expect(sheet.style.getPropertyValue("--drag")).toBe("");
+  fireEvent.pointerUp(grip, { pointerId: 1, isPrimary: true, clientY: 400 });
+  expect(close).not.toHaveBeenCalled();
+});

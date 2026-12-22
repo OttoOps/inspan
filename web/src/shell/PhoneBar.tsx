@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { GLANCE_PRESET } from "../api/layouts";
 import { FilterBar } from "../filter/FilterBar";
 import { useFilterController, useFilterState, useHiddenCards } from "../filter/FilterProvider";
 import { PhoneTabsContext } from "../layout/context";
 import { Icon, type IconName } from "../layout/icons";
+import { LEAVING, useLeaving } from "../layout/leaving";
 import { usePhoneSection } from "../layout/PhoneTabs";
 import type { PaneSpec } from "../layout/registry";
 import { still, timing } from "../layout/spring";
@@ -103,14 +105,28 @@ function move(e: KeyboardEvent<HTMLElement>) {
   tabs[next]?.focus();
 }
 
-function Sheet({ sheet, title, children }: { sheet: RefObject<HTMLDialogElement | null>; title: string; children: ReactNode }) {
+interface SheetProps {
+  sheet: RefObject<HTMLDialogElement | null>;
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+}
+
+function Sheet({ sheet, open, onClose, title, children }: SheetProps) {
+  const leaving = useLeaving(open, sheet);
   return (
     <dialog className="phone-sheet" ref={sheet} aria-label={title} onClick={e => {
-      if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) e.currentTarget.close();
-    }}>
+      if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) onClose();
+    }} onClose={e => {
+      if (!e.currentTarget.open) onClose();
+    }} onCancel={e => {
+      e.preventDefault();
+      onClose();
+    }} {...(leaving ? LEAVING : null)}>
       <div className="phone-grip">
         <h2>{title}</h2>
-        <button type="button" onClick={() => sheet.current?.close()}>Done</button>
+        <button type="button" onClick={onClose}>Done</button>
       </div>
       {children}
     </dialog>
@@ -123,8 +139,10 @@ function PhoneSearch() {
   const { filter } = useFilterState();
   const on = [filter.projects.size, filter.statuses.size, filter.kinds.size, filter.q.trim()].filter(Boolean).length;
   const hidden = useHiddenCards().length;
+  const [shown, setShown] = useState(false);
+  const close = () => setShown(false);
   const open = () => {
-    sheet.current?.showModal();
+    flushSync(() => setShown(true));
     sheet.current?.querySelector<HTMLInputElement>(".fb-q")?.focus();
   };
   useLayoutEffect(() => {
@@ -143,17 +161,17 @@ function PhoneSearch() {
         {hidden ? <b className="num">{hidden}</b> : <Icon name="search" />}
         {hidden ? "hidden" : on ? `Filter · ${on}` : "Search"}
       </button>
-      <Sheet sheet={sheet} title="Search and filters">
+      <Sheet sheet={sheet} open={shown} onClose={close} title="Search and filters">
         <div onKeyDown={e => {
           if (!(e.target instanceof HTMLInputElement) || !e.target.matches(".fb-q") || e.nativeEvent.isComposing) return;
           if (e.key === "Escape" && ctl?.clearSearch()) e.preventDefault();
           if (e.key === "Enter") {
             e.preventDefault();
             ctl?.flush();
-            sheet.current?.close();
+            close();
           }
         }} onClick={e => {
-          if (e.target instanceof Element && e.target.closest(".fb-new")) sheet.current?.close();
+          if (e.target instanceof Element && e.target.closest(".fb-new")) close();
         }}>
           <FilterBar includeRollups />
         </div>
@@ -166,6 +184,7 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
   const { active, select } = usePhoneSection(storage);
   const bar = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
+  const [picking, setPicking] = useState(false);
   const section = sections.find(s => s.id === active) ?? glance;
   const title = section.short ?? section.title;
   const dispatch = view === "dispatch";
@@ -188,15 +207,15 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
 
   const choose = (id: string) => {
     if (onPick("dispatch")) select(id);
-    if (sheet.current?.open) sheet.current.close();
+    setPicking(false);
   };
   const show = () => {
-    sheet.current?.showModal();
+    flushSync(() => setPicking(true));
     sheet.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   };
   return (
     <nav className="phone-bar" ref={bar} aria-label="Inspan" data-unread={unread ? "" : undefined}>
-      <Sheet title="Dispatch" sheet={sheet}>
+      <Sheet title="Dispatch" sheet={sheet} open={picking} onClose={() => setPicking(false)}>
         <div role="tablist" aria-label="Board sections" aria-orientation="vertical" onKeyDown={move}>
           <PhoneTabsContext.Provider value={true}>
             {sections.map(spec => <PhoneTab key={spec.id} spec={spec} selected={spec.id === active} onSelect={() => choose(spec.id)} />)}
