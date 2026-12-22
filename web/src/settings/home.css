@@ -1,53 +1,106 @@
-.conf-home { display: grid; gap: 22px; }
-.conf-panel .conf-home h4 {
-  display: flex; gap: 9px; align-items: center; margin: 0 0 8px 2px;
-  font-size: 16px; line-height: 22px; font-weight: 600;
+.conf-home { display: grid; gap: 20px; }
+.conf-home-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-sm); flex-wrap: wrap;
+  margin: 0 0 8px 2px;
 }
-.conf-home h4 .ico { color: var(--accent); width: 18px; height: 18px; }
-.conf-list { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: clip; }
+.conf-panel .conf-home h4 {
+  display: flex; gap: 8px; align-items: center; margin: 0;
+  font-size: 14px; line-height: 20px; font-weight: 650; color: var(--fg);
+}
+.conf-home h4 .ico { color: var(--accent); width: 16px; height: 16px; }
+.conf-home-lead { font-size: 12.5px; line-height: 18px; color: var(--fg-2); font-weight: 500; }
+.conf-home-lead[data-tone="done"] strong { color: var(--done); font-weight: 650; }
+.conf-home-lead[data-tone="need"] strong { color: var(--need); font-weight: 650; }
+.conf-home-lead[data-tone="fail"] strong { color: var(--fail); font-weight: 650; }
+
+.conf-scope-pill {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--fg-2); font: 500 11px/16px var(--mono);
+}
+.conf-scope-pill.is-instant {
+  border-color: var(--blue-bd);
+  background: var(--accent-soft); color: var(--accent);
+}
+
+.conf-list {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+  overflow: clip; box-shadow: var(--lift);
+}
+.conf-list.is-personal {
+  background: transparent; border: 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline);
+  border-radius: 0; box-shadow: none;
+}
+
 .conf-destination {
   display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 12px;
-  padding: 12px 16px; position: relative; min-height: 52px; width: 100%; background: transparent;
-  border: none; text-align: left; cursor: pointer; color: var(--fg); font: 500 15px/20px var(--sans);
+  padding: 11px 15px; position: relative; min-height: 48px; width: 100%; background: transparent;
+  border: none; text-align: left; cursor: pointer; color: var(--fg); font: 500 14px/20px var(--sans);
 }
 .conf-destination:focus-visible { outline-offset: -2px; }
 .conf-destination + .conf-destination::before {
-  content: ""; position: absolute; inset: 0 0 auto 16px; height: 1px; background: var(--border);
+  content: ""; position: absolute; inset: 0 0 auto 15px; height: 1px; background: var(--border);
 }
 .conf-destination > .ico { flex: none; transform: rotate(-90deg); color: var(--fg-2); }
-.conf-destination-hint { font-weight: 400; font-size: 14px; color: var(--fg-2); text-align: right; overflow-wrap: anywhere; }
+.conf-destination-hint { font-weight: 400; font-size: 13px; color: var(--fg-2); text-align: right; overflow-wrap: anywhere; }
+
+.conf-launch-row { grid-template-columns: minmax(118px, auto) minmax(0, 1fr) 48px minmax(92px, auto) auto; gap: 10px; }
+.conf-launch-row:is([data-health="broken"], [data-health="limited"]) .conf-launch-name { font-weight: 650; }
+.conf-launch-model { color: var(--fg); font-weight: 500; text-align: right; }
+.conf-launch-row[data-health="unset"] .conf-launch-model { color: var(--fg-2); font-weight: 400; }
+.conf-launch-meter { display: flex; align-items: center; justify-content: flex-end; }
+.conf-launch-pill { justify-self: end; }
+
+.conf-personal-strip {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent-soft) 18%, transparent);
+}
+.conf-personal-tile {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding: 10px 14px; min-height: 44px;
+  background: transparent; border: 0; border-left: 1px solid var(--hairline);
+  color: var(--fg); cursor: pointer; text-align: left; font: 500 13.5px/18px var(--sans);
+  transition: background var(--spring-tint);
+}
+.conf-personal-tile:first-child { border-left: 0; }
+.conf-personal-k { color: var(--fg-2); font-size: 13px; }
+.conf-personal-v { color: var(--fg); font-weight: 600; font-size: 13px; }
+
 @media (hover: hover) {
   .conf-destination:hover { background: var(--surface-hover); }
+  .conf-personal-tile:hover { background: var(--surface-hover); }
   .conf-more > summary:hover { color: var(--accent); }
 }
 @media (min-width: 700px) and (max-height: 815px) {
-  .conf-home { gap: 18px; }
-  .conf-destination { min-height: 48px; }
+  .conf-home { gap: 16px; }
+  .conf-destination { min-height: 44px; }
 }
 @media (max-width: 699px) {
   .conf-main.is-home .conf-panels { padding-block: 12px; }
   .settings-dlg:has(.is-home) .conf-head { padding: 9px 16px; }
   .settings-dlg:has(.is-home) .conf-head h2 { font-size: 24px; line-height: 32px; }
-  .conf-home { gap: 12px; }
-  .conf-panel .conf-home h4 { margin-bottom: 5px; font-size: 14px; line-height: 20px; }
-  .conf-destination { display: flex; min-height: 60px; padding: 8px 12px; gap: 12px; }
+  .conf-home { gap: 14px; }
+  .conf-home-head { margin-bottom: 5px; }
+  .conf-panel .conf-home h4 { font-size: 13.5px; line-height: 19px; }
+  .conf-destination { display: flex; min-height: 58px; padding: 8px 12px; gap: 12px; }
   .conf-destination + .conf-destination::before { left: 56px; }
   .conf-destination > .ico { margin-left: auto; }
   .conf-symbol {
     flex: none; width: 32px; height: 32px; display: grid; place-items: center;
     background: color-mix(in srgb, var(--symbol, var(--accent)) 12%, var(--surface));
-    color: var(--symbol, var(--accent)); border-radius: 8px;
+    color: var(--symbol, var(--accent)); border-radius: 6px;
   }
   .conf-symbol .ico { width: 18px; height: 18px; }
   .conf-destination:is([data-settings-destination="themes"], [data-settings-destination="workflow"]) { --symbol: var(--s4); }
   .conf-destination:is([data-settings-destination="board"], [data-settings-destination="pools"]) { --symbol: var(--fg-2); }
   .conf-destination:is([data-settings-destination="access"], [data-settings-destination="flow"]) { --symbol: var(--s3); }
-  .conf-destination-name { display: block; font-size: 16px; line-height: 22px; font-weight: 550; }
+  .conf-destination-name { display: block; font-size: 15.5px; line-height: 21px; font-weight: 550; }
   .conf-destination-hint { display: block; margin-top: 2px; text-align: left; }
   .conf-home .conf-pending { margin-left: auto; font-size: 12px; }
   .conf-more > summary {
     display: grid; grid-template-columns: auto 1fr; padding: 0 0 4px; gap: 2px 8px;
-    list-style: none; cursor: pointer; font: 550 16px/22px var(--sans);
+    list-style: none; cursor: pointer; font: 550 15.5px/21px var(--sans);
   }
   .conf-more .conf-flag, .conf-more > summary .conf-pending { margin-left: 8px; }
   .conf-more > summary::-webkit-details-marker { display: none; }

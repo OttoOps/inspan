@@ -162,9 +162,10 @@ describe("save rules", () => {
 });
 
 describe("text", () => {
-  it("describes the current setting, its error, or its reserve", () => {
+  it("describes the current setting, its error, its reserve, or unset without a stray dot", () => {
     expect(currentLine(D, "ticket")).toEqual({ text: "Claude · opus · high · default", bad: false, warn: "" });
     expect(currentLine(D, "worker").text).toBe("pool fast · user config");
+    expect(currentLine({}, "ticket")).toEqual({ text: "unset", bad: false, warn: "" });
     expect(currentLine({ ask: { source: "board", error: "no such model" } }, "ask")).toEqual({ text: "board setting · no such model", bad: true, warn: "" });
     expect(currentLine({ ticket: { mode: "model", instanceId: "c", model: "m", source: "user", status: "reserve", usageLeft: 4, reserve: 5 } }, "ticket").warn).toBe(
       "At reserve: 4% left, 5% reserve",

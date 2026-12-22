@@ -52,7 +52,7 @@ async function setup(props: Partial<ModelPickersProps> = {}, api: Partial<BoardA
     await act(() => r.store.refreshModels());
     rerender(props);
   }
-  await screen.findByText("Claude · opus · high · default");
+  await screen.findByText("Claude · opus · high");
   return {
     ...r,
     modelsFn,
@@ -69,10 +69,24 @@ const btn = (s: string, name: string) => within(sec(s)).getByRole("button", { na
 const labels = (el: HTMLSelectElement) => [...el.options].map((o) => o.textContent);
 const msg = (s: string) => sec(s).querySelector(".md-msg")!;
 
+const openPicker = async (user: ReturnType<typeof userEvent.setup>, s: string) => {
+  const toggle = within(sec(s)).getByRole("button", { name: "Change" });
+  await user.click(toggle);
+};
+
 describe("ModelPickers", () => {
-  it("paints each section from the models snapshot with Save on for a valid form", async () => {
+  it("leads with answers and readiness at rest, and opens the picker in place on Change", async () => {
+    const user = userEvent.setup();
     const { modelsFn } = await setup();
     expect(modelsFn).toHaveBeenCalled();
+    expect(within(sec("Ticket launches")).queryByLabelText("Instance")).toBeNull();
+    expect(within(sec("Ticket launches")).getByText("widgets (acme/widgets): repo sets Codex · gpt")).toBeInTheDocument();
+    expect(within(sec("Worker launches")).getByText("pool fast")).toBeInTheDocument();
+    expect(within(sec("Worker launches")).getByText("user config")).toBeInTheDocument();
+    expect(within(sec("Ask box")).getByText("Codex · gpt")).toBeInTheDocument();
+    expect(within(sec("Ask box")).getByText("board setting")).toBeInTheDocument();
+
+    await openPicker(user, "Ticket launches");
     expect(btn("Ticket launches", "Specific model")).toHaveAttribute("aria-pressed", "true");
     expect(within(sec("Ticket launches")).getByRole("group", { name: "Ticket launch mode" })).toBeInTheDocument();
     expect(sel("Ticket launches", "Instance").value).toBe("claude-1");
@@ -80,23 +94,36 @@ describe("ModelPickers", () => {
     expect(sel("Ticket launches", "Model").value).toBe("opus");
     expect(labels(sel("Ticket launches", "Effort"))).toEqual(["Default (high)", "low", "high"]);
     expect(sel("Ticket launches", "Effort").value).toBe("high");
-    expect(within(sec("Ticket launches")).getByText("widgets (acme/widgets): repo sets Codex · gpt")).toBeInTheDocument();
     expect(btn("Ticket launches", "Save ticket model")).toBeEnabled();
 
+    await openPicker(user, "Worker launches");
     expect(btn("Worker launches", "Pool")).toHaveAttribute("aria-pressed", "true");
     expect(sel("Worker launches", "Pool").value).toBe("fast");
     expect(within(sec("Worker launches")).getByText("claudeAgent · opus · high · round-robin (2 members)")).toBeVisible();
-    expect(within(sec("Worker launches")).getByText("pool fast · user config")).toBeInTheDocument();
     expect(btn("Worker launches", "Save worker model")).toBeEnabled();
     expect(btn("Worker launches", "Use workflow default")).toBeEnabled();
 
-    expect(within(sec("Ask box")).getByText("Codex · gpt · board setting")).toBeInTheDocument();
+    await openPicker(user, "Ask box");
     expect(within(sec("Ask box")).queryByRole("button", { name: "Use workflow default" })).toBeNull();
+  });
+
+  it("shows a clear before-and-after diff with Discard and Save when editing", async () => {
+    const user = userEvent.setup();
+    await setup();
+    await openPicker(user, "Ticket launches");
+    await user.selectOptions(sel("Ticket launches", "Instance"), "codex-1");
+    const diff = within(sec("Ticket launches")).getByRole("region", { name: "Unsaved change" });
+    expect(diff).toHaveTextContent("Claude · opus · high");
+    expect(diff).toHaveTextContent("Codex · gpt");
+    await user.click(within(diff).getByRole("button", { name: "Discard" }));
+    expect(within(sec("Ticket launches")).queryByRole("region", { name: "Unsaved change" })).toBeNull();
+    expect(sel("Ticket launches", "Instance").value).toBe("claude-1");
   });
 
   it("cascades the instance to its models and the model to its efforts", async () => {
     const user = userEvent.setup();
     await setup();
+    await openPicker(user, "Ticket launches");
     await user.selectOptions(sel("Ticket launches", "Instance"), "codex-1");
     expect(sel("Ticket launches", "Model").value).toBe("gpt");
     expect(labels(sel("Ticket launches", "Effort"))).toEqual(["Default", "medium"]);
@@ -122,6 +149,7 @@ describe("ModelPickers", () => {
     const user = userEvent.setup();
     const putModel = vi.fn(async () => json(models({ modelsRev: 2, ticket: { mode: "pool", pool: "mix", mixed: true, source: "user" } })));
     const { modelsFn } = await setup({}, { putModel });
+    await openPicker(user, "Ticket launches");
     const fields = sel("Ticket launches", "Instance").closest(".md-fields")!;
     await user.click(btn("Ticket launches", "Pool"));
     expect(btn("Ticket launches", "Pool")).toHaveAttribute("aria-pressed", "true");
@@ -137,7 +165,8 @@ describe("ModelPickers", () => {
     expect(msg("Ticket launches")).toHaveClass("md-msg", "good");
     expect(msg("Ticket launches")).toHaveAttribute("aria-live", "polite");
     expect(screen.getByRole("status")).toHaveTextContent("Ticket launch model saved: pool mix (mixed).");
-    expect(within(sec("Ticket launches")).getByText("pool mix (mixed) · user config")).toBeInTheDocument();
+    expect(within(sec("Ticket launches")).getByText("pool mix (mixed)")).toBeInTheDocument();
+    expect(within(sec("Ticket launches")).getByText("user config")).toBeInTheDocument();
     await waitFor(() => expect(modelsFn.mock.calls.length).toBeGreaterThan(calls));
   });
 
@@ -145,11 +174,13 @@ describe("ModelPickers", () => {
     const user = userEvent.setup();
     const putModel = vi.fn(async () => ({}));
     await setup({}, { putModel });
+    await openPicker(user, "Ticket launches");
     await user.selectOptions(sel("Ticket launches", "Effort"), "low");
     await user.click(btn("Ticket launches", "Save ticket model"));
     expect(putModel).toHaveBeenLastCalledWith("ticket", { mode: "model", provider: "claude-1", model: "opus", effort: "low" });
     await waitFor(() => expect(msg("Ticket launches")).toHaveTextContent("Saved."));
 
+    await openPicker(user, "Worker launches");
     await user.click(btn("Worker launches", "Specific model"));
     await user.selectOptions(sel("Worker launches", "Instance"), "codex-1");
     await user.click(btn("Worker launches", "Save worker model"));
@@ -161,6 +192,7 @@ describe("ModelPickers", () => {
     let done!: (v: JsonValue) => void;
     const putModel = vi.fn(() => new Promise<JsonValue>((r) => (done = r)));
     await setup({}, { putModel });
+    await openPicker(user, "Ticket launches");
     await user.selectOptions(sel("Ticket launches", "Effort"), "low");
     await user.click(btn("Ticket launches", "Save ticket model"));
     expect(msg("Ticket launches")).toHaveTextContent("Saving...");
@@ -176,6 +208,7 @@ describe("ModelPickers", () => {
     let done!: (v: JsonValue) => void;
     const putModel = vi.fn(() => new Promise<JsonValue>((r) => (done = r)));
     await setup({}, { putModel });
+    await openPicker(user, "Ticket launches");
     await user.selectOptions(sel("Ticket launches", "Effort"), "low");
     await user.click(btn("Ticket launches", "Save ticket model"));
     await user.selectOptions(sel("Ticket launches", "Effort"), "high");
@@ -192,6 +225,7 @@ describe("ModelPickers", () => {
     const clearModel = vi.fn(async () => json(cleared));
     const { serve } = await setup({}, { clearModel });
     serve(cleared);
+    await openPicker(user, "Worker launches");
     await user.click(btn("Worker launches", "Use workflow default"));
     expect(clearModel).toHaveBeenCalledWith("worker");
     await waitFor(() => expect(msg("Worker launches")).toHaveTextContent("Cleared."));
@@ -210,8 +244,10 @@ describe("ModelPickers", () => {
     const onAskSaving = vi.fn(() => void order.push("saving"));
     const onAskSaved = vi.fn(async () => void order.push("saved"));
     const { rerender } = await setup({ askHeld: true, onAskSaving, onAskSaved }, { putModel });
+    await openPicker(user, "Ask box");
     await user.selectOptions(sel("Ask box", "Instance"), "claude-1");
     expect(btn("Ask box", "Save ask model")).toBeDisabled();
+    await openPicker(user, "Ticket launches");
     await user.selectOptions(sel("Ticket launches", "Effort"), "low");
     expect(btn("Ticket launches", "Save ticket model")).toBeEnabled();
 
@@ -236,6 +272,7 @@ describe("ModelPickers", () => {
       throw new ApiError("http", text, status, status === 422 ? { error: text } : null);
     });
     await setup({}, { putModel });
+    await openPicker(user, "Worker launches");
     await user.click(btn("Worker launches", "Specific model"));
     await user.click(btn("Worker launches", "Save worker model"));
     await waitFor(() => expect(msg("Worker launches")).toHaveTextContent(text));
@@ -247,6 +284,7 @@ describe("ModelPickers", () => {
   it("keeps an unsaved edit through a background refresh and repaints clean sections", async () => {
     const user = userEvent.setup();
     const { store, serve } = await setup();
+    await openPicker(user, "Ticket launches");
     await user.selectOptions(sel("Ticket launches", "Instance"), "codex-1");
     serve(
       models({
@@ -256,10 +294,11 @@ describe("ModelPickers", () => {
       }),
     );
     await act(() => store.refreshModels());
-    expect(within(sec("Ticket launches")).getByText("pool fast · user config")).toBeInTheDocument();
+    expect(within(sec("Ticket launches")).getByRole("region", { name: "Unsaved change" })).toHaveTextContent("pool fast→Codex · gpt");
     expect(btn("Ticket launches", "Specific model")).toHaveAttribute("aria-pressed", "true");
     expect(sel("Ticket launches", "Instance").value).toBe("codex-1");
     expect(sel("Ticket launches", "Model").value).toBe("gpt");
+    await openPicker(user, "Ask box");
     expect(sel("Ask box", "Instance").value).toBe("claude-1");
     expect(sel("Ask box", "Model").value).toBe("sonnet");
   });
@@ -352,6 +391,7 @@ describe("launch overrides", () => {
     const putModel = vi.fn(async () => ({}));
     await setup({}, { putModel }, models({ launchOverrides: { targets: [entry, other], problems: [] } }));
     expect(screen.getByText("1 of 2 configured")).toBeVisible();
+    await openPicker(user, "Worker launches");
     await user.click(btn("Worker launches", "Specific model"));
     await user.selectOptions(sel("Worker launches", "Instance"), "codex-1");
     await user.click(within(sec("Worker launches")).getByRole("link", { name: "Override for Sandbox" }));

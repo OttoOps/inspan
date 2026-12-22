@@ -94,6 +94,7 @@ describe("Settings across opens and access changes", () => {
     await act(async () => sources.last().emit("state", boardState()));
     await user.click(screen.getByRole("button", { name: "Open settings" }));
     expect(dialog()).toHaveClass("models-only");
+    await user.click(await within(region("Ticket launches")).findByRole("button", { name: "Change" }));
     const effort = await within(region("Ticket launches")).findByRole("combobox", { name: "Effort" });
     await waitFor(() => expect(effort).not.toBeDisabled());
     await user.selectOptions(effort, "low");
@@ -111,6 +112,7 @@ describe("Settings across opens and access changes", () => {
     const { sources } = setup({ settings, putModel }, false);
     await act(async () => sources.last().emit("state", boardState()));
     await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(await within(region("Ask box")).findByRole("button", { name: "Change" }));
     const save = await within(region("Ask box")).findByRole("button", { name: "Save ask model" });
     await waitFor(() => expect(save).toBeEnabled());
     await user.click(save);
@@ -131,6 +133,7 @@ describe("Settings across opens and access changes", () => {
     setup({ putModel });
     await user.click(screen.getByRole("button", { name: "Open settings" }));
     await user.click(within(dialog()).getByRole("tab", { name: "Launches" }));
+    await user.click(await within(region("Ticket launches")).findByRole("button", { name: "Change" }));
     const save = await within(region("Ticket launches")).findByRole("button", { name: "Save ticket model" });
     await waitFor(() => expect(save).toBeEnabled());
     await user.click(save);

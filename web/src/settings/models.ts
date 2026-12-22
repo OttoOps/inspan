@@ -207,8 +207,8 @@ function reserveWarn(m: ModelChoice | null | undefined): string {
 
 export function currentLine(d: ModelsData, slot: ModelSlot): Line {
   const cfg = d[slot] ?? {};
-  if (cfg.error) return { text: `${sourceLabel(cfg.source)} · ${cfg.error}`, bad: true, warn: "" };
-  return { text: `${formatModelChoice(cfg, d)} · ${sourceLabel(cfg.source)}`, bad: false, warn: reserveWarn(cfg) };
+  if (cfg.error) return { text: [sourceLabel(cfg.source), cfg.error].filter(Boolean).join(" · "), bad: true, warn: "" };
+  return { text: [formatModelChoice(cfg, d), sourceLabel(cfg.source)].filter(Boolean).join(" · "), bad: false, warn: reserveWarn(cfg) };
 }
 
 export function overrideLines(d: ModelsData | null, key: "repoOverrides" | "workerRepoOverrides"): Line[] {
