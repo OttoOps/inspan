@@ -287,11 +287,32 @@ export function prKeys(rows: readonly PrRow[]): string {
   return rows.map((r) => `${r.pr ? prRefIn(r.pr, r.t) : "WIP"} (${prKey(r.t)})`).join(", ");
 }
 
+export function buildingTogether(rows: readonly PrRow[]): PrRow | null {
+  const first = rows[0];
+  if (rows.length < 3 || !first?.w || !first.t.thread) return null;
+  const title = prTitle(first);
+  const step = prBadge(first);
+  const same = rows.every(
+    (r) =>
+      !r.pr && r.w && r.s.kind === "running" && !r.s.card && r.t.thread === first.t.thread &&
+      r.w.step?.n === first.w?.step?.n && r.w.step?.of === first.w?.step?.of && prTitle(r) === title && prBadge(r) === step,
+  );
+  return same ? first : null;
+}
+
+export const workerCount = (n: number) => (n ? `${n} worker${n === 1 ? "" : "s"}` : "");
+
+export function prCount(n: number, workers: number, long = false): string {
+  const prs = n - workers;
+  const label = `${prs} ${long ? "pull request" : "PR"}${prs === 1 ? "" : "s"}`;
+  return workers ? `${label} · ${workerCount(workers)}` : label;
+}
+
 export function prTally(rows: readonly PrRow[], open = false): string {
   const c = new Map<string, number>();
   if (!open) for (const r of rows) c.set(r.s.word, (c.get(r.s.word) ?? 0) + 1);
   const n = rows.length;
-  return [`${n} ${n === 1 ? "PR" : "PRs"}`, ...[...c].map(([w, k]) => (n === 1 ? "" : `${k} `) + w.toLowerCase())].join(" · ");
+  return [prCount(n, rows.filter((r) => !r.pr).length), ...[...c].map(([w, k]) => (n === 1 ? "" : `${k} `) + w.toLowerCase())].join(" · ");
 }
 
 export function usualState(rows: readonly PrRow[]): { word: string; n: number } | null {
@@ -335,7 +356,8 @@ export function prGroups(rows: readonly PrRow[], d: Dispatch, order: Dispatch = 
   const groups = [...byId.values()].sort((a, b) => rank(a) - rank(b));
   for (const g of groups) {
     g.attention = g.rows.some((r) => r.s.kind === "gate" || r.s.kind === "blocked");
-    g.quiet = !g.attention && g.rows.every((r) => r.pr) && (g.rows.length === 1 || g.rows.every((r) => r.pr && prVerdict(r.pr) === "draft"));
+    const quietPrs = g.rows.every((r) => r.pr && (g.rows.length === 1 || prVerdict(r.pr) === "draft"));
+    g.quiet = !g.attention && (quietPrs || !!buildingTogether(g.rows));
   }
   return groups;
 }
@@ -347,7 +369,8 @@ export interface PrView {
   shown: PrRow[];
   groups: PrGroup[];
   counts: Record<PrFilter, number>;
-  total: number;
+  totalPrs: number;
+  workers: number;
   gates: number;
 }
 
@@ -373,7 +396,8 @@ export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter
     shown,
     groups: prGroups(shown, d, opts.order),
     counts: { active: active.length, merged: merged.length, all: all.length },
-    total: pick(every, mode).length,
+    totalPrs: pick(every, mode).filter((r) => r.pr).length,
+    workers: active.filter((r) => !r.pr).length,
     gates: active.filter((r) => r.pr && r.s.kind === "gate").length,
   };
 }

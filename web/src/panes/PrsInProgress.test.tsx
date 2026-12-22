@@ -92,8 +92,8 @@ describe("PRs in progress pane", () => {
     expect(groupIds()).toEqual(["repo:acme/widgets", "repo:acme/gizmo", "repo:acme/ledger"]);
     expect(head("repo:acme/gizmo").querySelector(".pr-hd-r")).toHaveTextContent(/^1 PR$/);
     expect(head("repo:acme/gizmo")).toHaveAccessibleName(/^acme\/gizmo, 1 PR · ci failing$/);
-    expect(head("repo:acme/widgets").querySelector(".pr-hd-r")).toHaveTextContent(/^2 PRs$/);
-    expect(head("repo:acme/widgets")).toHaveAccessibleName(/^acme\/widgets, 2 PRs · 1 ready · 1 building$/);
+    expect(head("repo:acme/widgets").querySelector(".pr-hd-r")).toHaveTextContent(/^1 PR · 1 worker$/);
+    expect(head("repo:acme/widgets")).toHaveAccessibleName(/^acme\/widgets, 1 PR · 1 worker · 1 ready · 1 building$/);
     expect(rowKeys(group("repo:acme/widgets"))).toEqual([url(81), "w:w-12c"]);
     const ready = group("repo:acme/widgets").querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
     expect(within(ready).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
@@ -104,7 +104,40 @@ describe("PRs in progress pane", () => {
     const wip = group("repo:acme/widgets").querySelector<HTMLElement>('[data-key="w:w-12c"]')!;
     expect(within(wip).getByText("WIP 3/3")).toBeInTheDocument();
     expect(within(wip).getByText("Building")).toBeInTheDocument();
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^4$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 worker$/);
+  });
+
+  it("folds only identical building work and reveals the first change in context", async () => {
+    const crew = [1, 2, 3].map((i) => worker(`worker-${i}`, { status: "running", step: { n: 1, of: 2 }, humanTitle: "Port the pane" }));
+    const [first, ...others] = crew;
+    const team = (extra = {}) => [ticket(12, { workers: [worker("worker-1", { ...first, ...extra }), ...others] })];
+    const { emit } = await mount({ tree: team() });
+    const button = () => head("repo:acme/widgets");
+    expect(button()).toHaveAttribute("aria-expanded", "false");
+    expect(button()).toHaveTextContent("widgets#12");
+    expect(button()).toHaveTextContent("Port the pane");
+    expect(button()).toHaveTextContent("3 workers");
+    expect(button()).toHaveTextContent("building");
+    expect(button()).toHaveTextContent("0 PRs");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^0 3 workers$/);
+    await emit(boardState({ rev: 2, tree: team({ step: { n: 2, of: 2 } }) }));
+    expect(button()).toHaveAttribute("aria-expanded", "true");
+    await emit(boardState({ rev: 3, tree: team({ humanTitle: "Other work" }) }));
+    expect(button()).toHaveAttribute("aria-expanded", "true");
+    await emit(boardState({ rev: 4, tree: team({ pr: pr(81, { verdict: "checksFailing" }) }) }));
+    expect(button()).toHaveAttribute("aria-expanded", "true");
+    expect(button()).toHaveTextContent("1 PR · 2 workers");
+    expect(screen.getByRole("link", { name: "Open PR #81" })).toBeVisible();
+  });
+
+  it("keeps each worker addressable beneath its shared ticket and step", async () => {
+    const workers = [1, 2, 3].map((i) => worker(`worker-${i}`, { status: "running", label: `Part ${i}`, step: { n: 1, of: 2 } }));
+    const { user, inspected } = await mount({ tree: [ticket(12, { workers })] });
+    await user.click(head("repo:acme/widgets"));
+    const second = screen.getByRole("button", { name: /Inspect WIP 1\/2: Part 2, Ticket 12/ });
+    expect(second).toHaveTextContent("Part 2");
+    await user.click(second);
+    expect(inspected).toEqual([{ kind: "ticket", key: "th-12", worker: "worker-2", pr: null }]);
   });
 
   it("says an unopened PR's step once", async () => {
@@ -116,13 +149,13 @@ describe("PRs in progress pane", () => {
 
   it("filters Active, Merged and All with live counts", async () => {
     const { user } = await mount({ tree: tree() });
-    const active = screen.getByRole("button", { name: "Active, 4 pull requests" });
+    const active = screen.getByRole("button", { name: "Active, 3 pull requests · 1 worker" });
     expect(active).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "Merged, 1 pull request" }));
     expect(screen.getByRole("button", { name: "Merged, 1 pull request" })).toHaveAttribute("aria-pressed", "true");
     expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(80)]);
     expect(within(document.querySelector(".pr-list")!).getByText("Merged")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "All, 5 pull requests" }));
+    await user.click(screen.getByRole("button", { name: "All, 4 pull requests · 1 worker" }));
     expect(rowKeys(document.querySelector(".pr-list")!).sort()).toEqual([url(80), url(81), "pr:https://github.com/acme/gizmo/pull/90", "pr:https://github.com/acme/ledger/pull/95", "w:w-12c"].sort());
   });
 
@@ -143,7 +176,7 @@ describe("PRs in progress pane", () => {
     expect(within(gated).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toHaveTextContent("View decision");
     expect(within(gated).queryByText("Merge gate")).toBeNull();
     expect(gated).not.toHaveTextContent("d4db97c");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^4 1 merge gate gate$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 merge gate · 1 worker gate$/);
   });
 
   it("names another repository's pull request with its owner and repository beside the ticket", async () => {
@@ -338,13 +371,14 @@ describe("PRs in progress pane", () => {
   it("folds quiet groups in Active, names their members, and remembers a fold per filter", async () => {
     const { user } = await mount({ tree: tree() });
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "false");
-    expect(head("repo:acme/ledger")).toHaveTextContent("PR #95 (ledger#40)");
+    expect(head("repo:acme/ledger")).toHaveAccessibleName(/PR #95 \(ledger#40\)/);
+    expect(head("repo:acme/ledger").querySelector(".pr-summary")).toHaveTextContent(/PR #95.*ledger#40.*Ticket 40/);
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
     await user.click(head("repo:acme/ledger"));
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("status")).toHaveTextContent("acme/ledger expanded.");
     await user.click(head("repo:acme/widgets"));
-    expect(head("repo:acme/widgets")).toHaveAttribute("aria-label", "acme/widgets, 2 PRs · 1 ready · 1 building, collapsed: PR #81 (widgets#12), WIP (widgets#12)");
+    expect(head("repo:acme/widgets")).toHaveAttribute("aria-label", "acme/widgets, 1 PR · 1 worker · 1 ready · 1 building, collapsed: PR #81 (widgets#12), WIP (widgets#12)");
     await user.click(screen.getByRole("button", { name: /^All,/ }));
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
     await user.click(screen.getByRole("button", { name: /^Active,/ }));
@@ -408,7 +442,7 @@ describe("PRs in progress pane", () => {
     expect(screen.getByRole("button", { name: /^Merged,/ })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: /^Active,/ }));
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^4$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 worker$/);
   });
 
   it("keeps a group open while focus holds it, then folds it once focus leaves", async () => {
@@ -621,7 +655,7 @@ describe("PRs in progress pane", () => {
     expect(blocks.get("min-width: 640px")).toMatch(/\.pr-group \.pr-t \{[^}]*white-space: nowrap/);
     expect(css).toMatch(/\.pr-list \{[^}]*overflow: auto/);
     expect(blocks.get("max-width: 260px")).toMatch(/\.pr-seg \{ flex-direction: column; \}/);
-    expect(blocks.get("max-width: 420px")).toMatch(/\.pr-1 \{[^}]*display: grid/);
+    expect(css).toMatch(/\.pr-1 \{[^}]*display: grid/);
     expect(blocks.get("max-width: 420px")).toMatch(/\.pr-seg-btn \{[^}]*flex: 1 1 0/);
     expect(blocks.get("max-width: 260px")).toMatch(/\.pr-age \{ display: none; \}/);
   });
