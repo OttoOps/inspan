@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FakeLayouts, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
 import { ASKS_BY_COUNT, BLOCKER, evidenceBoard, TARGETS } from "./evidence";
-import { setPrefs } from "./parity";
+import { contrastMisses, setPrefs } from "./parity";
 
 const SHOTS = process.env.EVIDENCE_SHOTS;
 
@@ -125,6 +125,7 @@ test.describe("the prototype's two representative asks", () => {
   for (const zoom of [125, 150]) {
     test(`keep both targets and the first answer readable, the rest in the +N menu, at ${zoom} percent zoom of 1440 by 900`, async ({ page }) => {
       await open(page, { width: 1440, height: 900, zoom });
+      await expect.poll(() => contrastMisses(page, ".nc")).toEqual([]);
       await expect
         .poll(async () =>
           (await unreadTargets(page)).map(({ id, line, shown, over, scrolls, more }) => ({ id, line, shown, over, more, scrolls })),
