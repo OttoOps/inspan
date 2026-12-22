@@ -12,7 +12,7 @@ import { fakeEventSources } from "../test/fakeEventSource";
 import { App } from "./App";
 import { fakeApi } from "./harness";
 import { setShortcutsOn } from "./shortcuts";
-import { KEYS, ShortcutsDialog } from "./ShortcutsDialog";
+import { GROUPS, ShortcutsDialog } from "./ShortcutsDialog";
 import { VIEWS } from "./views";
 
 const stores: BoardStore[] = [];
@@ -24,8 +24,8 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-const keyOf = (dt: string) => KEYS.find(([k]) => k === dt);
-const rowFor = (pred: (k: string) => boolean) => KEYS.find(([k]) => pred(k));
+const KEYS = GROUPS.flatMap((g) => g.rows.map((r) => ({ ...r, goal: g.goal, where: g.where })));
+const keyOf = (keys: string, goal?: string) => KEYS.find((r) => r.keys === keys && (!goal || r.goal === goal))?.does;
 
 async function renderApp(state = boardState({ cards: [card()] })) {
   const sources = fakeEventSources();
@@ -53,36 +53,53 @@ describe("Keyboard shortcuts dialog", () => {
     const terms = within(dialog)
       .getAllByRole("term")
       .map((t) => t.textContent);
-    expect(terms).toEqual(KEYS.map(([k]) => k));
-    for (const [, what] of KEYS) expect(within(dialog).getByText(what, { selector: "dd" })).toBeInTheDocument();
+    expect(terms).toEqual(KEYS.map((r) => r.keys));
+    expect(within(dialog).getAllByRole("definition").map((d) => d.textContent)).toEqual(KEYS.map((r) => r.does));
     expect(dialog).not.toHaveTextContent("full board");
   });
 
   it("names every view's digit and g key", () => {
     const digits = VIEWS.map((v) => v.digit);
     expect(digits).toEqual(digits.map((_, i) => String(i + 1)));
-    expect(keyOf(`1 to ${VIEWS.length}`)?.[1]).toBe(VIEWS.map((v) => v.title).join(", "));
-    const go = rowFor((k) => k.startsWith("g "));
-    expect(go?.[0].split(", ")).toEqual(VIEWS.map((v) => `g ${v.go}`));
-    expect(go?.[1]).toBe(`Go to ${VIEWS.map((v) => v.title).join(", ")}`);
+    expect(keyOf(`1 to ${VIEWS.length}`)).toBe(VIEWS.map((v) => v.title).join(", "));
+    expect(keyOf(VIEWS.map((v) => `g ${v.go}`).join(", "))).toBe("The same views, by letter");
   });
 
   it("lists the full board's card, chord and list keys", () => {
-    const terms = KEYS.map(([k]) => k);
-    for (const k of ["r", "1 to 9 on a card", "g t, g p", "g i, g s, g r", "Home, End"]) expect(terms).toContain(k);
-    expect(keyOf("Esc")?.[1]).toContain("go from a field back to its list");
+    const terms = KEYS.map((r) => r.keys);
+    for (const k of ["r", "1 to 9", "g t, g p", "g i, g s, g r", "Home, End"]) expect(terms).toContain(k);
+    expect(keyOf("Esc", "Move, open, back out")).toContain("field to its list");
   });
 
   it("says Shift+F10 opens actions for a card, a row or a graph issue", () => {
-    expect(keyOf("Shift+F10")?.[1]).toBe("Actions for the focused card, row or graph issue");
+    expect(keyOf("Shift+F10")).toBe("Actions for the focused card, row or graph issue");
+  });
+});
+
+describe("Keyboard shortcuts dialog groups", () => {
+  it("groups every key under what it is for", () => {
+    render(<ShortcutsDialog open onClose={() => {}} />);
+    const regions = screen.getAllByRole("region").map((r) => r.querySelector("h3")?.textContent?.trim());
+    expect(regions).toEqual(GROUPS.map((g) => (g.where ? `${g.goal} ${g.where}` : g.goal)));
+    expect(within(screen.getByRole("region", { name: "Answer a decision on a card" })).getAllByRole("term").map((t) => t.textContent)).toEqual(["1 to 9", "r"]);
+  });
+
+  it("crosses out the single keys, and only those, once they are off", async () => {
+    const user = userEvent.setup();
+    render(<ShortcutsDialog open onClose={() => {}} />);
+    const off = () => [...document.querySelectorAll(".keys-row[data-off] dt")].map((t) => t.textContent);
+    expect(off()).toEqual([]);
+    await user.click(screen.getByRole("checkbox", { name: "Single-key shortcuts" }));
+    expect(off()).toEqual(KEYS.filter((r) => r.single).map((r) => r.keys));
+    expect(screen.getByText("Off: the crossed-out keys do nothing.")).toBeInTheDocument();
   });
 });
 
 describe("the listed keys reach a handler", () => {
-  const single = KEYS.flatMap(([k]) => (k === "j / k" ? ["j", "k"] : k.length === 1 ? [k] : []));
+  const single = KEYS.filter((r) => r.single && !/Triage|graph/.test(r.where ?? "")).flatMap(({ keys: k }) => (k === "j / k" ? ["j", "k"] : k.length === 1 ? [k] : []));
 
   it("covers the single keys", () => {
-    expect(single).toEqual(["j", "k", "l", "a", "t", "f", "[", "/", "r", "?"]);
+    expect(single).toEqual(["/", "f", "?", "r", "l", "a", "j", "k", "[", "t"]);
   });
 
   it("leaves d unhandled now that density lives in Settings", async () => {
