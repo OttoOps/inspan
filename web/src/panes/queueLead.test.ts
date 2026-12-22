@@ -26,7 +26,7 @@ describe("queue landing summary", () => {
     expect(l.next?.number).toBe(1);
     const full = issue(1, { wait: wait("flowFull", [at.setting("flow.maxTickets")], { next: "a flow ticket finishes or is paused: 2 of 2 flow slots are in use" }) });
     expect(lead({ ...v, queue: [full] }).line).toBe("Ready. Waits until a flow ticket finishes or is paused: 2 of 2 flow slots are in use.");
-    expect(lead({ ...v, queue: [issue(1)] }).line).toBe("Ready. The flow gave no reason it waits.");
+    expect(lead({ ...v, queue: [issue(1)] }).line).toBe("Ready. Wait reason unknown.");
   });
 
   it("points an offered next issue at its launch card, ahead of the queue order", () => {
@@ -49,7 +49,7 @@ describe("queue landing summary", () => {
     const launching = issue(4, { wait: wait("launching", [at.issue(4)], { next: "its launch is under way" }) });
     expect(lead(flowView({ queue: [queued(1), launching] })).line).toBe("Ready. Its launch is under way.");
     const off = issue(1, { wait: wait("manual", [at.setting("flow.launch")], { next: "a person launches it from Plan work" }) });
-    expect(lead(flowView({ launch: "off", queue: [off] }))).toMatchObject({ kind: "manual", line: "Ready, but launch is off, so nothing starts on its own. Plan work launches it now.", card: null });
+    expect(lead(flowView({ launch: "off", queue: [off] }))).toMatchObject({ kind: "manual", line: "Auto-launch off. Start from Plan work.", card: null });
   });
 
   it("says when every ready issue is held by a paused, cancelled or stalled run", () => {
@@ -78,19 +78,19 @@ describe("queue landing summary", () => {
 
   it("marks a stale read and claims no slot from it", () => {
     const v = flowView({ free: 1, queue: [starts(1)] });
-    expect(lead({ ...v, stale: true }).stale).toBe("Could not read the flow queue from GitHub, so this is the last read.");
+    expect(lead({ ...v, stale: true }).stale).toBe("GitHub read failed. Showing the last queue.");
     expect(lead({ ...v, stale: true }, { at: "10:02" })).toMatchObject({
       kind: "next",
       line: LEAD_UNCONFIRMED,
       slots: null,
       fresh: null,
-      stale: "Could not read the flow queue from GitHub, so this is the read from 10:02.",
+      stale: "GitHub read failed. Last read 10:02.",
     });
     expect(lead(v)).toMatchObject({ stale: null, line: "Ready. Moves on when the next flow pass launches it while a slot stays free." });
-    expect(lead(v, { error: "HTTP 502", at: "10:02" })).toMatchObject({ kind: "next", line: LEAD_UNCONFIRMED, stale: "Could not refresh the flow queue (HTTP 502), so this is the read from 10:02." });
+    expect(lead(v, { error: "HTTP 502", at: "10:02" })).toMatchObject({ kind: "next", line: LEAD_UNCONFIRMED, stale: "Refresh failed (HTTP 502). Last read 10:02." });
     expect(lead(flowView({ stale: true, queue: [offered(1, "c9")] }))).toMatchObject({ card: null, line: LEAD_UNCONFIRMED });
     const off = issue(1, { wait: wait("manual", [at.setting("flow.launch")], { next: "a person launches it from Plan work" }) });
-    expect(lead(flowView({ stale: true, launch: "off", queue: [off] })).line).toBe("Ready, but launch is off, so nothing starts on its own. Plan work launches it now.");
+    expect(lead(flowView({ stale: true, launch: "off", queue: [off] })).line).toBe("Auto-launch off. Start from Plan work.");
   });
 
   it("says when the queue was read", () => {
@@ -221,6 +221,15 @@ describe("what holds the queue", () => {
     expect(commonBlocker([row(1), row(2), row(5)])).toBeUndefined();
     expect(commonBlocker([row(1), row(2), row(3, 9)])).toBeUndefined();
     expect(commonBlocker([row(1), row(2), blocked(3)])).toBeUndefined();
+    for (const extra of [
+      { moreBlockers: true },
+      { unresolved: ["follow-up"] },
+      { blockers: [ref(7)] },
+      { wait: wait("blocker", [at.issue(5, "other/widgets")]) },
+      { wait: wait("blocker", [at.issue(5)], { hold: "none" }) },
+    ]) {
+      expect(commonBlocker([row(1), row(2), { ...row(3), ...extra }])).toBeUndefined();
+    }
   });
 
   it("says a wait once when at least three rows share it", () => {

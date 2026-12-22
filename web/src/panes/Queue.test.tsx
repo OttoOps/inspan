@@ -86,7 +86,7 @@ describe("Flow queue pane", () => {
     expect(rows("ready")).toEqual(["acme/widgets#1", "acme/widgets#2", "acme/gizmo#3"]);
     expect(rows("blocked")).toEqual(["acme/widgets#4", "acme/widgets#6"]);
     expect(rows("skipped")).toEqual(["acme/widgets#7"]);
-    expect(document.querySelector(".fq-why")).toHaveTextContent("3 · 2 need you, 1 start next");
+    expect(document.querySelector(".fq-why")).toHaveTextContent("3 · 2 need you, 1 starts next");
     const slots = [...document.querySelectorAll('[data-col="ready"] [data-part="slot"]')].map((s) => s.textContent);
     expect(slots).toEqual(["Offered next", "Offered", "Queued"]);
     const first = document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!;
@@ -111,6 +111,53 @@ describe("Flow queue pane", () => {
     expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("1 of 2 flow slots free · launch: ask");
     expect(document.querySelector('[data-part="scope"]')).toHaveTextContent("3 ready issues in the flow queue, from every covered repository.");
     expect(screen.getByTestId("summary")).toHaveTextContent("shown 3 1 of 2 free");
+  });
+
+  it("shows the common release once, with its exact links, ahead of unrelated outside waits", async () => {
+    const outside = [2, 4, 8].map((n) => blocked(n, {
+      priority: n === 4 ? "high" : "low",
+      external: true,
+      wait: wait("external", [at.issue(n)], { next: "the outside work finishes, then a person removes the blocked: external label" }),
+    }));
+    const primary = [9, 10, 11].map((n) => blocked(n, {
+      ...(n === 10 ? ref(n, "acme/gizmo") : {}),
+      title: `Waiting issue ${n}`,
+      blockers: [ref(5)],
+      wait: wait("blocker", [at.issue(5)], { next: "widgets#5 closes" }),
+    }));
+    const flow = queueView({ blocked: [...outside, ...primary] });
+    const { user, inspected } = await mountPane(<FlowQueue />, flowState(), { flow });
+    const section = screen.getByRole("region", { name: "Blocked by dependency" });
+    const read = within(section);
+    const main = section.querySelectorAll<HTMLElement>(":scope > .fq-list > .fq-row");
+    expect([...main].map((row) => row.dataset.key)).toEqual(["acme/widgets#9", "acme/gizmo#10", "acme/widgets#11"]);
+    for (const row of main) expect(row).toBeVisible();
+    expect(read.getByRole("link", { name: "Open acme/widgets#5 on GitHub" })).toHaveAttribute("href", ref(5).url);
+    const show = read.getByRole("button", { name: "Inspect acme/widgets#5" });
+    expect(show).toHaveTextContent("acme/widgets#5");
+    expect(section).toHaveTextContent("3 wait until widgets#5 closes.");
+    expect(section).not.toHaveTextContent("All 3");
+    await user.click(show);
+    expect(inspected.at(-1)).toMatchObject({ key: "acme/widgets#5" });
+    const summary = read.getByText(/3 waiting on outside work/);
+    expect(summary).toHaveTextContent("1 high priority");
+    const external = '[data-key="acme/widgets#4"]';
+    expect(section.querySelector(external)).not.toBeVisible();
+    await user.click(summary);
+    expect(section.querySelector(external)).toBeVisible();
+    expect(read.getByRole("link", { name: "Open acme/widgets#4 on GitHub" })).toHaveAttribute("href", ref(4).url);
+  });
+
+  it("keeps a distinct action on each outside issue if one also needs a person to open another target", async () => {
+    const issues = [2, 4, 8].map((n) => blocked(n, {
+      external: true,
+      wait: wait("external", n === 4 ? [at.issue(n), at.issue(5)] : [at.issue(n)]),
+    }));
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ blocked: [...issues, blocked(10)] }) });
+    const ext = document.querySelector<HTMLElement>('[data-col="blocked"] [data-key="acme/widgets#4"]')!;
+    expect(ext).toBeVisible();
+    expect(within(ext).getByRole("button", { name: "Inspect acme/widgets#5" })).toBeVisible();
+    expect(within(ext).getByRole("link", { name: "Open acme/widgets#4 on GitHub" })).toHaveAttribute("href", ref(4).url);
   });
 
   it("shows holding open PRs with number, URL, draft state and author", async () => {
@@ -307,7 +354,7 @@ describe("Flow queue pane", () => {
     );
     await settle();
     expect(screen.getByTestId("summary")).toHaveTextContent(/^shown 3 Last read \d{2}:\d{2}$/);
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not read the flow queue from GitHub, so this is the last read.");
+    expect(screen.getByRole("alert")).toHaveTextContent("GitHub read failed. Showing the last queue.");
     expect(document.querySelector(".fq-pane")).toHaveAttribute("data-read", "stale");
     expect(document.querySelector('[data-part="fresh"]')).toHaveTextContent(/^Last read \d{2}:\d{2}\.$/);
     expect(rows("ready")).toHaveLength(3);

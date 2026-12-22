@@ -101,7 +101,7 @@ describe("flow queue helpers", () => {
 
   it("sums the ready queue by who acts", () => {
     const queue = [issue(1, { wait: wait("offered") }), issue(2, { wait: wait("starts") }), issue(3, { wait: wait("flowFull") }), issue(4)];
-    expect(readyWhy(queue)).toBe("4 · 1 need you, 1 start next, 2 wait");
+    expect(readyWhy(queue)).toBe("4 · 1 needs you, 1 starts next, 2 waiting");
     expect(readyWhy([])).toBe("");
   });
 

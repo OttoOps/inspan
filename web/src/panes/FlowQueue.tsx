@@ -7,6 +7,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitSetting } from "../api/generated/WaitSetting";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
+import { Icon } from "../layout/icons";
 import { FLOW_FORGE, onForge } from "../forge";
 import type { PaneSummary } from "../layout/registry";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -58,7 +59,7 @@ import "./queue.css";
 export const FLOW_OPEN_KEY = "flow:open";
 export const FLOW_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
 
-export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}. Use Launch to start work, or set the ${SETTING_NAME["flow.maxTickets"]} under Settings → Flow queue.`;
+export const FLOW_OFF = `${FLOW_FORGE.name} queue off. Set the ${SETTING_NAME["flow.maxTickets"]} in Settings → Flow queue, or use Launch.`;
 
 function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: readonly RefLike[] }) {
   const text = refText(r, home, near);
@@ -145,7 +146,7 @@ export function focusSetting(key: WaitSetting) {
   requestAnimationFrame(seek);
 }
 
-function WaitGo({ l, row, near }: { l: WaitLink; row: RowIssue; near: readonly RefLike[] }) {
+function WaitGo({ l, row, near, group }: { l: WaitLink; row: RowIssue; near: readonly RefLike[]; group?: boolean }) {
   const act = useContext(WaitActs);
   if (!act) return null;
   const stop = (e: MouseEvent) => e.stopPropagation();
@@ -197,7 +198,7 @@ function WaitGo({ l, row, near }: { l: WaitLink; row: RowIssue; near: readonly R
       </button>
     );
   }
-  const text = refText(l.ref, row.repo, near);
+  const text = group ? issueId(l.ref) : refText(l.ref, row.repo, near);
   const node = l.self ? null : nodeOf(act.v, l.ref);
   if (node) {
     return (
@@ -221,7 +222,7 @@ function WaitLine({ w, row, said, sharedAction }: { w: WaitReason | null | undef
   if (!w) {
     return (
       <span className="fq-3" data-part="wait">
-        <span className="fq-next">The flow gave no reason it waits.</span>
+        <span className="fq-next">Wait reason unknown.</span>
       </span>
     );
   }
@@ -282,7 +283,11 @@ interface RowProps {
 
 const NO_PRIORITY = "priority: none";
 
-export const waitKey = (w: WaitReason | null | undefined): string => (w ? `${w.actor}\n${waitSentence(w)}` : "");
+export const waitKey = (w: WaitReason | null | undefined): string => {
+  if (!w) return "";
+  const ids = w.kind === "blocker" ? w.targets.filter(x => x.kind === "issue").map(issueId) : [];
+  return JSON.stringify([w.actor, w.kind, w.hold, waitSentence(w), ids]);
+};
 
 const SHARE_MIN = 3;
 
@@ -291,7 +296,9 @@ export function sharedWait(waits: readonly (WaitReason | null | undefined)[]): {
   for (const w of waits) if (w) n.set(waitKey(w), (n.get(waitKey(w)) ?? 0) + 1);
   const [key, count] = [...n].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
   if (count < SHARE_MIN) return null;
-  const said = key.split("\n")[1] ?? "";
+  const shared = waits.find(w => w && waitKey(w) === key);
+  if (!shared) return null;
+  const said = waitSentence(shared);
   const all = count === waits.length ? `All ${count}` : `${count}`;
   return { key, line: `${all} ${said.replace(/^Waits /, "wait ").replace(/^Moves /, "move ")}` };
 }
@@ -316,6 +323,8 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
     const btn = e.currentTarget.querySelector<HTMLElement>(".fq-t");
     if (btn) inspect(target, btn);
   };
+  const link = wait?.kind === "external" && said && wait.targets.length === 1 ? wait.targets[0] : null;
+  const own = !!gh && link?.kind === "issue" && issueId(link) === id && safeUrl(link.url) === gh;
   const shown = facts.filter((f) => f.length);
   return (
     <li
@@ -324,6 +333,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
       data-issue={node?.id ?? id}
       data-hot={hot ? "" : undefined}
       data-said={said ? "" : undefined}
+      data-shared={sharedAction && wait?.kind === "blocker" ? "" : undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
       onClick={click}
     >
@@ -333,8 +343,14 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
       <span className="fq-1">
         <span className="fq-l" title={id}>
           {gh ? (
-            <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
-              {i.label}
+            <a
+              href={gh}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-go={own ? "issue" : undefined}
+              aria-label={own ? `Open ${id} ${onForge(gh)}` : `Open issue ${i.label} ${onForge(gh)}`}
+            >
+              {i.label}{own ? <Icon name="open" small /> : null}
             </a>
           ) : (
             i.label
@@ -373,23 +389,66 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
           })}
         </span>
       ) : null}
-      <WaitLine w={wait} row={i} said={said} sharedAction={sharedAction} />
+      <WaitLine w={wait} row={i} said={said} sharedAction={sharedAction || own} />
     </li>
   );
 }
 
+function moreConditions(b: BlockedIssue) {
+  return b.moreBlockers || b.fileConflicts?.length || b.openPrs?.length || b.prStack?.length || b.unresolved?.length;
+}
+
 export function commonBlocker(rows: readonly BlockedIssue[]) {
   if (rows.length < SHARE_MIN) return;
-  const links = rows.map(b => {
-    if (b.wait?.kind !== "blocker" || b.wait.targets.length !== 1) return;
+  const links = rows.map((b) => {
+    if (b.wait?.kind !== "blocker" || b.wait.targets.length !== 1 || b.external || b.blockedLabel || moreConditions(b)) return;
     const link = waitLinks(b.wait, b).links[0];
-    return link?.kind === "issue" && !link.self ? link : undefined;
+    if (link?.kind !== "issue" || link.self) return;
+    if (!b.blockers.every((ref) => issueId(ref) === issueId(link.ref) && ref.url === link.ref.url)) return;
+    return link;
   });
   const first = links[0];
   const key = waitKey(rows[0]?.wait);
   if (!first || !links.every((l, i) => l && waitKey(rows[i]?.wait) === key &&
     issueId(first.ref) === issueId(l.ref) && first.ref.url === l.ref.url)) return;
   return first;
+}
+
+interface Block {
+  b: BlockedIssue;
+  node: GraphNode | null;
+  external: boolean;
+  hot: boolean;
+}
+
+function outsideBatch(blocked: readonly Block[], share: ReturnType<typeof sharedWait>): Block[] {
+  if (!share) return [];
+  const same = blocked.filter(({ b }) => b.wait?.kind === "external" && waitKey(b.wait) === share.key);
+  if (same.length < SHARE_MIN || same.length === blocked.length) return [];
+  for (const { b, hot } of same) {
+    const action = b.wait?.targets[0];
+    if (hot || !b.external || b.blockers.length || moreConditions(b)) return [];
+    if (action?.kind !== "issue" || b.wait?.targets.length !== 1 || issueId(action) !== issueId(b) || !safeUrl(b.url) || safeUrl(action.url) !== safeUrl(b.url)) return [];
+  }
+  return same;
+}
+
+function ExternalWork({ items, reason, children }: { items: readonly Block[]; reason: string; children: ReactNode }) {
+  const high = items.filter(({ b }) => b.priority === "high").length;
+  const label = `${items.length} waiting on outside work`;
+  const plain = items[0]?.b.wait?.next === "the outside work finishes, then a person removes the blocked: external label";
+  return (
+    <li className="fq-outside">
+      <details>
+        <summary>
+          {label}
+          {high ? <strong>{` · ${high} high priority`}</strong> : null}
+          <span className="fq-after">{plain ? <>When it finishes, remove <b>blocked: external</b>.</> : reason}</span>
+        </summary>
+        <ul className="fq-list" aria-label={label}>{children}</ul>
+      </details>
+    </li>
+  );
 }
 
 interface Col {
@@ -468,13 +527,13 @@ function Placeholder({ failed }: { failed: boolean }) {
 
 const PRESS_ONLY = { press: true } as const;
 
-function SlotDetails({ v }: { v: FlowView }) {
+function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
   return (
     <details className="fq-limits">
       <summary>{v.running.length ? "Tickets & limits" : "Slot limits"}</summary>
       <div className="fq-limit-data">
-        <p className="fq-cap-line num">{slotsLine(v)}</p>
+        <p className="fq-cap-line num">{!live ? "Last read · " : ""}{slotsLine(v)}</p>
         <p>{LAUNCH_SAYS[v.launch || "ask"]}</p>
         {cap.heldBy !== "execution" && cap.heldBy !== "tickets" ? <p>{heldSays(cap)}</p> : null}
         <p>Flow tickets and launches use flow slots. Paused tickets free theirs. Workers also need execution slots.</p>
@@ -533,7 +592,7 @@ export function FlowQueue() {
   const refreshBtn = useRef<HTMLButtonElement>(null);
   const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
   const v = useSteady(fresh);
-  const errNow = !board?.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : fresh?.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null;
+  const errNow = !board?.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : fresh?.stale ? `${FLOW_FORGE.name} read failed. Showing the last queue.` : null;
   const err = useSteady(errNow, PRESS_ONLY);
 
   const cards = board?.cards;
@@ -680,8 +739,37 @@ export function FlowQueue() {
   const waits = readyRows.map((r) => r.wait);
   const readyShare = sharedWait(waits);
   const setting = sharedSetting(waits);
-  const blockedShare = sharedWait(blockedRows.map((r) => r.b.wait));
-  const blocker = commonBlocker(blockedRows.map(r => r.b));
+  const reason = sharedWait(blockedRows.filter((r) => r.b.wait?.kind === "external").map((r) => r.b.wait));
+  const outside = read.live && !filter.on ? outsideBatch(blockedRows, reason) : [];
+  const grouped = new Set(outside);
+  const primary = blockedRows.filter((r) => !grouped.has(r));
+  const blockedShare = sharedWait(primary.map((r) => r.b.wait));
+  const blocker = commonBlocker(primary.map((r) => r.b));
+  const source = blocker && nodeOf(v, blocker.ref) ? safeUrl(blocker.ref.url) : null;
+  const block = (r: Block) => {
+    const { b, node, external, hot } = r;
+    const shared = !grouped.has(r) && !!blocker;
+    return (
+      <FlowRow
+        key={issueId(b)}
+        i={b}
+        n={0}
+        facts={blockedFacts(b, shared)}
+        node={node}
+        external={external}
+        wait={b.wait}
+        sharedAction={shared}
+        said={grouped.has(r) || blockedShare?.key === waitKey(b.wait)}
+        hot={hot}
+        target={node ? targetOf(node) : null}
+      />
+    );
+  };
+  const blocked = primary.map(block);
+  if (outside.length && reason) {
+    blocked.push(<ExternalWork key="outside" items={outside} reason={reason.line}>{outside.map(block)}</ExternalWork>);
+  }
+  const release = outside.length ? blockedShare?.line.replace(/^All /, "") : blockedShare?.line;
   const skippedShare = sharedWait(skippedRows.map((r) => r.i.wait));
 
   return (
@@ -691,7 +779,7 @@ export function FlowQueue() {
       {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
       <div className="fq-cap" data-part="capacity">
         {ctl}
-        <SlotDetails v={v} />
+        <SlotDetails v={v} live={read.live} />
         {cap.heldBy === "execution" || cap.heldBy === "tickets" ? <p className="meta">{heldSays(cap)}</p> : null}
         <p className={`meta${filter.on ? "" : " sr"}`} data-part="scope">
           {scopeLine(v, filter.on, readyRows.length)}
@@ -736,14 +824,19 @@ export function FlowQueue() {
               id: "blocked",
               title: "Blocked by dependency",
               mark: "alert",
-              share: blocker && blockedRows[0] ? (
+              share: blocker && primary[0] ? (
                 <>
-                  {blockedShare?.line}{" "}
-                  <WaitGo l={blocker} row={blockedRows[0].b} near={[]} />
+                  {release}{" "}
+                  <WaitGo l={blocker} row={primary[0].b} near={[]} group />
+                  {source ? (
+                    <a href={source} target="_blank" rel="noopener noreferrer" className="fq-open" aria-label={`Open ${issueId(blocker.ref)} ${onForge(source)}`}>
+                      <Icon name="open" />
+                    </a>
+                  ) : null}
                 </>
-              ) : blockedShare?.line,
+              ) : release,
               total: v.blocked.length,
-              rows: blockedRows.map((r) => <FlowRow key={issueId(r.b)} i={r.b} n={0} facts={blockedFacts(r.b)} node={r.node} external={r.external} wait={r.b.wait} sharedAction={!!blocker} said={!!blockedShare && waitKey(r.b.wait) === blockedShare.key} hot={r.hot} target={r.node ? targetOf(r.node) : null} />),
+              rows: blocked,
             }}
             open={open.blocked}
             onToggle={() => toggle("blocked")}

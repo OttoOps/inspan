@@ -62,7 +62,7 @@ const BLANK: Omit<Lead, "kind" | "line"> = {
   fresh: null,
 };
 
-export const LEAD_OFF = `The flow queue is off, so nothing starts on its own. Plan work launches an issue now.`;
+export const LEAD_OFF = `Flow is off. Launch manually with Plan work.`;
 
 function waitLine(blocked: number, runs: number): string {
   const held = `${plural(blocked, "issue waits", "issues wait")} on other work`;
@@ -118,12 +118,12 @@ export function runStarts(v: FlowView): Map<string, FlowIssue[]> {
 }
 
 function staleLine(v: FlowView, error: string | null, at: string | null): string | null {
-  const from = at ? `the read from ${at}` : "the last read";
-  if (error) return `Could not refresh the flow queue (${error}), so this is ${from}.`;
-  return v.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is ${from}.` : null;
+  const from = at ? `Last read ${at}` : "Showing the last queue";
+  if (error) return `Refresh failed (${error}). ${from}.`;
+  return v.stale ? `${FLOW_FORGE.name} read failed. ${from}.` : null;
 }
 
-export const LEAD_UNCONFIRMED = "Next at the last read, which may be out of date. Retry before you launch it.";
+export const LEAD_UNCONFIRMED = "Order unconfirmed. Retry before launching.";
 
 const RUN_HOLDS: ReadonlySet<WaitKind> = new Set(["runPaused", "runHeld", "runStalled"]);
 
@@ -131,8 +131,8 @@ export const runHeld = (i: FlowIssue) => !!i.wait && RUN_HOLDS.has(i.wait.kind);
 
 function nextLine(i: FlowIssue): string {
   const w = i.wait;
-  if (!w) return "Ready. The flow gave no reason it waits.";
-  if (w.kind === "manual") return "Ready, but launch is off, so nothing starts on its own. Plan work launches it now.";
+  if (!w) return "Ready. Wait reason unknown.";
+  if (w.kind === "manual") return "Auto-launch off. Start from Plan work.";
   if (w.kind === "offered") return "Offered a free slot. Answer its launch card in Needs you.";
   return `Ready. ${waitSentence(w)}`;
 }
