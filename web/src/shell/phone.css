@@ -87,7 +87,7 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
   border: 0; border-top: 1px solid var(--border-strong); border-radius: 16px 16px 0 0;
   color: var(--fg); background: var(--surface); box-shadow: var(--shadow-pop);
   translate: 0 var(--drag, 0px); overscroll-behavior: contain; animation: phone-up var(--spring-slow); transition: translate var(--spring-move);
-  &[data-dragging] { transition: none; }
+  &[data-dragging]:not([data-leaving]) { transition: none; }
 }
 .app:has(.phone-bar) :is(.cmp, .insp) { overflow: hidden; }
 .app:has(.phone-bar) :is(.cmp, .insp)[data-leaving] { translate: 0 100%; }

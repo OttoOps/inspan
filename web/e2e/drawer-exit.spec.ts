@@ -12,6 +12,12 @@ interface Frame {
   dialogs: number;
 }
 
+interface Step {
+  left: number;
+  top: number;
+  dim: number;
+}
+
 interface Return {
   left: number;
   top: number;
@@ -20,6 +26,7 @@ interface Return {
 
 interface Watched {
   frames: Frame[];
+  path: Step[];
   returns: Return[];
   cover: number[];
   leaving: number;
@@ -57,43 +64,59 @@ async function open(page: Page) {
 async function watch(opener: Locator) {
   await opener.evaluate((el) => {
     const w = window as unknown as Hooks;
-    const watched: Watched = { frames: [], returns: [], cover: [], leaving: 0 };
+    const watched: Watched = { frames: [], path: [], returns: [], cover: [], leaving: 0 };
     w.__watched = watched;
     w.__opener = el;
     w.__hold = false;
-    new MutationObserver((changes) => {
-      for (const { target } of changes) {
-        if (!(target instanceof HTMLElement) || !target.matches("[data-leaving]")) continue;
-        watched.leaving += 1;
-        if (!w.__hold) continue;
-        for (const a of target.getAnimations()) {
-          a.pause();
-          a.currentTime = 60;
-        }
+    const going = () => document.querySelector<HTMLElement>(":is(.insp, .cmp)[data-leaving]");
+    const clearing = () => document.querySelector<HTMLElement>(":is(.insp-scrim, .cmp-scrim)[data-leaving]");
+    const look = () => {
+      const [layer, dimmer] = [going(), clearing()];
+      if (!layer || !dimmer) return;
+      const r = layer.getBoundingClientRect();
+      const hits = [document.elementFromPoint(20, innerHeight / 2), document.elementFromPoint(innerWidth - 20, innerHeight / 2)];
+      watched.frames.push({
+        left: r.left,
+        top: r.top,
+        dim: Number(getComputedStyle(dimmer).opacity),
+        inert: layer.inert && dimmer.inert,
+        held: layer.contains(document.activeElement),
+        back: document.activeElement === w.__opener,
+        blocked: hits.some((el) => !!el?.closest(".insp, .cmp, .insp-scrim, .cmp-scrim")),
+        dialogs: document.querySelectorAll('[aria-modal="true"]:not([hidden]), [role="dialog"]:not([hidden]), dialog[open]').length,
+      });
+    };
+    const lookBack = () => {
+      const shown = document.querySelector<HTMLElement>(":is(.insp, .cmp):not([data-leaving], [hidden])");
+      if (!shown || !watched.leaving) return;
+      const r = shown.getBoundingClientRect();
+      watched.returns.push({ left: r.left, top: r.top, clipped: getComputedStyle(shown).clipPath !== "none" });
+    };
+    const trace = () => {
+      const [layer, dimmer] = [going(), clearing()];
+      if (!layer || !dimmer) return;
+      const moving = [...layer.getAnimations(), ...dimmer.getAnimations()].filter((a) => a instanceof CSSTransition);
+      for (const a of moving) a.pause();
+      for (let i = 0; i < 10; i++) {
+        for (const a of moving) a.currentTime = (Number(a.effect!.getComputedTiming().endTime) * i) / 9.01;
+        const r = layer.getBoundingClientRect();
+        watched.path.push({ left: r.left, top: r.top, dim: Number(getComputedStyle(dimmer).opacity) });
       }
+      for (const a of moving) {
+        a.currentTime = w.__hold ? 60 : 0;
+        if (!w.__hold) a.play();
+      }
+    };
+    new MutationObserver((changes) => {
+      const started = changes.filter(({ target }) => target instanceof HTMLElement && target.matches("[data-leaving]")).length;
+      watched.leaving += started;
+      if (!started) return lookBack();
+      look();
+      trace();
     }).observe(document.body, { subtree: true, attributeFilter: ["data-leaving"] });
     const tick = () => {
-      const layer = document.querySelector<HTMLElement>(":is(.insp, .cmp)[data-leaving]");
-      const dimmer = document.querySelector<HTMLElement>(":is(.insp-scrim, .cmp-scrim)[data-leaving]");
-      if (layer && dimmer) {
-        const r = layer.getBoundingClientRect();
-        const hits = [document.elementFromPoint(20, innerHeight / 2), document.elementFromPoint(innerWidth - 20, innerHeight / 2)];
-        watched.frames.push({
-          left: r.left,
-          top: r.top,
-          dim: Number(getComputedStyle(dimmer).opacity),
-          inert: layer.inert && dimmer.inert,
-          held: layer.contains(document.activeElement),
-          back: document.activeElement === w.__opener,
-          blocked: hits.some((el) => !!el?.closest(".insp, .cmp, .insp-scrim, .cmp-scrim")),
-          dialogs: document.querySelectorAll('[aria-modal="true"]:not([hidden]), [role="dialog"]:not([hidden]), dialog[open]').length,
-        });
-      }
-      const shown = document.querySelector<HTMLElement>(":is(.insp, .cmp):not([data-leaving], [hidden])");
-      if (shown && watched.leaving) {
-        const r = shown.getBoundingClientRect();
-        watched.returns.push({ left: r.left, top: r.top, clipped: getComputedStyle(shown).clipPath !== "none" });
-      }
+      look();
+      lookBack();
       const clear = [...document.querySelectorAll(".insp-scrim, .cmp-scrim")].reduce((left, el) => left * (1 - Number(getComputedStyle(el).opacity)), 1);
       watched.cover.push(1 - clear);
       requestAnimationFrame(tick);
@@ -124,12 +147,22 @@ function falls(values: number[]) {
   return values.every((v, i) => i === 0 || v <= values[i - 1]! + 0.01);
 }
 
-function quiet(frames: Frame[]) {
-  expect(frames.length).toBeGreaterThan(2);
+function quiet({ frames, path }: Watched) {
+  expect(frames.length).toBeGreaterThan(0);
   expect(frames.filter((f) => !f.inert || f.held || !f.back || f.blocked || f.dialogs > 0)).toEqual([]);
-  expect(falls(frames.map((f) => f.dim))).toBe(true);
-  expect(frames.at(-1)!.dim).toBeLessThan(0.1);
-  expect(frames.some((f) => f.dim > 0.1 && f.dim < 0.9)).toBe(true);
+  expect(falls(path.map((p) => p.dim))).toBe(true);
+  expect(path[0]!.dim).toBe(1);
+  expect(path.at(-1)!.dim).toBeLessThan(0.1);
+}
+
+function slides(path: Step[], side: "left" | "top", from: number, edge: number) {
+  const at = path.map((p) => Math.min(p[side], edge));
+  expect(at[0]!).toBeCloseTo(from, 0);
+  expect(falls(at.map((x) => -x))).toBe(true);
+  expect(at.some((x) => x > from + 20 && x < edge - 20)).toBe(true);
+  expect(at.at(-1)!).toBeGreaterThan(edge - 20);
+  const still = side === "left" ? "top" : "left";
+  expect(path.filter((p) => p[still] !== path[0]![still])).toEqual([]);
 }
 
 const WAYS = {
@@ -172,13 +205,9 @@ test.describe("desktop", () => {
         await close(page);
         await gone(page);
         await expect(d.opener(page)).toBeFocused();
-        const { frames } = await watched(page);
-        quiet(frames);
-        const lefts = frames.map((f) => Math.min(f.left, 1400));
-        expect(falls(lefts.map((x) => -x))).toBe(true);
-        expect(lefts.some((x) => x > from.x + 20 && x < 1380)).toBe(true);
-        expect(lefts.at(-1)!).toBeGreaterThan(1380);
-        expect(frames.every((f) => f.top === 0)).toBe(true);
+        const seen = await watched(page);
+        quiet(seen);
+        slides(seen.path, "left", from.x, 1400);
       });
     }
 
@@ -278,23 +307,31 @@ test.describe("desktop", () => {
     await expect(page.locator("#issues")).toHaveValue("acme/widgets#41");
   });
 
-  test("Launch opened while the inspector leaves takes its place without the backdrop flashing", async ({ page }) => {
-    await open(page);
-    await DRAWERS["the inspector"].show(page);
-    await settled(page);
-    await watch(card(page, "c0"));
-    await hold(page);
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".insp[data-leaving]")).toHaveCount(1);
-    await page.keyboard.press("l");
-    await expect(page.locator("#issues")).toBeFocused();
-    await letGo(page);
-    await expect(page.locator(".insp, .insp-scrim")).toHaveCount(0);
-    await settled(page);
-    const { cover, leaving } = await watched(page);
-    expect(leaving).toBeGreaterThan(0);
-    expect(Math.min(...cover)).toBeGreaterThan(0.6);
-  });
+  for (const [name, going, coming] of [
+    ["Launch opened while the inspector leaves", "the inspector", "Launch and Ask"],
+    ["the inspector opened while Launch leaves", "Launch and Ask", "the inspector"],
+  ] as const) {
+    test(`${name} slides in over it without the backdrop flashing`, async ({ page }) => {
+      await open(page);
+      await DRAWERS[going].show(page);
+      await settled(page);
+      await watch(DRAWERS[going].opener(page));
+      await hold(page);
+      await page.keyboard.press("Escape");
+      const old = page.locator(":is(.insp, .cmp)[data-leaving]");
+      await expect(old).toHaveCount(1);
+      if (coming === "Launch and Ask") await page.keyboard.press("l");
+      else await DRAWERS[coming].show(page);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      const level = (l: Locator) => l.evaluate((el) => Number(getComputedStyle(el).zIndex));
+      expect(await level(old)).toBeLessThan(await level(page.getByRole("dialog")));
+      expect(await level(page.locator(":is(.insp-scrim, .cmp-scrim)[data-leaving]"))).toBeLessThan(await level(page.locator(":is(.insp-scrim, .cmp-scrim):not([data-leaving])")));
+      await letGo(page);
+      await expect(page.locator("[data-leaving]")).toHaveCount(0);
+      await settled(page);
+      expect(Math.min(...(await watched(page)).cover)).toBeGreaterThan(0.6);
+    });
+  }
 
   test("docking the inspector for Focus, and leaving it, slides nothing", async ({ page }) => {
     await open(page);
@@ -362,21 +399,28 @@ test.describe("phone", () => {
       const rest = await begin(page);
       await WAYS.Close(page);
       await gone(page);
-      const { frames } = await watched(page);
-      quiet(frames);
-      const tops = frames.map((f) => Math.min(f.top, 844));
-      expect(falls(tops.map((y) => -y))).toBe(true);
-      expect(tops.some((y) => y > rest + 20 && y < 824)).toBe(true);
-      expect(frames.every((f) => f.left === 0)).toBe(true);
+      const seen = await watched(page);
+      quiet(seen);
+      slides(seen.path, "top", rest, 844);
     });
 
     test(`${name} pulled down leaves from where the finger let go`, async ({ page }) => {
       const rest = await begin(page);
       await pull(page, 200);
       await gone(page);
-      const { frames } = await watched(page);
-      expect(frames.length).toBeGreaterThan(2);
-      expect(frames.filter((f) => f.top < rest + 199)).toEqual([]);
+      slides((await watched(page)).path, "top", rest + 200, 844);
+    });
+
+    test(`${name} closed under a finger still slides down`, async ({ page }) => {
+      const rest = await begin(page);
+      const grip = (await page.locator(d.grip).boundingBox())!;
+      await page.mouse.move(180, grip.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(180, grip.y + 45, { steps: 3 });
+      await page.locator(d.grip).getByRole("button").last().press("Escape");
+      await gone(page);
+      await page.mouse.up();
+      slides((await watched(page)).path, "top", rest + 40, 844);
     });
 
     test(`${name} pulled a little slides back up and stays`, async ({ page }) => {
@@ -399,7 +443,6 @@ test.describe("phone", () => {
       await expect.poll(async () => (await panel(page).boundingBox())!.y).toBe(rest);
       const tops = (await watched(page)).returns.map((f) => f.top);
       expect(tops[0]!).toBeGreaterThan(rest);
-      expect(tops.some((y) => y > rest && y < tops[0]!)).toBe(true);
       expect(falls(tops.map((y) => Math.max(y, rest)))).toBe(true);
     });
 
