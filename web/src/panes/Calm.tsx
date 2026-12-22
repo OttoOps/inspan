@@ -286,6 +286,7 @@ export function NeedsCalm({
 
   if (mode === "filtered") {
     const hasHidden = hiddenCount > 0;
+    const stamp = offline ? offlineStamp(lastLiveAt) : "";
     return (
       <div className="cm-needs" data-mode="filtered" data-phone={phone ? "" : undefined} data-fit-row="">
         <p className="pane-note nc-none cm-verdict" role="status" tabIndex={-1} {...freeMark}>
@@ -298,6 +299,7 @@ export function NeedsCalm({
           ) : (
             <span className="cm-sub">0 due globally</span>
           )}
+          {stamp ? <span className="cm-sub num">{stamp}</span> : null}
         </p>
         {ctl ? (
           <button type="button" className="cm-btn cm-next-btn" onClick={() => ctl.pick("")}>

@@ -2359,7 +2359,7 @@ export function NeedsYou() {
     for (const li of left) if (sending(li.dataset.key!)) owed.current.set(li.dataset.key!, { h: Math.ceil(li.getBoundingClientRect().height), text: said(li.dataset.key!) });
     const debt = Math.max(0, ...[...owed.current.values()].map((o) => o.h));
     const text = (left[0] && said(left[0].dataset.key!)) || clear.current?.text || [...owed.current.values()].find((o) => o.text)?.text;
-    const at = ul ?? pane.current?.querySelector<HTMLElement>(".all-clear, .nc-none") ?? null;
+    const at = ul ?? pane.current?.querySelector<HTMLElement>(".cm-needs, .all-clear, .nc-none") ?? null;
     const h = slots.length && text ? lineFor(at, clearLine.current, debt) : 0;
     clear.current = text && (h || !slots.length) ? { text, h, keys } : null;
   }
@@ -2767,13 +2767,15 @@ export function NeedsYou() {
         {reorder && !heldWord ? <span className="nc-wait">Order updates when you move away</span> : null}
       </div>
     ) : null;
-  const calmMode: "offline" | "filtered" | "clear" | "virgin" = offline
-    ? "offline"
-    : all.length > arrivals.length || filter.on
-      ? "filtered"
-      : calmData?.virgin
-        ? "virgin"
-        : "clear";
+  const calmMode: "offline" | "filtered" | "clear" | "virgin" = all.length > arrivals.length
+    ? "filtered"
+    : offline
+      ? "offline"
+      : filter.on
+        ? "filtered"
+        : calmData?.virgin
+          ? "virgin"
+          : "clear";
   const empty = !glance && !phone && calmMode === "clear" && !stale && !strip && !board.cards.length && !fails.length && !kept.length;
   return (
     <div ref={pane} className="nc-pane" data-fit="" data-empty={empty ? "" : undefined} data-glance={glance ? "" : undefined} onFocus={trackFocus} onBlur={untrack}>
