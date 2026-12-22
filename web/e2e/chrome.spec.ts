@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, contrast, fromMenu, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, fromMenu, gateCards, menuItem, pickLayout, serveBoard, watchCsp } from "./board";
 
 const SERVICE = {
   version: "0.35.0",
@@ -77,8 +77,10 @@ async function box(l: Locator) {
   return b;
 }
 
+const onPhone = (page: Page) => (page.viewportSize()?.width ?? 0) <= 720;
+
 async function fitsTopBar(page: Page) {
-  const top = page.locator("header.top");
+  const top = page.locator(onPhone(page) ? "nav.phone-bar" : "header.top");
   const bar = await box(top);
   const width = page.viewportSize()?.width ?? 0;
   expect(await top.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
@@ -375,10 +377,15 @@ test.describe("icon toolbar", () => {
     await fromMenu(page, "Show text labels");
     for (const width of [1800, 1600, 1150, 1100, 800, 700, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const name of tools) {
+      for (const name of tools.filter((tool) => tool !== "Ask" || !onPhone(page))) {
         const text = page.locator(".top").getByRole("button", { name, exact: true }).locator(".icon-btn-text");
         await expect(text, `${name} at ${width}`).toBeVisible();
         expect((await text.boundingBox())!.width, `${name} at ${width}`).toBeGreaterThan(8);
+      }
+      if (onPhone(page)) {
+        await expect(await menuItem(page, "Ask")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("menu", { name: "Menu" })).toBeHidden();
       }
       const words = page.locator(".top .hbtn .hl");
       expect(await words.count()).toBeGreaterThan(0);
@@ -403,7 +410,8 @@ test.describe("top bar menu", () => {
       await page.setViewportSize({ width, height: 844 });
       await open(page);
       const top = page.locator(".top");
-      for (const name of ["Ask", "Launch", "Update to 0.36.0", "Menu"]) await expect(top.getByRole("button", { name, exact: true })).toBeVisible();
+      const phone = onPhone(page);
+      for (const name of [...(phone ? [] : ["Ask"]), "Launch", "Update to 0.36.0", "Menu"]) await expect(top.getByRole("button", { name, exact: true })).toBeVisible();
       await expect(top.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
       for (const name of moved) await expect(top.getByRole("button", { name, exact: true })).toHaveCount(0);
       await expect(top.getByRole("button", { name: /^Theme: / })).toHaveCount(0);
@@ -412,7 +420,8 @@ test.describe("top bar menu", () => {
       const drawerGone = () => page.waitForFunction(() => !(history.state as Record<string, unknown> | null)?.inspanDrawer);
       await page.locator("body").press("a");
       await expect(page.locator("#composer")).toBeVisible();
-      await expect(top.getByRole("button", { name: "Ask", exact: true })).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator("#composer").getByRole("heading", { level: 2 })).toHaveText(/^Ask/);
+      if (!phone) await expect(top.getByRole("button", { name: "Ask", exact: true })).toHaveAttribute("aria-expanded", "true");
       await page.keyboard.press("Escape");
       await expect(page.locator("#composer")).toBeHidden();
       await drawerGone();
@@ -437,7 +446,7 @@ test.describe("top bar menu", () => {
       await expect(button).toHaveAttribute("aria-expanded", "true");
       await onTop(page, menu);
       const names = await menu.locator('[role^="menuitem"]').evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
-      const wanted = width > 720 ? moved : moved.filter((n) => n !== "Edit layout");
+      const wanted = phone ? ["Ask", ...moved.filter((n) => n !== "Edit layout")] : moved;
       for (const name of wanted) expect(names).toContain(name);
       expect(names).toContain("Theme: System. Switch to Light");
       expect(names.some((n) => /^(Notify me|Notifications )/.test(n ?? ""))).toBe(true);
@@ -454,10 +463,8 @@ test.describe("top bar menu", () => {
       await expect(button).toBeFocused();
 
       await page.keyboard.press("ArrowDown");
-      if (width > 720) {
-        await expect(menu.getByRole("menuitemcheckbox", { name: "Edit layout" })).toBeFocused();
-        await page.keyboard.press("ArrowDown");
-      }
+      await expect(phone ? menu.getByRole("menuitem", { name: "Ask" }) : menu.getByRole("menuitemcheckbox", { name: "Edit layout" })).toBeFocused();
+      await page.keyboard.press("ArrowDown");
       const labels = menu.getByRole("menuitemcheckbox", { name: "Show text labels" });
       await expect(labels).toBeFocused();
       await expect(labels).toHaveAttribute("aria-checked", "false");
@@ -486,7 +493,7 @@ test.describe("phone header", () => {
   async function headerFits(page: Page) {
     const width = page.viewportSize()!.width;
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    for (const part of [page.locator("header.top"), page.locator(".tele")]) {
+    for (const part of [page.locator("nav.phone-bar"), page.locator(".tele")]) {
       expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       for (const c of await part.locator("button:visible").all()) {
         const b = await box(c);
@@ -516,52 +523,60 @@ test.describe("phone header", () => {
     await open(page);
     const search = page.getByRole("searchbox", { name: "Search the board" });
     const toggle = page.getByRole("button", { name: /^Search and filters/ });
+    const sheet = page.getByRole("dialog", { name: "Search and filters" });
+    const done = sheet.getByRole("button", { name: "Done", exact: true });
     const kind = page.getByRole("button", { name: /^Card kind filter/ });
     await expect(search).toBeHidden();
     await expect(kind).toBeHidden();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toHaveAttribute("aria-haspopup", "dialog");
     const t = await box(toggle);
-    expect(t.width).toBeGreaterThanOrEqual(40);
-    expect(t.height).toBeGreaterThanOrEqual(36);
+    expect(t.width).toBeGreaterThanOrEqual(44);
+    expect(t.height).toBeGreaterThanOrEqual(44);
 
     await toggle.tap();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(sheet).toBeVisible();
     await expect(search).toBeFocused();
     await expect(kind).toBeVisible();
     await headerFits(page);
     await search.fill("widgets#10");
+    await done.tap();
+    await expect(sheet).toBeHidden();
+    await expect(toggle).toHaveAccessibleName("Search and filters, 1 on");
+    await expect(toggle).toHaveText("Filter · 1");
+    await expect(toggle).toBeInViewport({ ratio: 1 });
     await toggle.tap();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(search).toBeVisible();
     await expect(search).toHaveValue("widgets#10");
-    await expect(kind).toBeHidden();
-    await search.fill("");
-    await expect(search).toBeVisible();
     await expect(search).toBeFocused();
-    await search.fill("widgets#10");
     await search.press("Escape");
     await expect(search).toHaveValue("");
     await expect(search).toBeFocused();
-    await search.blur();
-    await expect(search).toBeHidden();
+    await expect(sheet).toBeVisible();
+    await search.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(toggle).toHaveAccessibleName("Search and filters");
 
     await toggle.tap();
     await kind.tap();
     await page.getByRole("group", { name: "Card kind filter" }).getByRole("checkbox").first().check();
-    await toggle.tap();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await done.tap();
+    await expect(sheet).toBeHidden();
     await expect(page.getByRole("group", { name: "Card kind filter" })).toBeHidden();
-    await expect(page.getByRole("button", { name: /^Card kind filter, 1 selected/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Clear filters/ })).toBeVisible();
     await expect(toggle).toHaveAccessibleName("Search and filters, 1 on");
+    await expect(toggle).toHaveText("Filter · 1");
     await headerFits(page);
     await page.setViewportSize({ width: 320, height: 640 });
     await headerFits(page);
+    await page.locator("#vtab-dispatch").tap();
     const sections = page.getByRole("tablist", { name: "Board sections" });
+    await expect(sections.getByRole("tab", { name: /^Needs you, \d+ of \d+/ })).toBeVisible();
     expect(await sections.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await expect(sections.getByRole("tab", { name: /^Needs you, \d+ of \d+$/ })).toBeVisible();
+    await page.getByRole("dialog", { name: "Dispatch", exact: true }).getByRole("button", { name: "Done", exact: true }).tap();
+    await toggle.tap();
+    await expect(page.getByRole("button", { name: /^Card kind filter, 1 selected/ })).toBeVisible();
     await page.getByRole("button", { name: /^Clear filters/ }).tap();
-    await expect(page.getByRole("button", { name: /^Card kind filter/ })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Card kind filter", exact: true })).toBeVisible();
+    await expect(search).toBeFocused();
+    await done.tap();
     await expect(toggle).toBeFocused();
     await expect(toggle).toHaveAccessibleName("Search and filters");
   });
@@ -586,8 +601,13 @@ test.describe("phone header", () => {
         expect(b.x + b.width).toBeLessThanOrEqual(width + 0.5);
         expect(b.height).toBeGreaterThanOrEqual(40);
       }
-      await expect(tabs.first()).toContainText("Dispatch");
+      await expect(tabs.first()).toHaveAccessibleName(/^Dispatch, Needs you/);
+      await expect(tabs.first()).toContainText("Needs you");
       await expect(tabs.nth(1)).toContainText("Triage");
+      await tabs.nth(1).tap();
+      await expect(tabs.first()).toContainText("Dispatch");
+      await tabs.first().tap();
+      await expect(tabs.first()).toContainText("Needs you");
       await headerFits(page);
     }
   });

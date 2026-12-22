@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, serveBoard, watchCsp } from "./board";
 
 const THREAD = "https://app.t3.codes/threads/p/t1";
 const GITLAB = "https://gitlab.acme.example/acme/gears/-/issues/3";
@@ -98,7 +98,7 @@ test("launches refs, picks a project, and answers a clarifying question", async 
   await expect(d).toBeHidden();
 });
 
-test("asks a question and shows answers", async ({ page }) => {
+test("asks a question and shows answers", async ({ page, isMobile }) => {
   await serve(page, { ...boardState(), asks: [{ id: "a1", question: "What is stuck?", status: "answered", answer: "**Nothing** is stuck.", link: THREAD }] });
   let asked: unknown = null;
   await page.route(/\/api\/ask$/, (route) => {
@@ -106,7 +106,8 @@ test("asks a question and shows answers", async ({ page }) => {
     return route.fulfill({ status: 200, json: { id: "a2" } });
   });
   await page.goto("");
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  if (isMobile) await fromMenu(page, "Ask");
+  else await page.getByRole("button", { name: "Ask", exact: true }).click();
   const d = drawer(page);
   await expect(d).toHaveAccessibleName("Ask your agent");
   const q = d.getByRole("textbox", { name: "Question about the board, or work to launch in a project" });

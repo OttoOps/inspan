@@ -39,13 +39,20 @@ function scene({ running = false, blocked = true, returned = false, stale = fals
   return { state: { ...board, history, service: { ...board.service, modelsSession: session } }, graph };
 }
 
+async function showGlance(page: Page) {
+  const sheet = page.getByRole("dialog", { name: "Dispatch", exact: true });
+  await page.locator("#vtab-dispatch").tap();
+  await sheet.getByRole("tab", { name: "Glance", exact: true }).tap();
+  await expect(sheet).toBeHidden();
+}
+
 async function open(page: Page, { state, graph }: ReturnType<typeof scene>) {
   await page.clock.setFixedTime(new Date(state.history.asOf));
   await serveBoard(page, state, new FakeLayouts("glance"));
   const emit = await liveStream(page, state);
   await page.route(/\/api\/flow$/, r => r.fulfill({ json: graph }));
   await page.goto("./");
-  if (page.viewportSize()!.width <= 720) await page.getByRole("tab", { name: "Glance", exact: true }).tap();
+  if (page.viewportSize()!.width <= 720) await showGlance(page);
   await expect(page.locator(".pg-hero .pg-summary")).toBeVisible();
   return emit;
 }

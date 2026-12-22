@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, gateCards, liveStream, pane, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, gateCards, liveStream, pane, pickLayout, serveBoard, serveLayouts, showEveryDecision, watchCsp } from "./board";
 
 const FOCUS = "Focus on Needs you";
 const ISSUES_PRS = "Resize Issues in progress and PRs in progress";
@@ -774,6 +774,8 @@ test("the shortcuts list names f", async ({ page }) => {
 test("on a phone, where Dispatch shows one pane at a time, no focus control shows", async ({ page }) => {
   await serveBoard(page, boardState(gateCards(2)));
   await page.goto("./");
+  await expect(pane(page, "needs").locator("article.nc").first()).toBeVisible();
+  await showEveryDecision(page);
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
   await expect(toggle(page)).toHaveCount(0);
   await page.keyboard.press("f");

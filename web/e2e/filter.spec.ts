@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { contrast, openFilters, pane, watchCsp } from "./board";
+import { contrast, openFilters, pane, phoneSection, showEveryDecision, watchCsp } from "./board";
 import { filterBoard, serveFiltered } from "./filter-helpers";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -33,8 +33,17 @@ async function open(page: Page) {
   await expect(pane(page, "needs").locator("article.nc").first()).toBeVisible();
 }
 
+async function leaveFilters(page: Page) {
+  const sheet = page.getByRole("dialog", { name: "Search and filters" });
+  if (await sheet.isVisible()) await sheet.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(sheet).toBeHidden();
+}
+
 async function showPane(page: Page, id: string, isMobile: boolean) {
-  if (isMobile) await page.getByRole("tab", { name: new RegExp(`^${TABS[id]}`) }).click();
+  if (!isMobile) return pane(page, id);
+  await leaveFilters(page);
+  await phoneSection(page, new RegExp(`^${TABS[id]}`));
+  if (id === "needs") await showEveryDecision(page);
   return pane(page, id);
 }
 
@@ -52,6 +61,7 @@ test("a search reaches every pane and says when nothing matches", async ({ page,
     await expect(pane(page, "issues").locator(".pane-count")).toHaveText("0/3");
   }
 
+  await openFilters(page);
   await search(page).fill("gizmo");
   await expect(page.getByText(/Nothing on the board matches/)).toBeHidden();
   const needs = await showPane(page, "needs", isMobile);
@@ -63,6 +73,7 @@ test("a search reaches every pane and says when nothing matches", async ({ page,
   await expect(issues.locator(".ix-row")).toHaveCount(1);
   if (!isMobile) await expect(pane(page, "prs").locator(".pane-count")).toHaveText("1/2");
 
+  await openFilters(page);
   await search(page).fill("#605");
   await expect(page.getByText("Nothing on the board matches #605.")).toBeVisible();
   await search(page).fill("acme/widgets#605");
@@ -73,7 +84,7 @@ test("a search reaches every pane and says when nothing matches", async ({ page,
   await expect((await showPane(page, "needs", isMobile)).locator("article.nc")).toHaveCount(2);
 });
 
-test("/ focuses the search and a facet narrows the cards", async ({ page }) => {
+test("/ focuses the search and a facet narrows the cards", async ({ page, isMobile }) => {
   await serveFiltered(page, filterBoard());
   await open(page);
   await page.locator("body").click({ position: { x: 1, y: 1 } });
@@ -91,10 +102,10 @@ test("/ focuses the search and a facet narrows the cards", async ({ page }) => {
   await expect(pop).toBeHidden();
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(1);
   await page.getByRole("button", { name: /^Clear filters/ }).click();
-  await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+  await expect((await showPane(page, "needs", isMobile)).locator("article.nc")).toHaveCount(2);
 });
 
-test("saves, restores and deletes a context", async ({ page }) => {
+test("saves, restores and deletes a context", async ({ page, isMobile }) => {
   const contexts = await serveFiltered(page, filterBoard());
   await open(page);
   await search(page).fill("gizmo");
@@ -116,9 +127,10 @@ test("saves, restores and deletes a context", async ({ page }) => {
   });
 
   await page.reload();
+  if (isMobile) await expect(page.getByRole("button", { name: /^Search and filters/ })).toHaveAccessibleName(/^Search and filters, 1 on/);
+  await openFilters(page);
   await expect(btn).toHaveText("Context: Gizmo");
   await expect(search(page)).toHaveValue("gizmo");
-  await openFilters(page);
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(1);
 
   await btn.click();
@@ -126,7 +138,7 @@ test("saves, restores and deletes a context", async ({ page }) => {
   await menu.getByRole("button", { name: "Click again to delete Gizmo" }).click();
   await expect(btn).toHaveText("Context: All");
   expect(contexts.calls.at(-1)?.method).toBe("DELETE");
-  await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+  await expect((await showPane(page, "needs", isMobile)).locator("article.nc")).toHaveCount(2);
 });
 
 for (const [theme, layout] of [["dark", "dispatch"], ["light", "dispatch"], ["dark", "workspace"], ["light", "workspace"]] as const) {
