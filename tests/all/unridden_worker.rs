@@ -1695,6 +1695,55 @@ mod linked {
     }
 
     #[tokio::test]
+    async fn turning_prepared_activity_off_restarts_the_linked_worker_without_python() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        assert_eq!(classify(f, "Running tests while prepared").await, "testing");
+        let prepared_calls = |wf: &inspan::wf::Wf| -> u64 {
+            wf.api_usage("unridden", None)
+                .unwrap()
+                .rubrics
+                .iter()
+                .filter(|(r, _)| r.starts_with("activity-p1-"))
+                .map(|(_, n)| *n)
+                .sum()
+        };
+        let before = prepared_calls(wf);
+        assert!(before > 0);
+        let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+        assert!(!runtime.join("venv").exists() && !runtime.join("source").exists());
+        let cfg = UnriddenRunConfig { prepared_activity: false, ..wf.unridden_run_config() };
+        std::fs::write(
+            f.h.dir.path().join("inspan-config.json"),
+            json!({"decisions":{"provider":"unridden","activity":true,"unridden":cfg}}).to_string(),
+        )
+        .unwrap();
+        wf.reload_config().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while native_launches(&dir).len() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        until(f, WorkerState::Ready).await;
+        let launches = native_launches(&dir);
+        assert_eq!(launches.len(), 2);
+        assert_eq!(launches[1]["pythonEnv"], json!([]));
+        assert!(launches[1]["cwd"].as_str().unwrap().ends_with("/worker"), "{launches:?}");
+        assert_eq!(classify(f, "Running tests after opting out").await, "testing");
+        assert!(wf.api_usage("unridden", None).unwrap().rubrics.get(inspan::activity::RUBRIC).is_some_and(|n| *n >= 1));
+        assert_eq!(prepared_calls(wf), before);
+        let socket = find_socket(&f.root());
+        let path = format!("{}?day={}", inspan::unridden_prepared::route(), today());
+        assert_eq!(post_uds(&socket, &path, br#""Running tests""#).await, 404);
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
     async fn linked_worker_starts_without_venv_or_python_on_path() {
         let (l, dir) =
             linked_setup(r#"PATH=""; export PATH; shift; exec "$0" "$@""#, false, GEMMA_API_MODEL, false, false).await;
