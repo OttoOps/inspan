@@ -133,5 +133,9 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
   & .fb-facets { min-width: 0; max-width: 100%; gap: 6px; }
   & .fb-facet:has(.fb-pop:not([hidden])) { flex-basis: 100%; }
 }
+@media (max-height: 640px) {
+  .phone-readings { padding-block: 1px; }
+  :root .phone-bar .views .vtab, :root .top .phone-bar .hbtn.icon-btn, .phone-bar .phone-search { height: 44px; }
+}
 @media (max-height: 360px) { .phone-sheet .phone-tab { min-height: 44px; } }
 @keyframes phone-up { from { transform: translateY(100%); } }
