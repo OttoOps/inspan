@@ -375,7 +375,7 @@ test("leads with cross-project failures and ready decisions and holds their targ
   await expect(page.locator(".pr-rest")).toHaveText("13 more PRs by project");
   await expect(page.locator(".pr-list .pr-row")).toHaveCount(17);
   const links = urgent.locator(".pr-ask");
-  await expect(links).toHaveText(["Merge?", "Merge?", "Merge?"]);
+  await expect(links).toHaveText(["Merge?", "Merge?", "Merge early?"]);
   const coords: number[] = [];
   for (const link of await links.all()) {
     await expect(link).toBeInViewport({ ratio: 1 });
