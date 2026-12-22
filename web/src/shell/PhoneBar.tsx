@@ -168,7 +168,7 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
   const section = sections.find(s => s.id === active) ?? glance;
   const title = section.short ?? section.title;
   const dispatch = view === "dispatch";
-  const news = usePaneNews(active);
+  const news = usePaneNews("needs");
   const index = dispatch ? sections.indexOf(section) : sections.length + VIEWS.findIndex(v => v.id === view);
   const last = useRef(index);
   usePhonePosition(bar, dispatch ? active : `view-${view}`);

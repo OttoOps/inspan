@@ -1551,7 +1551,7 @@ cards: a dot on the Dispatch tab marks held new cards and card updates, red
 for a blocker, and its accessible name says what waits. Selecting **Needs
 you** in the list of sections while it is open shows them, as "N new" or "N
 updates" does. A reply that was not sent turns the dot red too, and when
-nothing new is held selecting it opens the notices. The "Order updates when you move away"
+nothing new is held, selecting **Needs you** there opens the notices. The "Order updates when you move away"
 note is left out. In a
 narrow pane, a ticket row moves its status and buttons to a line under its
 title. On a touch screen, a long press opens a row's

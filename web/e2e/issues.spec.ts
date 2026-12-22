@@ -180,8 +180,10 @@ test("keeps the worker and its ticket distinct on pause", async ({ page, isMobil
   await expect(pauseWorker).toContainText("Pause worker");
   await expect(pauseTicket).toContainText("Pause ticket");
   if (isMobile) {
-    const [a, b] = await Promise.all([pauseWorker.boundingBox(), pauseTicket.boundingBox()]);
-    expect(a && b && a.height >= 44 && b.height >= 44 && Math.abs(a.y - b.y) >= 44).toBeTruthy();
+    await expect.poll(async () => {
+      const [a, b] = await Promise.all([pauseWorker.boundingBox(), pauseTicket.boundingBox()]);
+      return a && b && a.height >= 44 && b.height >= 44 && Math.abs(a.y - b.y) >= 44;
+    }).toBe(true);
     await pauseWorker.tap();
   } else await pauseWorker.click();
   await expect.poll(() => posts).toEqual(["/api/links/w-12/pause"]);

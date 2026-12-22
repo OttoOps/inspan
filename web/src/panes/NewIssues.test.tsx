@@ -1370,6 +1370,31 @@ describe("Triage pane", () => {
       expect(status()).toBe("Launched atlas#552.");
     });
 
+    it("still offers Undo after the last report is dismissed", async () => {
+      const only = [newIssue("a1", "acme/atlas", 552, { title: "Search is slow" })];
+      const { user, api, emit } = await mount(issues({ newIssues: only }), async () => ({ ok: true }));
+      document.querySelector<HTMLElement>(".ni-row[data-key] .ni-t")!.focus();
+      await user.keyboard("e");
+      await settle();
+      await emit(issues({ newIssues: [], rev: 9 }));
+      await user.click(screen.getByRole("button", { name: /^Undo/ }));
+      expect(api.newIssue).toHaveBeenLastCalledWith("a1", "restore");
+    });
+
+    it("restores a dismissed report once when Undo is pressed twice", async () => {
+      let restored: (r: IssueReply) => void = () => {};
+      const { user, api } = await mount(issues(), (_id, step) =>
+        step === "restore" ? new Promise<IssueReply>((resolve) => { restored = resolve; }) : Promise.resolve({ ok: true }),
+      );
+      document.querySelector<HTMLElement>(".ni-row[data-key] .ni-t")!.focus();
+      await user.keyboard("e");
+      await settle();
+      await user.keyboard("u");
+      await user.keyboard("u");
+      await act(async () => restored({ ok: true }));
+      expect(vi.mocked(api.newIssue).mock.calls.filter(([, step]) => step === "restore")).toHaveLength(1);
+    });
+
     it("keeps its keys off while g waits for a view, off a report, or switched off", async () => {
       const { user, api } = await mount(issues(), async () => ({ ok: true }));
       const report = document.querySelector<HTMLElement>(".ni-row[data-key] .ni-t")!;

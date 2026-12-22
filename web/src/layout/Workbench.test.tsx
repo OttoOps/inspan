@@ -13,6 +13,7 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { defaultPresetFor, STACKED_DISPATCH, type Bucket, type LayoutClient } from "../api/layouts";
 import { DISPATCH_PANES, DOCKABLE_PANES } from "../panes";
 import { PaneMemoryProvider } from "../panes/memory";
+import { setPaneNews } from "../panes/paneNews";
 import { PhoneBar } from "../shell/PhoneBar";
 import { stubShowModal } from "../test/dialog";
 import { BoardStoreProvider } from "../store/react";
@@ -1117,6 +1118,19 @@ describe("phone tab bar", () => {
     await user.keyboard("{Enter}");
     expect(pane("needs").querySelector(".nc-glance")).toBeNull();
     expect(layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
+  it("marks what Needs you holds on the Dispatch tab from every other section", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderWorkbench({ bucket: "phone" });
+    await emit([card()]);
+    await user.click(dispatch());
+    await user.click(screen.getByRole("tab", { name: /Issues in progress/ }));
+    act(() => setPaneNews("needs", { label: "1 reply not sent", urgent: true, show: () => {} }));
+    expect(dispatch()).toHaveAccessibleName(/^Dispatch, Issues, choose section, 1 reply not sent$/);
+    expect(document.querySelector(".phone-tab-news[data-urgent]")).toBeInTheDocument();
+    act(() => setPaneNews("needs", null));
+    expect(document.querySelector(".phone-tab-news")).toBeNull();
   });
 
   it("switches to the Needs you tab when a ticket row jumps to its card", async () => {

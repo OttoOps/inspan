@@ -77,7 +77,7 @@ import {
 import { CardGo } from "./RefChip";
 import { useSense } from "./sense";
 import { ticketsOf, titleOf, type Ticket } from "./tickets";
-import { TriageFocus, type UndoEntry } from "./TriageFocus";
+import { TriageFocus, UndoBar, type UndoEntry } from "./TriageFocus";
 import { SeverityBars, SimilarGlyph } from "./TriageGlyphs";
 import {
   ageShapeOf,
@@ -1849,6 +1849,7 @@ export function NewIssues() {
           {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
         </div>
       ) : null}
+      {singleUndo && !activeItem ? <UndoBar undo={singleUndo} keyed={keysOn} onUndo={undoSingle} onClose={() => setSingleUndo(null)} /> : null}
       {shown.some((g) => g.rows.length) ? (
         <div className="ni-work">
           <div
