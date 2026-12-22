@@ -164,10 +164,12 @@ for (const [by, epic] of [
     await pane(page, "prs").getByRole("button", { name: /^Active,/ }).click();
     await oriented("prs", "PRs in progress", "3", "2 merge gates");
     const home = epic ? `epic:${epic}` : "repo:acme/catalog";
-    await expect(pane(page, "prs").locator(`[data-group="${home}"] .pr-hd-r`)).toHaveText("1 PR");
+    const urgent = pane(page, "prs").locator(".pr-row[data-priority]");
+    await expect(urgent).toHaveCount(2);
+    await expect(pane(page, "prs").locator(`[data-priority="${home}"]`)).toHaveCount(1);
     const total = async (sel: string) => (await pane(page, sel.startsWith(".ix") ? "issues" : "prs").locator(sel).allTextContents()).reduce((n, t) => n + Number(/^(\d+) (tickets?|PRs?)$/.exec(t)?.[1] ?? NaN), 0);
     expect(await total(".ix-hd-r")).toBe(4);
-    expect(await total(".pr-hd-r")).toBe(3);
+    expect(await total(".pr-hd-r") + await urgent.count()).toBe(3);
     await expect(pane(page, "issues").locator('.ix-row[data-key="th-48"] .ix-chip')).toHaveCount(0);
     if (epic) {
       for (const id of ["initiatives", "issues", "prs"]) await expect(pane(page, id)).not.toContainText("epic catalog#40");
