@@ -24,7 +24,7 @@ describe("which rows glide", () => {
   });
 });
 
-function List({ rows }: { rows: readonly [string, string][] }) {
+function List({ rows, push }: { rows: readonly [string, string][]; push?: unknown }) {
   const root = useRef<HTMLDivElement>(null);
   return (
     <div ref={root}>
@@ -33,7 +33,7 @@ function List({ rows }: { rows: readonly [string, string][] }) {
           <b>{word}</b>
         </p>
       ))}
-      <Glide root={root} rows="p" cue="b" signature={rows.join()} />
+      <Glide root={root} rows="p" cue="b" signature={rows.join()} push={push} />
     </div>
   );
 }
@@ -57,6 +57,27 @@ describe("Glide", () => {
     rerender(<List rows={[["a", "Waiting"], ["b", "Waiting"], ["c", "Waiting"]]} />);
     expect(moved).toEqual([]);
     rerender(<List rows={[["c", "Blocked"], ["a", "Waiting"], ["b", "Waiting"]]} />);
-    expect(moved).toEqual(["P:c", "B:c"]);
+    expect(moved).toEqual(["P:c", "B:c", "P:c"]);
+  });
+
+  it("slides the rows a fold pushed, and only then", () => {
+    const moved: (string | undefined)[] = [];
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return [...(this.parentElement?.children ?? [])].indexOf(this) * 40;
+    });
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value(this: HTMLElement, frames: Keyframe[]) {
+        if (frames[0]?.translate) moved.push(this.dataset.key);
+      },
+    });
+    const folded = new Map();
+    const { rerender } = render(<List rows={[["a", ""], ["c", ""]]} push={folded} />);
+    rerender(<List rows={[["a", ""], ["b", ""], ["c", ""]]} push={folded} />);
+    expect(moved).toEqual([]);
+    rerender(<List rows={[["a", ""], ["c", ""]]} push={new Map()} />);
+    expect(moved).toEqual(["c"]);
+    vi.restoreAllMocks();
   });
 });
