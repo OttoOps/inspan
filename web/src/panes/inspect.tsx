@@ -1,5 +1,5 @@
 import { firstRow, focusStop, openerOf, stopOf, stopsIn } from "../layout/rowNav";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 export type InspectTarget =
   | { kind: "init"; key: string; includeRollup?: boolean }
@@ -11,11 +11,12 @@ export type InspectTarget =
 export interface Inspector {
   readonly current: InspectTarget | null;
   readonly origin: InspectTarget | null;
+  readonly rose: RefObject<DOMRect | null>;
   inspect(target: InspectTarget, from: HTMLElement | null): void;
   close(restore?: boolean): void;
 }
 
-const NONE: Inspector = { current: null, origin: null, inspect: () => {}, close: () => {} };
+const NONE: Inspector = { current: null, origin: null, rose: { current: null }, inspect: () => {}, close: () => {} };
 
 const InspectContext = createContext<Inspector>(NONE);
 
@@ -99,9 +100,11 @@ export function InspectProvider({
   const opener = useRef<Opener | null>(null);
   const scroll = useRef<[HTMLElement, number][]>([]);
   const restore = useRef<Restore | null>(null);
+  const rose = useRef<DOMRect | null>(null);
 
   const inspect = useCallback(
     (target: InspectTarget, from: HTMLElement | null) => {
+      rose.current = (from?.closest("[data-key]") ?? from)?.getBoundingClientRect() ?? null;
       if (!open.current) {
         scroll.current = [...document.querySelectorAll<HTMLElement>(".pane-body")].map((el) => [el, el.scrollTop]);
         const active = document.activeElement;
@@ -135,7 +138,7 @@ export function InspectProvider({
     restoreFocus(r.opener);
   }, [current]);
 
-  const value = useMemo(() => ({ current, origin: opener.current?.sub ?? null, inspect, close }), [current, inspect, close]);
+  const value = useMemo(() => ({ current, origin: opener.current?.sub ?? null, rose, inspect, close }), [current, inspect, close]);
   return <InspectContext.Provider value={value}>{children}</InspectContext.Provider>;
 }
 
