@@ -628,7 +628,7 @@ export function Finished() {
         {tab === "done" ? (
           <>
             <div className="fin-sub">
-              <p className="meta">Finished tickets wait here until you settle them.</p>
+              {done.length ? <p className="meta">Finished tickets wait here until you settle them.</p> : null}
               {canSettleAll(board) ? (
                 <Busy k="settleDone:" ctx={ctx} text="Settle all done" aria="Settle all done" onGo={() => ctx.archive("settleDone:", { kind: "settleDone" }, settledWord, "Settle all done")} />
               ) : null}

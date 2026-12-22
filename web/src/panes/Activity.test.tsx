@@ -60,6 +60,11 @@ describe("Activity pane", () => {
     vi.useRealTimers();
   });
 
+  it("names the PR of a note only when the ticket has more than one", async () => {
+    await mount(feed(ev("s1", "widgets#12 PR 1/1", "th-12", "checks green", 2), ev("s2", "widgets#9 PR 2/3", "th-9", "review started", 5)));
+    expect([...document.querySelectorAll(".af-sub")].map((x) => x.textContent)).toEqual(["PR 2/3"]);
+  });
+
   it("groups consecutive events and folds the earlier ones", async () => {
     const { user, inspected } = await mount(feed(...BASE));
     expect(rows()).toHaveLength(2);
