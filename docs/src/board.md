@@ -3478,8 +3478,8 @@ merge cards inspan opens itself carry no warning.
 
 A card's **Full message** button opens its whole message in a dialog. The
 top line says `Full message`, which tells it apart from the inspector, then
-the card's verdict, its reference, who wrote it and how long it has waited.
-The title under it is the ticket's name.
+the card's verdict, its reference, the worker behind it when there is one, and
+how long it has waited. The title under it is the ticket's name.
 
 - **Your call** stays in view while you read: beside the message on a wide
   window, under it on a narrow one. On a window 480 px tall or less, the two
@@ -3487,7 +3487,8 @@ The title under it is the ticket's name.
   button per answer with what that answer does. A button there sends the same
   reply as the card's, through the card's undo window. Under the answers it
   says how much of the initiative is left. **Reply** and **Ask first** close
-  the dialog and open the card's own box, so what you type stays on the card. The question is the body's `**Decide:**` line when it has one.
+  the dialog and open the card's own box, so what you type stays on the card.
+  The question is the body's `**Decide:**` line when it has one.
   Otherwise it is the body's ask, wherever it sits: the text after
   `ACTION NEEDED:` (bold or plain), else a `Your call:` sentence, read as a
   question when it names choices with "or", else the body's last question.

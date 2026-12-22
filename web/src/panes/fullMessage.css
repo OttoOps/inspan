@@ -107,6 +107,7 @@
   gap: 16px;
   padding: 18px 22px;
 }
+.fm-reader:empty { display: none; }
 .fm-dlg[data-compact] .fm-reader {
   padding: 12px 20px;
   gap: 10px;
@@ -222,6 +223,7 @@
 }
 .fm-md .md-h:first-child { margin-top: 0; }
 .fm-raw {
+  max-height: none;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -249,8 +251,12 @@
   background: var(--surface-2);
 }
 .fm-dock-exc {
-  overflow-y: auto;
   max-height: 70vh;
+}
+.fm-reader:empty + .fm-dock-exc {
+  flex: 1 1 auto;
+  max-height: none;
+  border-top: 0;
 }
 .fm-decide {
   padding: 0;
@@ -363,7 +369,8 @@
   min-height: 44px;
 }
 .fm-ans::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
-.fm-why a, .fm-why button { position: relative; z-index: 1; }
+.fm-ans .nc-opt-text { display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }
+.fm-why :is(a, button, .md-code, .md-tw) { position: relative; z-index: 1; }
 .nc-dlg-opt .fm-ans:hover { background: transparent; border-color: transparent; }
 .nc-dlg-opt .fm-ans:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .nc-dlg-opt .fm-ans:is([data-answer="merge"], [data-answer="hold"], [data-answer="retry"], [data-answer="drop"]) .nc-opt-text::first-letter {
@@ -468,7 +475,7 @@
     min-height: 44px;
   }
 }
-@media (max-height: 480px) and (max-width: 899px) {
+@media (max-height: 480px) {
   .fm-layout { display: block; overflow-y: auto; overscroll-behavior: contain; }
-  .fm-reader, .fm-dock { overflow: visible; max-height: none; }
+  .fm-reader, .fm-dock, .fm-dlg[data-split] .fm-dock { overflow: visible; max-height: none; }
 }

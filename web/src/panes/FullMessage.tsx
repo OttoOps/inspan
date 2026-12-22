@@ -74,6 +74,10 @@ export function canShowModal(): boolean {
 
 const askNorm = (t: string) => untok(t).trim().replace(/[.!?]+$/, "").toLowerCase();
 
+const MERGE_ASK = /^merge (?:(?:PR|MR|pull request|merge request) )?\S+?(?: on GitLab)?(?: at (?:head )?([0-9a-f]{7,40}))?(?:: reply ((?:["“][^"”]+["”](?:,? or |, )?)+))?(?:[.?](?=\s|$)|$)\s*(.*)$/is;
+
+const escaped = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 const cleanWhy = (s: string) => s.replace(/\s*[-\u2013\u2014]\s*$/, "").trim();
 
 const loose = (t: string) =>
@@ -356,40 +360,35 @@ function FullMessage({
   const fates = options.map((o) => fateOf(card, o));
   const forked = new Set(fates).size > 1;
   const headAskText = parts.ask ? parts.ask.map(mdPlain).join(" ") : full.ask || "";
+  const mergeAsk = !parts.ask && !esc && decision.sure && decision.change && decision.target && /^Merge\s+/i.test(decision.pre) ? MERGE_ASK.exec(full.ask) : null;
+  const merge = mergeAsk && [...(mergeAsk[2] ?? "").matchAll(/["“]([^"”]+)["”]/g)].every((m) => options.includes(m[1]!)) ? mergeAsk : null;
+  const headSha = merge?.[1]?.slice(0, 7);
+  const shownFact = (t: string) => /^checks are green\.?$/i.test(t) && facts.checks.some((x) => x.word === "Checks pass");
+  const mergeRest = merge?.[3] && !shownFact(merge[3]) ? merge[3] : "";
   const ageText = age(card.at, now) || card.atLocal;
-  const rawWriter = (msg.state === "ok" && msg.from) || "";
-  const safeFrom = rawWriter && !/^(?:mcp:|wf\.|t3\.|th-|thread-)/i.test(rawWriter) ? rawWriter : "";
-  const from = card.worker?.label || safeFrom;
-  const writer = from === ref ? "" : from;
+  const writer = card.worker && card.worker.label !== ref ? card.worker.label : "";
 
-  const cleanedDetail = useMemo(() => {
+  const unsaid = () => {
     if (sought || esc || (ok && within(card.text, shown))) return "";
-    const base = pair ? pair.note : rawContext;
-    const cleaned = base
-      .replace(/\s*-\s*["“][^"”]+["”]:\s*.*$/s, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!cleaned) return "";
-    if (askNorm(cleaned) === askNorm(headAskText)) return "";
-    if (facts.checks.some((x) => x.sign === "pass") && /^checks are green\.?$/i.test(cleaned)) return "";
-    return cleaned;
-  }, [ok, sought, esc, card.text, shown, pair, rawContext, headAskText, facts.checks]);
+    let t = (pair ? pair.note : rawContext).replace(/\s+/g, " ").trim();
+    for (const [i, w] of why.entries()) {
+      if (typeof w === "string") t = t.replace(new RegExp(`(?:^|\\s)- ["“]${escaped(options[i]!)}["”]: ${escaped(w)}(?=\\s|$)`, "i"), "").trim();
+    }
+    return askNorm(t) === askNorm(headAskText) || shownFact(t) ? "" : t;
+  };
+  const cleanedDetail = unsaid();
 
   const hasDetails = !!card.handle && !(ok && !raw && parts.blocks.length === 0);
-  const nothingMore =
+  const bare =
     !card.exception &&
     !card.plan &&
     !group &&
     (!card.handle || (ok && !raw && parts.blocks.length === 0)) &&
     threadQuiet &&
     (!said0 || same || echo);
+  const nothingMore = bare && thread.state !== "loading";
 
-  const isSplit = !card.exception && hasDetails && msg.state === "ok" && !nothingMore;
-  const mergeMatch = !parts.ask && !esc && decision.sure && decision.change && decision.target && /^Merge\s+/i.test(decision.pre)
-    ? /\bat (?:head )?([0-9a-f]{7,40})\b/i.exec(headAskText || card.text)
-    : null;
-  const mergeHeadline = !parts.ask && !esc && decision.sure && decision.change && decision.target && /^Merge\s+/i.test(decision.pre);
-  const headSha = mergeMatch ? mergeMatch[1]!.slice(0, 7) : null;
+  const isSplit = !card.exception && hasDetails && msg.state !== "error" && !bare;
   const showTools = !card.exception && (canReply || canDiscuss || (!!link && !options.some((o) => opensThread(card, o))));
   const verdictTone = isFail(card) ? "fail" : tone === "report" ? "report" : "need";
   const displayHeadline =
@@ -406,7 +405,7 @@ function FullMessage({
           ref={dialog}
           className="nc-dlg fm-dlg"
           data-exception={card.exception ? "" : undefined}
-          data-compact={nothingMore ? "" : undefined}
+          data-compact={bare ? "" : undefined}
           data-split={isSplit ? "" : undefined}
           data-tone={verdictTone}
           data-ready={facts.verdict.ready ? "" : undefined}
@@ -442,6 +441,10 @@ function FullMessage({
                     </time>
                   ) : null}
                 </p>
+              ) : ref ? (
+                <p className="fm-byline">
+                  <span className="badge fm-ref">{ref}</span>
+                </p>
               ) : null}
               <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${untok(tile.heading)}` : undefined}>
                 {displayHeadline}
@@ -471,7 +474,7 @@ function FullMessage({
 
               {hasDetails ? (
                 <section className={msg.state === "error" ? "fm-sec fm-sec-quiet" : "fm-sec fm-sec-hero"} data-state={msg.state}>
-                  <h3>Details</h3>
+                  <h3>The message</h3>
                   {raw ? (
                     <pre className="nc-raw fm-raw">{untok(led ? shown : msg.text)}</pre>
                   ) : ok ? (
@@ -487,7 +490,14 @@ function FullMessage({
                         Message unavailable: <span className="fm-err-reason">{untok(msg.text)}</span>
                       </span>
                       {card.handle ? (
-                        <button type="button" className="nc-btn nc-quiet fm-retry" onClick={() => setLoadAttempt((n) => n + 1)}>
+                        <button
+                          type="button"
+                          className="nc-btn nc-quiet fm-retry"
+                          onClick={() => {
+                            heading.current?.focus();
+                            setLoadAttempt((n) => n + 1);
+                          }}
+                        >
                           Retry
                         </button>
                       ) : null}
@@ -541,21 +551,28 @@ function FullMessage({
                     <p className="nc-dlg-ask fm-ask">
                       <Lines lines={parts.ask} />
                     </p>
-                  ) : rows ? null : mergeHeadline ? (
-                    <p className="nc-dlg-ask fm-ask">
-                      {decision.url ? (
-                        <>
-                          {decision.pre}
-                          <a className="insp-dc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`}>
-                            {decision.target}
-                          </a>
-                          {decision.post}
-                        </>
-                      ) : (
-                        decision.text
-                      )}
-                      {headSha ? <span className="insp-dc-sha num">{`Head ${headSha}`}</span> : null}
-                    </p>
+                  ) : rows ? null : merge ? (
+                    <>
+                      <p className="nc-dlg-ask fm-ask">
+                        {decision.url ? (
+                          <>
+                            {decision.pre}
+                            <a className="insp-dc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`}>
+                              {decision.target}
+                            </a>
+                            {decision.post}
+                          </>
+                        ) : (
+                          decision.text
+                        )}
+                        {headSha ? <span className="insp-dc-sha num">{`Head ${headSha}`}</span> : null}
+                      </p>
+                      {mergeRest ? (
+                        <p className="fm-note">
+                          <RefText text={mergeRest} />
+                        </p>
+                      ) : null}
+                    </>
                   ) : (
                     <p className="nc-dlg-ask fm-ask">{full.ask ? <RefText text={full.ask} /> : card.id}</p>
                   )}

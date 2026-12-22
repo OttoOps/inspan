@@ -2474,7 +2474,7 @@ describe("Needs you pane", () => {
       ["review again", "one more gpt-6.2-sol round on the S3 fix"],
     ]);
     expect(within(call).getByRole("link", { name: "Diff main…ci/12-grading" })).toHaveAttribute("href", "https://github.com/acme/widgets/compare/main...ci/12-grading");
-    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    const details = within(dialog).getByRole("heading", { name: "The message" }).parentElement as HTMLElement;
     expect(details).not.toHaveTextContent("ACTION NEEDED");
     expect(details).not.toHaveTextContent("Decide");
     expect(within(details).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual(["Open (1)", "Resolved (1)", "Evidence"]);
@@ -2628,7 +2628,7 @@ describe("Needs you pane", () => {
     expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent("Fix main first, or merge PR #46 past this check?");
     expect(call).not.toHaveTextContent("ubuntu-latest");
     expect(call.querySelector(".nc-dlg-tile")).toBeNull();
-    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    const details = within(dialog).getByRole("heading", { name: "The message" }).parentElement as HTMLElement;
     expect(details).toHaveTextContent("ubuntu-latest");
     expect(details).toHaveTextContent("I'm holding and will rerun CI once main is fixed.");
     expect(details).not.toHaveTextContent("Your call");
@@ -2655,7 +2655,7 @@ describe("Needs you pane", () => {
     expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent(shown);
     expect(call).not.toHaveTextContent("ubuntu-latest");
     expect(within(call).getAllByRole("button").map((b) => b.textContent)).toEqual(["fix main first", "merge past it"]);
-    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    const details = within(dialog).getByRole("heading", { name: "The message" }).parentElement as HTMLElement;
     expect(details).toHaveTextContent("ubuntu-latest");
     expect(details).not.toHaveTextContent("ACTION NEEDED");
     expect(details).not.toHaveTextContent("past the failing check");
@@ -2675,7 +2675,7 @@ describe("Needs you pane", () => {
     expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent('Either "retry" the build, or "stop" the release?');
     expect(call).not.toHaveTextContent("Roll back");
     expect(within(call).getAllByRole("button").map((b) => b.textContent)).toEqual(["retry", "stop"]);
-    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    const details = within(dialog).getByRole("heading", { name: "The message" }).parentElement as HTMLElement;
     expect(details).toHaveTextContent("Roll back production?");
     expect(details).toHaveTextContent("timed out twice");
   });
@@ -2726,7 +2726,7 @@ describe("Needs you pane", () => {
     expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent("Fix main's pools test (or let #45's owner do it), and add Quillo credits");
     expect(call.querySelector(".nc-dlg-ask")).not.toHaveTextContent("held by two required checks");
     expect(within(call).getByRole("link", { name: "Review PR #44" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/44");
-    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    const details = within(dialog).getByRole("heading", { name: "The message" }).parentElement as HTMLElement;
     expect(details).not.toHaveTextContent("ACTION NEEDED");
     expect(details).toHaveTextContent("out of credits");
     const last = within(dialog).getByRole("heading", { name: "Thread's last message" }).parentElement as HTMLElement;

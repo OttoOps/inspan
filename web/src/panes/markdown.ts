@@ -154,10 +154,15 @@ const BREAKS_TABLE = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
 
 export function mdTableRows(src: string): boolean[] {
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  const code = fenced(lines);
   let rows = -1;
   let skip = -1;
   return lines.map((raw, n) => {
     if (n === skip) return true;
+    if (code[n]) {
+      rows = -1;
+      return false;
+    }
     const line = raw.trimEnd();
     if (rows >= 0 && line.includes("|") && rows < TABLE_MAX_ROWS && !BREAKS_TABLE.test(line) && !headOf(line)) {
       rows += 1;
@@ -183,6 +188,15 @@ function fenceEnds(lines: readonly string[]): { "`": number; "~": number }[] {
   }
   return out;
 }
+const indent = (line: string) => (/^\s*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
+
+function dedent(line: string, cols: number): string {
+  let i = 0;
+  let at = 0;
+  for (; at < cols && (line[i] === " " || line[i] === "\t"); i += 1) at += line[i] === "\t" ? 4 : 1;
+  return " ".repeat(Math.max(0, at - cols)) + line.slice(i);
+}
+
 const QUOTE = /^ {0,3}> ?/;
 const QUOTE_DEPTH = 4;
 
@@ -194,10 +208,10 @@ export function mdBlocks(src: string, cut = false, depth = 0): Block[] {
   let top: { t: "ul" | "ol"; ind: number; start: number; n: number } | null = null;
   let skip = -1;
   const ends = fenceEnds(lines);
-  let fence: { mark: string; at: number; code: string[] } | null = null;
+  let fence: { mark: string; at: number; floor: number; code: string[] } | null = null;
   let quote: string[] | null = null;
   const endQuote = (tail: boolean) => {
-    if (quote) blocks.push({ t: "quote", blocks: mdBlocks(quote.join("\n"), tail, depth + 1) });
+    if (quote?.some((l) => l.trim())) blocks.push({ t: "quote", blocks: mdBlocks(quote.join("\n"), tail, depth + 1) });
     quote = null;
   };
   lines.forEach((raw, n) => {
@@ -205,13 +219,14 @@ export function mdBlocks(src: string, cut = false, depth = 0): Block[] {
     if (n === skip) return;
     const line = raw.trimEnd();
     let m: RegExpExecArray | null;
-    const pad = raw.length - raw.trimStart().length;
-    if (fence && line && pad < fence.at) fence = null;
+    const ind = indent(raw);
     if (fence) {
       const end = FENCE_END.exec(line)?.[1] ?? "";
-      if (end[0] === fence.mark[0] && end.length >= fence.mark.length) fence = null;
-      else fence.code.push(line.slice(Math.min(pad, fence.at)));
-      return;
+      const closes = end[0] === fence.mark[0] && end.length >= fence.mark.length && ind - fence.at <= 3;
+      const inside = !closes && (!line || ind >= fence.floor);
+      if (inside) fence.code.push(dedent(line, fence.at));
+      else fence = null;
+      if (inside || closes) return;
     }
     if (depth < QUOTE_DEPTH && (m = QUOTE.exec(line))) {
       (quote ??= []).push(line.slice(m[0].length));
@@ -221,7 +236,7 @@ export function mdBlocks(src: string, cut = false, depth = 0): Block[] {
     endQuote(false);
     const mark = (m = FENCE.exec(line))?.[1] ?? "";
     if (m && (cut || (ends[n]?.[mark[0] as "`" | "~"] ?? 0) >= mark.length) && !(mark[0] === "`" && line.trimStart().slice(mark.length).includes("`"))) {
-      fence = { mark, at: pad, code: [] };
+      fence = { mark, at: ind, floor: top && ind > top.ind ? ind : 0, code: [] };
       blocks.push({ t: "code", lang: m[2] ?? "", lines: fence.code });
       cur = null;
       return;
@@ -251,7 +266,6 @@ export function mdBlocks(src: string, cut = false, depth = 0): Block[] {
       cur = top = null;
       return;
     }
-    const ind = (/^\s*/.exec(raw)?.[0] ?? "").replace(/\t/g, "    ").length;
     if ((m = /^\s*(\d{1,9})[.)]\s+(.*)$/.exec(line)) || (m = /^\s*([-*+])\s+(.*)$/.exec(line))) {
       const t = /\d/.test(m[1] ?? "") ? "ol" : "ul";
       const num = Number(m[1]);

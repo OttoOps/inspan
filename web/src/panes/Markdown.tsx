@@ -234,7 +234,7 @@ export function Markdown({ blocks, kv = false, className }: { blocks: Block[]; k
     if (b.t === "quote")
       return (
         <blockquote key={i} className="md-quote">
-          <Markdown blocks={b.blocks} kv={kv} className={className} />
+          <Markdown blocks={b.blocks} kv={kv} />
         </blockquote>
       );
     if (b.t === "p")
