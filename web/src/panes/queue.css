@@ -81,11 +81,10 @@ button.ql-t:hover { text-decoration: underline; text-decoration-thickness: 2px; 
   .ql-slots > span::after { transition: transform var(--spring-move); }
 }
 .ql-meta[data-part="stale"] { color: var(--red-text); font-weight: 600; }
-.ql-ph { display: block; }
+.ql-ph { display: grid; }
 .ql-ph > span { display: block; border-radius: var(--r-sm); background: var(--surface-2); }
-.ql-ph-l { width: 6em; height: 14px; margin: 3px 0 9px; }
+.ql-ph-l { width: 6em; height: 14px; margin: 5px 0 11px; }
 .ql-ph-t { width: min(14em, 80%); height: 1lh; }
-.ql-ph-m { width: min(14em, 60%); height: 12px; margin: 3px 0; }
 .ql-answer { display: contents; }
 .ql-plan .ni-btn { max-width: 100%; height: auto; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
 .ql-stats { grid-area: stats; min-width: 0; margin-left: -6px; container-type: inline-size; }
@@ -390,6 +389,8 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
 @media (pointer: coarse) {
   .fq-l a, button.fq-t, button.ql-t, .fq-common summary, .fq-limits summary { min-height: 44px; }
   button.fq-h, button.fq-chip { min-height: 44px; align-items: center; }
+  .ql-ph-l { margin-block: 15px; }
+  .ql-ph .ql-ph-t { margin-block: calc((44px - 1lh) / 2); }
   .ql .ni-btn, .ql-plan .ni-btn, .fq-go, .fq-adv > summary { min-height: 44px; height: auto; }
   .fq-adv > summary { line-height: 40px; }
   .fq-row[data-closures] .fq-closure { flex-basis: 100%; }
