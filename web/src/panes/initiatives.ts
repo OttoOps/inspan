@@ -177,6 +177,7 @@ export interface InitRow extends GroupStatus {
   idleTask?: { title: string; minutes: number | null };
   delay?: string;
   briefDelay?: string;
+  checksOnly?: boolean;
   nextWake?: string;
   firstWait?: string;
   progress: Progress;
@@ -513,7 +514,7 @@ function motionOf(g: TicketGroup): Pick<InitRow, "motion" | "motionSource"> {
 
 function knownWaits(t: Ticket) {
   let parent: string | undefined;
-  return [t, ...(t.workers ?? [])].flatMap<{ text: string; repeated?: boolean }>(node => {
+  return [t, ...(t.workers ?? [])].flatMap<{ text: string; repeated?: boolean; checking?: boolean }>(node => {
     if (node.done) return [];
     const ref = node === t ? t.label : workLink(t, node).label;
     const name = blind(node) ? ref + " · Last known" : ref;
@@ -527,7 +528,7 @@ function knownWaits(t: Ticket) {
       if (waits.length !== 1 || !node.pr?.url || node.otherPrs?.length || node.readyWait || blind(node)) return { text };
       if (node === t) parent = label;
       const repeated = node !== t && label === parent && node.pr.url === t.pr?.url && node.pr.head === t.pr.head && node.label === t.label + " PR 1/1";
-      return { text, repeated };
+      return { text, repeated, checking: code === "ci" };
     });
   });
 }
@@ -680,6 +681,7 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       idleTask: idleTitle && alone ? { title: idleTitle, minutes: sinceMins(alone.t, ctx.now) } : undefined,
       delay,
       briefDelay,
+      checksOnly: !uncertain && !waits.length && known.length > 0 && known.every(w => w.checking),
       nextWake: waits.length ? wakeTime(Math.min(...waits.map(w => w.wakes)), ctx.now) : undefined,
       firstWait: known[0]?.text,
       progress,

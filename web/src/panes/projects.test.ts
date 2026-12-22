@@ -6,7 +6,7 @@ import { queuedFlow } from "../test/queued";
 import { flowWith, minsAgo, node, NOW, rollup, ticket, worker } from "../test/tickets";
 import { glanceState } from "./glance";
 import { FlowIndex } from "./needs";
-import { projectCue, projectsOf, statusText, type ProjectSource } from "./projects";
+import { oldestIdle, projectCue, projectsOf, statusText, type ProjectSource } from "./projects";
 import { type PrRow, usualState } from "./prs";
 import { dispatchOf } from "./tickets";
 
@@ -23,6 +23,13 @@ function source(tree: JsonValue[], flow: FlowView | null = null, over: Partial<P
 const only = (from: ProjectSource, id = WIDGETS) => projectsOf(from).get(id)!;
 
 describe("shared project status", () => {
+  it("identifies the oldest idle ticket by its own timestamp, ignoring running work and an open decision", () => {
+    const tree = [silent(5, 18), silent(6, 75), ticket(7, { status: "running", lastProgressAt: minsAgo(125) }), silent(8, 95)];
+    const group = source(tree, null, {}, [card({ ticket: "th-8", label: "widgets#8" })]).d.groups[0]!;
+    expect(oldestIdle(group, NOW)).toBe("widgets#6 · 1h");
+    expect(oldestIdle({ ...group, rows: [] }, NOW)).toBe("");
+  });
+
   it("names a silent project Stalled and keeps the time as a detail", () => {
     const x = only(source([silent(12)]));
     expect([x.state, x.mark, x.word, x.silent, x.why]).toEqual(["stalled", "pause", "Stalled", 300, "No progress in 5h. Cause unknown."]);

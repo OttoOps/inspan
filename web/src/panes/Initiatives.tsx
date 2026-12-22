@@ -8,7 +8,7 @@ import { matchingInitiatives } from "../filter/initiatives";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
 import { Glide } from "../layout/glide";
-import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, WorkbenchContext } from "../layout/context";
 import { Icon } from "../layout/icons";
 import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
@@ -30,7 +30,8 @@ import { ProjectDisclosure, useProjectDetails } from "./GlanceProjectDetails";
 import { Mark, type MarkState } from "./Mark";
 import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
 import { age, shortRef } from "./needs";
-import { projectRows, projectsOf, readProjects, type ProjectReading } from "./projects";
+import { usePaneMemory } from "./memory";
+import { groupSignature, ISSUE_PROGRESS, oldestIdle, projectRows, projectsOf, readProjects, slotsText, type ProjectReading } from "./projects";
 import { ProjectStatus } from "./ProjectStatus";
 import { minsText } from "./tickets";
 import { useDispatch, type DispatchView } from "./useDispatch";
@@ -233,10 +234,6 @@ function Investigate({
       </section>
     </>
   );
-}
-
-function slotsText(x: InitRow): string {
-  return `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
 }
 
 const ASKS_SHOWN = 2;
@@ -531,6 +528,7 @@ interface Frame {
   inv: string[];
   combined: ReadonlySet<string>;
   pattern: Pattern;
+  recap: readonly string[] | null;
   wide: boolean;
   body: string[];
   rest: string[];
@@ -544,6 +542,17 @@ function columnLayout(projects: Kept<ShownRow>[], signals: number): Pattern {
   if (projects.length < 4) return;
   if (signals) return signals < projects.length ? "split" : undefined;
   return projects.some(({ x }) => x.asks.length > 0) ? "across" : "compare";
+}
+
+function settledProjects(slots: Kept<ShownRow>[], signature: string) {
+  const idle: string[] = [];
+  for (const { x, gone } of slots) {
+    if (gone || x.sigs || x.asks.length || x.offers.length || x.stale || x.dependency || x.nextWake) return null;
+    if ((x.delay && !x.checksOnly) || x.waits.some(w => w.code !== "ci")) return null;
+    if (x.word === "Idle") idle.push(x.id);
+    else if (x.mark !== "adv") return null;
+  }
+  return idle.length <= 3 && groupSignature(slots.map(s => s.x)) === signature ? idle : null;
 }
 
 function useWideStack(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
@@ -659,6 +668,8 @@ export function Initiatives() {
     if (go) focusStop(go);
   });
   const wide = useWideStack(pane, !!shown);
+  const [progressInIssues] = usePaneMemory(ISSUE_PROGRESS, "");
+  const controller = useContext(WorkbenchContext);
   if (!shown) return <p className="pane-note">Loading the board.</p>;
   const signature = JSON.stringify([!!glance, shown.filter.sig]);
   if (sig.current !== signature) {
@@ -709,7 +720,9 @@ export function Initiatives() {
     bodySlots.flatMap(({ x }) => (tabbed || pattern === "split") && !glance && x.sigs === 1 && !rest.has(x.id) && x.asks.length <= 1 &&
       (x.mark === "fail" || x.mark === "pause") && !x.tag && !x.delay && !x.launch && !x.dependency && !x.stale ? [x.id] : []),
   );
-  frame.current = { pattern, wide, inv: invSlots.map((x) => x.key), combined, body: bodySlots.map((x) => x.key), rest: [...rest], foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
+  const recap = pattern !== "compare" || !controller || controller.isMaximized("initiatives") ? null :
+    heldLayout ? heldLayout.recap : !footSlots.length && progressInIssues ? settledProjects(bodySlots, progressInIssues) : null;
+  frame.current = { pattern, recap, wide, inv: invSlots.map((x) => x.key), combined, body: bodySlots.map((x) => x.key), rest: [...rest], foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
   if (!was) {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
@@ -812,6 +825,8 @@ export function Initiatives() {
       links.set(x.id, { row: x, combined: combined.has(x.id), paired: pattern === "split", jump });
     }
   }
+  const advancing = rows.filter(x => x.mark === "adv").length;
+  const idleCount = rows.filter(x => x.word === "Idle").length;
   const content = (
     <div
       ref={paneRef}
@@ -852,6 +867,27 @@ export function Initiatives() {
         </ul>
       ) : total === 0 ? (
         <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
+      ) : recap && controller ? (
+        <div className="ini-recap" data-fit-row="">
+          <Mark state="adv" word={`${advancing} advancing`} />
+          {recap.length ? <span className="ini-recap-label">{idleCount} idle</span> : null}
+          {bodySlots.filter(slot => recap.includes(slot.key)).map(({ x, gone }) => {
+            const group = shown.source.d.groups.find(g => g.id === x.id);
+            const live = projects.get(x.id);
+            const status = gone || !live ? "No longer listed" : live.word === "Idle" && group ? oldestIdle(group, shown.source.read) : live.word;
+            return (
+              <button type="button" data-key={x.id} key={x.id} aria-disabled={gone || !live} onClick={e => !gone && live && onInspect(x.id, e.currentTarget)} title={live?.why}>
+                <span className="ini-name"><ShortName full={x.name} short={x.short ?? x.name} /></span>
+                {status ? <span className="num">{status}</span> : null}
+                <Icon name="chevron" small />
+              </button>
+            );
+          })}
+          <button type="button" className="ini-show" aria-label={`Show all ${rows.length} initiatives`} onClick={() => {
+            controller.maximize("initiatives");
+            requestAnimationFrame(() => pane.current?.querySelector<HTMLButtonElement>(".ini-go")?.focus());
+          }}>Show all {rows.length}</button>
+        </div>
       ) : glance ? (
         <table className="ini-glance" aria-label="Initiatives">
           <thead>

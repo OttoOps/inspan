@@ -58,7 +58,8 @@ import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
 import { prNumIn, prRefIn, routeOf } from "./prs";
 import { taskTitle } from "./glanceBrief";
-import { projectsOf, statusText, type Project } from "./projects";
+import { groupSignature, ISSUE_PROGRESS, projectsOf, slotsText, statusText, type Project } from "./projects";
+import { ProgressMeter } from "./ProgressMeter";
 import { ProjectStatus } from "./ProjectStatus";
 import { ctlItem, linkItem, openChange } from "./rowItems";
 import { ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
@@ -529,10 +530,41 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   );
 }
 
-function Totals({ rows }: { rows: readonly IssueRow[] }) {
+function IssueColumns({ groups }: { groups: string }) {
+  const [, publish] = usePaneMemory(ISSUE_PROGRESS, "");
+  const progress = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = progress.current;
+    if (!el || !groups || typeof ResizeObserver === "undefined") return;
+    const check = () => publish(el.offsetWidth > 0 && el.closest('[data-preset="stacked-dispatch"]') ? groups : "");
+    const watch = new ResizeObserver(check);
+    watch.observe(el);
+    check();
+    return () => {
+      watch.disconnect();
+      publish("");
+    };
+  }, [groups, publish]);
+  return (
+    <div className="ix-cols" aria-hidden="true">
+      <span>Initiative</span>
+      {groups ? <span ref={progress} className="ix-progress">Progress</span> : null}
+      <span className="ix-counts">
+        {groups ? <span className="ix-slots">Slots</span> : null}
+        <span>Tickets</span>
+        <span>Running</span>
+        <span>Idle</span>
+        <span />
+      </span>
+    </div>
+  );
+}
+
+function Totals({ rows, project }: { rows: readonly IssueRow[]; project?: Project }) {
   const { total, running, idle, rest } = ticketCounts(rows);
   return (
     <span className="ix-counts num" aria-hidden="true">
+      {project ? <span className="ix-slots">{project.slots}</span> : null}
       <b>{total}</b>
       <span data-zero={!running ? "" : undefined}>{running}</span>
       <span data-zero={!idle ? "" : undefined}>{idle}</span>
@@ -572,7 +604,7 @@ function Group({
 }: {
   g: IssueGroup;
   by: TixBy;
-  columns: boolean;
+  columns: "counts" | "progress" | null;
   open: boolean;
   quietOpen: boolean;
   deco: ReadonlyMap<string, RowDeco>;
@@ -585,6 +617,8 @@ function Group({
   const tally = tixTally(g, by);
   const shown = tixTally(g, by, open);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
+  const progress = columns === "progress" ? project : undefined;
+  const slots = progress ? slotsText(progress) : "";
   const keys = open ? "" : groupKeys(g, project && project.silent !== null ? ctx.read : null);
   const first = !open && g.items.find(({ r }) => r && !r.watcher && titleOf(r.t))?.r;
   const peek = first ? taskTitle(titleOf(first.t) || "") : "";
@@ -610,7 +644,7 @@ function Group({
         aria-expanded={open}
         aria-controls={id}
         aria-label={`${g.name}, ${tally}${open ? "" : `, collapsed ${keys}`}`}
-        aria-description={project && [statusText(project), project.why].filter(Boolean).join(". ")}
+        aria-description={project && [statusText(project), project.why, slots].filter(Boolean).join(". ")}
         onClick={onToggle}
       >
         <span className="ix-chev" aria-hidden="true">
@@ -633,7 +667,8 @@ function Group({
             </span>
           ) : null}
         </span>
-        {columns ? <Totals rows={g.rows} /> : null}
+        {progress ? <span className="ix-progress" aria-hidden="true"><ProgressMeter x={progress} /></span> : null}
+        {columns ? <Totals rows={g.rows} project={progress} /> : null}
         <span className="ix-hd-r num">
           <Tally text={shown} />
         </span>
@@ -975,7 +1010,8 @@ export function IssuesInProgress() {
   const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, projects, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
   const frame = shownL.current?.groups ?? L.groups;
-  const columns = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);
+  const comparable = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);
+  const columns = !comparable ? null : !tabbed && !unmatched && frame.length >= 4 && L.groups.every(g => projects?.has(g.id)) ? "progress" : "counts";
   const goTo = (g: IssueGroup, r: IssueRow) => {
     setRunningOpen(false);
     land.current = r.key;
@@ -1069,17 +1105,7 @@ export function IssuesInProgress() {
           }}
           onFocusCapture={pins.reveal}
         >
-          {columns ? (
-            <div className="ix-cols" aria-hidden="true">
-              <span>Initiative</span>
-              <span className="ix-counts">
-                <span>Tickets</span>
-                <span>Running</span>
-                <span>Idle</span>
-                <span />
-              </span>
-            </div>
-          ) : null}
+          {columns ? <IssueColumns groups={columns === "progress" ? groupSignature(L.groups) : ""} /> : null}
           {L.groups.map((g) => (
             <Group
               key={g.id}
