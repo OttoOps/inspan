@@ -11041,6 +11041,7 @@ impl Wf {
             let targets = [&mut ticket, &mut worker, &mut ask].into_iter();
             self.report_direct_reserves(&config, targets.chain(&mut repo_overrides).chain(&mut worker_repo_overrides))
                 .await;
+            self.report_pool_members([&mut ticket, &mut worker, &mut ask]).await?;
             let mut launch_overrides = self
                 .launch_overrides(&config, &user, &scopes, projects_list.is_some(), &mut caps_base, caps_err.as_deref())
                 .await;
@@ -11088,8 +11089,13 @@ impl Wf {
         } else {
             self.current_usage_of(&ids.into_iter().collect::<Vec<_>>()).await
         };
+        let limits = self.store.limits().unwrap_or_default();
+        let now = self.clock.now();
         for t in targets {
             let id = t["instanceId"].as_str().map(String::from);
+            let limit = id.as_deref().and_then(|i| crate::pools::active_limit(&limits, i, now));
+            t["limitedUntil"] = json!(limit.map(|l| l.until.clone()));
+            t["limitedUntilLocal"] = json!(limit.map(|l| local_clock(&l.until)));
             let reserve = id.as_deref().map(|i| crate::pools::instance_reserve(&config.instances, i));
             let why = crate::pools::report_direct_reserve(t, reserve, id.as_deref().and_then(|i| usage.get(i)))
                 .filter(|_| t["error"].is_null());

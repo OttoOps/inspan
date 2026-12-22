@@ -310,6 +310,70 @@ async fn the_models_view_reports_reserve_status_on_direct_targets() {
     assert_eq!(reserve_fields(&v["ticket"]), json!([null, null, 10.0, 40.0, RESET]));
 }
 
+#[tokio::test]
+async fn the_models_view_reports_an_active_limit_on_direct_targets() {
+    let h = direct(None, Some(40.0));
+    limit(&h, "claudeAgent");
+    let b = Board::start(h).await;
+    let (_, v) = b.get("/api/models").await;
+    for key in ["ticket", "ask"] {
+        assert_eq!(v[key]["limitedUntil"], RESET, "{key}: {}", v[key]);
+        assert_eq!(v[key]["limitedUntilLocal"], local_clock(RESET));
+    }
+}
+
+#[tokio::test]
+async fn the_models_view_judges_each_pool_by_its_own_members() {
+    let sonnet = "claude-sonnet-5-6";
+    let c = json!({
+        "instances": {"claude-b": {"reserve": 20}},
+        "pools": {
+            "opus": {"driver": "claudeAgent", "model": OPUS, "members": [
+                {"instanceId": "claude-a"}, {"instanceId": "claude-b", "reserve": 0}, {"instanceId": "claude-c"}]},
+            "sonnet": {"driver": "claudeAgent", "model": sonnet, "members": [
+                {"instanceId": "claude-a"}, {"instanceId": "claude-b"}, {"instanceId": "claude-c"}]}},
+        "board": {"pool": "opus", "askPool": "sonnet"}
+    });
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[OPUS]),
+        provider("claude-b", "claudeAgent", &[OPUS, sonnet]),
+        provider("claude-c", "claudeAgent", &[OPUS, sonnet]),
+    ]);
+    let u = Arc::new(FakeUsage::default());
+    u.set("claude-b", 5.0, Some(RESET));
+    h.app.wf.set_usage_source(Some(u));
+    limit(&h, "claude-c");
+    let b = Board::start(h).await;
+    let (status, v) = b.get("/api/models").await;
+    assert_eq!(status, 200, "{v}");
+    let seen = |slot: &str| -> Vec<Value> {
+        let members = v[slot]["members"].as_array().unwrap_or_else(|| panic!("{slot}: {}", v[slot]));
+        members.iter().map(|m| json!([m["instanceId"], m["status"], m["reason"]])).collect()
+    };
+    let limited = format!("limited until {}", local_clock(RESET));
+    assert_eq!(
+        seen("ticket"),
+        [
+            json!(["claude-a", "ready", null]),
+            json!(["claude-b", "ready", null]),
+            json!(["claude-c", "limited", limited])
+        ]
+    );
+    assert_eq!(
+        seen("ask"),
+        [
+            json!(["claude-a", "disabled", format!("does not list model {sonnet}")]),
+            json!(["claude-b", "reserve", "held at its 20% reserve with 5% left"]),
+            json!(["claude-c", "limited", limited])
+        ]
+    );
+    let held = &v["ask"]["members"][1];
+    assert_eq!((held["reserve"].as_f64(), held["usageLeft"].as_f64()), (Some(20.0), Some(5.0)));
+    assert_eq!(v["ask"]["members"][2]["limitedUntil"], RESET);
+    assert_eq!(v["worker"].get("members"), None, "a direct model lists no members: {}", v["worker"]);
+}
+
 fn run(id: &str, n: u64, instance: &str, completed: &str) -> Value {
     json!({"runId": format!("run:{id}:{n}"), "ordinal": n, "status": "completed", "providerInstanceId": instance,
            "model": OPUS, "executedModel": OPUS, "requestedAt": completed, "startedAt": completed,
