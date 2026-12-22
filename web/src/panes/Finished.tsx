@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, us
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { changeRef, forgeTag, onForge } from "../forge";
+import { useGlide } from "../layout/glide";
 import { Icon } from "../layout/icons";
 import { issueUrl, ticketIds } from "../inspector/model";
 import { IdChips } from "../inspector/parts";
@@ -81,12 +82,12 @@ interface Ctx {
   archive: (key: string, a: ArchiveAction, done: Said, aria: string) => void;
 }
 
-function Busy({ k, ctx, text, aria, onGo }: { k: string; ctx: Ctx; text: string; aria: string; onGo: () => void }) {
+function Busy({ k, ctx, text, aria, onGo, quiet = false }: { k: string; ctx: Ctx; text: string; aria: string; onGo: () => void; quiet?: boolean }) {
   const busy = ctx.busy.has(k);
   return (
     <button
       type="button"
-      className="fin-btn"
+      className={quiet ? "fin-btn fin-btn-quiet" : "fin-btn"}
       data-act={k.split(":")[0]}
       data-k={k}
       aria-label={aria}
@@ -105,7 +106,7 @@ function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
   const name = `${changeRef(chip.pr)} ${chip.said}`;
   const tag = forgeTag(chip.pr.url);
   return (
-    <a className="fin-pr peek" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
+    <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
       <Mark state={chip.mark} word={`${changeRef(chip.pr)} ${chip.word}`} />
     </a>
   );
@@ -159,14 +160,14 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
   return (
     <div
       role="listitem"
-      className="fin-row peeks"
+      className="fin-row fin-done-card peeks"
       data-key={t.thread ?? t.label}
       data-thread={t.thread ?? undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
       aria-label={`${t.label}, done`}
       onClick={rowClick}
     >
-      <span className="fin-mk">
+      <span className="fin-mk fin-mk-done">
         <Mark state="done" word="done" />
       </span>
       <div className="fin-1">
@@ -178,6 +179,7 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
         ) : title ? (
           <span className="fin-t">{title}</span>
         ) : null}
+        <Pr chip={change} owner={t.label} />
         <span className="fin-ids peek">
           {issue ? (
             <a
@@ -193,7 +195,6 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
           ) : null}
           <IdChips ids={related} owner={t.label} repo={t.repo ?? null} />
         </span>
-        <Pr chip={change} owner={t.label} />
       </div>
       <span className="fin-age num" title={at.iso ?? at.local ?? undefined}>
         {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
@@ -245,6 +246,7 @@ function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
           ctx={ctx}
           text="Restore"
           aria={`Restore ${t.label}`}
+          quiet
           onGo={() => ctx.act(`restore:${t.thread}`, { kind: "restore", thread: t.thread as string }, `Restored ${t.label}.`, `Restore ${t.label}`)}
         />
       ) : null}
@@ -292,6 +294,7 @@ function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
         ctx={ctx}
         text="Restore"
         aria={`Restore the question ${quoted}`}
+        quiet
         onGo={() => ctx.archive(`restoreAsk:${a.id}`, { kind: "restoreAsk", id: a.id }, `Restored the question ${quoted}.`, `Restore the question ${quoted}`)}
       />
       <div className="fin-a" ref={box} title={said || undefined}>
@@ -374,6 +377,7 @@ function GoneRow({ k, g }: { k: string; g: Gone }) {
 
 function HeldList<T>({ items, keyOf, threadOf, goneText, sig, label, name, empty, render }: HeldListProps<T>) {
   const edge = useLiveEdge<HTMLDivElement>();
+  const wrap = useRef<HTMLDivElement>(null);
   const [show, setShow] = usePaneMemory<string | null>(SHOW_KEY, null);
   useEffect(() => {
     if (show) setShow(null);
@@ -418,6 +422,7 @@ function HeldList<T>({ items, keyOf, threadOf, goneText, sig, label, name, empty
   for (const x of slots) if ("it" in x) last.current.set(x.key, x.it);
   const next = slots.reduce((m, x) => ("gone" in x ? Math.min(m, x.gone.until) : m), Infinity);
   useDeadline(next, bump);
+  useGlide({ root: wrap, rows: ".fin-row[data-key]", signature: slots.map((s) => s.key).join("\n"), paused: !edge.live });
   useLayoutEffect(() => {
     const list = edge.el();
     const k = focusKey.current;
@@ -445,7 +450,7 @@ function HeldList<T>({ items, keyOf, threadOf, goneText, sig, label, name, empty
     edge.props.onBlur(e);
   };
   return (
-    <>
+    <div ref={wrap} className="fin-list-wrap">
       {hold.held ? (
         <button type="button" className="af-new" aria-label={`Show ${hold.held} new in ${name}`} onClick={flush}>
           {hold.held} new
@@ -469,7 +474,7 @@ function HeldList<T>({ items, keyOf, threadOf, goneText, sig, label, name, empty
       ) : (
         empty
       )}
-    </>
+    </div>
   );
 }
 
@@ -591,25 +596,30 @@ export function Finished() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <div className="fin-tabs" role="tablist" aria-label="Ticket lists" onKeyDown={tabKey}>
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            className="fin-tab"
-            id={`${ids}-tab-${t}`}
-            data-tab={t}
-            aria-selected={tab === t}
-            aria-controls={`${ids}-panel-${t}`}
-            tabIndex={tab === t ? 0 : -1}
-            aria-label={counts[t] !== "" && counts[t] !== 0 ? `${TAB_WORD[t]}, ${counts[t]}` : TAB_WORD[t]}
-            onClick={() => pick(t)}
-          >
-            {TAB_WORD[t]}
-            {counts[t] !== "" && counts[t] !== 0 ? <span className="fin-n num">{counts[t]}</span> : null}
-          </button>
-        ))}
+      <div className="fin-top">
+        <div className="fin-tabs" role="tablist" aria-label="Ticket lists" onKeyDown={tabKey}>
+          {TABS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              className="fin-tab"
+              id={`${ids}-tab-${t}`}
+              data-tab={t}
+              aria-selected={tab === t}
+              aria-controls={`${ids}-panel-${t}`}
+              tabIndex={tab === t ? 0 : -1}
+              aria-label={counts[t] !== "" && counts[t] !== 0 ? `${TAB_WORD[t]}, ${counts[t]}` : TAB_WORD[t]}
+              onClick={() => pick(t)}
+            >
+              {TAB_WORD[t]}
+              {counts[t] !== "" && counts[t] !== 0 ? <span className="fin-n num">{counts[t]}</span> : null}
+            </button>
+          ))}
+        </div>
+        {tab === "done" && canSettleAll(board) ? (
+          <Busy k="settleDone:" ctx={ctx} text="Settle all done" aria="Settle all done" onGo={() => ctx.archive("settleDone:", { kind: "settleDone" }, settledWord, "Settle all done")} />
+        ) : null}
       </div>
       <div className="fin-findrow">
         <label className="fin-find">
@@ -643,24 +653,26 @@ export function Finished() {
       ) : null}
       <div className="fin-panel" role="tabpanel" id={`${ids}-panel-${tab}`} aria-labelledby={`${ids}-tab-${tab}`} data-tab={tab} {...menuOn}>
         {tab === "done" ? (
-          <>
-            <div className="fin-sub">
-              {canSettleAll(board) ? (
-                <Busy k="settleDone:" ctx={ctx} text="Settle all done" aria="Settle all done" onGo={() => ctx.archive("settleDone:", { kind: "settleDone" }, settledWord, "Settle all done")} />
-              ) : null}
-            </div>
-            <HeldList
-              items={done}
-              keyOf={doneKey}
-              threadOf={doneThread}
-              goneText={(t) => (allDone.some((x) => x.label === t.label) ? `${t.label} hidden by the filter` : `${t.label} settled`)}
-              sig={`${q}|${filter.sig}`}
-              label="Done tickets"
-              name="Done"
-              empty={<p className="pane-note">{board ? doneEmpty : "Loading..."}</p>}
-              render={(t) => <DoneRow key={doneKey(t)} t={t} ctx={ctx} />}
-            />
-          </>
+          <HeldList
+            items={done}
+            keyOf={doneKey}
+            threadOf={doneThread}
+            goneText={(t) => (allDone.some((x) => x.label === t.label) ? `${t.label} hidden by the filter` : `${t.label} settled`)}
+            sig={`${q}|${filter.sig}`}
+            label="Done tickets"
+            name="Done"
+            empty={
+              board && !allDone.length ? (
+                <div className="fin-clear">
+                  <Mark state="done" word="caught up" />
+                  <p className="pane-note">{doneEmpty}</p>
+                </div>
+              ) : (
+                <p className="pane-note">{board ? doneEmpty : "Loading..."}</p>
+              )
+            }
+            render={(t) => <DoneRow key={doneKey(t)} t={t} ctx={ctx} />}
+          />
         ) : (
           <HeldList
             items={settled}

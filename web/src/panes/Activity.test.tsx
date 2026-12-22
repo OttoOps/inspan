@@ -269,4 +269,20 @@ describe("Activity pane", () => {
     expect(rows()[0]!.querySelector(".af-msg")).toHaveTextContent("Tests passed, now reading review comments");
     expect(rows()[0]!.querySelector(".af-act")).toBeNull();
   });
+
+  it("shows silence breaks, last sign of life, and keyboard scrubbing on the hour timeline", async () => {
+    const entries = [
+      ev("m2", "widgets#12", "th-12", "Checks green", 3),
+      ev("m1", "widgets#9", "th-9", "Started worker", 38),
+    ];
+    await mount(feed(...entries));
+    expect(document.querySelector(".af-life")).toHaveTextContent("Last life");
+    expect(document.querySelector(".af-life")).toHaveTextContent("3m");
+    expect(document.querySelector(".af-gap")).toHaveTextContent("35m quiet");
+    const strip = screen.getByRole("group", { name: /Last hour timeline/ });
+    fireEvent.keyDown(strip, { key: "ArrowLeft" });
+    expect(document.querySelector(".af-chrono-tip")).not.toBeNull();
+    fireEvent.keyDown(strip, { key: "Escape" });
+    expect(document.querySelector(".af-chrono-tip")).toBeNull();
+  });
 });

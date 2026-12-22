@@ -4,26 +4,28 @@ import { cardThread } from "../api/board";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { Icon } from "../layout/icons";
 import { useGlide } from "../layout/glide";
+import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useBoard } from "../store/react";
 import { activityLabel, eventLine, eventVerb, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
-import { ActivityLead } from "./ActivityLead";
 import { AskLink, askTone, useAskJump } from "./AskLink";
 import { useAttention } from "./attention";
-import { digest, feedTime, isFresh, isRoutine, routineText, sinceOf } from "./digest";
+import { digest, feedTime, isFresh, isRoutine, movedSince, routineText, sinceOf } from "./digest";
 import { useFeedVisit } from "./feedVisit";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector } from "./inspect";
 import { useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
 import { Mark } from "./Mark";
+import { useMovement } from "./movement";
 import { RefText, RefTime } from "./RefChip";
 import { age, plain } from "./needs";
-import { refIndex, ticketRef } from "./refs";
 import { useSense } from "./sense";
+import { buildActivityStory, type GapNote, type StoryRowMeta, type StoryTone } from "./story";
 import { titleOf, type Ticket } from "./tickets";
+import { HourLoom, TicketLane } from "./TimeTrack";
 import "../layout/peek.css";
 import "./activity.css";
 
@@ -91,6 +93,16 @@ function Entries({ rows, tickets, now, label }: { rows: readonly FeedEntry[]; ti
   );
 }
 
+function GapRow({ gap, id }: { gap: GapNote; id: string }) {
+  return (
+    <li className="af-gap" data-key={id} data-tier={gap.tier} data-silent={gap.silent ? "" : undefined}>
+      <span className="af-gap-line" aria-hidden="true" />
+      <span className="af-gap-label num">{gap.label}</span>
+      <span className="af-gap-line af-gap-line-r" aria-hidden="true" />
+    </li>
+  );
+}
+
 function rowClick(e: MouseEvent<HTMLLIElement>) {
   const el = e.target as HTMLElement;
   if (e.defaultPrevented || e.button !== 0 || el.closest("a, button") || String(window.getSelection?.() ?? "")) return;
@@ -99,6 +111,10 @@ function rowClick(e: MouseEvent<HTMLLIElement>) {
 
 interface RowProps {
   g: FeedGroup;
+  meta: StoryRowMeta;
+  windowStart: number;
+  windowEnd: number;
+  visitX: number | null;
   tickets: readonly Ticket[];
   now: number;
   open: boolean;
@@ -106,14 +122,14 @@ interface RowProps {
   arrive: boolean;
   fresh: boolean;
   latest: boolean;
+  lit: boolean;
+  onHoverTicket: (ticket: string | null) => void;
   request: PlacedCard | undefined;
-  asleep: boolean;
   jump: ReturnType<typeof useAskJump>;
 }
 
-function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, asleep, jump }: RowProps) {
+function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFlip, arrive, fresh, latest, lit, onHoverTicket, request, jump }: RowProps) {
   const { current, inspect } = useInspector();
-  const board = useBoard((s) => s.board);
   const names = useSense()?.names;
   const f = g.rows[0] as FeedEntry;
   const { ticket, sub } = whoOf(f, tickets);
@@ -123,15 +139,17 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, as
   const t = g.ticket ? tickets.find((x) => x.thread === g.ticket) : undefined;
   const title = t ? titleOf(t) : "";
   const move = movedNote(f);
-  const lead = latest || (!!request && askTone(request) === "fail");
+  const broken = meta.tone === "fail";
+  const lead = latest || broken || (!!request && askTone(request) === "fail");
   const event = move?.update ?? (!lead && !request ? eventLine(feedHead(f.head, sub)) : null);
   const inline = !!event && !n && !!move;
   const phase = f.kind === "note" ? activityLabel(f.activity) : null;
-  const verb = lead || request || inline ? null : eventVerb(event) ?? (f.activity === "review" && phase ? "In review" : phase);
-  const quiet = !!t && !!title && !lead;
-  const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} rest={!!request} />;
+  const showLineAtRest = !!request || broken || meta.tone === "done";
+  const verb = lead || request || inline || showLineAtRest ? null : eventVerb(event) ?? (f.activity === "review" && phase ? "In review" : phase);
+  const quiet = !!t && !!title && !lead && !request;
+  const hasPath = meta.steps.length >= 2;
+  const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} rest={showLineAtRest} />;
   const short = names?.[title];
-  const at = board && t ? ticketRef(refIndex(board), t) : null;
   const who = t && g.ticket ? (
     <button
       type="button"
@@ -149,7 +167,7 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, as
       {move?.item ?? ticket}
     </span>
   );
-  const earlier = n ? (
+  const earlier = n && !hasPath ? (
     <button
       type="button"
       className="af-more af-history"
@@ -165,44 +183,64 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, as
   return (
     <li
       className={quiet ? "af-row peeks" : "af-row"}
+      data-tone={meta.tone}
       data-quiet={quiet ? "" : undefined}
       data-open={open ? "" : undefined}
       data-inspected={g.ticket && isInspected(current, { kind: "ticket", key: g.ticket, worker: null }) ? "true" : undefined}
       data-inline={inline ? "" : undefined}
       data-key={g.key}
+      data-ticket={g.ticket ?? undefined}
       data-fresh={fresh ? "" : undefined}
       data-arrive={arrive ? "" : undefined}
+      data-lit={lit ? "" : undefined}
       onClick={rowClick}
+      onMouseEnter={() => { if (g.ticket) onHoverTicket(g.ticket); }}
+      onMouseLeave={() => { if (g.ticket) onHoverTicket(null); }}
+      onFocus={() => { if (g.ticket) onHoverTicket(g.ticket); }}
+      onBlur={(e) => { if (g.ticket && !e.currentTarget.contains(e.relatedTarget as Node | null)) onHoverTicket(null); }}
     >
-      <When f={f} now={now} />
-      <span className="af-mk" title={at?.word}>
-        {at ? <Mark state={at.mk === "need" && asleep ? "wait" : at.mk} word={at.mk === "need" && asleep ? "snoozed" : at.word} /> : <Icon name="activity" small />}
+      <span className="af-mk" data-tone={meta.tone} title={meta.word}>
+        {meta.mark ? <Mark state={meta.mark} word={meta.word} /> : <Icon name="activity" small />}
       </span>
-      <div className="af-1">
-        {title ? <span className="af-name">{short ? <ShortName full={title} short={short} /> : <TaskTitle text={title} />}</span> : null}
-        {quiet ? null : who}
-        {verb && !quiet ? <span className="af-verb">{verb}</span> : null}
-        {request ? <AskLink card={request} target={ticket} jump={jump} showChoice /> : null}
-        {quiet ? null : earlier}
-        {inline ? line : null}
+      <div className="af-body">
+        <div className="af-1">
+          {title ? <span className="af-name">{short ? <ShortName full={title} short={short} /> : <TaskTitle text={title} />}</span> : null}
+          {quiet ? null : who}
+          {verb && !quiet ? <span className="af-verb">{verb}</span> : null}
+          {request ? <AskLink card={request} target={ticket} jump={jump} showChoice /> : null}
+          {quiet ? null : earlier}
+          {inline ? line : null}
+        </div>
+        {quiet ? (
+          <div className="af-peek peek-line">
+            {who}
+            {verb ? <span className="af-verb num" data-rest="">{verb}</span> : null}
+            {sub && sub !== ONLY_PR ? <span className="af-sub" title={sub}>{sub}</span> : null}
+            {line}
+            {earlier}
+          </div>
+        ) : inline ? null : (
+          line
+        )}
+        {sub && sub !== ONLY_PR && !quiet ? (
+          <div className="af-2">
+            <span className="af-sub" title={sub}>{sub}</span>
+          </div>
+        ) : null}
+        {open && n ? <Entries rows={g.rows.slice(1)} tickets={tickets} now={now} label={f.label ?? null} /> : null}
       </div>
-      {quiet ? (
-        <div className="af-peek peek-line">
-          {who}
-          {verb ? <span className="af-verb num" data-rest="">{verb}</span> : null}
-          {sub && sub !== ONLY_PR ? <span className="af-sub" title={sub}>{sub}</span> : null}
-          {line}
-          {earlier}
-        </div>
-      ) : inline ? null : (
-        line
-      )}
-      {sub && sub !== ONLY_PR && !quiet ? (
-        <div className="af-2">
-          <span className="af-sub" title={sub}>{sub}</span>
-        </div>
-      ) : null}
-      {open && n ? <Entries rows={g.rows.slice(1)} tickets={tickets} now={now} label={f.label ?? null} /> : null}
+      <TicketLane
+        steps={meta.steps}
+        windowStart={windowStart}
+        windowEnd={windowEnd}
+        visitX={visitX}
+        now={now}
+        n={n}
+        open={open}
+        history={history}
+        onFlip={() => onFlip(g)}
+      />
+      <When f={f} now={now} />
     </li>
   );
 }
@@ -224,9 +262,14 @@ export function Activity() {
   const groups = digest(feed.filter((f) => !isRoutine(f)), base.current ?? new Set());
   const [opened, setOpened] = usePaneMemory<readonly string[]>("activity:open", NO_OPEN);
   const [said, setSaid] = useState("");
+  const [hoveredTicket, setHoveredTicket] = useState<string | null>(null);
+  const [scrubTicket, setScrubTicket] = useState<string | null>(null);
+  const [toneFilter, setToneFilter] = useState<StoryTone | null>(null);
   const jump = useAskJump(setSaid);
+  const reveal = useRevealPane();
+  const { movement, links } = useMovement();
   const { due, snoozed } = useAttention() ?? {};
-  const asleep = useMemo(() => new Set((snoozed ?? []).map(cardThread)), [snoozed]);
+  const asleep = useMemo(() => new Set((snoozed ?? []).map(cardThread).filter((id): id is string => !!id)), [snoozed]);
   const requests = useMemo(() => {
     const byTicket = new Map<string, PlacedCard | undefined>();
     for (const card of due ?? []) {
@@ -258,6 +301,34 @@ export function Activity() {
     base.current = null;
   });
   const since = useMemo(() => sinceOf(look, now), [look, now]);
+  const moves = useMemo(() => movedSince(movement, since), [movement, since]);
+  const askedCount = useMemo(
+    () => (due ?? []).filter((c) => filter.card(c) && Date.parse(c.at) > since.from).length,
+    [due, filter, since.from],
+  );
+
+  const story = useMemo(
+    () =>
+      buildActivityStory({
+        board,
+        groups: visible,
+        allFeed: feed,
+        tickets,
+        requests,
+        asleep,
+        movement,
+        moves,
+        since,
+        now,
+        askedCount,
+      }),
+    [board, visible, feed, tickets, requests, asleep, movement, moves, since, now, askedCount],
+  );
+
+  const displayed = useMemo(
+    () => (toneFilter ? visible.filter((g) => story.rows.get(g.key)?.tone === toneFilter) : visible),
+    [visible, toneFilter, story.rows],
+  );
 
   const known = seen.current;
   const arriving = known ? new Set(visible.filter((g) => !known.has(g.key)).map((g) => g.key)) : new Set<string>();
@@ -266,7 +337,7 @@ export function Activity() {
   });
 
   const pane = useRef<HTMLDivElement>(null);
-  useGlide({ root: pane, rows: ".af-row[data-key]", signature: `${visible.map((g) => g.key).join("\n")}|${opened.join()}`, paused: !known || !edge.live, push: opened });
+  useGlide({ root: pane, rows: ".af-list > [data-key]", signature: `${displayed.map((g) => g.key).join("\n")}|${opened.join()}`, cue: ".af-mk .mark", paused: !known || !edge.live, push: opened });
 
   const openSet = useMemo(() => new Set(opened), [opened]);
   const flip = useCallback(
@@ -288,6 +359,13 @@ export function Activity() {
     bump();
   };
 
+  const jumpRow = useCallback((groupKey: string) => {
+    const el = edge.el()?.querySelector<HTMLElement>(`.af-row[data-key="${CSS.escape(groupKey)}"]`);
+    if (!el) return;
+    el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    focusStop(el);
+  }, [edge]);
+
   useLayoutEffect(() => {
     if (!landFirst.current) return;
     landFirst.current = false;
@@ -296,19 +374,36 @@ export function Activity() {
   });
 
   const n = hold.held;
-  const cut = visible.findIndex((g) => !isFresh(g, since));
+  const cut = displayed.findIndex((g) => !isFresh(g, since));
+  const showHead = visible.length > 0 || (movement?.events.length ?? 0) > 0;
   return (
     <div ref={pane} className="af-pane">
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {visible.length ? <ActivityLead groups={visible} since={since} now={now} tickets={tickets} full={all.length >= FEED_CAP} /> : null}
+      {showHead ? (
+        <HourLoom
+          story={story}
+          since={since}
+          now={now}
+          full={all.length >= FEED_CAP}
+          moves={moves}
+          links={links}
+          tickets={tickets}
+          activeTicket={scrubTicket ?? hoveredTicket}
+          onScrubTicket={setScrubTicket}
+          onJumpRow={jumpRow}
+          onJumpNeeds={() => reveal("needs")}
+          toneFilter={toneFilter}
+          onToneFilter={setToneFilter}
+        />
+      ) : null}
       {n ? (
         <button type="button" className="af-new" aria-label={`Show ${n} new in Activity`} onClick={showHeld}>
           {n} new
         </button>
       ) : null}
-      {visible.length || routine.length ? (
+      {displayed.length || routine.length ? (
         <ol
           ref={edge.ref}
           className="af-list"
@@ -316,26 +411,43 @@ export function Activity() {
           data-held={n ? "" : undefined}
           {...edge.props}
         >
-          {visible.map((g, i) => (
-            <Fragment key={g.key}>
-              {i > 0 && i === cut ? <li className="af-then">Earlier</li> : null}
-              <Row
-                g={g}
-                request={g.ticket ? requests.get(g.ticket) : undefined}
-                asleep={!!g.ticket && asleep.has(g.ticket) && !requests.has(g.ticket)}
-                jump={jump}
-                tickets={tickets}
-                now={now}
-                open={g.rows.some((r) => openSet.has(feedKey(r)))}
-                onFlip={flip}
-                arrive={arriving.has(g.key)}
-                fresh={isFresh(g, since)}
-                latest={i === 0}
-              />
-            </Fragment>
-          ))}
+          {story.topSilence && !toneFilter ? <GapRow id="af-gap-top" gap={story.topSilence} /> : null}
+          {displayed.map((g, i) => {
+            const meta = story.rows.get(g.key)!;
+            const atCut = i > 0 && i === cut;
+            return (
+              <Fragment key={g.key}>
+                {atCut ? (
+                  <li className="af-then" data-key="af-then">
+                    <span>Earlier</span>
+                    {meta.gapBefore && !toneFilter ? <span className="af-then-gap num">{meta.gapBefore.label}</span> : null}
+                  </li>
+                ) : meta.gapBefore && !toneFilter ? (
+                  <GapRow id={`af-gap-${g.key}`} gap={meta.gapBefore} />
+                ) : null}
+                <Row
+                  g={g}
+                  meta={meta}
+                  windowStart={story.windowStart}
+                  windowEnd={story.windowEnd}
+                  visitX={story.visitX}
+                  request={g.ticket ? requests.get(g.ticket) : undefined}
+                  jump={jump}
+                  tickets={tickets}
+                  now={now}
+                  open={g.rows.some((r) => openSet.has(feedKey(r)))}
+                  onFlip={flip}
+                  arrive={arriving.has(g.key)}
+                  fresh={meta.fresh}
+                  latest={i === 0}
+                  lit={scrubTicket !== null && g.ticket === scrubTicket}
+                  onHoverTicket={setHoveredTicket}
+                />
+              </Fragment>
+            );
+          })}
           {routine.length ? (
-            <li className="af-log">
+            <li className="af-log" data-key="af-log">
               <button
                 type="button"
                 className="af-more"
@@ -349,7 +461,7 @@ export function Activity() {
           ) : null}
         </ol>
       ) : (
-        <p className="pane-note af-empty">{!board ? "Loading activity..." : all.length || filter.on ? "No activity matches the filter." : "No activity yet."}</p>
+        <p className="pane-note af-empty">{!board ? "Loading activity..." : all.length || filter.on || toneFilter ? "No activity matches the filter." : "No activity yet."}</p>
       )}
     </div>
   );
