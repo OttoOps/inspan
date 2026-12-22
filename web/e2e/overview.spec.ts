@@ -269,6 +269,29 @@ test.describe("the Initiatives pane in Stacked Dispatch", () => {
     }
   }
 
+  test("shows the count below the fold and takes the keyboard to the missing investigation", async ({ page }) => {
+    await openLive(page, 1280, 800, evidenceBoard(ASKS_BY_COUNT[2]));
+    await blur(page);
+    const group = pane(page, "initiatives");
+    const more = group.getByRole("button", { name: "Show 1 more investigation", exact: true });
+    await expect(more).toBeVisible();
+    const rows = group.locator("[data-inv]");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.last()).not.toBeInViewport();
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(rows.last()).toBeFocused();
+    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+    await expect(more).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(more).toBeVisible();
+    await expect(group.getByRole("heading", { name: /Needs investigation/ })).toBeFocused();
+    await blur(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(more).toHaveCount(0);
+    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  });
+
   test("keeps the first row whole when a short window leaves less than its first row", async ({ page }) => {
     await openLive(page, 1280, 480, evidenceBoard(ASKS_BY_COUNT[0]));
     await blur(page);
