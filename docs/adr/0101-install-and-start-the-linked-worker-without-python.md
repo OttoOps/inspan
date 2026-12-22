@@ -77,3 +77,6 @@ CPython and Python packages.
   Failed installs or repairs still leave the previous verified runtime intact.
 - The source and `uv` pins remain in `src/unridden_pins.rs` to keep the legacy
   `"python"` path working until a future pin upgrade retires them.
+- Installs keep trusting only the digests compiled into Inspan. A pin update
+  also checks the worker pins against the release's `SHA256SUMS` with an
+  ignored test, so no checksum file is fetched at runtime.
