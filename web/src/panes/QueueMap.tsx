@@ -64,7 +64,7 @@ function SlotFan({ rows, chosen, select }: { rows: Occupant[]; chosen: Occupant;
   );
 }
 
-function Budget({ slots }: { slots: Slots }) {
+function Budget({ slots, rows }: { slots: Slots; rows: readonly Occupant[] }) {
   const { used, limit, free, mode, label } = slots;
   const launch = mode === "off" ? "Launch off" : mode === "auto" ? "Auto launch" : "Ask first";
   return (
@@ -76,7 +76,7 @@ function Budget({ slots }: { slots: Slots }) {
       </span>
       {limit > 0 && limit <= 48 && used <= limit ? (
         <span className="ql-slots" aria-hidden="true">
-          {Array.from({ length: limit }, (_, i) => <span key={i} data-busy={i < used || undefined} />)}
+          {Array.from({ length: limit }, (_, i) => <span key={i} data-busy={i < used || undefined} className={i < used && rows[i] ? `s-${rows[i].state}` : undefined} />)}
         </span>
       ) : null}
       {used > limit ? <b>{used - limit} over</b> : null}
@@ -118,7 +118,7 @@ export function QueueMap({ v, slots, full }: { v: FlowView; slots: Slots; full: 
       <div className="qm" data-focus={picked ? "" : undefined}>
         {chosen ? <SlotFan rows={rows} chosen={chosen} select={setFocus} /> : null}
         <div className="qm-hub">
-          <Budget slots={slots} />
+          <Budget slots={slots} rows={rows} />
           {chosen ? (
             <div className="qm-info" data-key={`decision:${chosen.key}`}>
               <div className="qm-text" key={chosen.key}>
