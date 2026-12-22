@@ -208,7 +208,7 @@ export function TriageFocus({
         {!inline ? (
           <div className="nf-top">
             <span className="nf-pos num">
-              <b>{index + 1}</b> / {total}
+              <b>{left === null ? index + 1 : "-"}</b> / {total}
             </span>
             <span className="nf-nav">
               <button
@@ -328,9 +328,9 @@ export function TriageFocus({
                           type="button"
                           className="nf-mini"
                           aria-label={`Dismiss similar report ${sib.label}`}
-                          aria-disabled={sibBusy || undefined}
+                          aria-disabled={sibBusy || left !== null || undefined}
                           onClick={() => {
-                            if (!sibBusy) onAct(sib, sibL.flipStep, sibL.flipSaid);
+                            if (!sibBusy && left === null) onAct(sib, sibL.flipStep, sibL.flipSaid);
                           }}
                         >
                           Dismiss

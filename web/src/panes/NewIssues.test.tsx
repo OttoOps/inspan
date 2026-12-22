@@ -1514,6 +1514,7 @@ describe("Triage pane", () => {
 
       const deck = screen.getByLabelText("Focused report: atlas#552");
       expect(deck.querySelector(".nf-reason")).toHaveTextContent("No longer in this list: gone");
+      expect(deck.querySelector(".nf-pos")).toHaveTextContent("- / 1");
       const launch = within(deck).getByRole("button", { name: /^Launch focused report atlas#552/ });
       const drop = within(deck).getByRole("button", { name: /^Dismiss focused report atlas#552/ });
       expect(launch).toHaveAttribute("aria-disabled", "true");
@@ -1540,6 +1541,25 @@ describe("Triage pane", () => {
       fireEvent.pointerLeave(paneRoot());
       await settle();
       expect(screen.getByLabelText("Focused report: jobs#551")).toBeInTheDocument();
+    });
+
+    it("says where a similar report went, and dismisses none from a card that left", async () => {
+      const at = (m: number) => new Date(NOW - m * 60_000).toISOString();
+      const [a1, a2, a3] = [
+        newIssue("a1", "acme/atlas", 552, { title: "Search loses filters after opening a result", at: at(5), reason: "open", github: ghOpen("acme/atlas", 552) }),
+        newIssue("a2", "acme/atlas", 551, { title: "Search loses filters after opening a tab", at: at(9), reason: "open", github: ghOpen("acme/atlas", 551) }),
+        newIssue("a3", "acme/atlas", 550, { title: "Search loses filters after opening a page", at: at(12), reason: "open", github: ghOpen("acme/atlas", 550) }),
+      ];
+      const { api, emit } = await mount(issues({ newIssues: [a1, a2, a3] }), async () => ({ ok: true }));
+      fireEvent.pointerEnter(paneRoot());
+      await emit(issues({ newIssues: [a1, { ...a2, disposition: "closed", reason: "closed" }, a3] }));
+      const deck = screen.getByLabelText("Focused report: atlas#552");
+      expect(within(deck).getByText("closed", { selector: ".nf-mini-gone" })).toBeInTheDocument();
+      await emit(issues({ newIssues: [a3] }));
+      const drop = within(deck).getByRole("button", { name: "Dismiss similar report atlas#550" });
+      expect(drop).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(drop);
+      expect(api.newIssue).not.toHaveBeenCalled();
     });
 
     it("holds the list for five seconds after a touch lifts", async () => {

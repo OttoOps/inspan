@@ -1153,7 +1153,7 @@ a.nf-thread:hover { color: var(--accent); }
   .solo-pane .ni-lead { position: relative; }
   .solo-pane .ni-lead-right { position: static; padding: 0; }
   .solo-pane .ni-ctl > .ni-more { inset: -2px 0 auto auto; }
-  .solo-pane .ni-lead:not(:has(.ni-lead-main)) .ni-ctl > .ni-more { inset: calc(100% + 6px) 0 auto auto; }
+  .solo-pane .ni-lead:not(:has(.ni-lead-main)) .ni-ctl > .ni-more { inset: calc(100% + 2px) auto auto 0; }
   .ni-seg { gap: 1px; }
   .ni-seg-btn { padding-inline: 6px; font-size: 11.5px; }
   .ni-flip { padding-inline: 5px; font-size: 11.5px; margin-left: auto; }
@@ -1192,7 +1192,11 @@ a.nf-thread:hover { color: var(--accent); }
   .ni-seg > .ni-seg-btn, .ni-pick-toggle, .ni-flip { border-block: 9px solid transparent; margin-block: -7px; border-radius: 13px / 22px; background-clip: padding-box; }
   .ni-ctl > .ni-more { position: relative; min-height: 26px; overflow: visible; }
   .ni-ctl > .ni-more::after { content: ""; position: absolute; inset: -14px 0 -4px; }
-  .ni-hd-next::after { content: ""; position: absolute; inset: -16px -10px -10px; }
+  .solo-pane .ni-lead:not(:has(.ni-lead-main)) .ni-ctl > .ni-more::after { inset: -2px 0 -10px; }
+  @container pane (min-width: 641px) {
+    :is(.ni-hd, .ni-hd:first-child) { min-height: 44px; padding-block: 0; }
+    .ni-hd-next { width: 44px; height: 44px; margin-right: -10px; }
+  }
   .ni-last { padding-block: 13px; margin-block: -13px; }
   .nf-sim-row, .nf-sim-go { align-items: center; min-height: 44px; }
   .nf-mini { min-height: 44px; border: 0 solid transparent; border-block-width: 8px; border-radius: 4px / 12px; background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--border-strong); }
