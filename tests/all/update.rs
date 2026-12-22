@@ -1756,8 +1756,47 @@ done
         let args = ["update", "--port", &svc.port.to_string(), "--progress", "a1"];
         let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
         assert!(!out.status.success(), "{}", text(&out));
-        assert_eq!(recorded(&svc.env).stage, UpdateStage::Failed);
+        let p = recorded(&svc.env);
+        assert_eq!((p.stage, p.to.as_deref()), (UpdateStage::Failed, Some(NEW)), "{p:?}");
         assert!(svc.tried(NEW) && !svc.tried(BAD), "the update tried {NEW}, not the {BAD} the service saw");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_automatic_update_asks_before_it_restarts_a_service_left_on_an_old_binary() {
+        let current = env!("CARGO_PKG_VERSION");
+        for (answers, stage, serves) in
+            [(["wait", "go"], UpdateStage::Done, current), (["wait", "cancel"], UpdateStage::Cancelled, "0.0.1")]
+        {
+            let (env, _releases) = publishing(current, STUB).await;
+            let svc = fake_systemd(env, "inspan.service");
+            let normal = std::fs::read(svc.fake().join("service")).unwrap();
+            let [first, then] = answers;
+            let answering = format!(
+                "    asked = 0\n    def do_POST(self):\n        H.asked += 1\n        \
+                 b = (b\"{{\\\"answer\\\": \\\"{first}\\\"}}\" if H.asked == 1 else b\"{{\\\"answer\\\": \\\"{then}\\\"}}\")\n        \
+                 self.send_response(200)\n        self.send_header(\"Content-Length\", str(len(b)))\n        \
+                 self.end_headers()\n        self.wfile.write(b)\n    def log_message"
+            );
+            let script = OLD_SERVER.replace("    def log_message", &answering);
+            inspan::fake::write_executable(
+                &svc.fake().join("service"),
+                &format!("#!/bin/sh\nexec python3 -c '{script}' --port {}\n", svc.port),
+            );
+            svc.restart();
+            assert!(svc.serves("0.0.1"));
+            std::fs::write(svc.fake().join("service"), normal).unwrap();
+            board_started(&svc.env, "a1");
+            let mut p = recorded(&svc.env);
+            (p.from, p.to, p.automatic) = ("0.0.1".into(), Some(current.into()), true);
+            inspan::board_update::write_progress(&svc.env.state(), &p).unwrap();
+            let args = ["update", "--port", &svc.port.to_string(), "--progress", "a1"];
+            let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
+            let t = text(&out);
+            assert!(out.status.success(), "{t}");
+            assert!(t.contains("waiting until none is running"), "{t}");
+            assert_eq!(recorded(&svc.env).stage, stage, "{t}");
+            assert_eq!(healthz(svc.port).as_deref(), Some(serves), "{t}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

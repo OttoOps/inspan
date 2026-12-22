@@ -19,17 +19,14 @@ struct Attempts {
     tried: Vec<String>,
 }
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum AutoUpdate {
-    #[default]
     Ready,
     Waiting,
     Tried,
-    Unavailable {
-        reason: String,
-    },
+    Unavailable { reason: String },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +40,7 @@ pub enum MayRestart {
 #[derive(Default)]
 pub(crate) struct State {
     found: watch::Sender<Option<Version>>,
-    shown: Mutex<AutoUpdate>,
+    shown: Mutex<Option<(Version, AutoUpdate)>>,
     stop_waiting: Mutex<Option<String>>,
 }
 
@@ -145,7 +142,7 @@ impl Wf {
         self.auto.found.send_replace(Some(v));
     }
 
-    fn show_automatic(&self, next: AutoUpdate) -> bool {
+    fn show_automatic(&self, next: Option<(Version, AutoUpdate)>) -> bool {
         let mut shown = locked(&self.auto.shown);
         if *shown == next {
             return false;
@@ -160,7 +157,7 @@ impl Wf {
         if !self.config().installs_releases() || *latest <= Version::current() {
             return None;
         }
-        let shown = locked(&self.auto.shown).clone();
+        let (_, shown) = locked(&self.auto.shown).clone().filter(|(v, _)| v == latest)?;
         let tried = || self.updater().is_some_and(|u| was_tried(&u.state_dir, latest).unwrap_or(false));
         Some(match shown {
             AutoUpdate::Unavailable { reason } => {
@@ -202,13 +199,15 @@ impl Wf {
                 },
                 v = self.next_install(&mut found, look) => Some(v),
             };
-            if next.is_none() && *locked(&self.auto.shown) == AutoUpdate::Waiting {
-                tracing::info!("the waiting automatic update was cancelled: automatic updates are off");
-            }
-            self.show_automatic(AutoUpdate::Ready);
             look = match next {
                 Some(v) => self.install(&v).await,
-                None => true,
+                None => {
+                    if matches!(*locked(&self.auto.shown), Some((_, AutoUpdate::Waiting))) {
+                        tracing::info!("the waiting automatic update was cancelled: automatic updates are off");
+                    }
+                    self.show_automatic(None);
+                    true
+                }
             };
         }
     }
@@ -220,22 +219,22 @@ impl Wf {
         loop {
             let latest = found.borrow_and_update().clone().filter(|v| *v > Version::current());
             let Some(v) = latest else {
-                self.show_automatic(AutoUpdate::Ready);
+                self.show_automatic(None);
                 next_lookup(found).await;
                 continue;
             };
             if let Some(why) = self.no_automatic_install(&v).await {
-                self.show_automatic(why);
+                self.show_automatic(Some((v, why)));
                 next_lookup(found).await;
                 continue;
             }
             let calls = self.drain.in_flight();
             if calls > 0 || self.update_busy() {
-                if self.show_automatic(AutoUpdate::Waiting) {
-                    tracing::info!(version = %v, calls, "an automatic update waits until no tool call is running");
+                if self.show_automatic(Some((v.clone(), AutoUpdate::Waiting))) {
+                    tracing::info!(version = %v, calls, "an automatic update waits for running tool calls or another update");
                 }
             } else {
-                self.show_automatic(AutoUpdate::Ready);
+                self.show_automatic(Some((v.clone(), AutoUpdate::Ready)));
             }
             tokio::select! {
                 biased;
@@ -483,7 +482,7 @@ mod tests {
             let call = s.wf.drain.admit().unwrap();
             s.until("waiting", |s| s.automatic()["state"] == "waiting").await;
             s.set(off);
-            s.until("cancelled", |s| *locked(&s.wf.auto.shown) == AutoUpdate::Ready).await;
+            s.until("cancelled", |s| locked(&s.wf.auto.shown).is_none()).await;
             drop(call);
             s.stays_at(0).await;
             assert!(s.automatic().is_null());
@@ -533,6 +532,25 @@ mod tests {
         s.stays_at(0).await;
         assert_eq!(s.automatic()["reason"], "built from a checkout");
         assert_eq!(s.wf.update_view()["available"], true);
+        s.wf.set_release(v("99.0.1"));
+        assert_eq!(s.wf.update_view()["latest"], "99.0.1");
+        assert!(s.automatic().is_null(), "says nothing about a release it has not judged yet");
+    }
+
+    #[tokio::test]
+    async fn an_update_of_the_default_install_is_waited_out() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        let install = tempfile::tempdir().unwrap();
+        let lock = crate::upgrade::try_lock_updates(install.path()).unwrap().unwrap();
+        let s = Service::start(&source, dir.path(), settings(true, false), Fakes::default());
+        let updater = Updater::new(s.dir.clone(), 47999, "/opt/inspan/bin/inspan".into(), s.launcher.clone());
+        s.wf.set_updater(updater.also_lock(install.path().to_path_buf()));
+        s.set(settings(true, true));
+        s.until("waiting", |s| s.automatic()["state"] == "waiting").await;
+        s.stays_at(0).await;
+        assert_eq!(s.automatic()["state"], "waiting");
+        drop(lock);
+        s.until("installed", |s| s.jobs() == 1).await;
     }
 
     #[tokio::test]

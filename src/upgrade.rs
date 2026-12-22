@@ -1001,10 +1001,10 @@ fn canonical(p: PathBuf) -> PathBuf {
     p.canonicalize().unwrap_or(p)
 }
 
-async fn restart_stale(o: &Opts, current: &Version, exe: &Path) -> Result<()> {
-    let Some(served) = served_version(o.port).await else { return Ok(()) };
+async fn restart_stale(o: &Opts, current: &Version, exe: &Path, automatic: Option<&Reporter>) -> Result<bool> {
+    let Some(served) = served_version(o.port).await else { return Ok(false) };
     if served == current.to_string() {
-        return Ok(());
+        return Ok(false);
     }
     let port = o.port;
     let found = manager().await;
@@ -1045,6 +1045,9 @@ async fn restart_stale(o: &Opts, current: &Version, exe: &Path) -> Result<()> {
             "an inspan {served} answers on 127.0.0.1:{port}, but could not tell whether that listener is the service; pass the service's port with --port, or restart the service: {hint}"
         ),
     }
+    if !may_restart(o, automatic, current).await? {
+        return Ok(false);
+    }
     println!("The service still runs inspan {served}; restarting it on {current}.");
     let restarted = match restart(m).await {
         Ok(()) => await_version(m, port, &current.to_string()).await,
@@ -1058,7 +1061,7 @@ async fn restart_stale(o: &Opts, current: &Version, exe: &Path) -> Result<()> {
         )
     })?;
     println!("The service answered on inspan {current} in {:.1}s.", took.as_secs_f64());
-    Ok(())
+    Ok(true)
 }
 
 fn own_exe() -> Result<PathBuf> {
@@ -1899,23 +1902,21 @@ async fn quiet_to_restart(port: u16, progress: &Reporter, want: &Version) -> Res
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()?;
-    let mut waited = false;
+    let mut waits = false;
     let mut answered = Instant::now();
     loop {
         match ask_to_restart(&client, port, progress.id()).await {
             Some(MayRestart::Go) => {
-                if waited {
-                    progress.stage(UpdateStage::Downloading, want);
-                }
+                progress.stage(UpdateStage::Restarting, want);
                 return Ok(true);
             }
             Some(MayRestart::Cancel) => return Ok(false),
             Some(MayRestart::Wait) => {
                 answered = Instant::now();
-                if !waited {
-                    println!("Tool calls started during the download; waiting until none is running.");
+                if !waits {
+                    println!("Tool calls started since the update did; waiting until none is running.");
                     progress.stage(UpdateStage::Waiting, want);
-                    waited = true;
+                    waits = true;
                 }
             }
             None if answered.elapsed() > READY_PATIENCE => {
@@ -1925,6 +1926,17 @@ async fn quiet_to_restart(port: u16, progress: &Reporter, want: &Version) -> Res
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+async fn may_restart(o: &Opts, automatic: Option<&Reporter>, want: &Version) -> Result<bool> {
+    let Some(p) = automatic else { return Ok(true) };
+    if quiet_to_restart(o.port, p, want).await? {
+        return Ok(true);
+    }
+    auto_update::forget(&o.state_dir, want)?;
+    println!("Automatic updates were turned off; nothing was installed.");
+    p.cancel("automatic updates were turned off");
+    Ok(false)
 }
 
 pub async fn run(o: Opts) -> Result<()> {
@@ -1982,13 +1994,15 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         false => Some(lock_updates(&default_dir)?),
     };
     let automatic = progress.filter(|p| p.automatic());
-    if let Some(p) = automatic
-        && !auto_update::settle_attempt(&o.state_dir, p.target().as_ref(), &want, &current)?
-    {
-        let why = format!("inspan {want} was already tried automatically");
-        println!("Nothing to do: {why}.");
-        p.cancel(&why);
-        return Ok(());
+    if let Some(p) = automatic {
+        let seen = p.target();
+        p.stage(UpdateStage::Downloading, &want);
+        if !auto_update::settle_attempt(&o.state_dir, seen.as_ref(), &want, &current)? {
+            let why = format!("inspan {want} was already tried automatically");
+            println!("Nothing to do: {why}.");
+            p.cancel(&why);
+            return Ok(());
+        }
     }
     let mut exe = own_exe()?;
     if progress.is_some() {
@@ -2004,8 +2018,14 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         println!("Installed {} and pointed {} at it.", exe.display(), platform::legacy_exe().display());
     }
     if want == current || (asked.is_none() && want < current) {
-        restart_stale(o, &current, &exe).await?;
+        let restarted = restart_stale(o, &current, &exe, automatic).await?;
         println!("{}", up_to_date(&current, &want));
+        if let Some(p) = automatic
+            && !restarted
+        {
+            p.cancel(&up_to_date(&current, &want));
+            return Ok(());
+        }
         if let Some(p) = progress {
             p.note(up_to_date(&current, &want));
         }
@@ -2067,12 +2087,7 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     if !reports_version(&says, &want) {
         bail!("the binary in {name} reports {says:?}, not inspan {want}");
     }
-    if let Some(p) = automatic
-        && !quiet_to_restart(o.port, p, &want).await?
-    {
-        auto_update::forget(&o.state_dir, &want)?;
-        println!("Automatic updates were turned off; nothing was installed.");
-        p.cancel("automatic updates were turned off");
+    if !may_restart(o, automatic, &want).await? {
         return Ok(());
     }
 
