@@ -9,24 +9,42 @@ pub const GLIMMER_API_MODEL: &str = "local-muse-glimmer-unridden-v1";
 pub const UD_Q4_K_XL: &str = "ud-q4-k-xl";
 pub const NVFP4: &str = "nvfp4";
 
-const UNRIDDEN_VERSION: &str = "0.6.1";
-const UNRIDDEN_COMMIT: &str = "ce153f2d0e31637f65389f45e92e6204b3265935";
+#[derive(Deserialize)]
+struct ArchivePin {
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+struct WorkerPin {
+    platform: String,
+    flavor: Flavor,
+    #[serde(flatten)]
+    archive: ArchivePin,
+    manifest_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct ReleasePin {
+    version: String,
+    commit: String,
+    #[cfg(test)]
+    checksums_sha256: String,
+    source: ArchivePin,
+    workers: Vec<WorkerPin>,
+}
+
+static RELEASE: std::sync::LazyLock<ReleasePin> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("sidepull_release.json")).expect("invalid compiled Sidepull release")
+});
+
 pub(crate) fn worker_manifest(archive: &str) -> Option<&'static str> {
-    match archive {
-        "cdc4a4060eeadfc2596d3d045d0dfef91394dde737ad0af615b05499fa297f1c" => {
-            Some("4dbd1f3dce8c16aca81161adfa5ba1703cf2156316a1f962ac6f432292a41867")
-        }
-        "9062008619bc7bf711dad5cb09c7c3111ae4650e55f8b150814515661d4c208b" => {
-            Some("6bd624b04dc3db7cbee7f44d98626d86b3fbaa5d0607899ddfaacfbd902a6899")
-        }
-        "98464c8c2450084aa76f23cdbf3ef11d461b2a9c1b0c1bc9bf6136b3174fe604" => {
-            Some("4d6a1e61f39927676718c014342f6d180321bb64fc037c90f98a5562be2ef4a5")
-        }
-        "58ebfabd7737406d526dad300e7149ded1bdd247ab60bbe584c8c4cd516dea0f" => {
-            Some("6fd49c1dbf0a0e09f241c29733b0cd8d737af379870732a200f79553fd594b1a")
-        }
-        _ => None,
-    }
+    RELEASE.workers.iter().find(|w| w.archive.sha256 == archive).map(|w| w.manifest_sha256.as_str())
+}
+
+#[cfg(test)]
+pub(crate) fn checksums_digest() -> &'static str {
+    &RELEASE.checksums_sha256
 }
 
 const UV_RELEASE: &str = "https://github.com/astral-sh/uv/releases/download/0.13.13";
@@ -311,9 +329,10 @@ impl Manifest {
     }
 
     pub fn pinned() -> Manifest {
-        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{UNRIDDEN_VERSION}");
+        let version = &RELEASE.version;
+        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{version}");
         let worker = |platform: &str, flavor: Flavor, size: u64, sha256: &str| {
-            let name = format!("unridden-worker-{UNRIDDEN_VERSION}-{platform}-{}.tar.gz", flavor.as_str());
+            let name = format!("unridden-worker-{version}-{platform}-{}.tar.gz", flavor.as_str());
             let cuda = matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13);
             let license = if cuda { CUDA_WORKER_LICENSE } else { WORKER_LICENSE };
             Worker {
@@ -332,17 +351,17 @@ impl Manifest {
             |repo: &str, revision: &str, file: &str| format!("https://huggingface.co/{repo}/resolve/{revision}/{file}");
         Manifest {
             runtime: Runtime {
-                version: UNRIDDEN_VERSION.into(),
-                commit: UNRIDDEN_COMMIT.into(),
+                version: version.clone(),
+                commit: RELEASE.commit.clone(),
                 python: "3.12".into(),
                 glibc: Some((2, 39)),
                 macos: Some((14, 0)),
                 cuda_archs: vec![(8, 0), (8, 6), (8, 9), (9, 0), (12, 0)],
                 source: Artifact::new(
                     "source",
-                    &format!("{release}/sidepull-source-{UNRIDDEN_VERSION}.tar.gz"),
-                    2_401_804,
-                    "aae687c58ec60b61a36110a9e46da082546b474a4d4a3dd9397401b60756c651",
+                    &format!("{release}/sidepull-source-{version}.tar.gz"),
+                    RELEASE.source.size,
+                    &RELEASE.source.sha256,
                     "Apache-2.0",
                 ),
                 uv: vec![
@@ -367,32 +386,11 @@ impl Manifest {
                         ),
                     ),
                 ],
-                workers: vec![
-                    worker(
-                        LINUX_X64,
-                        Flavor::Cpu,
-                        5_763_323,
-                        "cdc4a4060eeadfc2596d3d045d0dfef91394dde737ad0af615b05499fa297f1c",
-                    ),
-                    worker(
-                        LINUX_X64,
-                        Flavor::Cuda12,
-                        849_318_835,
-                        "9062008619bc7bf711dad5cb09c7c3111ae4650e55f8b150814515661d4c208b",
-                    ),
-                    worker(
-                        LINUX_X64,
-                        Flavor::Cuda13,
-                        693_476_139,
-                        "98464c8c2450084aa76f23cdbf3ef11d461b2a9c1b0c1bc9bf6136b3174fe604",
-                    ),
-                    worker(
-                        MACOS_ARM64,
-                        Flavor::Metal,
-                        5_565_135,
-                        "58ebfabd7737406d526dad300e7149ded1bdd247ab60bbe584c8c4cd516dea0f",
-                    ),
-                ],
+                workers: RELEASE
+                    .workers
+                    .iter()
+                    .map(|pin| worker(&pin.platform, pin.flavor, pin.archive.size, &pin.archive.sha256))
+                    .collect(),
             },
             models: vec![
                 Model {
@@ -523,25 +521,21 @@ mod tests {
     #[test]
     fn every_platform_pins_the_same_unridden_release() {
         let m = Manifest::pinned();
-        let names: Vec<&str> = m.runtime.workers.iter().map(|w| w.artifact.url.rsplit('/').next().unwrap()).collect();
-        assert_eq!(
-            names,
-            [
-                "unridden-worker-0.6.1-linux-x64-cpu.tar.gz",
-                "unridden-worker-0.6.1-linux-x64-cuda12.tar.gz",
-                "unridden-worker-0.6.1-linux-x64-cuda13.tar.gz",
-                "unridden-worker-0.6.1-macos-arm64-metal.tar.gz",
-            ]
-        );
-        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{UNRIDDEN_VERSION}/");
-        assert!(m.runtime.workers.iter().all(|w| w.artifact.url.starts_with(&release)));
-        assert_eq!(
-            m.runtime.source.url,
-            "https://github.com/OttoOps/sidepull/releases/download/v0.6.1/sidepull-source-0.6.1.tar.gz"
-        );
-        let pin = format!("git+https://github.com/OttoOps/sidepull?tag=v{UNRIDDEN_VERSION}#{UNRIDDEN_COMMIT}");
-        assert!(include_str!("../Cargo.lock").contains(&pin));
-        assert_eq!(m.runtime.worker(MACOS_ARM64, Flavor::Metal).unwrap().size, 5_565_135);
+        let version = &m.runtime.version;
+        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{version}");
+        let names = ["linux-x64-cpu", "linux-x64-cuda12", "linux-x64-cuda13", "macos-arm64-metal"];
+        assert_eq!(m.runtime.workers.len(), names.len());
+        for (worker, name) in m.runtime.workers.iter().zip(names) {
+            assert_eq!(worker.artifact.url, format!("{release}/unridden-worker-{version}-{name}.tar.gz"));
+            assert!(worker.artifact.size > 0);
+            let manifest = worker_manifest(&worker.artifact.sha256).unwrap();
+            assert!(manifest.len() == 64 && manifest.bytes().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert_eq!(m.runtime.source.url, format!("{release}/sidepull-source-{version}.tar.gz"));
+        let pin = format!("git+https://github.com/OttoOps/sidepull?tag=v{version}#{}", m.runtime.commit);
+        for lock in [include_str!("../Cargo.lock"), include_str!("../fuzz/Cargo.lock")] {
+            assert!(lock.contains(&pin), "Sidepull must be linked to the same commit as the workers");
+        }
         assert!(m.runtime.uv(MACOS_ARM64).unwrap().url.ends_with("uv-aarch64-apple-darwin.tar.gz"));
         assert_eq!(m.runtime.worker(LINUX_X64, Flavor::Metal), None);
     }
