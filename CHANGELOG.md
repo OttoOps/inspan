@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.132.1](https://github.com/OttoOps/inspan/compare/v0.132.0...v0.132.1) - 2026-12-22
+
+### Fixed
+
+- keep the phone's section tabs at the bottom
+- keep the colon in a short name's port
+
+### Other
+
+- remove the fallback to a Mac release build
+
 ## [0.132.0](https://github.com/OttoOps/inspan/compare/v0.131.0...v0.132.0) - 2026-12-22
 
 ### Added
