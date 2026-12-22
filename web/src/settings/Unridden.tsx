@@ -412,7 +412,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                   <p>Files already downloaded are left out, and an interrupted install can also reuse a whole partial download or model file it finds, so it may fetch less. Inspan checks each file against its sha256 before use: a download that doesn&apos;t match is deleted and the install fails, and Retry fetches it again. An install replaces a model file inspan didn&apos;t write only when that file already matches its sha256; otherwise it stops.</p>
                 </details>
               ) : null}
-              {status.supported && status.buildsRuntime ? (
+              {status.supported && status.buildsRuntime && status.server === "python" ? (
                 <p className="meta">Building the runtime also downloads CPython and the Python packages Sidepull&apos;s lock file pins, each checked against its hash.</p>
               ) : null}
               {swap ? <p className="meta">Installing {pickName} replaces the installed {m.quants.find((q) => q.id === m.quant)?.name ?? m.quant} once it is in place.</p> : null}

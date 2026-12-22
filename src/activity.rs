@@ -308,7 +308,9 @@ pub(crate) fn provider_spec(config: &Config, rubric: &str) -> Option<ActivitySpe
         DecisionProvider::Typesafe => config.typesafe.enabled.then(|| ActivitySpec::hosted(&config.typesafe, rubric)),
         DecisionProvider::Unridden => Some(ActivitySpec {
             provider: DecisionProvider::Unridden,
-            prepared: config.decisions.unridden.prepared_activity.then(|| config.decisions.unridden.clone()),
+            prepared: (config.decisions.unridden.prepared_activity
+                && config.decisions.unridden.effective_server() == crate::unridden_run::UnriddenServer::Linked)
+                .then(|| config.decisions.unridden.clone()),
             configured_model: "unridden".into(),
             base_url: None,
             api_key: None,
@@ -959,7 +961,9 @@ impl Wf {
                 continue;
             }
             let ready = self.unridden().is_some_and(|manager| manager.owns_ready_worker());
-            if cfg.decisions.unridden.prepared_activity {
+            if cfg.decisions.unridden.prepared_activity
+                && cfg.decisions.unridden.effective_server() == crate::unridden_run::UnriddenServer::Linked
+            {
                 self.roll_activity_day(ready);
             }
             if !ready {

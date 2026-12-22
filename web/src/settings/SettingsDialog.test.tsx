@@ -211,6 +211,7 @@ describe("SettingsDialog Decisions section", () => {
       job: null,
       removable: false,
       buildsRuntime: true,
+      server: "linked" as const,
     }));
     const unriddenWorker = vi.fn(async () => ({ state: "unavailable" as const, reason: "Sidepull is not installed", model: null, weights: null, device: null, pid: null, limits: null }));
     renderDialog({ settings: vi.fn(async () => view({}, { defaults: DEC_DEFAULTS })), typesafeKey, putTypesafeKey, clearTypesafeKey, testTypesafeKey, unridden, unriddenWorker });

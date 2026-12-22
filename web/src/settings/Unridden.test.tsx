@@ -66,6 +66,7 @@ function st(over: Partial<UnriddenStatus> = {}): UnriddenStatus {
     job: null,
     removable: false,
     buildsRuntime: true,
+    server: "linked",
     ...over,
   };
 }
@@ -230,7 +231,38 @@ describe("Sidepull settings", () => {
     setup({ ...installed("e4b", true), flavor: "cuda13", buildsRuntime: true }, wk("installed"));
     const small = within(await screen.findByRole("listitem", { name: "Gemma 4 E4B" }));
     expect(small.getByRole("button", { name: "Repair the runtime for Gemma 4 E4B" })).toBeEnabled();
+    expect(screen.queryByText(/Building the runtime also downloads CPython/)).toBeNull();
+  });
+
+  it("shows the CPython and Python packages note only when building the runtime on the python path", async () => {
+    const first = renderWithStore(<Unridden active local pollMs={5} />, {
+      api: {
+        unridden: vi.fn(async () => st({ server: "linked", buildsRuntime: true })),
+        unriddenWorker: vi.fn(async () => NOT_INSTALLED),
+      },
+    });
+    await waitFor(() => expect(state()).toBe("No model installed."));
+    expect(screen.queryByText(/Building the runtime also downloads CPython/)).toBeNull();
+    first.view.unmount();
+
+    const second = renderWithStore(<Unridden active local pollMs={5} />, {
+      api: {
+        unridden: vi.fn(async () => st({ server: "python", buildsRuntime: true })),
+        unriddenWorker: vi.fn(async () => NOT_INSTALLED),
+      },
+    });
+    await waitFor(() => expect(state()).toBe("No model installed."));
     expect(screen.getAllByText(/Building the runtime also downloads CPython/).length).toBeGreaterThan(0);
+    second.view.unmount();
+
+    renderWithStore(<Unridden active local pollMs={5} />, {
+      api: {
+        unridden: vi.fn(async () => ({ ...installed(), server: "python" as const, buildsRuntime: false })),
+        unriddenWorker: vi.fn(async () => wk("installed")),
+      },
+    });
+    await waitFor(() => expect(workerState()).toMatch(/^Installed, not running/));
+    expect(screen.queryByText(/Building the runtime also downloads CPython/)).toBeNull();
   });
 
   it("notices a model switch made in another session", async () => {

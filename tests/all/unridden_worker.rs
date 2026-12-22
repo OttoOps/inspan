@@ -11,7 +11,7 @@ use inspan::decide::{Decide, DecideError, DecisionProvider, DecisionsConfig, Que
 use inspan::typesafe::Client;
 use inspan::unridden::JobStage;
 use inspan::unridden_pins::{GEMMA_API_MODEL, LINUX_X64, MACOS_X64};
-use inspan::unridden_run::{UnriddenRunConfig, UnriddenWorker, WorkerState};
+use inspan::unridden_run::{UnriddenRunConfig, UnriddenServer, UnriddenWorker, WorkerState};
 use serde_json::{Value, json};
 
 use crate::typesafe::{MARKER, Mock, enabled, noul_answer, ok, start};
@@ -76,7 +76,10 @@ impl Local {
         Local::from(UnriddenRunConfig::default(), false, None, true).await
     }
 
-    async fn from(run: UnriddenRunConfig, activity: bool, mac_memory: Option<u64>, sharded: bool) -> Local {
+    async fn from(mut run: UnriddenRunConfig, activity: bool, mac_memory: Option<u64>, sharded: bool) -> Local {
+        if run.server.is_none() {
+            run.server = Some(UnriddenServer::Python);
+        }
         let keys = tempfile::tempdir().unwrap();
         let config = local(keys.path(), run, activity);
         let f = if sharded { Fixture::sharded(config).await } else { Fixture::with(config).await };
@@ -326,6 +329,7 @@ async fn busy_timeout_and_unsupported_answers_return_to_the_caller_with_no_hoste
 
 async fn switch_across_device_reload(path: &str, during_spawn: bool) -> Board {
     let f = crate::unridden::mixed_gpus("GPU-1").await;
+    crate::unridden::set_server(&f, UnriddenServer::Python).await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     assert_eq!(f.install("large").await.stage, JobStage::Done);
     link_fake(&f);
@@ -379,7 +383,7 @@ async fn a_launch_rechecks_the_weights_after_a_quant_swap_during_discovery() {
 }
 
 async fn launch_across_swap(compute: (u32, u32)) {
-    let f = Fixture::quanted(Config::default()).await;
+    let f = Fixture::quanted(Fixture::with_python_config(Config::default())).await;
     crate::unridden::on_blackwell(&f);
     assert_eq!(f.install("duo").await.stage, JobStage::Done);
     f.host.gpus.lock().unwrap().as_mut().unwrap()[0].compute = Some(compute);
@@ -407,6 +411,7 @@ async fn launch_across_swap(compute: (u32, u32)) {
 #[tokio::test]
 async fn a_stale_device_refusal_cannot_latch_a_failure_before_discovery() {
     let f = crate::unridden::mixed_gpus("GPU-1").await;
+    crate::unridden::set_server(&f, UnriddenServer::Python).await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     link_fake(&f);
     crate::unridden::set_device(&f, "auto").await;
@@ -425,6 +430,7 @@ async fn a_stale_device_refusal_cannot_latch_a_failure_before_discovery() {
 async fn repair_clears_an_obsolete_launch_failure_but_preserves_an_explicit_stop() {
     for stop in [false, true] {
         let f = crate::unridden::mixed_gpus("GPU-1").await;
+        crate::unridden::set_server(&f, UnriddenServer::Python).await;
         assert_eq!(f.install("duo").await.stage, JobStage::Done);
         assert_eq!(f.install("small").await.stage, JobStage::Done);
         link_fake(&f);
@@ -453,6 +459,7 @@ async fn repair_clears_an_obsolete_launch_failure_but_preserves_an_explicit_stop
 #[tokio::test]
 async fn a_second_device_conflict_leaves_the_worker_idle_for_the_next_request() {
     let f = crate::unridden::mixed_gpus("GPU-1").await;
+    crate::unridden::set_server(&f, UnriddenServer::Python).await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     link_fake(&f);
     let (started, finish) = f.host.hold_gpus();
@@ -741,7 +748,7 @@ async fn a_second_service_on_the_folder_neither_starts_a_worker_nor_removes_file
         );
     }
     let other = f.twin(f.manifest.clone());
-    other.start_worker(&UnriddenRunConfig::default()).await;
+    other.start_worker(&UnriddenRunConfig { server: Some(UnriddenServer::Python), ..Default::default() }).await;
     let refused = until_view(&other, WorkerState::Unavailable).await;
     assert!(refused.reason.unwrap().contains("another inspan service"), "one worker per folder");
     assert!(matches!(other.remove_all().await, Err(inspan::unridden::Refused::Busy)));
@@ -837,7 +844,8 @@ async fn a_wait_that_changes_while_the_local_worker_is_busy_is_never_sent() {
     b.f.h.wf("t1", "gate", json!({ "open": "waiting for the security team to sign off" })).await;
     control(&b.f, json!({ "delayMs": 1500 }));
     let m = b.f.manager.clone();
-    let test = tokio::spawn(async move { m.test_worker(&UnriddenRunConfig::default()).await });
+    let cfg = b.f.h.app.wf.unridden_run_config();
+    let test = tokio::spawn(async move { m.test_worker(&cfg).await });
     until_requests(&b.f, 2).await;
     control(&b.f, json!({}));
     b.f.h.app.wf.scan_waits();
@@ -1083,7 +1091,8 @@ async fn activity_notes_wait_for_the_local_worker_test() {
     crate::board::join_board(h, "t1", "widgets#12").await;
     control(&l.f, json!({"delayMs": 350}));
     let m = l.f.manager.clone();
-    let test = tokio::spawn(async move { m.test_worker(&UnriddenRunConfig::default()).await });
+    let cfg = l.f.h.app.wf.unridden_run_config();
+    let test = tokio::spawn(async move { m.test_worker(&cfg).await });
     until_requests(&l.f, 2).await;
     control(&l.f, json!({}));
     for i in 0..3 {
@@ -1173,41 +1182,100 @@ async fn requesting_prepared_activity_on_a_legacy_install_still_uses_v1() {
 mod linked {
     use super::*;
 
+    async fn linked_setup(
+        script: &str,
+        prepared_activity: bool,
+        api_model: &str,
+        advertise_prepared: bool,
+        sharded: bool,
+    ) -> (Local, PathBuf) {
+        use sha2::{Digest, Sha256};
+
+        let keys = tempfile::tempdir().unwrap();
+        let run = UnriddenRunConfig {
+            prepared_activity,
+            device: "cpu".into(),
+            launcher: vec!["/bin/sh".into(), "-c".into(), script.into(), env!("CARGO_BIN_EXE_inspan").into()],
+            ..Default::default()
+        };
+        let config = local(keys.path(), run, true);
+        let mut f = if sharded { Fixture::sharded(config).await } else { Fixture::with(config).await };
+        let (mock, base) = start(vec![ok(noul_answer())]).await;
+        let client = f.h.app.wf.set_typesafe_client(Client::with_endpoint(&base));
+        for model in &mut f.manifest.models {
+            model.api_model = api_model.into();
+        }
+        f.h.app.wf.set_unridden(inspan::unridden::Manager::with(f.root(), f.manifest.clone(), f.host.clone()));
+        f.manager = f.h.app.wf.unridden().unwrap();
+        let target = if sharded { "pair" } else { "small" };
+        assert_eq!(f.install(target).await.stage, JobStage::Done);
+        let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+        assert!(!runtime.join("venv").exists() && !runtime.join("source").exists() && !runtime.join("uv").exists());
+        let dir = runtime.join("worker");
+        let exe = dir.join("build/unridden-worker");
+        std::fs::copy(env!("CARGO_BIN_EXE_inspan-fake-unridden"), &exe).unwrap();
+        let sha = |data: &[u8]| Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let files = json!({"libggml.so":sha(b"so")});
+        let mut manifest = json!({
+            "schema_version":2,"executable":"build/unridden-worker","runtime_dir":"runtime",
+            "llama_revision":"fixture", "executable_sha256":sha(&std::fs::read(&exe).unwrap()),
+            "runtime_sha256":files,"runtime_bundle_sha256":sha(files.to_string().as_bytes()),
+            "execution_mode":"full","callbacks_enabled":false,"generated_tokens":0
+        });
+        if advertise_prepared {
+            manifest["prepared_capability"] = json!("rubric-prefix-v1");
+        }
+        std::fs::write(dir.join("build.json"), manifest.to_string()).unwrap();
+        crate::board::join_board(&f.h, "t1", "widgets#12").await;
+        (Local { f, mock, client, _keys: keys }, dir)
+    }
+
     async fn prepared_local() -> (Local, PathBuf) {
         prepared_with_launcher(r#"shift; exec "$0" "$@""#).await
     }
 
     async fn prepared_with_launcher(script: &str) -> (Local, PathBuf) {
-        use sha2::{Digest, Sha256};
+        linked_setup(script, true, "local-muse-glimmer-unridden-v1", true, false).await
+    }
 
-        let run = UnriddenRunConfig {
-            prepared_activity: true,
-            device: "cpu".into(),
-            launcher: vec!["sh".into(), "-c".into(), script.into(), env!("CARGO_BIN_EXE_inspan").into()],
-            ..Default::default()
-        };
-        let mut l = Local::build(run, true).await;
-        let f = &mut l.f;
-        for model in &mut f.manifest.models {
-            model.api_model = "local-muse-glimmer-unridden-v1".into();
+    fn native_launches(dir: &std::path::Path) -> Vec<Value> {
+        std::fs::read_to_string(dir.join("launches.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    async fn post_uds(socket: &std::path::Path, path: &str, body: &[u8]) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+        let mut req = format!(
+            "POST {path} HTTP/1.1\r\nHost: unridden\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        req.extend_from_slice(body);
+        stream.write_all(&req).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let first = std::str::from_utf8(&raw).unwrap().lines().next().unwrap();
+        first.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    fn today() -> jiff::civil::Date {
+        let zone = jiff::tz::TimeZone::try_system_with_tz_env(None).unwrap_or(jiff::tz::TimeZone::UTC);
+        jiff::Timestamp::now().to_zoned_datetime(zone).date()
+    }
+
+    fn find_socket(root: &std::path::Path) -> PathBuf {
+        for entry in std::fs::read_dir(root.join("run")).unwrap().flatten() {
+            let candidate = entry.path().join("api.sock");
+            if candidate.exists() {
+                return candidate;
+            }
         }
-        f.h.app.wf.set_unridden(inspan::unridden::Manager::with(f.root(), f.manifest.clone(), f.host.clone()));
-        f.manager = f.h.app.wf.unridden().unwrap();
-        let dir = f.root().join("runtime").join(&f.runtimes()[0]).join("worker");
-        let exe = dir.join("build/unridden-worker");
-        std::fs::copy(env!("CARGO_BIN_EXE_inspan-fake-unridden"), &exe).unwrap();
-        let sha = |data: &[u8]| Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let files = json!({"libggml.so":sha(b"so")});
-        let manifest = json!({
-            "schema_version":2,"executable":"build/unridden-worker","runtime_dir":"runtime",
-            "llama_revision":"fixture", "executable_sha256":sha(&std::fs::read(exe).unwrap()),
-            "runtime_sha256":files,"runtime_bundle_sha256":sha(files.to_string().as_bytes()),
-            "execution_mode":"full","callbacks_enabled":false,"generated_tokens":0,
-            "prepared_capability":"rubric-prefix-v1"
-        });
-        std::fs::write(dir.join("build.json"), manifest.to_string()).unwrap();
-        crate::board::join_board(&f.h, "t1", "widgets#12").await;
-        (l, dir)
+        panic!("no worker socket under {}", root.join("run").display());
     }
 
     fn native_events(dir: &std::path::Path) -> Vec<Value> {
@@ -1622,6 +1690,87 @@ mod linked {
         until(f, WorkerState::Ready).await;
         assert_eq!(classify(f, "Running tests with replacement").await, "testing");
         assert_eq!(native_events(&dir).last().unwrap()["warm"], false);
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn linked_worker_starts_without_venv_or_python_on_path() {
+        let (l, dir) =
+            linked_setup(r#"PATH=""; export PATH; shift; exec "$0" "$@""#, false, GEMMA_API_MODEL, false, false).await;
+        let f = &l.f;
+        std::fs::write(dir.join("control.json"), json!({ "modelId": GEMMA_API_MODEL }).to_string()).unwrap();
+        let view = ready(&l).await;
+        assert_eq!(view.model.as_deref(), Some("small"));
+        assert_eq!(view.device.as_deref(), Some("cpu"));
+        let decided = f.h.app.wf.decide(ask()).await.unwrap();
+        assert_eq!(decided.key.model, GEMMA_API_MODEL);
+        let tested = f.manager.test_worker(&f.h.app.wf.unridden_run_config()).await;
+        assert!(tested.ok, "{tested:?}");
+        let launches = native_launches(&dir);
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0]["path"], "");
+        assert_eq!(launches[0]["pythonEnv"], json!([]));
+        assert!(launches[0]["cwd"].as_str().unwrap().ends_with("/worker"), "{launches:?}");
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn linked_unprepared_model_serves_v1_without_activity_route_or_capability() {
+        for prepared_opt_in in [false, true] {
+            let (l, dir) =
+                linked_setup(r#"shift; exec "$0" "$@""#, prepared_opt_in, GEMMA_API_MODEL, false, false).await;
+            let f = &l.f;
+            std::fs::write(dir.join("control.json"), json!({ "modelId": GEMMA_API_MODEL }).to_string()).unwrap();
+            ready(&l).await;
+            let decided = f.h.app.wf.decide(ask()).await.unwrap();
+            assert_eq!(decided.key.model, GEMMA_API_MODEL);
+            assert_eq!(classify(f, "Running tests on Gemma").await, "testing");
+            let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
+            assert_eq!(usage.rubrics.get(inspan::activity::RUBRIC), Some(&1));
+            assert!(usage.rubrics.keys().all(|r| !r.starts_with("activity-p1-")));
+            let socket = find_socket(&f.root());
+            let path = format!("{}?day={}", inspan::unridden_prepared::route(), today());
+            let status = post_uds(&socket, &path, br#""Running tests""#).await;
+            assert_eq!(status, 404);
+            let launches = native_launches(&dir);
+            assert_eq!(launches[0]["preparedFlag"], false);
+            l.no_hosted_request();
+            f.manager.shutdown_worker().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn linked_glimmer_without_prepared_opt_in_serves_v1_only_without_capability() {
+        let (l, dir) =
+            linked_setup(r#"shift; exec "$0" "$@""#, false, "local-muse-glimmer-unridden-v1", true, false).await;
+        let f = &l.f;
+        std::fs::write(dir.join("control.json"), json!({ "omitCapability": true }).to_string()).unwrap();
+        ready(&l).await;
+        let decided = f.h.app.wf.decide(ask()).await.unwrap();
+        assert_eq!(decided.key.model, "local-muse-glimmer-unridden-v1");
+        assert_eq!(classify(f, "Running tests on unprepared Glimmer").await, "testing");
+        let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
+        assert_eq!(usage.rubrics.get(inspan::activity::RUBRIC), Some(&1));
+        assert!(usage.rubrics.keys().all(|r| !r.starts_with("activity-p1-")));
+        let socket = find_socket(&f.root());
+        let path = format!("{}?day={}", inspan::unridden_prepared::route(), today());
+        assert_eq!(post_uds(&socket, &path, br#""Running tests""#).await, 404);
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn linked_sharded_model_passes_shard_and_serves_v1() {
+        let (l, dir) = linked_setup(r#"shift; exec "$0" "$@""#, false, "local-qwen4-unridden-v1", false, true).await;
+        let f = &l.f;
+        std::fs::write(dir.join("control.json"), json!({ "modelId": "local-qwen4-unridden-v1" }).to_string()).unwrap();
+        ready(&l).await;
+        let decided = f.h.app.wf.decide(ask()).await.unwrap();
+        assert_eq!(decided.key.model, "local-qwen4-unridden-v1");
+        let launches = native_launches(&dir);
+        assert_eq!(launches[0]["shard"], json!(f.engram_file().to_str().unwrap()));
         l.no_hosted_request();
         f.manager.shutdown_worker().await;
     }

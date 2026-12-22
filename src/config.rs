@@ -1287,6 +1287,7 @@ impl Config {
             app.validate()?;
         }
         self.typesafe.validate()?;
+        self.decisions.unridden.warn_if_linked_unavailable();
         if self.typesafe.in_sandbox()
             && self.upstreams.iter().any(|u| u.enabled && u.name == crate::typesafe_sandbox::NAMESPACE)
         {

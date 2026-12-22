@@ -44,7 +44,7 @@ fn fingerprint(question: &Value) -> String {
     crate::unridden::hex(&Sha256::digest(ordered.to_string()))
 }
 
-pub(crate) fn route() -> &'static str {
+pub fn route() -> &'static str {
     &ROUTE
 }
 
@@ -86,6 +86,8 @@ pub struct Worker {
     #[arg(long)]
     model_sha256: String,
     #[arg(long)]
+    shard: Option<PathBuf>,
+    #[arg(long)]
     gpu: bool,
     #[arg(long, default_value_t = 2048)]
     context: usize,
@@ -95,6 +97,8 @@ pub struct Worker {
     request_timeout: u64,
     #[arg(long)]
     startup_timeout: u64,
+    #[arg(long)]
+    prepared_activity: bool,
 }
 
 impl Worker {
@@ -104,6 +108,7 @@ impl Worker {
             worker: Some(self.worker),
             model: self.model_path,
             model_sha256: Some(self.model_sha256),
+            shard: self.shard,
             gpu: self.gpu,
             context_size: self.context,
             threads: self.threads,
@@ -115,29 +120,36 @@ impl Worker {
         let limit = config.max_request_bytes;
         let folder = config.manifest.parent().map(std::path::Path::to_path_buf);
         let engine = Arc::new(Engine::start(config).await?);
-        ensure!(
-            engine.prepared_capability() == Some(CAPABILITY)
-                && unridden::PREPARED_VERSION == COMPILER
-                && engine.profile()["model_id"] == unridden::GLIMMER,
-            "the worker did not confirm its advertised activity capability"
-        );
-        let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None), folder });
-        let activity = post(classify).with_state(state).layer(DefaultBodyLimit::max(limit));
         let serving = Arc::new(Mutex::new(()));
-        let app =
-            unridden::router(engine).route(route(), activity).route_layer(from_fn_with_state(serving, finish_decision));
+        let mut app = unridden::router(engine.clone());
+        if self.prepared_activity {
+            ensure!(
+                engine.prepared_capability() == Some(CAPABILITY)
+                    && unridden::PREPARED_VERSION == COMPILER
+                    && engine.profile()["model_id"] == unridden::GLIMMER,
+                "the worker did not confirm its advertised activity capability"
+            );
+            let state = Arc::new(Activity { engine, handle: Mutex::new(None), folder });
+            let activity = post(classify).with_state(state).layer(DefaultBodyLimit::max(limit));
+            app = app.route(route(), activity);
+        }
+        let app = app.route_layer(from_fn_with_state((serving, self.prepared_activity), finish_decision));
         axum::serve(tokio::net::UnixListener::bind(self.uds)?, app).await?;
         Ok(())
     }
 }
 
-async fn finish_decision(State(serving): State<Arc<Mutex<()>>>, req: Request, next: Next) -> Response {
+async fn finish_decision(
+    State((serving, prepared)): State<(Arc<Mutex<()>>, bool)>,
+    req: Request,
+    next: Next,
+) -> Response {
     if req.method() != Method::POST {
         return next.run(req).await;
     }
     // A disconnected caller releases the host lock before the engine gets its session back.
     // Activity can wait until then, but only detach the decision once it has the turn.
-    let turn = if req.uri().path() == route() {
+    let turn = if prepared && req.uri().path() == route() {
         serving.lock_owned().await
     } else {
         let Ok(turn) = serving.try_lock_owned() else { return StatusCode::TOO_MANY_REQUESTS.into_response() };
