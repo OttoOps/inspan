@@ -234,6 +234,43 @@ test("switches to Queue by tab, digit, g key and hash", async ({ page }) => {
   await expect(pane(page, "graph").locator(".gnode")).toHaveCount(3);
 });
 
+test("fills and frees only the changed flow slot, with no motion on refresh or reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const state = flow();
+  const { forcedReads } = await serveQueue(page, state);
+  await page.goto("#queue");
+  const meter = page.locator(".ql-slots");
+  await expect(meter.locator("[data-busy]")).toHaveCount(1);
+  await meter.evaluate((bar) => {
+    bar.addEventListener("transitionrun", (e) => {
+      const cell = e.target as HTMLElement;
+      if ((e as TransitionEvent).propertyName !== "transform") return;
+      bar.dataset.changes = (bar.dataset.changes ?? "") + (cell.hasAttribute("data-busy") ? "+" : "-") + [...bar.children].indexOf(cell);
+    });
+  });
+  const set = async (used: number) => {
+    state.active = state.capacity.flow.used = used;
+    state.free = state.capacity.flow.free = state.capacity.free = 2 - used;
+    const before = forcedReads();
+    await pane(page, "flow").getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
+    await expect.poll(forcedReads).toBe(before + 1);
+    await expect(meter.locator("[data-busy]")).toHaveCount(used);
+    await expect(page.locator(".ql-used")).toHaveText(`${used}/2 used`);
+    await meter.evaluate(async (bar) => {
+      await new Promise(requestAnimationFrame);
+      await Promise.allSettled(bar.getAnimations({ subtree: true }).map((a) => a.finished));
+    });
+  };
+  await set(2);
+  await expect(meter).toHaveAttribute("data-changes", "+1");
+  await set(2);
+  await set(1);
+  await expect(meter).toHaveAttribute("data-changes", "+1-1");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await set(2);
+  await expect(meter).toHaveAttribute("data-changes", "+1-1");
+});
+
 test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
   const { flowReads, forcedReads } = await serveQueue(page);
   await page.goto("#queue");
