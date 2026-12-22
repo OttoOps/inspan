@@ -66,7 +66,7 @@ button.af-who::after { content: ""; position: absolute; inset: -4px 0; }
 button.af-who { cursor: pointer; }
 button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; }
 .af-sub { flex: 0 1 auto; min-width: 0; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.af-act { flex: none; color: var(--fg); font-weight: 600; white-space: nowrap; }
+.af-act { color: var(--fg); font-weight: 550; }
 .af-age, .fin-age { flex: none; margin-left: auto; color: var(--fg-2); font-size: 12.5px; line-height: 20px; white-space: nowrap; }
 .af-update { display: flex; align-items: start; gap: 4px; min-width: 0; }
 .af-msg {

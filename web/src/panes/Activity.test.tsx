@@ -218,8 +218,8 @@ describe("Activity pane", () => {
     const { user } = await mount(feed(...entries));
     expect(rows()).toHaveLength(2);
     const first = rows()[0]!;
-    expect(first.querySelector(".af-act")).toHaveTextContent("Review");
-    expect(first.querySelector(".af-msg")).toHaveTextContent("Tests passed, now reading review comments");
+    expect(first.querySelector(".af-act")).toHaveTextContent("In review");
+    expect(first.querySelector(".af-msg")).toHaveTextContent("In review · Tests passed, now reading review comments");
     await user.click(screen.getByRole("button", { name: "Show 1 earlier from PR 1/2" }));
     expect(first.querySelector(".af-earlier .af-act")).toHaveTextContent("Testing");
     expect(rows()[1]!.querySelector(".af-act")).toBeNull();
@@ -228,7 +228,7 @@ describe("Activity pane", () => {
   it("drops stale activity chips on held rows when labeling turns off or the row ages out", async () => {
     const labeled = { ...ev("m10", "widgets#12", "th-12", "Tests passed, now reading review comments", 2), activity: "review" };
     const { emit } = await mount(feed(labeled));
-    expect(rows()[0]!.querySelector(".af-act")).toHaveTextContent("Review");
+    expect(rows()[0]!.querySelector(".af-act")).toHaveTextContent("In review");
     const el = list();
     el.scrollTop = 80;
     fireEvent.scroll(el);

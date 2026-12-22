@@ -245,6 +245,8 @@ a.ni-btn, a.ni-btn:hover { color: var(--fg); text-decoration: none; }
 }
 @media (hover: hover) and (pointer: fine) {
   .ni-pane:not([data-picking]) .ni-pick { opacity: 0; }
+  .ni-row[data-plain] .ni-acts .ni-btn { font-weight: 500; }
+  .ni-row[data-plain]:not(:hover, :focus-within, [data-selected], [data-inspected]) .ni-acts .ni-btn { color: var(--fg-2); }
   .ni-row:is(:hover, :focus-within, [data-selected], [data-inspected]) .ni-pick { opacity: 1; }
 }
 
@@ -269,6 +271,7 @@ a.ni-btn, a.ni-btn:hover { color: var(--fg); text-decoration: none; }
 @media (prefers-reduced-motion: no-preference) {
   .ni-row { transition: background-color .16s ease-out; }
   .ni-row .ni-pick { transition: opacity .16s ease-out; }
+  .ni-row[data-plain] .ni-acts .ni-btn { transition: color .12s ease-out; }
 }
 .ni-again { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ni-row:is(:hover, :focus-within) .ni-again { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
