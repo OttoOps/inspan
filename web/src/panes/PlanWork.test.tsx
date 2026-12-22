@@ -151,7 +151,7 @@ describe("Plan work", () => {
     const button = (name: string) => within(dlg).getByRole("button", { name });
     expect(button("Add to the queue")).toHaveAccessibleDescription("Pick an unqueued issue to add");
     await user.click(within(dlg).getByRole("button", { name: /widgets#3/ }));
-    expect(button("Launch 1 issue now")).toHaveAccessibleDescription(/^Skips ahead of #1 .*acme\/widgets#3 is held by blockers or conflicts and launches anyway\.$/);
+    expect(button("Launch 1 issue now")).toHaveAccessibleDescription(/^Skips ahead of #1 .*acme\/widgets#3 is on hold and launches anyway\.$/);
     expect(button("Add to the queue")).toHaveAccessibleDescription("Already in the queue");
     expect(button("Ask to launch, Rules")).toBeInTheDocument();
   });
@@ -195,6 +195,41 @@ describe("Plan work", () => {
     await user.click(screen.getByRole("button", { name: "Plan work" }));
     await user.type(within(screen.getByRole("dialog", { name: "Plan work" })).getByRole("searchbox"), "acme/widgets#5{Enter}");
     expect(screen.getByRole("dialog", { name: "Plan work" }).querySelector('.pl-item[data-issue="acme/widgets#5"] [data-part="result"]')).toBeNull();
+  });
+
+  it("gives an issue picked again none of the reply to its first request", async () => {
+    let fail = (_: Error) => {};
+    const bulkFlow = vi.fn((_: BulkFlowArgs) => new Promise((_done, no) => (fail = no)));
+    const { user, dlg } = await mount(bulkFlow as never);
+    const box = within(dlg).getByRole("searchbox", { name: "Issue, URL or search" });
+    await user.type(box, "acme/widgets#5 acme/widgets#6{Enter}");
+    await user.click(within(dlg).getByRole("button", { name: "Add 2 issues to the queue" }));
+    await user.click(within(dlg).getByRole("button", { name: "Remove acme/widgets#5 from the plan" }));
+    await user.type(box, "acme/widgets#5{Enter}");
+    fail(new Error("connection lost"));
+    await settle();
+    const result = (k: string) => dlg.querySelector(`.pl-item[data-issue="${k}"] [data-part="result"]`);
+    expect(result("acme/widgets#6")).toHaveTextContent("No reply came back");
+    expect(dlg.querySelector('.pl-item[data-issue="acme/widgets#5"]')).not.toBeNull();
+    expect(result("acme/widgets#5")).toBeNull();
+  });
+
+  it("marks a pick waiting on a label or a pull request as waiting, not broken", async () => {
+    const { user } = await mountPane(
+      <PlanProvider>
+        <Opener />
+      </PlanProvider>,
+      boardState({ flow: true }),
+      { flow: view({ blocked: [blocked(3, { blockedLabel: true })] }) },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Plan work" }));
+    await settle();
+    const dlg = screen.getByRole("dialog", { name: "Plan work" });
+    await user.type(within(dlg).getByRole("searchbox"), "acme/widgets#3{Enter}");
+    const row = dlg.querySelector<HTMLElement>('.pl-item[data-issue="acme/widgets#3"]')!;
+    expect(row.querySelector(".mf-w")).toHaveTextContent("Waiting");
+    expect(row.querySelector(".mf-w")).toHaveClass("s-wait");
   });
 
   it("shows each issue's result and retries only the failed ones", async () => {
