@@ -123,6 +123,16 @@ async fn pools_and_the_ask_model_change_without_a_restart() {
 }
 
 #[tokio::test]
+async fn the_board_learns_whether_ask_answers_without_a_thread() {
+    let h = H::new();
+    assert_eq!(h.app.wf.models_view().await.unwrap()["askLocal"], json!(false));
+    load(&h, json!({"decisions": {"provider": "unridden", "ask": true}})).await;
+    assert_eq!(h.app.wf.models_view().await.unwrap()["askLocal"], json!(true));
+    load(&h, json!({"decisions": {"provider": "off", "ask": true}})).await;
+    assert_eq!(h.app.wf.models_view().await.unwrap()["askLocal"], json!(false));
+}
+
+#[tokio::test]
 async fn a_board_ask_save_applies_only_the_ask_keys() {
     let h = H::new();
     write(&h, json!({"maxConcurrentRuns": 4, "board": {"feed": 9}}));

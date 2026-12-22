@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::board::{BoardState, Capacity};
-use crate::decide::{Decide, Decision, DecisionProvider, Query, Verdict};
+use crate::decide::{Decide, Decision, Query, Verdict};
 use crate::wf::Wf;
 
 pub const RUBRIC: &str = "ask-intent-1";
@@ -858,7 +858,7 @@ impl Wf {
     }
 
     async fn classify_ask(&self, config: &crate::config::Config, question: &str) -> Result<(Intent, Reach), Fallback> {
-        if !config.decisions.ask || config.decision_provider() == DecisionProvider::Off {
+        if !config.answers_ask_locally() {
             return Err(Fallback::Disabled);
         }
         if names_an_action(question) {

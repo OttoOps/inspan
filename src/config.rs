@@ -1091,6 +1091,10 @@ impl Config {
         self.decisions.resolved(&self.typesafe)
     }
 
+    pub fn answers_ask_locally(&self) -> bool {
+        self.decisions.ask && self.decision_provider() != crate::decide::DecisionProvider::Off
+    }
+
     pub fn load(path: &Path) -> Result<Config> {
         let over = match std::fs::read_to_string(path) {
             Ok(s) => {
