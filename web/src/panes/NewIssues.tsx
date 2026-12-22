@@ -830,6 +830,7 @@ interface Judged {
   hold: Held;
   related: ReadonlyMap<string, RelatedTicket[]>;
   kinds: Readonly<Record<string, ReportKind>> | undefined;
+  by: string | undefined;
   tickets: readonly Ticket[];
   cards: readonly PlacedCard[];
 }
@@ -1054,6 +1055,8 @@ export function NewIssues() {
   const shared = useMemo(() => sharedStarts(heldRows), [heldRows]);
   const allShown = shown.flatMap((g) => g.rows);
   const visibleShown = allShown.filter((r) => !r.gone);
+  const wordFor = (r: ShownRow) => doneWord.current.get(r.i.id) ?? r.now ?? (dismissed ? "restored" : "gone");
+  const goneWords = new Map(allShown.filter((r) => r.gone).map((r) => [r.i.id, wordFor(r)]));
   const visibleRows = visibleShown.map((r) => r.i);
   const visibleIndexById = useMemo(() => new Map(visibleRows.map((r, idx) => [r.id, idx] as const)), [visibleRows]);
   const shownIds = new Set(shown.flatMap((g) => g.rows.map((r) => r.i.id)));
@@ -1079,7 +1082,7 @@ export function NewIssues() {
     return map;
   }, [heldRows, tickets, cards]);
   const judged = useRef<Judged | null>(null);
-  if (!pointerIn || judged.current?.hold !== hold) judged.current = { hold, related: liveRelated, kinds: sense?.reports, tickets, cards };
+  if (!pointerIn || judged.current?.hold !== hold) judged.current = { hold, related: liveRelated, kinds: sense?.reports, by: sense?.by, tickets, cards };
   const J = judged.current!;
 
   const ready = !!board;
@@ -1944,7 +1947,7 @@ export function NewIssues() {
           {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
         </div>
       ) : null}
-      {singleUndo && (!activeItem || (narrow && resolvedActive?.gone)) ? <UndoBar undo={singleUndo} keyed={keysOn} onUndo={undoSingle} onClose={() => setSingleUndo(null)} /> : null}
+      {singleUndo && (!activeItem || (narrow && resolvedActive?.gone && singleUndo.id === activeItem.id)) ? <UndoBar undo={singleUndo} keyed={keysOn} onUndo={undoSingle} onClose={() => setSingleUndo(null)} /> : null}
       {shown.some((g) => g.rows.length) ? (
         <div className="ni-work">
           <div className="ni-list-col">
@@ -1969,7 +1972,7 @@ export function NewIssues() {
                 if (r.gone) {
                   const step = doneStep.current.get(r.i.id);
                   const outcome = step === "launch" ? "launched" : step === "dismiss" ? "dismissed" : step === "restore" ? "restored" : "gone";
-                  const wordDone = doneWord.current.get(r.i.id) ?? r.now ?? (dismissed ? "restored" : "gone");
+                  const wordDone = wordFor(r);
                   return (
                     <GoneRow
                       key={r.i.id}
@@ -2013,10 +2016,10 @@ export function NewIssues() {
                     cards={J.cards}
                     rows={visibleRows}
                     kinds={J.kinds}
-                    senseBy={sense?.by}
+                    senseBy={J.by}
                     room={room}
                     undo={singleUndo}
-                    goneWords={doneWord.current}
+                    goneWords={goneWords}
                     onToggle={toggleSelect}
                     onActivate={setActiveId}
                     onStep={stepActive}
@@ -2097,7 +2100,7 @@ export function NewIssues() {
                 rows={visibleRows}
                 by={by}
                 kinds={J.kinds}
-                senseBy={sense?.by}
+                senseBy={J.by}
                 now={now}
                 busy={busy}
                 stale={resolvedActive?.stale ?? false}
@@ -2110,8 +2113,8 @@ export function NewIssues() {
                 cards={J.cards}
                 room={room}
                 undo={singleUndo}
-                gone={doneWord.current}
-                left={resolvedActive?.gone ? (doneWord.current.get(activeItem.id) ?? resolvedActive.now ?? (dismissed ? "restored" : "gone")) : null}
+                gone={goneWords}
+                left={resolvedActive?.gone ? wordFor(resolvedActive) : null}
                 onAct={act}
                 onStep={stepActive}
                 onSelectId={setActiveId}
