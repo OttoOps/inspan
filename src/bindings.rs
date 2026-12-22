@@ -76,6 +76,7 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     TypesafeKeyBody::export_all(&cfg)?;
     TypesafeKeyTest::export_all(&cfg)?;
     crate::components::Components::export_all(&cfg)?;
+    crate::components::drawbar::DrawbarReview::export_all(&cfg)?;
     UnriddenStatus::export_all(&cfg)?;
     UnriddenWorker::export_all(&cfg)?;
     UnriddenTest::export_all(&cfg)?;

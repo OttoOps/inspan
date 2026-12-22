@@ -16,6 +16,7 @@ import type { SettingsView } from "./generated/SettingsView";
 import type { TypesafeKeyStatus } from "./generated/TypesafeKeyStatus";
 import type { TypesafeKeyTest } from "./generated/TypesafeKeyTest";
 import type { Components } from "./generated/Components";
+import type { DrawbarReview } from "./generated/DrawbarReview";
 import type { UnriddenStatus } from "./generated/UnriddenStatus";
 import type { UnriddenTest } from "./generated/UnriddenTest";
 import type { UnriddenWorker } from "./generated/UnriddenWorker";
@@ -393,6 +394,11 @@ export interface ExceptionResult {
   detail?: string | null;
 }
 
+export type DrawbarRequest =
+  | { operation: "preview"; version: string }
+  | { operation: "apply" | "cancel"; id: string }
+  | { operation: "automatic"; enabled: boolean };
+
 export interface BoardApi {
   state(options?: RequestOptions): Promise<BoardState>;
   flow(options?: RequestOptions, refresh?: boolean): Promise<FlowView>;
@@ -464,6 +470,7 @@ export interface BoardApi {
   testTypesafeKey(): Promise<TypesafeKeyTest>;
   components(options?: RequestOptions): Promise<Components>;
   checkComponents(options?: RequestOptions): Promise<Components>;
+  manageDrawbar(request: DrawbarRequest): Promise<DrawbarReview | null>;
   updateInspan(version: string): Promise<UpdateStarted>;
   unridden(options?: RequestOptions): Promise<UnriddenStatus>;
   installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
@@ -557,6 +564,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     testTypesafeKey: () => http.request<TypesafeKeyTest>("POST", "/api/settings/typesafe-key/test"),
     components: (options) => http.get<Components>("/api/settings/components", options),
     checkComponents: (options) => http.request<Components>("POST", "/api/settings/components/check", { ...options, body: {} }),
+    manageDrawbar: (body) => http.request<DrawbarReview | null>("POST", "/api/settings/components/drawbar", { body }),
     updateInspan: (version) => http.request<UpdateStarted>("POST", "/api/settings/components/inspan", { body: { version } }),
     unridden: (options) => http.get<UnriddenStatus>("/api/settings/unridden", options),
     installUnridden: (model, quant) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/install", { body: { model, quant } }),
