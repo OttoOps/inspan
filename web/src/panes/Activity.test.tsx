@@ -91,6 +91,35 @@ describe("Activity pane", () => {
     expect(msg).toHaveAttribute("title", "waiting on widgets#12");
   });
 
+  it("keeps the impact of a failure visible in the latest update", async () => {
+    const entry = ev("m8", "widgets#9", "th-9", "Import failed. The staging database is offline. Production is still serving traffic.", 1);
+    await mount(feed(entry));
+    expect(rows()[0]!.querySelector(".af-msg")).toHaveTextContent("Production is still serving traffic.");
+  });
+
+  it("opens a long update even without earlier messages, including references after the preview", async () => {
+    const entry = ev("m7", "widgets#9", "th-9", "Import failed. The staging database is still offline. The fix depends on [[ticket:widgets#12]].", 1);
+    const { user } = await mount(feed(ev("m9", "widgets#12", "th-12", "All tests passed.", 0), entry));
+    const toggle = screen.getByRole("button", { name: "Show full update from widgets#9" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(rows()[1]!.querySelector(".af-msg")).toHaveTextContent("Import failed.");
+    await user.click(toggle);
+    expect(rows()[1]!.querySelector(".af-msg")).toHaveTextContent("The fix depends on widgets#12.");
+    expect(rows()[1]!.querySelector('[data-ref="ticket"]')).toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
+  });
+
+  it("does not cut a worker reference in half or infer a result from a partial clause", async () => {
+    const entry = ev("m8", "widgets#9", "th-9", "Still waiting for the scheduled verification of [[worker:#9 PR 2/3]] after yesterday's release.", 1);
+    await mount(feed(ev("m9", "widgets#12", "th-12", "All tests passed.", 0), entry));
+    const msg = rows()[1]!.querySelector(".af-msg")!;
+    expect(msg.textContent).not.toMatch(/\[\[|\]\]/);
+    expect(msg).toHaveTextContent(/Still waiting/);
+    expect(screen.getByRole("button", { name: "Show full update from widgets#9" })).toBeVisible();
+  });
+
   it("holds new events while scrolled away from the live edge, then shows them on request", async () => {
     const { emit } = await mount(feed(...BASE));
     const el = list();

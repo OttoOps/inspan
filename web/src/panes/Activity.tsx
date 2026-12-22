@@ -1,12 +1,17 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { cardThread } from "../api/board";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { Icon } from "../layout/icons";
 import { useGlide } from "../layout/glide";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useBoard } from "../store/react";
-import { activityLabel, feedHead, feedKey, feedOf, holdFeed, pool, whoOf, type FeedEntry, type FeedGroup } from "./activity";
+import { activityLabel, feedHead, feedKey, feedOf, holdFeed, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
 import { ActivityLead } from "./ActivityLead";
+import { AskLink, askTone, useAskJump } from "./AskLink";
+import { useAttention } from "./attention";
 import { digest, feedTime, isFresh, isRoutine, routineText, sinceOf } from "./digest";
 import { useFeedVisit } from "./feedVisit";
 import { AGE_TICK_MS, useNow } from "./hooks";
@@ -34,13 +39,24 @@ function When({ f, now }: { f: FeedEntry; now: number }) {
   );
 }
 
-function Line({ f, sub }: { f: FeedEntry; sub: string }) {
+function Line({ f, sub, from, lead = false }: { f: FeedEntry; sub: string; from?: string; lead?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
   const text = feedHead(f.head, sub);
+  const preview = from ? updatePreview(text, lead) : text;
+  const full = f.head?.trim() || text;
+  const more = text !== preview || full.length > text.length + 14;
   return (
     <RefTime at={f.iso}>
-      <p className="af-msg" title={plain(f.head ?? "") || undefined}>
-        <RefText text={text} />
-      </p>
+      <div className="af-update">
+        <p className="af-msg" title={plain(f.head ?? "") || undefined}>
+          <RefText text={expanded ? full : preview} />
+        </p>
+        {more ? (
+          <button type="button" className="af-expand" aria-label={`${expanded ? "Collapse" : "Show full"} update from ${from ?? f.label ?? "board"}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <Icon name={expanded ? "collapse" : "expand"} small />
+          </button>
+        ) : null}
+      </div>
     </RefTime>
   );
 }
@@ -84,9 +100,12 @@ interface RowProps {
   onFlip: (g: FeedGroup) => void;
   arrive: boolean;
   fresh: boolean;
+  latest: boolean;
+  request: PlacedCard | undefined;
+  jump: ReturnType<typeof useAskJump>;
 }
 
-function Row({ g, tickets, now, open, onFlip, arrive, fresh }: RowProps) {
+function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, jump }: RowProps) {
   const { inspect } = useInspector();
   const board = useBoard((s) => s.board);
   const names = useSense()?.names;
@@ -100,8 +119,9 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh }: RowProps) {
   const at = board && t ? ticketRef(refIndex(board), t) : null;
   return (
     <li className="af-row" data-key={g.key} data-fresh={fresh ? "" : undefined} data-arrive={arrive ? "" : undefined}>
+      <When f={f} now={now} />
       <span className="af-mk" title={at?.word}>
-        {at ? <Mark state={at.mk} word={at.word} /> : null}
+        {at ? <Mark state={at.mk} word={at.word} /> : <Icon name="activity" small />}
       </span>
       <div className="af-1">
         {title ? <span className="af-name">{short ? <ShortName full={title} short={short} /> : <TaskTitle text={title} />}</span> : null}
@@ -121,9 +141,9 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh }: RowProps) {
             {ticket}
           </span>
         )}
-        <When f={f} now={now} />
+        {request ? <AskLink card={request} target={ticket} jump={jump} /> : null}
       </div>
-      <Line f={f} sub={sub} />
+      <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={latest || (!!request && askTone(request) === "fail")} />
       {(sub && sub !== ONLY_PR) || n || (f.kind === "note" && activityLabel(f.activity)) ? (
         <div className="af-2">
           <Doing f={f} />
@@ -161,6 +181,16 @@ export function Activity() {
   const groups = digest(feed.filter((f) => !isRoutine(f)), base.current ?? new Set());
   const [opened, setOpened] = usePaneMemory<readonly string[]>("activity:open", NO_OPEN);
   const [said, setSaid] = useState("");
+  const jump = useAskJump(setSaid);
+  const due = useAttention()?.due;
+  const requests = useMemo(() => {
+    const byTicket = new Map<string, PlacedCard | undefined>();
+    for (const card of due ?? []) {
+      const id = cardThread(card);
+      if (id && filter.card(card)) byTicket.set(id, byTicket.has(id) ? undefined : card);
+    }
+    return byTicket;
+  }, [due, filter]);
   const edge = useLiveEdge<HTMLOListElement>();
   const shown = useRef<readonly FeedGroup[] | null>(null);
   const sig = useRef<string | null>(null);
@@ -247,12 +277,15 @@ export function Activity() {
               {i > 0 && i === cut ? <li className="af-then">Earlier</li> : null}
               <Row
                 g={g}
+                request={g.ticket ? requests.get(g.ticket) : undefined}
+                jump={jump}
                 tickets={tickets}
                 now={now}
                 open={g.rows.some((r) => openSet.has(feedKey(r)))}
                 onFlip={flip}
                 arrive={arriving.has(g.key)}
                 fresh={isFresh(g, since)}
+                latest={i === 0}
               />
             </Fragment>
           ))}

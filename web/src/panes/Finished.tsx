@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
-import { changeNum, changeRef, forgeTag } from "../forge";
+import { changeRef, forgeTag } from "../forge";
 import { ticketIds } from "../inspector/model";
 import { IdChips } from "../inspector/parts";
 import { useRevealPane } from "../layout/nav";
@@ -105,7 +105,7 @@ function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
   const tag = forgeTag(chip.pr.url);
   return (
     <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
-      <Mark state={chip.mark} word={`${changeNum(chip.pr)} ${chip.word}`} pill />
+      <Mark state={chip.mark} word={`${changeRef(chip.pr)} ${chip.word}`} />
     </a>
   );
 }
@@ -151,6 +151,9 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
   const target: InspectTarget | null = t.thread ? { kind: "ticket", key: t.thread, worker: null } : null;
   const title = titleOf(t);
   const at = lastAt(t, []);
+  const ids = ticketIds(t);
+  const change = prChip(t.pr);
+  const related = ids?.pr && ids.pr.url === change?.pr.url ? { ...ids, pr: null } : ids;
   return (
     <div
       role="listitem"
@@ -174,9 +177,9 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
           <span className="fin-t">{title}</span>
         ) : null}
         <span className="fin-ids">
-          <IdChips ids={ticketIds(t)} owner={t.label} />
+          <IdChips ids={related} owner={t.label} />
         </span>
-        <Pr chip={prChip(t.pr)} owner={t.label} />
+        <Pr chip={change} owner={t.label} />
       </div>
       <span className="fin-age num" title={at.iso ?? at.local ?? undefined}>
         {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
@@ -601,7 +604,7 @@ export function Finished() {
             type="search"
             className="fin-input"
             data-reload-safe=""
-            placeholder="Search finished tickets, settled tickets and asks"
+            placeholder="Search finished work"
             autoComplete="off"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -628,7 +631,6 @@ export function Finished() {
         {tab === "done" ? (
           <>
             <div className="fin-sub">
-              {done.length ? <p className="meta">Finished tickets wait here until you settle them.</p> : null}
               {canSettleAll(board) ? (
                 <Busy k="settleDone:" ctx={ctx} text="Settle all done" aria="Settle all done" onGo={() => ctx.archive("settleDone:", { kind: "settleDone" }, settledWord, "Settle all done")} />
               ) : null}

@@ -75,9 +75,10 @@ describe("Finished pane", () => {
     const tree = [ticket(12, { done: true, pr: pr(81, { state: "merged" }), parentIssue: "acme/widgets#100" })];
     await mount(archive({ tree }));
     const row = within(doneList()).getAllByRole("listitem")[0]!;
-    expect(row.querySelector(".fin-ids")).toHaveTextContent("#12·PR #81·of #100");
+    expect(row.querySelector(".fin-ids")).toHaveTextContent("#12·of #100");
     expect(within(row).getByRole("link", { name: "Issue acme/widgets#12 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
-    expect(within(row).getByRole("link", { name: "PR #81 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    expect(row.querySelectorAll('a[href="https://github.com/acme/widgets/pull/81"]')).toHaveLength(1);
+    expect(within(row).getByRole("link", { name: "PR #81 merged for widgets#12" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
     expect(within(row).getByRole("link", { name: "Parent issue acme/widgets#100 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/100");
   });
 
