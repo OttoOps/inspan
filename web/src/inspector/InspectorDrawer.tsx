@@ -104,6 +104,7 @@ import { useOpenRun } from "../graph/RunDialog";
 import { useTraceOnGraph } from "../graph/trace";
 import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
 import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, RefuseContext, Sec, T3Link, type Disclosure } from "./parts";
+import { growFrom, settleIn } from "../layout/grow";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import "./inspector.css";
@@ -1422,7 +1423,7 @@ function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {
 }
 
 export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: InspectorDrawerProps) {
-  const { current, inspect, close } = useInspector();
+  const { current, rose, inspect, close } = useInspector();
   const store = useBoardStore();
   const now = useNow(AGE_TICK_MS);
   const view = useDispatch(now);
@@ -1505,6 +1506,10 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
 
   useLayoutEffect(() => {
     if (!fresh || !opened) return;
+    const from = rose.current;
+    rose.current = null;
+    if (from && dialog.current && !wasOpen.current && !dockedRef.current) growFrom(dialog.current, from);
+    else if (from) settleIn(body.current);
     wasOpen.current = true;
     setErr(null);
     for (const [k, v] of msgs.current) if (v.state === "error") msgs.current.delete(k);
