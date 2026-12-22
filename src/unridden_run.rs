@@ -799,7 +799,7 @@ impl Manager {
         detach(async move {
             let _ops = m.runtime().ops.lock().await;
             let stale = |p: &Process| {
-                m.launch_spec_for(cfg.effective_server())
+                m.launch_spec_for(m.configured_server(&cfg))
                     .is_none_or(|spec| !runs(&spec, p) || p.prepared != spec.prepared(&cfg))
             };
             match m.runtime().snapshot() {
@@ -827,7 +827,7 @@ impl Manager {
         match self.runtime().snapshot() {
             (Phase::Idle | Phase::Contended, _) => detach(self.clone().start_if_idle(cfg.clone())).await,
             (Phase::Ready | Phase::Starting, Some(p))
-                if self.launch_spec_for(cfg.effective_server()).is_some_and(|s| s.prepared(cfg) != p.prepared) =>
+                if self.launch_spec_for(self.configured_server(cfg)).is_some_and(|s| s.prepared(cfg) != p.prepared) =>
             {
                 detach(self.clone().restart_if(p.launch_id, cfg.clone())).await;
             }
@@ -894,7 +894,7 @@ impl Manager {
             let running = m.runtime().snapshot().1;
             let status = m.activate(&model).await?;
             if let Some(p) = running
-                && m.launch_spec_for(cfg.effective_server()).is_none_or(|s| !runs(&s, &p))
+                && m.launch_spec_for(m.configured_server(&cfg)).is_none_or(|s| !runs(&s, &p))
             {
                 m.runtime().stop_current(Phase::Idle).await;
                 let cfg = m.live_config().map_or(cfg, |c| c.decisions.unridden.clone());
@@ -1105,7 +1105,7 @@ impl Manager {
         usage: WorkerUse,
         gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Asked {
-        let Some(spec) = self.launch_spec_for(cfg.effective_server()) else {
+        let Some(spec) = self.launch_spec_for(self.configured_server(cfg)) else {
             if let (Phase::Ready, Some(p)) = self.runtime().snapshot()
                 && !matches!(usage, WorkerUse::Test(_))
             {
@@ -1241,7 +1241,7 @@ impl Manager {
         let latency = began.elapsed();
         let moved = prepared.as_ref().is_some_and(|(_, day)| self.render_day() != *day)
             || self.runtime().current_launch() != Some(p.launch_id)
-            || self.launch_spec_for(cfg.effective_server()).is_none_or(|spec| !runs(&spec, &p));
+            || self.launch_spec_for(self.configured_server(cfg)).is_none_or(|spec| !runs(&spec, &p));
         let answered = match answered {
             _ if moved => Err(DecideError::Stale),
             Err(DecideError::Unavailable { reason }) if reason == WRONG_WEIGHTS || reason == BACKEND_DOWN => {
@@ -1280,10 +1280,15 @@ impl Manager {
 
     async fn stop_if_uninstalled(self: Arc<Self>, launch_id: u64, cfg: UnriddenRunConfig) {
         let _ops = self.runtime().ops.lock().await;
-        let server = self.live_config().map_or(cfg.effective_server(), |c| c.decisions.unridden.effective_server());
-        if self.runtime().current_launch() == Some(launch_id) && self.launch_spec_for(server).is_none() {
+        if self.runtime().current_launch() == Some(launch_id)
+            && self.launch_spec_for(self.configured_server(&cfg)).is_none()
+        {
             self.runtime().stop_current(Phase::Idle).await;
         }
+    }
+
+    fn configured_server(&self, cfg: &UnriddenRunConfig) -> UnriddenServer {
+        self.live_config().map_or(cfg.effective_server(), |c| c.decisions.unridden.effective_server())
     }
 
     async fn fail_if(self: Arc<Self>, launch_id: u64, why: String) {
@@ -1394,6 +1399,13 @@ pub(crate) struct Sent {
 pub(crate) struct Asked {
     result: Result<(String, BTreeMap<String, Verdict>), DecideError>,
     sent: Option<Sent>,
+}
+
+#[cfg(feature = "test-faults")]
+impl Manager {
+    pub async fn hold_worker_ops(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.runtime().ops.lock().await
+    }
 }
 
 impl Asked {

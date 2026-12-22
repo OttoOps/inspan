@@ -1780,6 +1780,45 @@ mod linked {
     }
 
     #[tokio::test]
+    async fn a_queued_stop_keeps_a_worker_the_live_server_can_run() {
+        let (l, dir) = linked_setup(r#"shift; exec "$0" "$@""#, false, GEMMA_API_MODEL, false, false).await;
+        let f = &l.f;
+        std::fs::write(dir.join("control.json"), json!({ "modelId": GEMMA_API_MODEL }).to_string()).unwrap();
+        let original = ready(&l).await;
+        crate::unridden::set_server(f, UnriddenServer::Python).await;
+        let held = f.manager.hold_worker_ops().await;
+        assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
+        tokio::task::yield_now().await;
+        crate::unridden::set_server(f, UnriddenServer::Linked).await;
+        drop(held);
+        tokio::task::yield_now().await;
+        let after = {
+            let _queued = f.manager.hold_worker_ops().await;
+            f.manager.worker()
+        };
+        assert_eq!((after.state, after.pid), (WorkerState::Ready, original.pid), "{after:?}");
+        assert_eq!(native_launches(&dir).len(), 1);
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_arrives_after_a_server_switch_is_dropped_as_stale() {
+        let l = Local::new(UnriddenRunConfig::default()).await;
+        let f = &l.f;
+        ready(&l).await;
+        control(f, json!({ "delayMs": 800 }));
+        let app = f.h.app.clone();
+        let asked = tokio::spawn(async move { app.wf.decide(ask()).await });
+        until_requests(f, 2).await;
+        crate::unridden::set_server(f, UnriddenServer::Linked).await;
+        assert_eq!(asked.await.unwrap().unwrap_err(), DecideError::Stale);
+        assert_eq!(f.h.app.wf.api_usage("unridden", None).unwrap().outcomes.get("stale"), Some(&1));
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
     async fn a_server_switch_replaces_the_running_worker_on_the_next_start() {
         let keys = tempfile::tempdir().unwrap();
         let script = r#"case "$1" in */venv/bin/python) exec "$@";; esac; shift; exec "$0" "$@""#;
