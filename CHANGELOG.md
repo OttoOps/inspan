@@ -7,6 +7,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0](https://github.com/OttoOps/inspan/compare/v1.1.0...v1.2.0) - 2026-12-22
+
+### Added
+
+- split blockers from decisions in slots
+- name each view beside its keys
+- ask Merge early while checks still run
+- trace live ticket changes across Dispatch
+- shorten update and done notices
+- group shortcuts by what they do
+- lead the slots panel with room left
+- grow menus from what opened them
+- give the light theme its own depth
+- ask each row's real question
+- show report facts and Ask cost at launch
+- say what a quiet board is doing
+- lead a ticket's drawer with its decision
+- show what a launch will do before it runs
+- color each slot cell by its ticket
+- put the phone board within thumb reach
+- trace flow slots and issue dependencies
+- *(triage)* sort reports at mail speed
+- *(activity)* tell activity as a time story
+- *(board)* set one ink system for type and state
+- *(board)* dense ticket rows with a journey
+- step the next decision into place
+- show the evidence on each decision
+
+### Fixed
+
+- *(phone)* keep Glance's question whole at 640px
+- keep popovers on screen as they grow
+- *(web)* darken quiet Triage text on tints
+- *(web)* outline the key hint on Launch
+- *(web)* fit long verdicts in Up next rows
+- say a ticket's span without cutting it off
+- raise light and custom theme contrast
+- *(menu)* place menus by their full size
+- keep the PR link off a row's Merge button
+- *(web)* fit issue rows in a narrow dock
+- say what a filter hides in every pane offline
+- keep drawer buttons put as its head grows
+- *(web)* clip a shut story's hidden marks
+- say what a filter hides while offline
+- ask the card's own question in its drawer
+- hold the drawer still when a card leaves
+- open Launch with a draft and no flow
+- keep a draft pull request grey on a decision
+- *(triage)* keep faded facts off row actions
+- *(phone)* fit the section sheet when short
+- *(phone)* stop side scroll as sections slide
+- *(queue)* hold the lead still on first read
+- *(needs)* keep a card in place after Undo
+- *(prs)* keep View decision clear of the PR link
+- *(triage)* raise contrast of the Launch key
+- *(triage)* keep row actions under the pointer
+- count one hidden decision in the singular
+- focus Search when a filter hides a card
+- raise low contrast in Triage and Activity
+- *(triage)* show row actions that hold the focus
+- *(triage)* act on the row a press started on
+- hold row heights after story toggles
+- reserve space for held phone updates
+- raise stalled issue label contrast
+- hold phone decisions clear of notices
+- keep Workspace Launch neutral
+- fit answers on short desktop screens
+- mark a failing pull request red in text
+- show a blocker's place in red
+- say how long a ticket's stage took
+- mark a break only when the board was quiet
+- tell open pull requests from running ones
+- say how long a ticket has been silent
+- keep amber off the phone's Launch
+- age a gated pull request by its wait
+- fit every initiative under six decisions
+- teach each mark where its count shows
+- slim the filter pills on touch
+- tighten Activity rows and lead with trouble
+- *(pools)* move a limited thread only once
+
+### Other
+
+- measure the board once it settles
+- skip clipped words, ask while checks run
+- probe the slots panel and drawer
+- say issues left on a decision
+- clearer Launch input and one-off button
+- say where a phone shows the version
+- follow the shorter phone board
+- keep phone rows to two lines
+- follow the phone bar and sheets
+- drop the boxes on a quiet board
+- share the compact flow slot grid
+
 ## [1.1.0](https://github.com/OttoOps/inspan/compare/v1.0.0...v1.1.0) - 2026-12-22
 
 ### Added
