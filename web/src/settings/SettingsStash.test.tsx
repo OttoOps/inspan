@@ -93,6 +93,7 @@ describe("Settings drafts across a refused session", () => {
     await first.emit();
     await user.click(screen.getByRole("button", { name: "Open settings" }));
     await user.click(within(dialog()).getByRole("tab", { name: "Launches" }));
+    await user.click(await within(region("Ticket launches")).findByRole("button", { name: "Change" }));
     const effort = await within(region("Ticket launches")).findByRole("combobox", { name: "Effort" });
     await waitFor(() => expect(effort).not.toBeDisabled());
     await user.selectOptions(effort, "low");
@@ -171,6 +172,7 @@ describe("Settings drafts across a refused session", () => {
     await second.emit();
     expect(document.getElementById("settings-dlg")).toHaveAttribute("open");
     await user.click(within(dialog()).getByRole("tab", { name: "Launches" }));
+    await user.click(await within(region("Ticket launches")).findByRole("button", { name: "Change" }));
     const effort = await within(region("Ticket launches")).findByRole("combobox", { name: "Effort" });
     await waitFor(() => expect(effort).not.toBeDisabled());
     expect(document.getElementById("settings-status")).toBeEmptyDOMElement();

@@ -126,6 +126,7 @@ export function SettingsDialog() {
   const [flowHome] = useState(() => document.createElement("div"));
   const [opens, setOpens] = useState(0);
   const [wfReset, setWfReset] = useState(0);
+  const [jumpPicker, setJumpPicker] = useState<{ slot: ModelSlot; seq: number } | null>(null);
   const [wasOpen, setWasOpen] = useState(false);
   if (settings.open !== wasOpen) {
     setWasOpen(settings.open);
@@ -156,6 +157,11 @@ export function SettingsDialog() {
 
   const goTo = (d: Destination) => {
     if (d.field !== undefined) return m.goTo(d.field);
+    const match = d.sec === "launches" ? d.selector?.match(/\[data-picker="(ticket|worker|ask)"\]/) : null;
+    if (match) {
+      const slot = match[1] as ModelSlot;
+      setJumpPicker((prev) => ({ slot, seq: (prev?.seq ?? 0) + 1 }));
+    }
     jump.current = d.selector ?? ".conf-title";
     m.showSection(d.sec);
   };
@@ -432,11 +438,14 @@ export function SettingsDialog() {
       <>
         {head()}
         <div id="settings-models">
-          <h3>Launch models</h3>
-          <p className="meta">These defaults apply to everyone on the board. Save each model separately.</p>
-          <div ref={hostFor(pickerHome)} />
+          <div className="md-zone is-shared">
+            <div className="md-zone-head">
+              <h3>Launch models</h3>
+            </div>
+            <div ref={hostFor(pickerHome)} />
+          </div>
           <section
-            className="conf-panel"
+            className="conf-panel md-zone is-personal"
             aria-labelledby="settings-browser-h"
             onFocus={(e) => {
               browserFocus.current = e.target.id || null;
@@ -446,10 +455,13 @@ export function SettingsDialog() {
             }}
           >
             <h3 id="settings-browser-h" tabIndex={-1}>This browser</h3>
-            <BrowserPrefs onThemes={toThemes} />
+            <BrowserPrefs />
           </section>
-          <section className="conf-panel" aria-labelledby="settings-themes-h">
-            <h3 id="settings-themes-h" tabIndex={-1}>Themes</h3>
+          <section className="conf-panel md-zone is-shared" aria-labelledby="settings-themes-h">
+            <div className="md-zone-head">
+              <h3 id="settings-themes-h" tabIndex={-1}>Themes</h3>
+              <span className="md-scope-tag">Shared board</span>
+            </div>
             {themesPanel(true)}
           </section>
         </div>
@@ -626,6 +638,8 @@ export function SettingsDialog() {
               <ModelPickers
                 full={full}
                 focus={full || compact || settings.section === "themes" ? picker : (picker ?? "ticket")}
+                expand={!!picker}
+                jump={jumpPicker}
                 opened={opens}
                 askHeld={askHeld}
                 onEditState={onEditState}

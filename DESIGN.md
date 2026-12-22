@@ -297,6 +297,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Amber note on a typed line in Launch | It will start, but check this first: it may overlap a running ticket, is blocked, is closed or finished once |
 | `At once` on an Ask tile | The board answers this itself, with no thread |
 | Pins beside `merged` on a calm board | Merges (green, tall) and launches (blue, short) across the last hour in true time |
+| Bar with a vertical tick beside a launch model's readiness | Remaining usage on that instance (green ready, amber at reserve, red over limit), with the tick at its reserve threshold |
 
 ## Typography
 
