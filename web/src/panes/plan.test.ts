@@ -297,6 +297,11 @@ describe("forecast and placement", () => {
     const capped = (heldBy: "tickets" | "execution") => ({ ...v, capacity: { ...base, free: 0, heldBy } });
     expect(cast(capped("execution"), 3, 1).launch.summary).toMatch(/^Skips the wait for a worker slot · /);
     expect(cast(capped("tickets"), 0, 1).launch.summary).toBe("Starts with no launch card · 0 slots free (will be refused)");
+    const bothFull = { ...v, capacity: { ...base, free: 0, heldBy: "flow" as const, tickets: { used: 4, cap: 4, free: 0 } } };
+    expect(cast(bothFull, 0, 1).launch.summary).toBe("Starts with no launch card · 0 slots free (will be refused)");
+    expect(cast(bothFull, null, 1).launch.summary).toMatch(/^Starts with no launch card · /);
+    expect(cast(bothFull, null).lead.sub).toBe("The queue waits for a flow slot.");
+    expect(cast(view({ maxTickets: 2, active: 2, free: 0 }), 0, 1).launch.summary).toBe("Starts with no launch card · 0 slots free (will be refused)");
   });
 
   it.each([
