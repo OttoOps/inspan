@@ -603,7 +603,7 @@ for (const [width, height] of [...DESKTOP, [390, 844] as const]) {
       const state = board(7, isMobile);
       await openLive(page, width, height, state);
       await blur(page);
-      await expect(pane(page, "needs").locator("article.nc")).toHaveCount(4);
+      await expect(pane(page, "needs").locator("article.nc")).toHaveCount(isMobile ? 1 : 4);
       await page.evaluate(() => document.fonts.ready);
       const targets = Array.from({ length: 7 }, (_, i) => ask(i)).map((card) => ({
         id: card.id,

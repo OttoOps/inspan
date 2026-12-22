@@ -85,7 +85,7 @@ export const ASKS_BY_COUNT = {
 
 export const TARGETS = [
   { id: "c1", line: "Merge PR acme/storefront#807?", answers: ["merge", "hold"] },
-  { id: "c2", line: "Your call on issue acme/console#985", answers: [DUPLICATE, "launch anyway", "hold"] },
+  { id: "c2", line: "issue acme/console#985", answers: [DUPLICATE, "launch anyway", "hold"] },
 ];
 
 export function evidenceTree() {
