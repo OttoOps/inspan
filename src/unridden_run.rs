@@ -975,6 +975,9 @@ impl Manager {
             Ok(probe) => probe,
             Err(why) => return Spawned::Refused(why),
         };
+        if let Err(why) = self.verify_worker(&spec.runtime, &spec.worker).await {
+            return Spawned::Refused(format!("Sidepull worker mismatch: {why:#}. Repair Local in Settings."));
+        }
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
         let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
         let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
@@ -1079,6 +1082,7 @@ impl Manager {
         if self.runtime().current_launch() != Some(p.launch_id) {
             return;
         }
+        let ready = checked.is_ok();
         match checked {
             Ok(_) if self.launch_spec().is_none_or(|spec| !runs(&spec, &p)) => {
                 self.runtime().stop_current(Phase::Idle).await;
@@ -1096,6 +1100,13 @@ impl Manager {
                 self.runtime().stop_current(Phase::Failed(why)).await;
             }
         }
+        drop(_ops);
+        self.schedule_pair_check(ready);
+    }
+
+    fn schedule_pair_check(self: &Arc<Self>, ready: bool) {
+        let manager = self.clone();
+        tokio::spawn(async move { manager.check_pair(ready).await });
     }
 
     /// Answers one bounded question set on the running worker by `deadline`. It never starts the worker inside the

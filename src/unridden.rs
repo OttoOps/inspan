@@ -21,6 +21,8 @@ use crate::unridden_run::{
     clear_launch_dir, detach, launch_dir_pid, pick_device, worker_memory_refusal,
 };
 
+pub mod pair;
+
 pub const LOCK_TRIES: u32 = 20;
 const LOCK_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 const FOLDER: &str = "unridden";
@@ -1489,6 +1491,76 @@ impl Manager {
     /// Installs `quant` of `model` and makes it active when no other installed model is. Without `quant`, it keeps
     /// the quant the record names when the worker's device runs it, repairing its files if need be, or else picks one
     /// for that device. It refuses a quant that device can't run before downloading anything.
+    async fn checked_plan(&self, pin: &Model, asked: Option<Quant>, free: u64) -> Result<(Plan, Record), Refused> {
+        let cfg = self.worker_config();
+        let server = cfg.effective_server();
+        let mut probe = self.host.probe(&self.root).await;
+        if let Some(why) = self.refusal(&probe, server) {
+            return Err(Refused::Unsupported(why));
+        }
+        let Some(free) = probe.free.map(|now| now.min(free)) else {
+            return Err(Refused::NoSpace(format!(
+                "inspan could not read the free disk space in {}, so it downloaded nothing",
+                self.root.display()
+            )));
+        };
+        let rec = self.load_record()?;
+        let caps = self
+            .install_capabilities(&mut probe, &cfg.device, self.runtime_ready_for(&rec, server).map(|rt| rt.flavor))
+            .await
+            .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
+        let quant = match asked {
+            Some(q) => q,
+            None => {
+                let kept = rec.models.get(&pin.id).and_then(|m| m.quant(pin)).filter(|q| caps.meets(q.requires));
+                kept.or_else(|| pin.pick(caps)).cloned().ok_or_else(|| {
+                    Refused::Unsupported(format!(
+                        "no quant of {} runs on {} here. Nothing was downloaded.",
+                        pin.name,
+                        caps.describe()
+                    ))
+                })?
+            }
+        };
+        if let Some(why) = Self::hardware_refusal(pin, &quant, caps) {
+            return Err(Refused::Unsupported(format!("{why} Nothing was downloaded.")));
+        }
+        if let Some(why) = self.memory_refusal(pin, &quant, &probe, caps) {
+            return Err(Refused::Unsupported(why));
+        }
+        for dir in [DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
+            if linked(&dir) {
+                return Err(Refused::Unsupported(format!(
+                    "{} is a link. Only the models folder may be a link, so that removing Sidepull can find every \
+                     file inspan wrote. Nothing was downloaded.",
+                    dir.display()
+                )));
+            }
+        }
+        for dir in [MODELS, DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
+            if !same_disk(&dir, &self.root) {
+                return Err(Refused::Unsupported(format!(
+                    "{} is not a folder inspan can read and write on the same disk as {}, so inspan can't install into it. Nothing was \
+                     downloaded.",
+                    dir.display(),
+                    self.root.display()
+                )));
+            }
+        }
+        let plan = self.plan(&rec, pin, &quant, &probe, server);
+        let need = self.room(&plan);
+        if need > free {
+            return Err(Refused::NoSpace(format!(
+                "installing {} needs about {} of free disk space in {}, and it has {}. Nothing was downloaded.",
+                label(pin, &quant),
+                gigabytes(need),
+                self.root.display(),
+                gigabytes(free)
+            )));
+        }
+        Ok((plan, rec))
+    }
+
     pub async fn install(self: &Arc<Self>, model: &str, quant: Option<&str>) -> Result<UnriddenStatus, Refused> {
         let pin = self.manifest.model(model).cloned().ok_or_else(|| Refused::UnknownModel(model.into()))?;
         let asked = match quant {
@@ -1513,72 +1585,7 @@ impl Manager {
         let Some(folder) = self.try_lock().await? else {
             return Err(Refused::Busy);
         };
-        let cfg = self.worker_config();
-        let server = cfg.effective_server();
-        let mut probe = self.host.probe(&self.root).await;
-        if let Some(why) = self.refusal(&probe, server) {
-            return Err(Refused::Unsupported(why));
-        }
-        let Some(free) = probe.free.map(|now| now.min(free)) else {
-            return Err(Refused::NoSpace(format!(
-                "inspan could not read the free disk space in {}, so it downloaded nothing",
-                self.root.display()
-            )));
-        };
-        let rec = self.load_record()?;
-        let caps = self
-            .install_capabilities(&mut probe, &cfg.device, self.runtime_ready_for(&rec, server).map(|rt| rt.flavor))
-            .await
-            .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
-        let quant = match asked {
-            Some(q) => q,
-            None => {
-                let kept = rec.models.get(&pin.id).and_then(|m| m.quant(&pin)).filter(|q| caps.meets(q.requires));
-                kept.or_else(|| pin.pick(caps)).cloned().ok_or_else(|| {
-                    Refused::Unsupported(format!(
-                        "no quant of {} runs on {} here. Nothing was downloaded.",
-                        pin.name,
-                        caps.describe()
-                    ))
-                })?
-            }
-        };
-        if let Some(why) = Self::hardware_refusal(&pin, &quant, caps) {
-            return Err(Refused::Unsupported(format!("{why} Nothing was downloaded.")));
-        }
-        if let Some(why) = self.memory_refusal(&pin, &quant, &probe, caps) {
-            return Err(Refused::Unsupported(why));
-        }
-        for dir in [DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
-            if linked(&dir) {
-                return Err(Refused::Unsupported(format!(
-                    "{} is a link. Only the models folder may be a link, so that removing Sidepull can find every \
-                     file inspan wrote. Nothing was downloaded.",
-                    dir.display()
-                )));
-            }
-        }
-        for dir in [MODELS, DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
-            if !same_disk(&dir, &self.root) {
-                return Err(Refused::Unsupported(format!(
-                    "{} is not a folder inspan can read and write on the same disk as {}, so inspan can't install into it. Nothing was \
-                     downloaded.",
-                    dir.display(),
-                    self.root.display()
-                )));
-            }
-        }
-        let plan = self.plan(&rec, &pin, &quant, &probe, server);
-        let need = self.room(&plan);
-        if need > free {
-            return Err(Refused::NoSpace(format!(
-                "installing {} needs about {} of free disk space in {}, and it has {}. Nothing was downloaded.",
-                label(&pin, &quant),
-                gigabytes(need),
-                self.root.display(),
-                gigabytes(free)
-            )));
-        }
+        let (plan, rec) = self.checked_plan(&pin, asked, free).await?;
         let job = {
             let mut slot = self.job.lock().unwrap_or_else(|e| e.into_inner());
             if slot.as_ref().is_some_and(|j| j.running()) {
@@ -1589,7 +1596,7 @@ impl Manager {
                 view: Mutex::new(UnriddenJob {
                     id: crate::board::random_id(),
                     model: pin.id.clone(),
-                    quant: quant.id.clone(),
+                    quant: plan.quant.id.clone(),
                     stage: JobStage::Downloading,
                     artifact: None,
                     done: 0,
@@ -1664,7 +1671,7 @@ impl Manager {
         let current = self.current().map(|j| j.view().id);
         let free = self.worker_lease().ok().flatten();
         for name in managed(&self.root.join(RUNTIME), runtime_name).unwrap_or_default() {
-            let unused = Some(&name) != keep.as_ref();
+            let unused = Some(&name) != keep.as_ref() && !self.retained_for_update(&name);
             if free.is_some() && unused && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
                 let _ = std::fs::remove_dir_all(self.runtime_dir(&name));
             }

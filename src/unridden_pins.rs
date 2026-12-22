@@ -11,6 +11,24 @@ pub const NVFP4: &str = "nvfp4";
 
 const UNRIDDEN_VERSION: &str = "0.6.1";
 const UNRIDDEN_COMMIT: &str = "ce153f2d0e31637f65389f45e92e6204b3265935";
+pub(crate) fn worker_manifest(archive: &str) -> Option<&'static str> {
+    match archive {
+        "cdc4a4060eeadfc2596d3d045d0dfef91394dde737ad0af615b05499fa297f1c" => {
+            Some("4dbd1f3dce8c16aca81161adfa5ba1703cf2156316a1f962ac6f432292a41867")
+        }
+        "9062008619bc7bf711dad5cb09c7c3111ae4650e55f8b150814515661d4c208b" => {
+            Some("6bd624b04dc3db7cbee7f44d98626d86b3fbaa5d0607899ddfaacfbd902a6899")
+        }
+        "98464c8c2450084aa76f23cdbf3ef11d461b2a9c1b0c1bc9bf6136b3174fe604" => {
+            Some("4d6a1e61f39927676718c014342f6d180321bb64fc037c90f98a5562be2ef4a5")
+        }
+        "58ebfabd7737406d526dad300e7149ded1bdd247ab60bbe584c8c4cd516dea0f" => {
+            Some("6fd49c1dbf0a0e09f241c29733b0cd8d737af379870732a200f79553fd594b1a")
+        }
+        _ => None,
+    }
+}
+
 const UV_RELEASE: &str = "https://github.com/astral-sh/uv/releases/download/0.13.13";
 const WORKER_LICENSE: &str = "Apache-2.0 (Unridden), with llama.cpp (MIT)";
 const CUDA_WORKER_LICENSE: &str =
