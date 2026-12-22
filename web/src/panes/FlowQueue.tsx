@@ -26,6 +26,7 @@ import { usePaneMemory } from "./memory";
 import { MAP_FOCUS } from "./queueMap";
 import { useNodeTarget } from "./nodeTarget";
 import { ThreadLink } from "./NeedsYou";
+import { CalmPlate, useClearFilterAction } from "./Calm";
 import { safeUrl } from "./needs";
 import { useSteady } from "./steady";
 import {
@@ -601,6 +602,7 @@ export function FlowQueue() {
   const { inspect } = useInspector();
   const targetOf = useNodeTarget();
   const composer = useOptionalComposer();
+  const clearFilter = useClearFilterAction();
   const launchRef = composer?.launchRef;
   const [open, setOpen] = usePaneMemory(FLOW_OPEN_KEY, FLOW_OPEN);
   const [closedErr, setClosedErr] = usePaneMemory<string | null>("flow:closedErr", null);
@@ -746,14 +748,23 @@ export function FlowQueue() {
     return (
       <div ref={pane} className="fq-pane" data-read={read.kind}>
         {status}
-        {canSet ? (
-          <p className="pane-note fq-enable">
-            Enable the {FLOW_FORGE.name} queue
-            <button type="button" className="ni-btn fq-go" data-quiet="" data-setting="flow.maxTickets" onClick={(e) => openSetting("flow.maxTickets", e.currentTarget)}>
-              Set the flow ticket limit
-            </button>
-          </p>
-        ) : <p className="pane-note">{FLOW_OFF}</p>}
+        <CalmPlate
+          kind="empty"
+          size="compact"
+          icon="queue"
+          className="fq-enable"
+          title={canSet ? `Enable the ${FLOW_FORGE.name} queue` : FLOW_OFF}
+          detail={canSet ? "Auto-launch pulls ready issues into free slots." : undefined}
+          action={
+            canSet
+              ? {
+                  label: "Set the flow ticket limit",
+                  dataSetting: "flow.maxTickets",
+                  onClick: (el) => openSetting("flow.maxTickets", el),
+                }
+              : null
+          }
+        />
       </div>
     );
   }
@@ -858,8 +869,28 @@ export function FlowQueue() {
                 <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
+          ) : filter.on && v.queue.length ? (
+            <CalmPlate
+              kind="filtered"
+              size="inline"
+              className="fq-empty"
+              title="No ready issues match the filter."
+              meta={`${v.queue.length} hidden`}
+              action={clearFilter}
+            />
           ) : (
-            <p className="pane-note fq-empty">{filter.on && v.queue.length ? "No ready issues match the filter." : "No ready issues."}</p>
+            <CalmPlate
+              kind={v.running.length ? "clear" : "empty"}
+              size="inline"
+              icon="queue"
+              className="fq-empty"
+              title="No ready issues."
+              detail={
+                v.running.length
+                  ? `${v.running.length} flow ${v.running.length === 1 ? "ticket" : "tickets"} running.`
+                  : undefined
+              }
+            />
           )}
         </section>
         {v.blocked.length ? (

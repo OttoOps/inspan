@@ -26,6 +26,8 @@ import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
 import { titleOf, type Ticket } from "./tickets";
+import { CalmPlate, useClearFilterAction } from "./Calm";
+import { isBoardVirgin, offlineStamp } from "./calm";
 import "./activity.css";
 
 export type FinishedTab = "done" | "settled";
@@ -587,6 +589,12 @@ export function Finished() {
     done: filter.on || q.trim() ? `${done.length}/${allDone.length}` : allDone.length,
     settled: filter.on || q.trim() ? `${settled.length}/${board?.counts.settled ?? settledTotal}` : board?.counts.settled || settledTotal || "",
   };
+  const offline = useBoard((s) => s.connection !== "live");
+  const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
+  const flowData = useBoard((s) => s.flow.data);
+  const reveal = useRevealPane();
+  const clearFilter = useClearFilterAction();
+  const virgin = isBoardVirgin(board, flowData);
   const searching = q.trim() !== "";
   const doneEmpty = allDone.length ? `No finished tickets match ${searching ? "the search." : "the filter."}` : "Nothing to settle.";
   const settledEmpty = settledTotal ? "Nothing matches the filter." : "Nothing settled yet.";
@@ -662,13 +670,45 @@ export function Finished() {
             label="Done tickets"
             name="Done"
             empty={
-              board && !allDone.length ? (
-                <div className="fin-clear">
-                  <Mark state="done" word="caught up" />
-                  <p className="pane-note">{doneEmpty}</p>
-                </div>
+              !board ? (
+                <CalmPlate kind="loading" size="inline" title="Loading..." />
+              ) : offline && !allDone.length ? (
+                <CalmPlate kind="offline" size="inline" title="Offline. Finished work unconfirmed." meta={offlineStamp(lastLiveAt)} />
+              ) : allDone.length ? (
+                <CalmPlate
+                  kind="filtered"
+                  size="compact"
+                  title={doneEmpty}
+                  meta={`${allDone.length} hidden`}
+                  action={searching ? { label: "Clear search", onClick: () => setQ("") } : clearFilter}
+                />
+              ) : virgin ? (
+                <CalmPlate
+                  kind="empty"
+                  size="compact"
+                  icon="finished"
+                  title={doneEmpty}
+                  detail="Merged tickets appear here to review and settle."
+                />
               ) : (
-                <p className="pane-note">{board ? doneEmpty : "Loading..."}</p>
+                <div className="fin-clear cm-fin-clear">
+                  <Mark state="done" word="caught up" />
+                  <div className="cm-fin-body">
+                    <p className="pane-note">{doneEmpty}</p>
+                    {board.openTickets > 0 ? (
+                      <p className="cm-detail">{board.openTickets} open {board.openTickets === 1 ? "ticket" : "tickets"} in progress.</p>
+                    ) : null}
+                  </div>
+                  {settledTotal > 0 ? (
+                    <button type="button" className="cm-btn" onClick={() => pick("settled")}>
+                      Settled <span className="cm-btn-n num">{settledTotal}</span>
+                    </button>
+                  ) : board.openTickets > 0 ? (
+                    <button type="button" className="cm-btn" onClick={() => reveal("issues")}>
+                      Dispatch
+                    </button>
+                  ) : null}
+                </div>
               )
             }
             render={(t) => <DoneRow key={doneKey(t)} t={t} ctx={ctx} />}
@@ -682,7 +722,30 @@ export function Finished() {
             sig={`${q}|${filter.sig}`}
             label="Settled tickets and asks"
             name="Settled"
-            empty={<p className="pane-note">{board ? settledEmpty : "Loading..."}</p>}
+            empty={
+              !board ? (
+                <CalmPlate kind="loading" size="inline" title="Loading..." />
+              ) : offline && !settledTotal ? (
+                <CalmPlate kind="offline" size="inline" title="Offline. Settled archive unconfirmed." meta={offlineStamp(lastLiveAt)} />
+              ) : settledTotal ? (
+                <CalmPlate
+                  kind="filtered"
+                  size="compact"
+                  title={settledEmpty}
+                  meta={`${settledTotal} hidden`}
+                  action={searching ? { label: "Clear search", onClick: () => setQ("") } : clearFilter}
+                />
+              ) : (
+                <CalmPlate
+                  kind="empty"
+                  size="inline"
+                  icon="finished"
+                  title={settledEmpty}
+                  detail={allDone.length ? undefined : "Settled tickets and closed asks stay here."}
+                  action={allDone.length ? { label: "View done", count: allDone.length, onClick: () => pick("done") } : null}
+                />
+              )
+            }
             render={(it) => <SettledRow key={it.key} it={it} ctx={ctx} />}
           />
         )}

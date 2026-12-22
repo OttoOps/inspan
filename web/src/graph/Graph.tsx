@@ -51,6 +51,7 @@ import { useGraphModel } from "./summary";
 import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, LAUNCH_SEEN_KEY, launchable, livePick, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown, type GraphPick, type LaunchSeen } from "./select";
 import { BulkResult, SelBar, type SelField } from "./Selection";
 import "./graph.css";
+import { CalmPlate } from "../panes/Calm";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -932,15 +933,25 @@ export function GraphPane() {
         </div>
       ) : data.mode === "loading" || data.mode === "error" ? (
         <div className="g-wait" data-read={data.mode} aria-busy={data.mode === "loading" || undefined}>
-          <p className="pane-note">{graphNote(data.mode, 0, true)}</p>
-          {data.mode === "error" ? (
-            <button type="button" className="ni-btn" data-quiet="" aria-busy={snap.loading || undefined} onClick={() => void store.refreshFlow({ force: true })}>
-              Retry
-            </button>
-          ) : null}
+          <CalmPlate
+            kind={data.mode === "loading" ? "loading" : "offline"}
+            size="compact"
+            title={graphNote(data.mode, 0, true)}
+            action={
+              data.mode === "error"
+                ? { label: "Retry", busy: snap.loading, onClick: () => void store.refreshFlow({ force: true }) }
+                : null
+            }
+          />
         </div>
       ) : (
-        <p className="pane-note">No open tickets or issues to draw.</p>
+        <CalmPlate
+          kind="empty"
+          size="compact"
+          icon="graph"
+          title="No open tickets or issues to draw."
+          detail="Dependencies between epics, issues, and PRs map here once work starts."
+        />
       )}
       {menu}
     </div>

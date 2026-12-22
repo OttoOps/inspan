@@ -26,6 +26,9 @@ import { titleOf } from "./tickets";
 import { taskTitle } from "./glanceBrief";
 import { projectsOf } from "./projects";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
+import { useBoard } from "../store/react";
+import { CalmPlate, useClearFilterAction } from "./Calm";
+import { isBoardVirgin, offlineStamp } from "./calm";
 import "./prs.css";
 
 const FILTER_WORD: Record<PrFilter, string> = { active: "Active", merged: "Merged", all: "All" };
@@ -371,6 +374,10 @@ function Group({ g, name, open, onToggle, now, jump, pin, stories }: { g: HeldGr
 export function PrsInProgress() {
   const now = useNow(AGE_TICK_MS);
   const view = useShownDispatch(now);
+  const offline = useBoard((s) => s.connection !== "live");
+  const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
+  const flowData = useBoard((s) => s.flow.data);
+  const clearFilter = useClearFilterAction();
   const projects = view && projectsOf(view);
   const [mode, setMode] = usePaneMemory<PrFilter>("prs:filter", "active");
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
@@ -613,8 +620,49 @@ export function PrsInProgress() {
             <Group key={g.id} g={g} name={projects?.get(g.id)?.short} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} stories={stories} />
           ))}
         </div>
+      ) : offline ? (
+        <CalmPlate
+          kind="offline"
+          size="inline"
+          className="pr-empty"
+          title="Offline. Pull requests unconfirmed."
+          meta={offlineStamp(lastLiveAt)}
+          fitRow
+        />
+      ) : filter.on ? (
+        <CalmPlate
+          kind="filtered"
+          size="compact"
+          className="pr-empty"
+          title={empty}
+          meta={v.totalPrs && !(mode === "active" && v.counts.merged) ? `${v.totalPrs} hidden` : undefined}
+          action={mode === "active" && v.counts.merged ? { label: "Show merged", count: v.counts.merged, onClick: () => setMode("merged") } : clearFilter}
+          secondary={mode === "active" && v.counts.merged && clearFilter ? (
+            <button type="button" className="cm-btn" onClick={(e) => clearFilter.onClick(e.currentTarget)}>
+              {clearFilter.label}
+            </button>
+          ) : null}
+          fitRow
+        />
       ) : (
-        <p className="pane-note pr-empty" data-fit-row="">{empty}</p>
+        <CalmPlate
+          kind="empty"
+          size="inline"
+          icon="prs"
+          className="pr-empty"
+          title={empty}
+          detail={
+            mode === "merged"
+              ? undefined
+              : isBoardVirgin(view.board, flowData)
+                ? "Pull requests appear once workers push branches."
+                : view.d.open.length
+                  ? `${view.d.open.length} open ${view.d.open.length === 1 ? "ticket" : "tickets"} with no pull request yet.`
+                  : undefined
+          }
+          action={mode === "merged" && v.counts.active > 0 ? { label: "Show active", count: v.counts.active, onClick: () => setMode("active") } : null}
+          fitRow
+        />
       )}
       {extra ? null : fresh}
       {menu}
