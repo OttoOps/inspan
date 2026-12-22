@@ -1,0 +1,149 @@
+import { useMemo } from "react";
+import type { NewIssueView } from "../api/generated/NewIssueView";
+import { still } from "../layout/glide";
+import { Lead, Strands, type LeadTone, type Strand } from "../layout/Lead";
+import { age } from "./needs";
+import { taskTitle } from "./glanceBrief";
+import type { NewBy, NewGroup, NewShow } from "./newIssues";
+
+const DAY = 86_400_000;
+const LANES = 6;
+
+export interface Lane {
+  key: string;
+  name: string;
+  full: string;
+  count: number;
+  tone?: LeadTone;
+  to: { group: string } | { row: string };
+}
+
+const KIND_TONE: Readonly<Record<string, LeadTone>> = { broken: "blocked", experience: "news", upkeep: "waiting", unsorted: "waiting" };
+
+const filedAt = (i: NewIssueView) => Date.parse((i.dismissed ? i.dismissedAt : i.at) ?? "");
+
+export function lanesOf(groups: readonly NewGroup[], by: NewBy, now: number): Lane[] {
+  if (by === "newest") {
+    const rows = groups.flatMap((g) => g.rows);
+    const bands: readonly [string, (t: number) => boolean][] = [
+      ["today", (t) => now - t < DAY],
+      ["this week", (t) => now - t >= DAY && now - t < 7 * DAY],
+      ["older", (t) => !(now - t < 7 * DAY)],
+    ];
+    return bands.flatMap(([name, fits]) => {
+      const hit = rows.filter((i) => fits(filedAt(i)));
+      return hit[0] ? [{ key: name, name, full: name, count: hit.length, to: { row: hit[0].id } }] : [];
+    });
+  }
+  if (by === "kind")
+    return groups.map((g) => ({ key: g.id, name: g.name.toLowerCase(), full: g.name, count: g.rows.length, tone: KIND_TONE[g.id] ?? "waiting", to: { group: g.id } }));
+  const last = (g: NewGroup) => (by === "repo" ? (g.name.split("/").pop() ?? g.name) : g.name);
+  const seen = new Map<string, number>();
+  for (const g of groups) seen.set(last(g), (seen.get(last(g)) ?? 0) + 1);
+  const lanes = groups.map((g) => ({ key: g.id, name: (seen.get(last(g)) ?? 0) > 1 ? g.name : last(g), full: g.name, count: g.rows.length, to: { group: g.id } }));
+  if (lanes.length <= LANES) return lanes;
+  const rest = lanes.slice(LANES - 1);
+  const word = `in ${rest.length} more`;
+  return [...lanes.slice(0, LANES - 1), { key: "+rest", name: word, full: word, count: rest.reduce((n, l) => n + l.count, 0), to: rest[0]!.to }];
+}
+
+const SAYS: Readonly<Record<NewShow | "dismissed", readonly [string, string, LeadTone]>> = {
+  triage: ["report to sort", "reports to sort", "news"],
+  unverified: ["report to verify", "reports to verify", "waiting"],
+  routed: ["report already routed", "reports already routed", "moving"],
+  closed: ["closed report", "closed reports", "done"],
+  all: ["report in all", "reports in all", "news"],
+  dismissed: ["dismissed report", "dismissed reports", "waiting"],
+};
+
+const LANE_LABEL: Readonly<Record<NewBy, string>> = {
+  kind: "Reports by kind",
+  repo: "Reports by repository",
+  thread: "Reports by filing thread",
+  newest: "Reports by age",
+};
+
+export function TriageLead({
+  groups,
+  by,
+  show,
+  dismissed,
+  filtered,
+  now,
+  onLane,
+}: {
+  groups: readonly NewGroup[];
+  by: NewBy;
+  show: NewShow;
+  dismissed: boolean;
+  filtered: boolean;
+  now: number;
+  onLane: (to: Lane["to"], calm: boolean) => void;
+}) {
+  const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  const n = rows.length;
+  const [one, many, tone] = SAYS[dismissed ? "dismissed" : show];
+  if (!n) {
+    const clear = !dismissed && show === "triage" && !filtered;
+    return (
+      <div className="ni-lead">
+        <Lead tone={clear ? "done" : "waiting"} focus={clear ? "All sorted" : 0} rest={clear ? "" : ` ${many}`} />
+      </div>
+    );
+  }
+  const times = rows.map(filedAt).filter(Number.isFinite);
+  const today = times.filter((t) => now - t < DAY).length;
+  const last = by === "newest" || n < 2 ? null : rows.reduce((a, b) => (filedAt(b) > filedAt(a) ? b : a));
+  const lastAge = last ? age((last.dismissed ? last.dismissedAt : last.at) ?? "", now) : "";
+  const oldest = times.length ? age(new Date(Math.min(...times)).toISOString(), now) : "";
+  const lanes = lanesOf(groups, by, now);
+  const strands: Strand[] = lanes.map((l) => ({
+    key: l.key,
+    count: l.count,
+    word: l.count === 1 && l.key === "experience" ? "improvement" : l.name,
+    label: `Go to ${l.full}, ${l.count} ${l.count === 1 ? "report" : "reports"}`,
+    tone: l.tone ?? tone,
+    title: l.full,
+    go: () => onLane(l.to, still()),
+  }));
+  return (
+    <div className="ni-lead">
+      <Lead
+        tone={tone}
+        focus={n}
+        rest={` ${n === 1 ? one : many}`}
+        sub={
+          <>
+            {today ? (
+              <>
+                <b className="num">{today}</b> new today
+              </>
+            ) : (
+              "None new today"
+            )}
+            {oldest && n > 1 ? (
+              <>
+                {" · oldest "}
+                <b className="num">{oldest}</b>
+              </>
+            ) : null}
+          </>
+        }
+      >
+        {last ? (
+          <button
+            type="button"
+            className="ni-last"
+            title={last.title ?? undefined}
+            aria-label={`Latest: ${taskTitle(last.title ?? last.label)}, ${last.label}, ${lastAge}. Go to it`}
+            onClick={() => onLane({ row: last.id }, still())}
+          >
+            <span className="num">{`Latest · ${last.label} · ${lastAge}`}</span>
+            <b>{taskTitle(last.title ?? last.label)}</b>
+          </button>
+        ) : null}
+      </Lead>
+      {strands.length > 1 ? <Strands rows={strands} label={LANE_LABEL[by]} /> : null}
+    </div>
+  );
+}
