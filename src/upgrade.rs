@@ -10,6 +10,7 @@ use crate::board_update::{Reporter, UpdateJob, UpdateStage};
 use crate::config_edit::Document;
 use crate::github_app::Secret;
 use crate::release::{self, Checked, REPO, Version};
+use crate::unridden::pair;
 use crate::{drift, platform, skills, steps};
 
 const HEALTH_WAIT: Duration = Duration::from_secs(45);
@@ -1972,6 +1973,33 @@ async fn ask_to_restart(client: &reqwest::Client, port: u16, id: &str) -> Option
     serde_json::from_value(v["answer"].clone()).ok()
 }
 
+async fn pause_for_pair(o: &Opts, id: &str, progress: Option<&Reporter>, want: &Version) -> Result<()> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()?;
+    let url = format!("http://127.0.0.1:{}/update/pair", o.port);
+    loop {
+        let response = client.post(&url).json(&serde_json::json!({"id":id})).send().await?;
+        if !response.status().is_success() {
+            bail!("Local changed while staging the update. Check again before updating");
+        }
+        let result: serde_json::Value = response.json().await?;
+        match serde_json::from_value(result["answer"].clone())? {
+            MayRestart::Go => return Ok(()),
+            MayRestart::Wait => {
+                if let Some(p) = progress {
+                    p.note("Waiting for tool calls and local decisions to finish");
+                    p.stage(UpdateStage::Waiting, want);
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            MayRestart::Cancel => bail!("Local update cancelled"),
+        }
+    }
+}
+
 async fn quiet_to_restart(port: u16, progress: &Reporter, want: &Version) -> Result<bool> {
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -2162,11 +2190,12 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     let work = Scratch::new()?;
     let file = work.0.join(&name);
     std::fs::write(&file, &archive)?;
+    let local = pair::installed(&o.state_dir)?;
     if let Some(missing) = verify_provenance(&file).await? {
         if let Some(p) = automatic {
             return leave_unverified(o, p, &want, &missing.unattended());
         }
-        if o.strict_provenance {
+        if o.strict_provenance || local {
             bail!(missing.refused());
         }
         println!("{}", missing.skipped());
@@ -2183,10 +2212,6 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     if !reports_version(&says, &want) {
         bail!("the binary in {name} reports {says:?}, not inspan {want}");
     }
-    if !may_restart(o, automatic, &want).await? {
-        return Ok(());
-    }
-
     let found = manager().await;
     let served = served_version(o.port).await;
     if let Some(v) = served.as_deref().filter(|v| *v != current.to_string()) {
@@ -2250,6 +2275,24 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         }
     }
 
+    let handoff = if local {
+        if let Some(p) = progress {
+            p.note("Preparing the matching Sidepull worker. Your current model stays available.");
+            p.stage(UpdateStage::Downloading, &want);
+        }
+        Some(pair::stage(&o.state_dir, &exe, &new, &want.to_string()).await?)
+    } else {
+        None
+    };
+    if !may_restart(o, automatic, &want).await? {
+        return Ok(());
+    }
+    if let Some(id) = &handoff
+        && running
+        && o.restart
+    {
+        pause_for_pair(o, id, progress, &want).await?;
+    }
     let unit = match found {
         Some(Manager::Systemd) => save_unit(&dir.join(UNIT), &o.state_dir).unwrap_or_else(|e| {
             println!("Could not save this release's {UNIT}: {e:#}");
@@ -2335,13 +2378,32 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     } else {
         println!("Restarting the service; this ends runs in flight.");
     }
-    let cutover = match restart(m).await {
-        Ok(()) => await_version(m, o.port, &want.to_string()).await,
-        Err(e) => Err(e),
-    };
+    let cutover: Result<_> = async {
+        restart(m).await?;
+        let took = await_version(m, o.port, &want.to_string()).await?;
+        let tested = match handoff.as_deref() {
+            Some(id) => pair::wait_for_health(&o.state_dir, id).await?,
+            None => true,
+        };
+        Ok((took, tested))
+    }
+    .await;
     match cutover {
-        Ok(took) => {
-            swap.finish();
+        Ok((took, tested)) => {
+            if tested {
+                swap.finish();
+            } else {
+                println!("Local was stopped. Keeping the previous pair until its next successful decision.");
+            }
+            if let Some(p) = progress
+                && handoff.is_some()
+            {
+                p.note(if tested {
+                    "Local answered on the new pair."
+                } else {
+                    "Local is stopped. Health check pending until the next start."
+                });
+            }
             if let Some(p) = progress {
                 p.stage(UpdateStage::Done, &want);
             }
@@ -2362,6 +2424,9 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         Err(e) => {
             if let Err(e) = auto_update::mark_tried(&o.state_dir, &want) {
                 eprintln!("warn: could not record that {want} rolled back: {e:#}");
+            }
+            if let Some(id) = handoff.as_deref() {
+                pair::restore(&o.state_dir, id).await.context("restoring the previous Local installation")?;
             }
             let undone = swap.roll_back();
             let old_binary = undone.is_ok();
