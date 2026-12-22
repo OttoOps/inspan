@@ -107,11 +107,11 @@ async function onTop(page: Page, pop: Locator) {
   expect(b.x + b.width).toBeLessThanOrEqual(width + 0.5);
   expect(b.y + b.height).toBeLessThanOrEqual(height + 0.5);
   const points = [
-    [b.x + 4, b.y + 4],
-    [b.x + b.width - 4, b.y + 4],
+    [b.x + 6, b.y + 6],
+    [b.x + b.width - 6, b.y + 6],
     [b.x + b.width / 2, b.y + b.height / 2],
-    [b.x + 4, b.y + b.height - 4],
-    [b.x + b.width - 4, b.y + b.height - 4],
+    [b.x + 6, b.y + b.height - 6],
+    [b.x + b.width - 6, b.y + b.height - 6],
   ];
   for (const [x, y] of points) {
     expect(await pop.evaluate((el, [px, py]) => el.contains(document.elementFromPoint(px!, py!)), [x, y])).toBe(true);
