@@ -604,7 +604,7 @@ function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
         <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
         <p>{LAUNCH_SAYS[v.launch || "ask"]}</p>
         {live && otherCap(cap) ? null : <p>{heldSays(cap)}</p>}
-        <p>Tickets for issues in the flow, and flow launches, use flow slots. Paused tickets free theirs. Workers also need execution slots.</p>
+        <p>Tickets for issues in the flow, and flow launches, use flow slots. Paused tickets, and tickets idle past the limit, free theirs. Workers also need execution slots.</p>
         {v.running.length ? (
           <ul aria-label="Flow tickets, including paused">
             {v.running.map((t, i) => {

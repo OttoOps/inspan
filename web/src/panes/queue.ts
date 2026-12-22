@@ -375,7 +375,7 @@ const used = (b: SlotBudget) => `${b.used} of ${b.cap} used, ${b.free} free`;
 
 export const CAP_NOTE = {
   tickets: "Every open ticket on the board and every launch under way count against maxTicketsTotal; epic watchers do not.",
-  execution: "Each unpaused worker takes one slot of maxActiveWork, at least one per ticket.",
+  execution: "Each unpaused worker takes one slot of maxActiveWork, at least one per ticket. Tickets idle past flow.idleReleaseMinutes take none.",
 } as const;
 
 export function capacityRows(c: FlowCapacity, launch: Launch | null): CapRow[] {
@@ -383,7 +383,7 @@ export function capacityRows(c: FlowCapacity, launch: Launch | null): CapRow[] {
   const rows: CapRow[] = [
     { key: "free", term: "Free flow slots", value: `${c.free}`, note: mode === "off" ? `${heldSays(c)} Launch is off, so the flow fills none of them on its own.` : heldSays(c), full: c.free === 0 },
     { key: "flow.launch", term: "Launch mode", value: mode, note: LAUNCH_SAYS[mode], full: mode === "off" },
-    { key: "flow.maxTickets", term: "Flow limit", value: used(c.flow), note: "Unpaused tickets for issues in the flow, and flow launches under way, count against flow.maxTickets.", full: c.flow.free === 0 },
+    { key: "flow.maxTickets", term: "Flow limit", value: used(c.flow), note: "Tickets for issues in the flow that are neither paused nor idle past flow.idleReleaseMinutes, and flow launches under way, count against flow.maxTickets.", full: c.flow.free === 0 },
   ];
   const also = [
     c.pendingLaunches ? `${c.pendingLaunches} ${c.pendingLaunches === 1 ? "launch" : "launches"} under way` : "",

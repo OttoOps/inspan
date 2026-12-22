@@ -888,6 +888,26 @@ describe("SettingsDialog fields", () => {
     }));
   });
 
+  it("finds the idle release limit, shows its default and saves zero", async () => {
+    const user = userEvent.setup();
+    const file = { flow: { maxTickets: 2 } };
+    const { saveSettings } = renderDialog({ settings: vi.fn(async () => view(file, { defaults: { ...DEFAULTS, flow: null } })) });
+    await openDialog(user);
+    await loaded();
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "idle slots{Enter}");
+    const minutes = screen.getByRole("spinbutton", { name: "Release idle slots after" });
+    expect(minutes).toHaveFocus();
+    expect(minutes).toHaveValue(120);
+    expect(minutes).toHaveAccessibleDescription(/even while it waits on you.*Use 0 to keep them/);
+    await user.clear(minutes);
+    await user.type(minutes, "0");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({
+      revision: "r1",
+      file: { flow: { maxTickets: 2, idleReleaseMinutes: 0 } },
+    }));
+  });
+
   it("offers Reset for a field with a custom value and puts the default back", async () => {
     const user = userEvent.setup();
     renderDialog();
