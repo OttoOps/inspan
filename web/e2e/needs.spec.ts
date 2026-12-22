@@ -75,7 +75,7 @@ test("reviews the exact one-time GitHub push before posting the owner's decision
   await expect(dialog.getByText(scope.reason)).toBeVisible();
   const push = dialog.getByRole("button", { name: "Push once as @owner" });
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  expect(await dialog.locator(".fm-reader").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await dialog.locator(".fm-dock-exc").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ scale: "css", path: info.outputPath("review-push.png") });
   expect(sent).toHaveLength(0);
   await push.click();

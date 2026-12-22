@@ -12,6 +12,18 @@ describe("mdBlocks code and quotes", () => {
     expect(mdBlocks("1. one\n   ```\n   x\n   ```\n2. two").map(shape)).toEqual([["one"], { code: ["x"], lang: "" }, ["two"]]);
   });
 
+  it("closes a fence at any smaller indent and keeps tabs and deeper fences inside it", () => {
+    expect(mdBlocks("  ```\n  code\n```\nAfter").map(shape)).toEqual([{ code: ["code"], lang: "" }, "After"]);
+    expect(mdBlocks("  ```\nflush\n  ```").map(shape)).toEqual([{ code: ["flush"], lang: "" }]);
+    expect(mdBlocks("1. one\n   ```\n\ttab\n   ```\nAfter").map(shape)).toEqual([["one"], { code: [" tab"], lang: "" }, "After"]);
+    expect(mdBlocks("1. one\n   ```\n   x\n```\nAfter").map(shape)).toEqual([["one"], { code: ["x"], lang: "" }, "After"]);
+    expect(mdBlocks("```\na\n    ```\nb\n```").map(shape)).toEqual([{ code: ["a", "    ```", "b"], lang: "" }]);
+  });
+
+  it("does not read a table inside a fence", () => {
+    expect(mdTableRows("```\na|b\n-|-\n1|2\n```\na|b\n-|-\n1|2")).toEqual([false, false, false, false, false, true, true, true]);
+  });
+
   it("reads on after a fence that never closes, unless the text was cut", () => {
     expect(mdBlocks("```\nlog\n\nMerge it?").map(shape)).toEqual(["```|log", "Merge it?"]);
     expect(mdBlocks("Log:\n```\nline 1", true).map(shape)).toEqual(["Log:", { code: ["line 1"], lang: "" }]);

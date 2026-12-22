@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutClient } from "../api/layouts";
@@ -9,7 +9,7 @@ import { createBoardStore } from "../store/store";
 import { stubShowModal } from "../test/dialog";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, boardState, card, splitPlan, pickedBuckets } from "../test/fixtures";
-import { ticket } from "../test/tickets";
+import { pr, ticket } from "../test/tickets";
 
 describe("Full message from the drawer", () => {
   let width = window.innerWidth;
@@ -100,7 +100,7 @@ describe("Full message from the drawer", () => {
     const drawer = screen.getByRole("dialog", { name: "Ticket 12" });
     await user.click(within(drawer).getAllByRole("button", { name: "Full message for card c1 widgets#12" })[0]!);
     const msg = await screen.findByRole("dialog", { name: "widgets#12 Ticket 12" });
-    const details = within(msg).getByRole("heading", { name: "Details" }).closest("section")!;
+    const details = within(msg).getByRole("heading", { name: "The message" }).closest("section")!;
     await vi.waitFor(() => expect(details).toHaveTextContent("Cause: widgets main red: e2e"));
     expect(details).not.toHaveTextContent("Split plan p7");
     expect(within(msg).getByRole("region", { name: "Split plan" })).toBeInTheDocument();
@@ -127,7 +127,7 @@ describe("Full message from the drawer", () => {
     const drawer = screen.getByRole("dialog", { name: "Ticket 12" });
     await user.click(within(drawer).getAllByRole("button", { name: "Full message for card c1 widgets#12" })[0]!);
     const msg = await screen.findByRole("dialog", { name: "widgets#12 Ticket 12" });
-    const details = within(msg).getByRole("heading", { name: "Details" }).closest("section")!;
+    const details = within(msg).getByRole("heading", { name: "The message" }).closest("section")!;
     await vi.waitFor(() => expect(details).toHaveTextContent("Cause: widgets main red: e2e"));
     expect(details.textContent?.match(/Split plan p7/g)).toHaveLength(1);
     expect(details.textContent).toMatch(/before:[\s\S]*Split plan p7[\s\S]*More context/);
@@ -280,5 +280,65 @@ describe("Full message from the drawer", () => {
     const dialog = await screen.findByRole("dialog", { name: "widgets#12" });
     expect(dialog).toHaveAttribute("data-compact");
     expect(within(dialog).getByText("Nothing more to read beyond the card.")).toBeInTheDocument();
+  });
+
+  async function openMessage(cards: ReturnType<typeof card>[], body: string | null, tree: ReturnType<typeof ticket>[] = [], said = "") {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const handle = cards[0]!.handle;
+    const api = fakeApi({
+      state: vi.fn(() => new Promise<never>(() => {})),
+      message: vi.fn(async () => (body === null ? ({} as never) : { body, from: "0b1f6c1e-5d0e-4f55-9a53-2f6f3f0f7c11" })),
+      cardContext: vi.fn(async () => ({ thread: cards[0]!.ticket ?? "0b1f6c1e-5d0e-4f55-9a53-2f6f3f0f7c11", handle, message: said })),
+    });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    await act(async () => sources.last().emit("state", boardState({ tree, cards })));
+    await user.click(screen.getByRole("button", { name: "Open full message" }));
+    const dialog = await screen.findByRole("dialog", { name: /^widgets#12/ });
+    await vi.waitFor(() => expect(dialog.querySelector('[data-state="loading"]')).toBeNull());
+    return dialog;
+  }
+
+  it("keeps every word after a merge question", async () => {
+    const dialog = await openMessage([card()], "Ran the suite.\n\n**ACTION NEEDED:** Merge PR #81 at d4db97c? Run the migrations right after.");
+    const call = within(dialog).getByRole("region", { name: "Your call" });
+    expect(call).toHaveTextContent(/Merge PR acme\/widgets#81\?\s*Head d4db97c/);
+    expect(call).toHaveTextContent("Run the migrations right after.");
+  });
+
+  it("keeps a claim of green checks unless GitHub agrees", async () => {
+    const at = (checks: string) => [ticket(12, { pr: pr(81, { verdict: "ready", readiness: { checks, mergeStateStatus: "CLEAN" } }) })];
+    const gate = card({ ticket: "th-12", text: "Merge PR #81 at d4db97c? Checks are green." });
+    const failing = await openMessage([gate], null, at("failing"));
+    expect(within(failing).getByRole("region", { name: "Your call" })).toHaveTextContent(/Checks failing.*Checks are green\./);
+    cleanup();
+    const passing = await openMessage([gate], null, at("passing"));
+    expect(within(passing).getByRole("region", { name: "Your call" })).toHaveTextContent("Checks pass");
+    expect(passing).not.toHaveTextContent("Checks are green.");
+  });
+
+  it("shows a merge request it cannot read as a bare question in full", async () => {
+    const dialog = await openMessage([card()], "Ran the suite.\n\n**ACTION NEEDED:** merge #81 at head d4db97c (GitHub blocks it: a review is missing): reply \"merge\"");
+    expect(within(dialog).getByRole("region", { name: "Your call" })).toHaveTextContent("GitHub blocks it: a review is missing");
+  });
+
+  it("keeps a quoted line that is not an answer", async () => {
+    const blocker = card({ kind: "blocker", options: ["retry", "drop"], text: 'Write failed. Retry, or drop the ticket?\n- "atlas-02": down since 14:00. Do not retry before it is back.' });
+    const dialog = await openMessage([blocker], null);
+    expect(within(dialog).getByRole("region", { name: "Your call" })).toHaveTextContent('"atlas-02": down since 14:00. Do not retry before it is back.');
+  });
+
+  it("names no writer when only a thread id is known, and keeps a quote plain", async () => {
+    const dialog = await openMessage([card()], "Ran the suite.", [], "Now rebasing onto the newest commit.\n\n> The base moved twice today.");
+    expect(dialog).not.toHaveTextContent("0b1f6c1e");
+    await vi.waitFor(() => expect(dialog.querySelector(".fm-quote blockquote")).not.toBeNull());
+    expect(dialog.querySelector("blockquote .fm-quote")).toBeNull();
   });
 });
