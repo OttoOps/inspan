@@ -12,6 +12,7 @@ import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { usePaneNews } from "../panes/paneNews";
 import { projectsOf } from "../panes/projects";
 import { useDispatch } from "../panes/useDispatch";
+import { useBoard } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import { singleKey } from "./keys";
 import { VIEWS, ViewTabs, type ViewId } from "./views";
@@ -168,7 +169,9 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
   const section = sections.find(s => s.id === active) ?? glance;
   const title = section.short ?? section.title;
   const dispatch = view === "dispatch";
-  const news = usePaneNews("needs");
+  const waiting = usePaneNews("needs");
+  const unsent = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
+  const news = waiting ?? (unsent ? { label: `${unsent} ${unsent === 1 ? "reply" : "replies"} not sent`, urgent: true } : null);
   const index = dispatch ? sections.indexOf(section) : sections.length + VIEWS.findIndex(v => v.id === view);
   const last = useRef(index);
   usePhonePosition(bar, dispatch ? active : `view-${view}`);

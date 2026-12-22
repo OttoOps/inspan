@@ -13,7 +13,6 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { defaultPresetFor, STACKED_DISPATCH, type Bucket, type LayoutClient } from "../api/layouts";
 import { DISPATCH_PANES, DOCKABLE_PANES } from "../panes";
 import { PaneMemoryProvider } from "../panes/memory";
-import { setPaneNews } from "../panes/paneNews";
 import { PhoneBar } from "../shell/PhoneBar";
 import { stubShowModal } from "../test/dialog";
 import { BoardStoreProvider } from "../store/react";
@@ -136,7 +135,7 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
   const emit = (cards = [card()], tree: JsonValue[] = []) => act(async () => sources.last().emit("state", boardState({ cards, tree })));
   const emitState = (state: BoardState) => act(async () => sources.last().emit("state", state));
   const setBucket = (b: Bucket) => view.rerender(tree(b));
-  return { ...view, emit, emitState, layouts, setBucket };
+  return { ...view, api, emit, emitState, layouts, setBucket };
 }
 
 function pane(id: string): HTMLElement {
@@ -1120,17 +1119,19 @@ describe("phone tab bar", () => {
     expect(layouts.saveBucket).not.toHaveBeenCalled();
   });
 
-  it("marks what Needs you holds on the Dispatch tab from every other section", async () => {
+  it("keeps a reply that was not sent on the Dispatch tab after you leave Needs you", async () => {
     const user = userEvent.setup();
-    const { emit } = renderWorkbench({ bucket: "phone" });
-    await emit([card()]);
+    const { api, emitState } = renderWorkbench({ bucket: "phone" });
+    vi.mocked(api.answerCard).mockRejectedValue(new Error("no connection"));
+    const board = boardState({ cards: [card()], tree: [] });
+    await emitState({ ...board, service: { ...board.service, undoSecs: 0.01 } });
+    await user.click(screen.getByRole("button", { name: /^merge, reply to/ }));
+    await waitFor(() => expect(dispatch()).toHaveAccessibleName(/1 reply not sent$/));
     await user.click(dispatch());
     await user.click(screen.getByRole("tab", { name: /Issues in progress/ }));
-    act(() => setPaneNews("needs", { label: "1 reply not sent", urgent: true, show: () => {} }));
-    expect(dispatch()).toHaveAccessibleName(/^Dispatch, Issues, choose section, 1 reply not sent$/);
+    expect(document.querySelector('[data-pane="needs"]')).toBeNull();
+    expect(dispatch()).toHaveAccessibleName("Dispatch, Issues, choose section, 1 reply not sent");
     expect(document.querySelector(".phone-tab-news[data-urgent]")).toBeInTheDocument();
-    act(() => setPaneNews("needs", null));
-    expect(document.querySelector(".phone-tab-news")).toBeNull();
   });
 
   it("switches to the Needs you tab when a ticket row jumps to its card", async () => {

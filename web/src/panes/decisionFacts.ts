@@ -63,7 +63,10 @@ export function askedPr(card: PlacedCard, t: Ticket): LivePr | null {
   return prs.find((p) => said.has(prIdentity(p.url))) ?? null;
 }
 
-const moved = (pr: LivePr | null, head: string | null) => !!head && !!pr?.head && !pr.head.startsWith(head) && !head.startsWith(pr.head);
+const moved = (pr: LivePr | null, head: string | null) => {
+  const live = pr?.head?.toLowerCase();
+  return !!head && !!live && !live.startsWith(head) && !head.startsWith(live);
+};
 
 export function mergeChecks(pr: LivePr | null, head: string | null): Check[] {
   const r = pr?.readiness;
