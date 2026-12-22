@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.132.0](https://github.com/OttoOps/inspan/compare/v0.131.0...v0.132.0) - 2026-12-22
+
+### Added
+
+- *(unridden)* run linked worker without Python
+
+### Fixed
+
+- *(ci)* pass a release its Mac build rescued
+- *(unridden)* read rewritten linked records
+- *(unridden)* recheck live server before a stop
+- *(unridden)* keep linked records readable
+
+### Other
+
+- compile for macOS on Linux
+- *(adr)* renumber linked worker ADR to 0102
+- *(unridden)* keep the server in Glance tests
+- *(unridden)* say when a repair works offline
+- *(unridden)* restart linked on prepared off
+- *(unridden)* check worker pins with SHA256SUMS
+- *(unridden)* add ADR 0101 and update docs
+
 ## [0.131.0](https://github.com/OttoOps/inspan/compare/v0.130.1...v0.131.0) - 2026-12-22
 
 ### Added
