@@ -61,8 +61,7 @@ describe("Keyboard shortcuts dialog", () => {
   it("names every view's digit and g key", () => {
     const digits = VIEWS.map((v) => v.digit);
     expect(digits).toEqual(digits.map((_, i) => String(i + 1)));
-    expect(keyOf(`1 to ${VIEWS.length}`)).toBe(VIEWS.map((v) => v.title).join(", "));
-    expect(keyOf(VIEWS.map((v) => `g ${v.go}`).join(", "))).toBe("The same views, by letter");
+    for (const v of VIEWS) expect(keyOf(`${v.digit}, g ${v.go}`)).toBe(v.title);
   });
 
   it("lists the full board's card, chord and list keys", () => {
