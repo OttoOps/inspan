@@ -255,10 +255,31 @@ as `Stalled` with `6h`. The status covers all of the initiative's work, so a
 filter that hides a ticket or a card doesn't change it. A state that every
 row of a group shares is said once in the group's header.
 
-Lists move only to show a change. An item that arrives fades in, one that
-changes place slides there, and a status that changes fades to its new word.
-A refresh with the same content moves nothing, a row under the pointer or
-focus stays put, and reduced motion turns all of it off.
+Rows are short at rest: a mark, a title, its state and its actions. Rest the
+pointer on a row for a moment, or move keyboard focus to it, and a second line
+fades in under the title with the rest, such as the worker, its branch and how
+long it has run. The title does not move. Needs you never hides anything this
+way. **Show text labels** in the top bar's Menu keeps every second line up, and
+on a touch screen a tap on the row opens the same details in
+[the inspector](#the-inspector).
+
+Movement always carries a fact:
+
+| You see | It means |
+|---|---|
+| the ring around a running mark | minutes since the worker's last report, like a clock face: a quarter gone is 15 minutes, an empty ring is an hour or more |
+| that ring fills up again | the worker just reported |
+| a mark rises into place | the work got better, such as waiting to running |
+| a mark drops into place | the work got worse, such as running to failed |
+| a tint behind a row that fades | the row just changed, in its new state's color |
+| a row slides | its place in the list changed, or a group opened or closed |
+| a row fades in | it is new |
+| the inspector grows out of a row | it shows that row |
+
+A refresh with the same content moves nothing, and a row under the pointer or
+focus stays put. When more than three rows of a list change at once, the tint
+is left out. Reduced motion turns all of it off; the marks and words still say
+the same things.
 
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
   become a tile, blockers first. Tiles fill as many columns at least 340 px
@@ -537,7 +558,7 @@ focus stays put, and reduced motion turns all of it off.
   |---|---|
   | filled diamond | needs you: it has an open card |
   | cross | failed, or blocked |
-  | half-filled ring | running |
+  | half-filled ring, blue | running; the ring around it drains over the hour after its last report |
   | dashed ring with a dot, blue | launching: the launch has no thread yet, or its thread runs but has not joined |
   | dashed ring | waiting |
   | hollow ring | idle |
@@ -844,7 +865,10 @@ a launch action. A deliberate relaunch of an open issue whose prior coverage
 ended lives in [the inspector](#the-inspector) and requires a current open
 GitHub check and an explicit `owner/repo#n` target. Explicitly reviewed
 selections can be dismissed locally without touching GitHub, with partial
-failure recovery and Show dismissed/Restore.
+failure recovery and Show dismissed/Restore. With a mouse, the filing details
+are the row's second line and show when you rest on it, and a grey dot marks a
+report filed in the last 24 hours. The dot gives way to the checkbox when you
+point at the row or start selecting.
 [Triage](#triage) covers what each button does.
 
 **Queue & Graph** opens on a short **Up next** summary above its panels. It

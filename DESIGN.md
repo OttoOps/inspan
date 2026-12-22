@@ -230,8 +230,31 @@ Each skin defaults to its namesake theme.
 - **The Quiet Health Rule.** Inside a pane body, draw a border only where it separates rows, frames a control, or frames something that needs attention: a tile, an answer, the all-clear strip, and the need, fail, alert and pause pills. Healthy and waiting pills show their mark and word with no outline, a step pill and an epic watcher chip are tint only, and `Advancing` reads in `text-2`. Name a stall or a failure in words and a shape, `Silent 90h` with pause bars or `Worker failed` with a cross, never color alone, and keep an expected wait, such as a ticket waiting on a release, apart from failure.
 - **The One Answer Rule.** Each view opens with the answer to its own question, in Glance's large type where the view has a lead: Triage says how many reports wait, Queue says what starts next or why nothing can, Activity says what changed since the last look. Say each fact once on a screen. When every row of a group shares a state, the group header says it and the rows keep only their mark. Work that is idle and healthy folds into one line that counts it.
 - **The One Status Rule.** An initiative takes its status, name and reason from the same source in every view (`projectBriefs`). A view never words them for itself.
-- **The Quiet Motion Rule.** Motion shows a change and nothing else. An arrival fades in (`320ms`), an item that changed place slides there (`380ms`, at most `160px`), and a changed status fades to its new word (`620ms`). Only the item that changed moves. A refresh with the same content moves nothing, a list where more than 12 items change place moves none of them, and a held pane or a row under the pointer or focus stays still. Dialogs rise `8px` as they fade in (`180ms`). `prefers-reduced-motion` turns all of it off.
+- **The Motion Says Something Rule.** Every movement answers one question, and the Signals table lists them all. Before adding one, name the fact it carries; if the still page already says it and nothing changed, leave it out. Nothing loops, spins or pulses to look busy. A refresh with the same content moves nothing, a list where more than 12 items change place moves none of them, more than 3 changes at once skip the tint, and a held pane or a row under the pointer or focus stays still. Movement uses the four springs in `web/src/layout/spring.ts`: `fast` for a glyph, `move` for a row, `slow` for a drawer and `tint` for a fade, which never overshoots. `prefers-reduced-motion` turns all of it off, and nothing is lost, because each signal also has a word or a shape.
+- **The Peek Rule.** At rest a row shows what it is, its state and what you can do about it. Its second line, the class `peek` inside a `peeks` row, holds the rest: who, which branch, how long and why. That line keeps its space, so the title never moves and the page never reflows. It fades in once the pointer has rested on a row for `300ms`, at once on keyboard focus, and stays up for the neighbours until the pointer has been away for `500ms`. **Show text labels** keeps every line up, and a touch screen reaches the same facts through the inspector. Never put a decision, a consequence, a blocker or a failure in a peek.
 - **The Triple-Encoded Status Rule.** Express every operational state through three simultaneous cues: the family's hue, a distinct geometric shape or icon (diamond for merge gates, warning triangle for blockers, check for ready/merged, play triangle for building workers, clock for review), and explicit uppercase monospace wording. Never rely on color alone. The signal hue bands keep the hue cue true in every theme.
+
+### Signals
+
+One table for what color, shape and movement mean. A new signal gets a row here first, and one signal never means two things.
+
+| Signal | Means |
+| --- | --- |
+| Amber | You need to act |
+| Red | Broken: a failure or a blocker |
+| Violet | Stalled or paused |
+| Blue | Running, launching or in review |
+| Green | Done or ready |
+| Ring around a running glyph | Minutes since the last report, read like a clock face: a quarter gone is 15 minutes, an empty ring is an hour or more |
+| Ring refills | The worker just reported |
+| Glyph rises into place | The state got better |
+| Glyph drops into place | The state got worse |
+| Tint behind a row, fading over `800ms` | It just changed, in the new state's color |
+| Row slides | Its place changed, or a group above it opened or closed |
+| Row fades in | It is new |
+| Drawer grows out of a row | The drawer belongs to that row |
+| The same ticket lights up in every pane | These rows are one piece of work |
+| Dot beside a Triage report | Filed in the last 24 hours |
 
 ## Typography
 
@@ -266,7 +289,7 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
 - **Needs you:** When count > 0, tiles fill as many columns at least `340px` wide as the pane fits, at card size and left-aligned when fewer tiles than columns wait. The first four show; Up next lists the next decisions by action and target. When count = 0 it collapses into a single-line emerald `All clear` confirmation strip so active work rises into view.
 - **Focus:** On a desktop, the Focus button in the Needs you title bar, or `f`, fills Dispatch with Needs you and docks the inspector beside it, the selected decision's details. It never saves a layout, and Escape or Back to overview puts back the exact layout before it. The other panes have Collapse and Maximize only.
 - **Still targets:** Needs you, Issues in progress, PRs in progress and Initiatives hold still while in use, each on its own triggers, which the board guide lists: Needs you while a mouse or pen is over it, focus is in it or in a menu or dialog it opened, an answer waits out its Undo, a reply is dictated, for 5 seconds after a touch or scroll in it, or while its list is scrolled away from the top; Issues in progress while the pointer or focus is in it or its list is scrolled away from the top; PRs in progress while the pointer is in its list or on its header buttons, focus is anywhere in it, for a few seconds after a touch or scroll, or while its list is scrolled away from the top; Initiatives on Needs you's pointer, focus, touch and scroll triggers. A held pane keeps its cards, rows and buttons where they are, arrivals wait behind an `N new` button, and held changes land together once the pane is left alone. Needs you also never resizes while the pointer or focus is in a pane below it. On a phone, a tap that lands where an answer was just before the header changed height is ignored rather than sent to what moved there.
-- **Secondary Workspace Views:** `New Issues` uses a single full-width triage ledger with reveal-on-hover actions; `Queue & Graph` leads with a bounded `Up next` summary (the next ready issue or why nothing can start, the waiting and open run counts as routes, and a primary `Plan work` button) that fits the first screen at every size, then stacks the full-width track-grouped dependency map (`270px` DAG cards with click-to-trace blocker/unlock highlighting) and the flow queue; `Activity & Settled` opens with what changed since the last look and uses a `1.3fr / 1fr` split grouping consecutive feed updates per ticket beside settled archives.
+- **Secondary Workspace Views:** `New Issues` uses a single full-width triage ledger with its actions always visible and its filing details in a peek; `Queue & Graph` leads with a bounded `Up next` summary (the next ready issue or why nothing can start, the waiting and open run counts as routes, and a primary `Plan work` button) that fits the first screen at every size, then stacks the full-width track-grouped dependency map (`270px` DAG cards with click-to-trace blocker/unlock highlighting) and the flow queue; `Activity & Settled` opens with what changed since the last look and uses a `1.3fr / 1fr` split grouping consecutive feed updates per ticket beside settled archives.
 - **Density Mode (`data-density`):** Toggled via the header button or `d` shortcut. `comfortable` sets row padding to `16px 20px` (`--pad-row-y: 16px`, `--pad-row-x: 20px`); `compact` tightens row padding to `10px 16px` (`--pad-row-y: 10px`, `--pad-row-x: 16px`) for high-load sessions without shrinking font sizes.
 - **Responsive Breakpoints:**
   - `<= 1180px`: Telemetry strip wraps gracefully (`padding: 8px 18px`).
