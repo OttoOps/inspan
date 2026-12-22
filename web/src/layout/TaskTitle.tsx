@@ -1,8 +1,19 @@
 import { taskTitle } from "../panes/glanceBrief";
 
-export function TaskTitle({ text }: { text: string }) {
+export function TaskTitle({ text, shared }: { text: string; shared?: string | undefined }) {
   const rest = taskTitle(text);
   const at = text.endsWith(rest) ? text.length - rest.length : 0;
+  if (shared && text.slice(at).startsWith(shared)) {
+    return (
+      <>
+        {at ? <span className="sr">{text.slice(0, at)}</span> : null}
+        <span className="ttl">
+          <span className="ttl-shared">{shared}</span>
+          {text.slice(at + shared.length)}
+        </span>
+      </>
+    );
+  }
   if (!at) return <>{text}</>;
   return (
     <>

@@ -18,9 +18,20 @@ import {
   routeOf,
   rowWhy,
   selectionScopeText,
+  sharedStarts,
   showCounts,
   statusOf,
 } from "./newIssues";
+
+it("distinguishes similar titles across the list without dimming exact duplicates or short words", () => {
+  const titles = ["fix: Keep the panel open on return", "Add retry", "Keep the panel open on reload", "Add retry", "Add retry UI", "Keep the panel size"];
+  const reports = titles.map((title, i) => newIssue(String(i), "acme/widgets", i + 1, { title }));
+  expect([...sharedStarts(reports)]).toEqual([
+    ["0", "Keep the panel open on "],
+    ["2", "Keep the panel open on "],
+    ["5", "Keep the panel "],
+  ]);
+});
 
 const cover = (over: Partial<IssueCover> = {}): IssueCover => ({
   kind: "pr",

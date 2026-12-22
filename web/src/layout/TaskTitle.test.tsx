@@ -15,6 +15,14 @@ describe("short text that keeps the whole", () => {
     expect(parts(<TaskTitle text="Keep Glance in place" />)).toEqual(["Keep Glance in place", "Keep Glance in place"]);
   });
 
+  it("keeps both parts of similar titles visible with their original terms", () => {
+    const title = "fix: Keep the panel open on return";
+    const { container } = render(<TaskTitle text={title} shared="Keep the panel open on " />);
+    expect(container.textContent).toBe(title);
+    expect(container.querySelector(".ttl-shared")?.textContent).toBe("Keep the panel open on ");
+    expect(container.querySelector(".ttl")?.textContent).toBe("Keep the panel open on return");
+  });
+
   it("shows the hours of an age", () => {
     expect(parts(<Ago text="1h 27m" />)).toEqual(["1h 27m", "1h"]);
     expect(parts(<Ago text="27m" />)).toEqual(["27m", "27m"]);

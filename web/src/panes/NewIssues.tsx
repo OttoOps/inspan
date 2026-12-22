@@ -38,6 +38,7 @@ import {
   NEW_SHOWS,
   newGroups,
   newLabels,
+  sharedStarts,
   refOf,
   rowWhy,
   selectionScopeText,
@@ -365,6 +366,7 @@ interface RowProps {
   live: boolean;
   stale: boolean;
   frozen: RouteShape | null;
+  shared: string | undefined;
   again: boolean;
   checked: boolean;
   failed: boolean;
@@ -388,7 +390,7 @@ function RefText({ i, short }: { i: NewIssueView; short: boolean }) {
   );
 }
 
-function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, failed, short, onToggle }: RowProps) {
+function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, failed, short, shared, onToggle }: RowProps) {
   const { current, inspect } = useInspector();
   const target: InspectTarget = { kind: "new", key: i.id };
   const L = newLabels(i);
@@ -455,8 +457,8 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
         </span>
         <span className="ni-th" title={i.threadTitle ?? undefined}>
           {th ? (
-            <ThreadLink href={th} label={`Open the thread that filed ${i.label}`}>
-              <Icon name="message" small />
+            <ThreadLink href={th} label={`Open the thread that filed ${i.label}`} title={i.threadTitle || "Open filing thread"}>
+              <Icon name="discuss" />
               <span className="ni-th-t">{i.threadTitle || "filing thread"}</span>
             </ThreadLink>
           ) : i.threadTitle ? (
@@ -468,7 +470,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, f
       </div>
       <div className="ni-1">
         <button type="button" className="ni-t" title={tip} aria-label={`Inspect ${i.label}${i.title ? `: ${i.title}` : ""}`} onClick={(e) => inspect(target, e.currentTarget)}>
-          {i.title ? <TaskTitle text={i.title} /> : "Inspect"}
+          {i.title ? <TaskTitle text={i.title} shared={shared} /> : "Inspect"}
         </button>
         {live ? (
           <span className="ni-live" title="Arrived live during this session">
@@ -732,6 +734,7 @@ export function NewIssues() {
     }),
   }));
 
+  const shared = useMemo(() => sharedStarts(hold.groups.flatMap((g) => g.rows)), [hold.groups]);
   const visibleRows = shown.flatMap((g) => g.rows.filter((r) => !r.gone).map((r) => r.i));
   const shownIds = new Set(shown.flatMap((g) => g.rows.map((r) => r.i.id)));
   const visibleSelected = visibleRows.filter((i) => selected.has(i.id));
@@ -1222,7 +1225,7 @@ export function NewIssues() {
               return (
                 <button key={v} type="button" className="ni-seg-btn" data-show={v} aria-pressed={show === v} aria-label={label} onClick={() => setShow(v)}>
                   {NEW_SHOW_LABEL[v]}
-                  <span className={v === "triage" && show === v && !filter.on ? "sr" : "ni-seg-n num"}>{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
+                  <span className={!filter.on && (show === v || !tally[v]) ? "sr" : "ni-seg-n num"}>{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
                 </button>
               );
             })}
@@ -1245,11 +1248,19 @@ export function NewIssues() {
               key={b}
               type="button"
               className="ni-seg-btn"
+              aria-label={NEW_BY_LABEL[b]}
               aria-pressed={by === b}
               title={b === "kind" && sense ? `Sorted by ${sense.by} from each title. It never changes a report's status.` : undefined}
               onClick={() => setBy(b)}
             >
-              {NEW_BY_LABEL[b]}
+              {b === "repo" || b === "thread" ? (
+                <>
+                  <span className="ni-wide">{NEW_BY_LABEL[b]}</span>
+                  <span className="ni-small">{b === "repo" ? "Repo" : "Thread"}</span>
+                </>
+              ) : (
+                NEW_BY_LABEL[b]
+              )}
             </button>
           ))}
         </div>
@@ -1261,7 +1272,7 @@ export function NewIssues() {
             aria-label={dismissed ? "Show triage" : `Show ${plural(held.current.gone, "dismissed issue")}`}
             onClick={() => flip(!dismissed)}
           >
-            {dismissed ? "Show triage" : "Show dismissed"}
+            {dismissed ? "Show triage" : "Dismissed"}
             {dismissed ? null : <span className="ni-fn num">{held.current.gone}</span>}
           </button>
         ) : null}
@@ -1432,6 +1443,7 @@ export function NewIssues() {
                   <Row
                     key={r.i.id}
                     i={r.i}
+                    shared={shared.get(r.i.id)}
                     now={now}
                     busy={busy}
                     act={act}
