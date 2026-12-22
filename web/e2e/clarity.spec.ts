@@ -11,7 +11,7 @@ interface Move {
 
 type Preset = "glance" | "stacked-dispatch";
 
-const KEYED = "[data-key], [data-init], [data-group], [data-work], [data-strand]";
+const KEYED = "[data-key], [data-init], [data-group], [data-work], [data-jump-count]";
 
 function flowWithMap() {
   const flow = loadFlow();
@@ -38,7 +38,7 @@ async function open(page: Page, board: object, preset: Preset, size?: { width: n
       const note = (how: string, el: Element) => {
         const d = (el.closest(keyed) as HTMLElement | null)?.dataset;
         const p = el.closest<HTMLElement>("[data-init], [data-group]")?.dataset;
-        moves.push({ how, what: el.getAttribute("class") ?? el.tagName, key: d?.key ?? d?.init ?? d?.group ?? d?.work ?? d?.strand ?? null, project: p?.init ?? p?.group ?? null });
+        moves.push({ how, what: el.getAttribute("class") ?? el.tagName, key: d?.key ?? d?.init ?? d?.group ?? d?.work ?? d?.jumpCount ?? null, project: p?.init ?? p?.group ?? null });
       };
       const animate = Element.prototype.animate;
       Element.prototype.animate = function (...args) {
@@ -167,5 +167,65 @@ test("moves only the project that changed, and the totals it is part of", async 
   expect(after.filter((id) => id !== "run-graph")).toEqual(before.filter((id) => id !== "run-graph"));
   const moves = await movesOf(page);
   expect(moves.filter((m) => m.project === "run-graph").length).toBeGreaterThan(0);
-  expect(moves.filter((m) => m.project !== "run-graph" && !/tick|strand/.test(m.what))).toEqual([]);
+  expect(moves.filter((m) => m.project !== "run-graph" && !/tick/.test(m.what))).toEqual([]);
+});
+
+test("links the same ticket across Dispatch without moving a control, scrolling or replaying a refresh", async ({ page, isMobile }) => {
+  test.skip(isMobile, "cross-pane view");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const board = loadBoard(asksFor(6));
+  const emit = await open(page, board, "stacked-dispatch", { width: 1440, height: 900 });
+  const request = page.locator('.nc[data-card="c2"]');
+  const retry = request.getByRole("button", { name: /^retry/i }).first();
+  const marked = page.locator("[data-tracked]");
+  const pr = page.locator('.pr-row[data-thread="th-atlas-400"]');
+  await expect(retry).toBeVisible();
+  await settled(page);
+  const frame = await retry.boundingBox();
+  await forget(page);
+  await retry.hover();
+  await expect(marked).toHaveCount(4);
+  await expect(page.locator(".ini-inv-row[data-tracked]")).toContainText("Search reindex");
+  await expect(page.locator(".ix-row[data-tracked]")).toContainText("atlas#400");
+  await expect(page.locator(".pr-row[data-tracked]")).toContainText("#410");
+  expect(await retry.boundingBox()).toEqual(frame);
+  await expect(retry).not.toBeFocused();
+  await expect.poll(async () => (await movesOf(page)).filter((m) => m.how === "animationstart").length).toBeGreaterThan(0);
+  await settled(page);
+  await forget(page);
+  await emit({ ...board, rev: 2 });
+  await page.waitForTimeout(400);
+  await expect(marked).toHaveCount(4);
+  expect(await movesOf(page)).toEqual([]);
+  await page.mouse.move(0, 0);
+  await expect(marked).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await forget(page);
+  const title = pr.locator(".pr-t");
+  await title.focus();
+  await expect(title).toBeFocused();
+  await expect(request).toHaveAttribute("data-tracked", "above");
+  await expect(marked).toHaveCount(4);
+  await page.waitForTimeout(250);
+  expect(await movesOf(page)).toEqual([]);
+  await view(page, "Triage");
+  await expect(marked).toHaveCount(0);
+});
+
+test("a merge request points only at its own PR when two belong to the same ticket", async ({ page, isMobile }) => {
+  test.skip(isMobile, "cross-pane view");
+  const tree = loadTree();
+  const ticket = tree.find((t) => t.thread === "th-ledger-103")!;
+  const worker = ticket.workers[0]!;
+  ticket.workers.push({ ...worker, thread: "another", pr: { ...worker.pr!, number: 154, url: "https://github.com/acme/ledger/pull/154" } });
+  await open(page, loadBoard(asksFor(1), tree), "stacked-dispatch", { width: 1440, height: 1550 });
+  const rows = page.locator('.pr-row[data-thread="th-ledger-103"]');
+  await expect(rows).toHaveCount(2);
+  const decision = page.locator('.nc[data-card="c1"]');
+  await decision.focus();
+  await expect(page.locator(".pr-row[data-tracked]")).toHaveCount(1);
+  await expect(page.locator(".pr-row[data-tracked]")).toContainText("#152");
+  await rows.filter({ hasText: "#154" }).locator(".pr-t").focus();
+  await expect(decision).not.toHaveAttribute("data-tracked");
+  await expect(page.locator(".ix-row[data-tracked]")).toContainText("ledger#103");
 });

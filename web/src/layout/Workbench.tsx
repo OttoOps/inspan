@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent, type RefObject } from "react";
 import { GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
+import { useBoardStore } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, WorkbenchContext } from "./context";
 import { WorkbenchController, type FoldState } from "./controller";
@@ -23,6 +24,7 @@ import type { PaneSpec } from "./registry";
 import { refreshSashes, watchSashes } from "./sashes";
 import { Sidebar } from "./Sidebar";
 import { setRoom } from "./stackedDispatch";
+import { trackTicket } from "./trackTicket";
 import { FOCUS_PANE, useTriageFocus } from "./triageFocus";
 import { useLayoutStore, type LayoutStore } from "./useLayoutStore";
 
@@ -337,7 +339,12 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const hasInitiatives = useSyncExternalStore(controller.subscribe, () => controller.isShown("initiatives"));
   const resetOverview = useRef<(() => void) | null>(null);
   const needsVisible = useSyncExternalStore(controller.subscribe, () => controller.frontOf("needs") === "needs" && !controller.foldedAxis("needs"));
+  const store = useBoardStore();
   const dashboard = glance && hasInitiatives && !editing && !maximized;
+  useEffect(() => {
+    if (!dock.current || glance || editing || maximized || bucket === "phone") return;
+    return trackTicket(dock.current, store);
+  }, [store, glance, editing, maximized, bucket, layout.active]);
   const overview = useMemo(() => dashboard ? {
     target,
     reset: resetOverview,
