@@ -798,13 +798,9 @@ impl Manager {
         let (m, cfg) = (self.clone(), cfg.clone());
         detach(async move {
             let _ops = m.runtime().ops.lock().await;
-            let stale = |p: &Process| {
-                m.launch_spec_for(m.configured_server(&cfg))
-                    .is_none_or(|spec| !runs(&spec, p) || p.prepared != spec.prepared(&cfg))
-            };
             match m.runtime().snapshot() {
                 (_, None) => m.launch(&cfg).await,
-                (_, Some(p)) if stale(&p) => {
+                (_, Some(p)) if m.replaces(&p, &cfg) => {
                     m.runtime().stop_current(Phase::Idle).await;
                     m.launch(&cfg).await;
                 }
@@ -826,9 +822,7 @@ impl Manager {
     pub(crate) async fn prepare_activity(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> bool {
         match self.runtime().snapshot() {
             (Phase::Idle | Phase::Contended, _) => detach(self.clone().start_if_idle(cfg.clone())).await,
-            (Phase::Ready | Phase::Starting, Some(p))
-                if self.launch_spec_for(self.configured_server(cfg)).is_some_and(|s| s.prepared(cfg) != p.prepared) =>
-            {
+            (Phase::Ready | Phase::Starting, Some(p)) if self.replaces(&p, cfg) => {
                 detach(self.clone().restart_if(p.launch_id, cfg.clone())).await;
             }
             _ => {}
@@ -857,10 +851,20 @@ impl Manager {
 
     async fn restart_if(self: Arc<Self>, launch_id: u64, cfg: UnriddenRunConfig) {
         let _ops = self.runtime().ops.lock().await;
-        if self.runtime().current_launch() == Some(launch_id) {
+        if let (_, Some(p)) = self.runtime().snapshot()
+            && p.launch_id == launch_id
+            && self.replaces(&p, &cfg)
+        {
             self.runtime().stop_current(Phase::Idle).await;
-            self.launch(&cfg).await;
+            self.launch(&self.live_run_config(&cfg)).await;
         }
+    }
+
+    /// Whether the running worker no longer matches what the live settings would start.
+    fn replaces(&self, p: &Process, cfg: &UnriddenRunConfig) -> bool {
+        let cfg = self.live_run_config(cfg);
+        self.launch_spec_for(cfg.effective_server())
+            .is_none_or(|spec| !runs(&spec, p) || p.prepared != spec.prepared(&cfg))
     }
 
     async fn stop_as(self: &Arc<Self>, after: Phase) {
@@ -1288,7 +1292,11 @@ impl Manager {
     }
 
     fn configured_server(&self, cfg: &UnriddenRunConfig) -> UnriddenServer {
-        self.live_config().map_or(cfg.effective_server(), |c| c.decisions.unridden.effective_server())
+        self.live_run_config(cfg).effective_server()
+    }
+
+    fn live_run_config(&self, cfg: &UnriddenRunConfig) -> UnriddenRunConfig {
+        self.live_config().map_or_else(|| cfg.clone(), |c| c.decisions.unridden.clone())
     }
 
     async fn fail_if(self: Arc<Self>, launch_id: u64, why: String) {
@@ -1405,6 +1413,10 @@ pub(crate) struct Asked {
 impl Manager {
     pub async fn hold_worker_ops(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.runtime().ops.lock().await
+    }
+
+    pub fn worker_socket(&self) -> Option<PathBuf> {
+        self.runtime().snapshot().1.map(|p| p.socket.clone())
     }
 }
 
