@@ -17,6 +17,7 @@
   border-top: 1px solid var(--border);
 }
 .ini-inv-row:first-child { border-top: 0; }
+.ini-inv-row[data-inv] { cursor: pointer; }
 .ini-inv-row[data-inspected] { background: var(--surface-hover); }
 .ini-inv-why { display: inline-flex; white-space: nowrap; font-weight: 600; color: var(--fg-2); }
 .ini-inv-why .mark { color: inherit; font-weight: inherit; }

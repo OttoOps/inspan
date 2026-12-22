@@ -102,7 +102,7 @@
 .nc-item { display: grid; min-width: 0; }
 .nc-list[data-pin] > .nc-inline-next {
   position: sticky; bottom: 0; z-index: 1; container-type: scroll-state;
-  background: var(--surface); box-shadow: 0 -8px 0 var(--surface);
+  background: var(--surface); box-shadow: 0 -12px 0 var(--surface);
 }
 @container scroll-state(stuck: bottom) {
   .nc-list[data-pin] > .nc-inline-next > .nc-next { box-shadow: 0 24px 0 var(--surface); }

@@ -30,7 +30,10 @@ function List({ rows, push, paused }: { rows: readonly [string, string][]; push?
     <div ref={root}>
       {rows.map(([key, word]) => (
         <p key={key} data-key={key}>
-          <b>{word}</b>
+          <b>
+            <i className="mark-ico" />
+            {word}
+          </b>
         </p>
       ))}
       <Glide root={root} rows="p" cue="b" signature={rows.join()} push={push} paused={paused} />
@@ -57,7 +60,7 @@ describe("Glide", () => {
     rerender(<List rows={[["a", "Waiting"], ["b", "Waiting"], ["c", "Waiting"]]} />);
     expect(moved).toEqual([]);
     rerender(<List rows={[["c", "Blocked"], ["a", "Waiting"], ["b", "Waiting"]]} />);
-    expect(moved).toEqual(["P:c", "B:c", "P:c"]);
+    expect(moved).toEqual(["P:c", "I:c", "P:c"]);
   });
 
   it("keeps a held list and a focused row still when their state changes", () => {
@@ -76,7 +79,7 @@ describe("Glide", () => {
     focused.tabIndex = 0;
     focused.focus();
     rerender(<List rows={[["a", "Running"], ["b", "Blocked"]]} />);
-    expect(moved).toEqual(["B:b", "P:b"]);
+    expect(moved).toEqual(["I:b", "P:b"]);
   });
 
   it("slides the rows a fold pushed, and only then", () => {
