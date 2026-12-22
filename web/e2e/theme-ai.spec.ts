@@ -67,9 +67,15 @@ test("customizes with AI from Shift+D in three steps, or two with Describe a cha
   steps.measure("customizeWithAiFromScratch", 3);
   const toast = page.getByRole("status").filter({ hasText: "Theme: Dispatch Warm." });
   await expect(toast).toBeVisible();
-  const tabs = await page.locator(".phone-bar").evaluateAll((bars) => bars.map((b) => b.getBoundingClientRect().top));
-  const notice = (await toast.boundingBox())!;
-  for (const top of tabs) expect(notice.y + notice.height).toBeLessThanOrEqual(top);
+  const tabs = page.locator(".phone-bar");
+  if (await tabs.count()) {
+    const clear = async () => (await tabs.boundingBox())!.y - (await toast.boundingBox())!.y - (await toast.boundingBox())!.height;
+    expect(await clear()).toBeGreaterThanOrEqual(0);
+    const row = (await tabs.boundingBox())!.height;
+    await tabs.getByRole("tab").evaluateAll((els) => els.forEach((el) => (el.style.fontSize = "24px")));
+    expect((await tabs.boundingBox())!.height).toBeGreaterThan(row * 1.5);
+    await expect.poll(clear).toBeGreaterThanOrEqual(0);
+  }
   await toast.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Restored the previous theme.")).toBeVisible();
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());

@@ -1779,6 +1779,8 @@ test("keeps every stacked done notice's dismiss button reachable on a short scre
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveCount(3, { timeout: 8000 });
   await expect(page.locator(".done-dock")).toHaveAttribute("data-full", "");
+  const [dock, tabs] = await Promise.all([page.locator(".done-dock").boundingBox(), page.locator(".phone-bar").boundingBox()]);
+  expect(dock!.y + dock!.height).toBeLessThanOrEqual(tabs!.y);
   const last = toast.last();
   await last.hover();
   const dismiss = last.getByRole("button", { name: "Dismiss this notice" });

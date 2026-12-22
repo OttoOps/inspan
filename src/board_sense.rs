@@ -297,9 +297,9 @@ fn balanced(word: &str) -> bool {
 fn closes(word: &str, quoted: bool) -> bool {
     match word.chars().next_back() {
         Some(
-            '"' | '`' | '*' | ',' | ';' | ':' | '!' | '?' | '.' | '|' | '\u{2026}' | '\u{201d}' | '\u{2013}'
-            | '\u{2014}',
+            '"' | '`' | '*' | ',' | ';' | '!' | '?' | '.' | '|' | '\u{2026}' | '\u{201d}' | '\u{2013}' | '\u{2014}',
         ) => true,
+        Some(':') => !word.starts_with(':'),
         Some('\'' | '\u{2019}') => quoted,
         Some(')' | ']' | '}' | '>') => !balanced(word),
         _ => false,
@@ -891,6 +891,7 @@ mod tests {
             ("Rename 'parcel hub' to depot", &["Rename", "parcel hub", "depot"]),
             ("Install :8080/:8084 server units on native Linux", &["Install :8080/:8084 server units", "native Linux"]),
             ("Parcel map : show van positions", &["Parcel map", "show van positions"]),
+            ("Fix :truck: icons on the parcel map", &["Fix :truck: icons", "parcel map"]),
         ] {
             assert_eq!(phrases(title), want, "{title}");
         }
