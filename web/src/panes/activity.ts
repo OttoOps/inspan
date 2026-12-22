@@ -121,17 +121,29 @@ export function feedHead(head: string | null | undefined, sub: string): string {
   return /^[a-z]+(?:\s|:|,|$)/.test(t) ? (t[0] ?? "").toUpperCase() + t.slice(1) : t;
 }
 
-export function movedNote(f: FeedEntry): string | null {
+export function movedNote(f: FeedEntry) {
   if (f.ticket || f.label !== "board") return null;
   const m = /^moved (.+) from (\S+) to (\S+) on (\S+) \(.+\)$/i.exec(f.head?.trim() ?? "");
   if (!m || m[2] === m[4] || (m[1]?.length ?? 0) > 64) return null;
-  return `${m[1]} · ${m[2]} → ${m[4]}`;
+  return { item: m[1], update: `Moved · ${m[2]} → ${m[4]}` };
+}
+
+export function eventLine(text: string): string | null {
+  const merged = /^Merged (\[\[pr:[\w./-]+#(\d+)\]\]) at (\[\[commit:[0-9a-f]{7,40}\]\]) \((rebase|squash|merge), head [0-9a-f]{7}\): #(\d+)$/i.exec(text);
+  if (merged && merged[2] === merged[5]) return `Merged ${merged[1]} · ${merged[3]} · ${merged[4]}`;
+  const launch = /^PR (\d+) worker launched: ([\w./:-]+), effort ([\w-]+) on ([\w-]+)\.(?: As planned\.)?$/.exec(text);
+  if (launch) return `PR ${launch[1]} launched · ${launch[4]} · ${launch[2]} · ${launch[3]} effort`;
+  return null;
 }
 
 export function updatePreview(text: string, lead: boolean): string {
   const limit = lead ? 160 : 64;
   if (text.length <= limit) return text;
   const first = text.search(/[.!?](?=\s)/);
+  if (!lead) {
+    const clause = /^(.{12,46}\[\[commit:[0-9a-f]{7,40}\]\]), including /i.exec(text);
+    if (clause?.[1]) return clause[1];
+  }
   const sentence = first >= 10 && first < limit && !lead;
   const cut = sentence ? first + 1 : text.lastIndexOf(" ", limit);
   if (cut < 1) return text;

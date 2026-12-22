@@ -50,6 +50,11 @@
 .af-mk .mark-w, .fin-mk .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .af-1 { flex-wrap: wrap; max-width: 62ch; }
+.af-row[data-inline] { padding-block: 7px; }
+.af-row[data-inline] .af-1 { max-width: 64ch; }
+.af-1 > .af-update { align-items: baseline; }
+.af-1 > .af-update:has(.af-expand[aria-expanded="true"]) { flex-basis: 100%; }
+.af-1 > .af-update .af-msg { font-size: 13.5px; }
 .af-1 .ask-link { min-height: 24px; font-size: 13px; }
 .af-1 .af-who { position: relative; }
 
