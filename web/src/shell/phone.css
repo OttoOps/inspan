@@ -62,7 +62,7 @@
 .phone-bar .vtab-n .tick { animation: none; }
 .phone-bar .phone-search[data-filtered] { color: var(--accent); background: var(--code-bg); }
 :root .top .phone-bar .hbtn.icon-btn, .phone-bar .phone-search { width: 100%; }
-:root .top .phone-bar .hbtn.is-go { color: var(--need); }
+:root .top .phone-bar .hbtn.is-go { color: var(--fg); }
 .phone-tab-news, .phone-bar[data-unread] .hmenu-btn::after {
   content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; top: 4px; right: 3px;
   background: var(--accent); box-shadow: 0 0 0 2px var(--surface-2);

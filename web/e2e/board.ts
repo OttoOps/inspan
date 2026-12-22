@@ -254,9 +254,27 @@ export async function liveStream(page: Page, state: unknown): Promise<(next: unk
 
 export const pane = (page: Page, id: string) => page.locator(`[data-pane="${id}"]`);
 
+export async function phoneSection(page: Page, name: string | RegExp): Promise<void> {
+  const sheet = page.getByRole("dialog", { name: "Dispatch", exact: true });
+  if (!(await sheet.isVisible())) {
+    const dispatch = page.locator("#vtab-dispatch");
+    if ((await dispatch.getAttribute("aria-selected")) !== "true") await dispatch.click();
+    await expect(dispatch).toHaveAttribute("aria-haspopup", "dialog");
+    await dispatch.click();
+  }
+  await sheet.getByRole("tab", { name }).click();
+  await expect(sheet).toBeHidden();
+}
+
+export async function showEveryDecision(page: Page): Promise<void> {
+  const all = pane(page, "needs").getByRole("button", { name: /^Show all \d+$/ });
+  if (await all.isVisible()) await all.click();
+}
+
 export async function openFilters(page: Page): Promise<void> {
   const toggle = page.getByRole("button", { name: /^Search and filters/ });
-  if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  if (await page.getByRole("searchbox", { name: "Search the board" }).isVisible()) return;
+  if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
 }
 
 export async function searchBox(page: Page): Promise<Locator> {
