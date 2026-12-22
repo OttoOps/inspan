@@ -73,6 +73,7 @@ function fixture() {
   };
   const tree = [
     ticket(12, {
+      parentIssue: "acme/widgets#7",
       status: "running",
       last: { kind: "handoff", head: "The start of a long handoff...", handle: "h-1", iso: ago(3), at: "10:27" },
       pr: { url: "https://github.com/acme/widgets/pull/81", number: 81, state: "open", readiness },
@@ -240,7 +241,7 @@ test.describe("desktop", () => {
     const d = drawer(page);
     await expect(d.getByRole("heading", { level: 2 })).toHaveText(/Widgets ticket 13/);
     await expect.poll(async () => d.evaluate((el) => el.getBoundingClientRect().right)).toBe(1400);
-    const pause = d.getByRole("button", { name: "Pause widgets#13" });
+    const pause = d.getByRole("button", { name: "Pause ticket widgets#13" });
     await pause.focus();
     const before = await pause.boundingBox();
     await emit({ ...state, rev: 2, cards: [], counts: { ...state.counts, cards: 0 } });
@@ -327,7 +328,7 @@ test.describe("desktop", () => {
     });
     await inspectRow(page);
     const d = drawer(page);
-    await d.getByRole("button", { name: "Pause widgets#12", exact: true }).click();
+    await d.getByRole("button", { name: "Pause ticket widgets#12", exact: true }).click();
     await expect.poll(() => posts).toEqual(["/api/links/th-12/pause"]);
     await d.getByRole("button", { name: "Show 2 requested changes on PR #81" }).click();
     await expect(d.getByRole("button", { name: "Hide 2 requested changes on PR #81" })).toHaveAttribute("aria-expanded", "true");
@@ -364,7 +365,7 @@ test.describe("phone", () => {
     await expect.poll(async () => (await d.boundingBox())?.width).toBe(390);
     expect(await d.locator(".insp-body").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    const pause = d.getByRole("button", { name: "Pause widgets#12", exact: true });
+    const pause = d.getByRole("button", { name: "Pause ticket widgets#12", exact: true });
     expect((await pause.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     await d.getByRole("button", { name: "Close details" }).click();
     await expect(d).toHaveCount(0);

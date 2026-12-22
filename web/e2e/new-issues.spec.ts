@@ -604,7 +604,7 @@ test("mixed coverage on touch and keyboard: closed without PR, open with merged 
   await row(page, "n2").locator(".ni-t").click();
   const insp = page.getByRole("dialog", { name: /Wire the export button/ });
   await expect(insp.getByRole("region", { name: "Where its work is" })).toContainText("PR #90 is open in worker widgets#22 PR 1/1 under widgets#22.");
-  await expect(insp.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Open issue on GitHub", "View PR #90", "Dismiss"]);
+  await expect(insp.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Issue", "View PR #90", "Dismiss"]);
   await page.keyboard.press("Escape");
 
   // Closed -> closed without PR has only Dismiss; closed with PR has View PR + Dismiss; NEVER Launch.
@@ -615,7 +615,7 @@ test("mixed coverage on touch and keyboard: closed without PR, open with merged 
   await row(page, "n5").locator(".ni-t").click();
   const closedDlg = page.getByRole("dialog", { name: "Retire the old gizmo" });
   await expect(closedDlg.getByRole("button", { name: /^Launch|^Relaunch/ })).toHaveCount(0);
-  await expect(closedDlg.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Open issue on GitHub", "Open filing thread", "Dismiss"]);
+  await expect(closedDlg.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Issue", "Filing thread", "Dismiss"]);
   await page.keyboard.press("Escape");
 
   await expect(row(page, "n7").getByRole("link", { name: "View PR #1090 for gizmo#9 on GitHub" })).toHaveText("View PR #1090");

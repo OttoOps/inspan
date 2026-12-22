@@ -254,7 +254,7 @@ test("a selected card answered elsewhere says so and keeps its running ticket, f
   await inFocus(page);
   const heading = docked(page).getByRole("heading", { level: 2 });
   await expect(heading).toHaveText("Widgets ticket 11");
-  const pause = docked(page).getByRole("button", { name: "Pause widgets#11" });
+  const pause = docked(page).getByRole("button", { name: "Pause ticket widgets#11" });
   await pause.focus();
   const before = await pause.boundingBox();
   await s.emit({ ...s.state, rev: 2, cards: s.state.cards.filter((c) => (c as { id: string }).id !== "c1"), counts: { ...s.state.counts, cards: 2 } });

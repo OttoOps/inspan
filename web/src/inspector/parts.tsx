@@ -133,13 +133,14 @@ export function Sec({ uid, name, title, n, children }: { uid: string; name: stri
   );
 }
 
-export function IdChips({ ids, owner }: { ids: Ids | null; owner: string }) {
+export function IdChips({ ids, owner, repo }: { ids: Ids | null; owner: string; repo?: string | null }) {
   if (!ids) return null;
+  const text = (ref: string) => repo && ref.startsWith(repo + "#") ? ref.slice(repo.length) : ref;
   const of = owner ? ` for ${owner}` : "";
   const chips = [
-    ids.issue && { url: ids.issue.url, text: `#${ids.issue.n}`, name: `Issue ${ids.issue.ref}${of} ${onForge(ids.issue.url)}` },
+    ids.issue && { url: ids.issue.url, text: text(ids.issue.ref), name: `Issue ${ids.issue.ref}${of} ${onForge(ids.issue.url)}` },
     ids.pr && { url: ids.pr.url, text: changeRef(ids.pr), name: `${changeRef(ids.pr)}${of} ${onForge(ids.pr.url)}` },
-    ids.parent && { url: ids.parent.url, text: `of #${ids.parent.n}`, name: `Parent issue ${ids.parent.ref}${of} ${onForge(ids.parent.url)}` },
+    ids.parent && { url: ids.parent.url, text: `of ${text(ids.parent.ref)}`, name: `Parent issue ${ids.parent.ref}${of} ${onForge(ids.parent.url)}` },
   ].filter((x): x is { url: string; text: string; name: string } => !!x);
   if (!chips.length) return null;
   return (

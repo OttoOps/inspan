@@ -89,7 +89,8 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
   color: var(--fg-2); font: 600 11px/16px var(--sans); white-space: nowrap;
 }
 .insp-ids { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.insp-idw { display: inline-flex; align-items: center; gap: 4px; }
+.insp-idw { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.insp-idl { min-width: 0; }
 .insp-sep { color: var(--fg-3); }
 .insp-idl:hover { text-decoration: none; }
 .insp-idl .insp-chip { color: var(--accent); }
@@ -119,7 +120,11 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
   border-top: 1px solid var(--border); font-size: 13px; line-height: 18px;
 }
 .insp-w { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
-.insp-wn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-wn { min-width: 0; overflow-wrap: anywhere; }
+@container insp (max-width: 450px) {
+  .insp-w:has(.insp-wa > :nth-child(2)) .insp-wn { grid-column: 2 / -1; }
+  .insp-w:has(.insp-wa > :nth-child(2)) .insp-wa { grid-column: 1 / -1; flex-wrap: wrap; justify-content: space-between; }
+}
 .insp-wa { display: flex; align-items: center; gap: 8px; }
 .insp-w[data-inspected], .insp-card[data-inspected] { background: var(--surface-hover); }
 .insp-w > .insp-rc { grid-column: 1 / -1; margin-top: 4px; }
