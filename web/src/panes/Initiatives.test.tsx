@@ -517,8 +517,8 @@ describe("Needs investigation", () => {
     expect(items()).toEqual([
       ["blocker:th-13", "Blocker · 30m", "Initiative run-1", "widgets#13 · Holds 2 issues · reaches Storefront"],
       ["failed:th-12", "Failed · 3h", "Initiative run-1", "widgets#12 · Holds 1 issue"],
-      ["stuck:pending:widgets#14", "Launch stuck · 1h", "Initiative run-1", "widgets#14 · Nothing waits on it"],
-      ["failed:th-15", "Failed · 1h", "Initiative run-1", "widgets#15 · Nothing waits on it"],
+      ["stuck:pending:widgets#14", "Launch stuck · 1h", "Initiative run-1", "widgets#14 · Blocks 0 issues"],
+      ["failed:th-15", "Failed · 1h", "Initiative run-1", "widgets#15 · Blocks 0 issues"],
     ]);
     const blocker = document.querySelector<HTMLElement>('[data-inv="blocker:th-13"]')!;
     expect(within(blocker).getByRole("button", { name: "Open the ask on widgets#13" })).toBeInTheDocument();
@@ -629,7 +629,7 @@ describe("Needs investigation", () => {
   it("keeps Trace for a failed ticket whose issue closed", async () => {
     const flow = flowWith([], [node(12, null, { state: "closed", unlocks: ["acme/widgets#20"] }), node(20, null, { ticket: null })], { enabled: false });
     await mount({ tree: [ticket(12, { status: "failed", lastProgressAt: minsAgo(60) })] })({ flow });
-    expect(items()).toEqual([["failed:th-12", "Failed · 1h", "acme/widgets", "widgets#12 · Nothing waits on it"]]);
+    expect(items()).toEqual([["failed:th-12", "Failed · 1h", "acme/widgets", "widgets#12 · Blocks 0 issues"]]);
     expect(screen.getByRole("button", { name: "Trace widgets#12 on the dependency graph" })).toBeInTheDocument();
   });
 

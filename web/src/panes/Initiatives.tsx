@@ -78,7 +78,43 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
   stalled: ["Busy with nothing sent for", ""],
 };
 
-function InvCells({ x, on, inspect, trace }: { x: Investigation; on: boolean; inspect: (t: InspectTarget, from: HTMLElement) => void; trace: (ref: string) => void }) {
+function ProgressMeter({ p }: { p: InitRow["progress"] }) {
+  return (
+    <span className="ini-prog" title={p.rest ? `${p.lead} · ${p.rest}` : undefined}>
+      {p.sum && p.segs.length ? (
+        <span className="ini-bar" aria-hidden="true">
+          {p.segs.map(([cls, n]) => (
+            <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} />
+          ))}
+        </span>
+      ) : null}
+      <span className="ini-txt num">
+        <b>{p.lead}</b>
+        {p.rest ? <span className="ini-rest sr">{` · ${p.rest}`}</span> : null}
+      </span>
+    </span>
+  );
+}
+
+interface ProjectLink {
+  row: ShownRow;
+  combined: boolean;
+  jump: Jump;
+}
+
+function InvCells({ x, on, inspect, trace, project }: {
+  project?: ProjectLink;
+  x: Investigation;
+  on: boolean;
+  inspect: (t: InspectTarget, from: HTMLElement) => void;
+  trace: (ref: string) => void;
+}) {
+  const row = project?.combined ? project.row : null;
+  const ask = row?.asks[0];
+  const cause = row?.why ?? "";
+  const detail = cause.startsWith(x.reason + " · ") ? cause.slice(x.reason.length + 3) : cause;
+  const glance = useContext(GlanceContext);
+  const impact = !glance && x.impact === "Nothing waits on it" ? "Blocks 0 issues" : x.impact;
   const dur = x.mins !== null ? minsText(x.mins) : "";
   const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
   const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
@@ -87,11 +123,20 @@ function InvCells({ x, on, inspect, trace }: { x: Investigation; on: boolean; in
       <span className={`ini-inv-why num ${INV_SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
         <Mark state={INV_SHAPE[x.kind]} word={why} />
       </span>
-      <span className="ini-inv-name">{x.name}</span>
+      {row && invTarget(x).kind !== "init" ? (
+        <button type="button" className="ini-inv-name ini-project" aria-label={`View project ${row.name}`} aria-haspopup="dialog" onClick={e => inspect({ kind: "init", key: row.id, includeRollup: true }, e.currentTarget)}>
+          {row.short || x.name}<Icon name="chevron" small />
+        </button>
+      ) : <span className="ini-inv-name">{x.name}</span>}
       <span className="ini-inv-work">
+        {detail && x.kind !== "silent" ? <span className="ini-inv-sub">{detail}</span> : null}
         <span className="ini-inv-ref">{x.work}</span>
-        {x.impact ? <span className="ini-inv-imp"> · {x.impact}</span> : null}
+        {impact ? <span className="ini-inv-imp"><span> · </span>{impact}</span> : null}
       </span>
+      {project ? <span className="ini-inv-progress"><ProgressMeter p={project.row.progress} /></span> : null}
+      {ask && project ? (
+        <AskLink card={ask.card} target={ask.target} text={`${ask.target} ${askWord(ask.card)}`} jump={project.jump} className="ini-inv-ask" />
+      ) : null}
       <span className="ini-inv-acts">
         {x.ask ? (
           <button type="button" className="ini-inv-btn" aria-label={`Open the ask on ${x.work}`} onClick={(e) => inspect({ kind: "card", key: x.ask ?? "" }, e.currentTarget)}>
@@ -113,6 +158,7 @@ function InvCells({ x, on, inspect, trace }: { x: Investigation; on: boolean; in
 
 function Investigate({
   items,
+  projects,
   count,
   asOf,
   t3,
@@ -121,6 +167,7 @@ function Investigate({
   pinned,
 }: {
   items: Kept<Investigation>[];
+  projects: ReadonlyMap<string, ProjectLink>;
   count: number;
   asOf: string;
   t3: string;
@@ -151,7 +198,7 @@ function Investigate({
               return (
                 <li key={key} className="ini-inv-row ini-gone" data-fit-row="" data-key={key} data-gone="" tabIndex={-1}>
                   <span className="ini-gone-ghost" aria-hidden="true">
-                    <InvCells x={x} on={false} inspect={inspect} trace={trace} />
+                    <InvCells x={x} project={projects.get(x.init)} on={false} inspect={inspect} trace={trace} />
                   </span>
                   <span className="ini-gone-t">{`${x.work} no longer needs investigation`}</span>
                 </li>
@@ -160,7 +207,7 @@ function Investigate({
             const on = isInspected(current, invTarget(x));
             return (
               <li key={key} className="ini-inv-row" data-fit-row="" data-key={key} data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
-                <InvCells x={x} on={on} inspect={inspect} trace={trace} />
+                <InvCells x={x} project={projects.get(x.init)} on={on} inspect={inspect} trace={trace} />
               </li>
             );
           })}
@@ -402,19 +449,7 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
         <ProjectStatus x={x} />
       </td>
       <td className="ini-c-prog" title={prog}>
-        <div className="ini-prog">
-          {p.sum && p.segs.length ? (
-            <span className="ini-bar" aria-hidden="true">
-              {p.segs.map(([cls, n]) => (
-                <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} />
-              ))}
-            </span>
-          ) : null}
-          <span className="ini-txt num">
-            <b>{p.lead}</b>
-            {p.rest ? <span className="ini-rest">{` · ${p.rest}`}</span> : null}
-          </span>
-        </div>
+        <ProgressMeter p={p} />
       </td>
       <td className="ini-c-open" title={x.keys.join(", ") || undefined}>
         {keyParts(x.keys, asks).map((k, i) => (
@@ -728,6 +763,16 @@ export function Initiatives() {
       jump={jump}
     />
   ) : null;
+  const links = new Map<string, ProjectLink>();
+  if (!glance && invSlots.length) {
+    const flagged = new Set(invSlots.map(item => item.x.init));
+    for (const { x } of bodySlots) {
+      if (!flagged.has(x.id)) continue;
+      const combined = tabbed && x.sigs === 1 && !rest.has(x.id) && x.asks.length <= 1 &&
+        !x.tag && !x.delay && !x.launch && !x.dependency && !x.stale;
+      links.set(x.id, { row: x, combined, jump });
+    }
+  }
   const content = (
     <div
       ref={paneRef}
@@ -748,7 +793,7 @@ export function Initiatives() {
           {fresh}
         </p>
       ) : null}
-      <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={!!glance} />
+      <Investigate items={invSlots} projects={links} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={!!glance} />
       {scope !== "all" ? (
         <div className="ini-scope">
           <h2 tabIndex={-1}>{SCOPE_LABEL[scope]} · {work ? work.count : selected.count}</h2>
@@ -814,7 +859,7 @@ export function Initiatives() {
               </th>
             </tr>
           </thead>
-          <tbody>{bodySlots.filter((k) => !rest.has(k.key)).map(row)}</tbody>
+          <tbody>{bodySlots.filter((k) => !rest.has(k.key) && !links.get(k.key)?.combined).map(row)}</tbody>
           {restSlots.length ? (
             <>
               <tbody className="ini-idle">
