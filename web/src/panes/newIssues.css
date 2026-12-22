@@ -423,6 +423,7 @@ span.ni-cov-b { cursor: default; }
 .ni-l { flex: none; color: var(--fg-3); }
 .ni-row:is(:hover, [data-active="true"]) .ni-l { color: var(--fg-2); }
 .ni-l a { color: inherit; }
+.ni-row[data-active="true"] .ni-l { color: var(--fg-2); }
 .ni-l a:hover { text-decoration: underline; color: var(--fg); }
 .ni-when {
   flex: none;
