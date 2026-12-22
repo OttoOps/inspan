@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowTicket } from "../api/generated/FlowTicket";
 import { boardState, card, flowView } from "../test/fixtures";
@@ -6,8 +6,9 @@ import { at, blocked, issue, ref, wait } from "../test/flow";
 import { mountPane, minsAgo, node, NOW, rollup, ticket } from "../test/tickets";
 import { GraphPane } from "../graph/Graph";
 import { FlowQueue } from "./FlowQueue";
+import { PlanProvider } from "./PlanWork";
 import { QueueLead } from "./QueueLead";
-import { pathOf, releases } from "./queueMap";
+import { pathOf, releases, slotCounts, type Occupant } from "./queueMap";
 
 const id = (n: number) => `acme/widgets#${n}`;
 const slot = (n: number) => ({ ...ref(n), thread: `th-${n}`, link: null });
@@ -103,6 +104,9 @@ describe("Queue map", () => {
     cards: [card({ ticket: "th-2", label: "widgets#2" })],
   });
 
+  const using = (used: number, cap: number, free: number, running = [slot(1)]) =>
+    ({ ...flow, active: used, maxTickets: cap, free, running, capacity: { ...flow.capacity!, flow: { used, cap, free: cap - used }, free } });
+
   it("traces a slot to the right decision, skips paused tickets and keeps the real next issue", async () => {
     const { user, inspected } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow });
     const slots = screen.getByRole("group", { name: "Tickets occupying flow slots" });
@@ -162,7 +166,7 @@ describe("Queue map", () => {
   it("says the next issue once, in its queue row, and shows what each blocker is doing", async () => {
     await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow });
     const lead = document.querySelector<HTMLElement>(".ql-answer")!;
-    expect(lead).toHaveAttribute("data-echo");
+    expect(lead).toHaveAttribute("data-echo", "short");
     expect(lead.querySelector(".ql-main")).toHaveClass("sr");
     expect(lead.querySelector(".ql-main a, .ql-main button")).toBeNull();
     const row = document.querySelector<HTMLElement>(`.fq-row[data-key="${id(4)}"]`)!;
@@ -205,6 +209,129 @@ describe("Queue map", () => {
     expect(document.querySelector(".qm-info")).toHaveTextContent("The upload failed");
     await user.click(screen.getByRole("button", { name: "Ticket 2" }));
     expect(inspected.at(-1)).toMatchObject({ kind: "ticket", key: "th-2" });
+  });
+
+  it("names no change on a merge tile when the answers point at more than one", async () => {
+    const gate = card({ kind: "gate", ticket: "th-2", label: "widgets#2", text: "Merge gate: PR #152 is green. Merge?", prUrl: "https://github.com/acme/widgets/pull/152", options: ["Merge #152", "Merge #153"] });
+    await mountPane(<QueueLead />, { ...state, cards: [gate] }, { flow });
+    const tile = screen.getByRole("button", { name: /Show acme\/widgets#2/ });
+    expect(tile).toHaveTextContent("Merge");
+    expect(tile).not.toHaveTextContent(/#15/);
+  });
+
+  it("counts each state under the word its tile shows", () => {
+    const row = (state: Occupant["state"], word: string, staleIdle = false, age = "") => ({ state, word, staleIdle, age }) as Occupant;
+    const rows = [
+      row("fail", "Blocked"), row("alert", "Attention"), row("need", "Needs you"), row("need", "Merge"), row("idle", "Idle", true, "5d"),
+      row("pr-review", "In review"), row("wait", "Waiting"), row("run", "Running"), row("idle", "Idle"),
+    ];
+    expect(slotCounts(rows)).toEqual([
+      { state: "fail", text: "1 blocked" },
+      { state: "alert", text: "1 needs attention" },
+      { state: "need", text: "2 need you" },
+      { state: "pause", text: "2 idle (oldest 5d)" },
+      { state: "pr-review", text: "1 in review" },
+      { state: "wait", text: "1 waiting" },
+      { state: "run", text: "1 running" },
+    ]);
+  });
+
+  it("measures idle time from the last progress, not the last heartbeat", async () => {
+    const quiet = ticket(1, { upAt: minsAgo(2), lastProgressAt: minsAgo(600) });
+    const moved = ticket(2, { upAt: minsAgo(600), lastProgressAt: minsAgo(2) });
+    await mountPane(<QueueLead />, boardState({ flow: true, stallThresholdMins: 240, tree: [quiet, moved] }), { flow: using(2, 2, 0, [slot(1), slot(2)]) });
+    expect(screen.getByRole("button", { name: /Show acme\/widgets#1/ })).toHaveTextContent("Idle 10h");
+    expect(screen.getByRole("button", { name: /Show acme\/widgets#1/ })).toHaveAttribute("data-stale");
+    expect(screen.getByRole("button", { name: /Show acme\/widgets#2/ })).not.toHaveAttribute("data-stale");
+  });
+
+  it("accounts for slots it cannot name and for room another limit holds back", async () => {
+    const { store, api } = await mountPane(<QueueLead />, state, { flow: using(3, 5, 0) });
+    const rack = document.querySelector(".qm-rack")!;
+    expect(rack).toHaveTextContent("2 more in use");
+    expect(document.querySelector(".ql-used")).toHaveTextContent("3/5 0 free");
+    expect(document.querySelector(".qm-open")).toBeNull();
+    vi.mocked(api.flow).mockResolvedValue(using(0, 3, 3, []));
+    await act(() => store.refreshFlow({ force: true }));
+    expect(document.querySelectorAll(".qm-open")).toHaveLength(3);
+    expect(document.querySelector(".qm-cell")).toBeNull();
+    vi.mocked(api.flow).mockResolvedValue(using(2, 3, 1, []));
+    await act(() => store.refreshFlow({ force: true }));
+    expect(document.querySelector(".qm-rack")).toHaveTextContent("2 in use");
+    vi.mocked(api.flow).mockResolvedValue(using(0, 0, 0, []));
+    await act(() => store.refreshFlow({ force: true }));
+    expect(document.querySelector(".ql-used")).toHaveTextContent("0/0 no slots");
+    expect(document.querySelector(".qm-rack")).toBeNull();
+  });
+
+  it("keeps Plan work the same focused button while the first read lands and later goes stale", async () => {
+    let land: (v: typeof flow) => void = () => {};
+    const first = new Promise<typeof flow>((done) => { land = done; });
+    const { store, api } = await mountPane(<PlanProvider><QueueLead /></PlanProvider>, state, { api: { flow: vi.fn(() => first) } });
+    const plan = screen.getByRole("button", { name: /^Plan work/ });
+    act(() => plan.focus());
+    await act(async () => land(flow));
+    expect(document.querySelector(".ql-used")).toBeInTheDocument();
+    expect(plan).toHaveFocus();
+    vi.mocked(api.flow).mockResolvedValue({ ...flow, stale: true });
+    await act(() => store.refreshFlow({ force: true }));
+    expect(document.querySelector(".ql-used")).toBeNull();
+    expect(plan).toHaveFocus();
+  });
+
+  it("holds the tiles still under a press, then shows the new read", async () => {
+    const { store, api } = await mountPane(<QueueLead />, state, { flow });
+    const tile = screen.getByRole("button", { name: /Show acme\/widgets#1/ });
+    fireEvent.pointerDown(tile, { pointerType: "touch" });
+    vi.mocked(api.flow).mockResolvedValue({ ...flow, stale: true });
+    await act(() => store.refreshFlow({ force: true }));
+    expect(tile).toBeInTheDocument();
+    fireEvent.pointerUp(tile, { pointerType: "touch" });
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(document.querySelector(".qm-cell")).toBeNull();
+    expect(document.querySelector(".qm-head")).toHaveTextContent(/^Flow slots unknown$/);
+  });
+
+  it("moves focus to a tile that is still there when the focused ticket finishes", async () => {
+    const { store, api } = await mountPane(<QueueLead />, state, { flow });
+    act(() => screen.getByRole("button", { name: /Show acme\/widgets#1/ }).focus());
+    vi.mocked(api.flow).mockResolvedValue(using(1, 2, 1, [slot(2)]));
+    await act(() => store.refreshFlow({ force: true }));
+    expect(screen.getByRole("button", { name: /Show acme\/widgets#2/ })).toHaveFocus();
+  });
+
+  it("keeps the focused Inspect button when the offer for the next issue goes away", async () => {
+    const offered = issue(4, { wait: wait("offered", [at.card("c9")], { actor: "person" }) });
+    const later = issue(4, { wait: wait("offerNext", [at.issue(4)]) });
+    const cards = [card({ id: "c9", kind: "launch" })];
+    const { store, api } = await mountPane(<QueueLead />, { ...state, cards }, { flow: { ...using(1, 2, 1), queue: [offered] } });
+    const inspect = document.querySelector<HTMLElement>(".ql-item .ql-t")!;
+    act(() => inspect.focus());
+    vi.mocked(api.flow).mockResolvedValue({ ...using(1, 2, 1), queue: [later] });
+    await act(() => store.refreshFlow({ force: true }));
+    expect(inspect).toHaveFocus();
+    act(() => inspect.blur());
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(document.querySelector(".ql-answer")).toHaveAttribute("data-echo", "short");
+  });
+
+  it("marks no row as next while auto-launch is off", async () => {
+    const manual = { ...flow, launch: "off" as const, queue: [issue(4, { wait: wait("manual", [], { actor: "person" }) })] };
+    await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: manual });
+    expect(document.querySelector(".fq-row[data-first], .fq-first")).toBeNull();
+    expect(document.querySelector(".qm-launch")).toHaveTextContent("Launch off");
+  });
+
+  it("drops the limits and the next tag from a stale read but keeps the row its size", async () => {
+    await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: { ...flow, stale: true } });
+    expect(document.querySelector(".fq-limits summary")).toHaveTextContent(/^Tickets and limits: Limits from the last read$/);
+    expect(document.querySelector(".fq-row[data-first]")).toHaveAttribute("data-first", "stale");
+    expect(document.querySelector(".fq-first")).toBeNull();
+  });
+
+  it("shows what a blocker shared by several issues is doing", async () => {
+    await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: { ...flow, blocked: [waits(5, 1), waits(6, 1), waits(7, 1)] } });
+    expect(document.querySelector('[data-col="blocked"] .fq-share .fq-live')).toHaveTextContent("Run");
   });
 
   it("makes no capacity or release prediction from a stale read", async () => {

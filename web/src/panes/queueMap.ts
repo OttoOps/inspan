@@ -5,9 +5,10 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { lastAt, ticketPill } from "./issues";
 import { minsSince } from "./initiatives";
 import type { MarkState } from "./Mark";
-import { FAIL_KINDS, isMergeGate, knownCardWord, refKey, tilePr } from "./needs";
+import { decisionOf, FAIL_KINDS, isMergeGate, knownCardWord, refKey, tilePr, type Decision } from "./needs";
+import { boardPrUrl } from "./NeedsYou";
 import { capacityOf, closureOnly, issueId } from "./queue";
-import { ticketState, titleOf } from "./tickets";
+import { sinceMins, ticketState, titleOf } from "./tickets";
 import type { ProjectSource } from "./projects";
 
 export const MAP_FOCUS = "queue:focus";
@@ -26,6 +27,7 @@ export interface Occupant {
   age: string;
   staleIdle: boolean;
   card?: PlacedCard;
+  decision: Decision | null;
 }
 
 export function ageLabel(mins: number | null): string {
@@ -37,15 +39,14 @@ export function ageLabel(mins: number | null): string {
   return `${Math.floor(h / 24)}d`;
 }
 
-function shortWord(state: MarkState, word: string, age: string, card?: PlacedCard): string {
-  if (state === "idle") return age ? `Idle ${age}` : "Idle";
+function shortWord(state: MarkState, word: string, age: string, decision: Decision | null): string {
+  if (state === "idle") return word === "Idle" && age ? `Idle ${age}` : word;
   if (state === "run") return "Run";
   if (state === "launch") return "Launch";
   if (state === "pr-green") return "PR ready";
-  if (state === "fail" || state === "alert") return word === "Blocked" ? "Blocked" : "Failed";
   if (state === "need") {
-    if (!card || !isMergeGate(card)) return "Needs you";
-    const change = /[#!]\d+/.exec(tilePr(card)?.text ?? "")?.[0];
+    if (!decision) return "Needs you";
+    const change = decision.sure ? /[#!]\d+/.exec(decision.text)?.[0] : null;
     return change ? `Merge ${change}` : "Merge";
   }
   return word;
@@ -67,14 +68,18 @@ export function occupants(view: ProjectSource, v: FlowView): Occupant[] {
     const [state, word] = t
       ? ticketPill(t, cards, ticketState(t, cards), (t.thread && d.waits.get(t.thread)) || [])
       : ["idle", "In use"] as const;
-    const mins = t ? minsSince(lastAt(t, []).iso, view.read) : null;
+    const mins = !t ? null : state === "idle" ? sinceMins(t, view.read) : minsSince(lastAt(t, []).iso, view.read);
     const age = ageLabel(mins);
     const staleIdle = state === "idle" && mins != null && mins >= stallMins;
+    const pill = card && isMergeGate(card) ? tilePr(card) : null;
+    const decision = card && isMergeGate(card)
+      ? decisionOf(card, pill, board.tree, pill?.tok && !pill.url ? boardPrUrl(board, { ...pill, tok: pill.tok }) : null)
+      : null;
     const shownWord = card ? knownCardWord(card) ?? word : word;
     rows.push({
       key: flow.thread ? `ticket:${flow.thread}` : id, id, label: flow.label, title: t ? titleOf(t) : node?.title || flow.label,
       thread: t?.thread ?? null, state, markState: staleIdle ? "pause" : state, word: shownWord,
-      shortState: shortWord(state, shownWord, age, card), mins, age, staleIdle, card,
+      shortState: shortWord(state, shownWord, age, decision), mins, age, staleIdle, card, decision,
     });
   }
   return rows.length > capacityOf(v).flow.used ? [] : sortSlots(rows);
@@ -102,34 +107,34 @@ export function sortSlots(rows: readonly Occupant[]): Occupant[] {
   });
 }
 
-export interface SlotBreakdown {
-  fail: number;
-  need: number;
-  staleIdle: number;
-  ready: number;
-  run: number;
-  launch: number;
-  idle: number;
-  oldestIdle: string;
+export interface SlotCount {
+  state: MarkState;
+  text: string;
 }
 
-export function slotBreakdown(rows: readonly Occupant[]): SlotBreakdown {
-  const out: SlotBreakdown = { fail: 0, need: 0, staleIdle: 0, ready: 0, run: 0, launch: 0, idle: 0, oldestIdle: "" };
-  let oldest = -1;
+const COUNTS: Readonly<Partial<Record<MarkState, readonly [string, string]>>> = {
+  need: ["needs you", "need you"],
+  alert: ["needs attention", "need attention"],
+  "pr-green": ["PR ready", "PRs ready"],
+  run: ["running", "running"],
+  launch: ["launching", "launching"],
+};
+
+export function slotCounts(rows: readonly Occupant[]): SlotCount[] {
+  const groups = new Map<string, Occupant[]>();
   for (const r of rows) {
-    if (r.state === "fail" || r.state === "alert") out.fail += 1;
-    else if (r.state === "need") out.need += 1;
-    else if (r.staleIdle) out.staleIdle += 1;
-    else if (r.state === "pr-green") out.ready += 1;
-    else if (r.state === "run") out.run += 1;
-    else if (r.state === "launch") out.launch += 1;
-    else out.idle += 1;
-    if (r.state === "idle" && r.mins != null && r.mins > oldest) {
-      oldest = r.mins;
-      out.oldestIdle = r.age;
-    }
+    const key = COUNTS[r.state] ? r.state : r.word.toLowerCase();
+    groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  return out;
+  return [...groups].map(([key, list]) => {
+    const [first] = list;
+    const n = list.length;
+    const state = first!.state;
+    const stale = list.filter((r) => r.staleIdle);
+    if (stale.length) return { state: "pause", text: `${n} idle (oldest ${stale[0]!.age})` };
+    const words = COUNTS[state];
+    return { state, text: `${n} ${words ? words[n === 1 ? 0 : 1] : key}` };
+  });
 }
 
 export function firstSlot(rows: Occupant[]): Occupant | undefined {

@@ -63,7 +63,7 @@ export function QueuePath({ map, root, select, pinned, inSlot }: Props) {
             <Mark state={direct.length ? "alert" : "idle"} word={direct.length ? headline : "No dependents"} />
             <span className="qp-own">{root.label}</span>
           </div>
-          {root.title ? <span className="qp-own qp-own-t">{root.title}</span> : null}
+          {root.title ? <button type="button" className="qp-own qp-own-t" onClick={e => inspect(targetOf(root), e.currentTarget)}>{root.title}</button> : null}
           {upstream.length ? <div className="qp-wait">Waits on {nodes(upstream, "up")}</div> : null}
         </div>
       ) : (

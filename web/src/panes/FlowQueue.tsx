@@ -28,7 +28,7 @@ import { useNodeTarget } from "./nodeTarget";
 import { ThreadLink } from "./NeedsYou";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { refKey, safeUrl } from "./needs";
-import { useSteady } from "./steady";
+import { PRESS_ONLY, useSteady } from "./steady";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useDispatch } from "./useDispatch";
 import { nextUp } from "./queueLead";
@@ -82,14 +82,16 @@ function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: re
   ) : (
     <span>{text}</span>
   );
-  return slot ? (
-    <span className="fq-ref">
-      {link}{" "}
-      <span className={`fq-live s-${slot.markState}`}>
-        <Mark state={slot.markState} word={[slot.shortState, slot.state === "run" ? slot.age : ""].filter(Boolean).join(" ")} mins={slot.state === "run" ? slot.mins : null} />
-      </span>
+  return slot ? <span className="fq-ref">{link} <SlotBadge slot={slot} /></span> : link;
+}
+
+function SlotBadge({ slot }: { slot: Occupant }) {
+  const run = slot.state === "run";
+  return (
+    <span className={`fq-live s-${slot.markState}`}>
+      <Mark state={slot.markState} word={[slot.shortState, run ? slot.age : ""].filter(Boolean).join(" ")} mins={run ? slot.mins : null} />
     </span>
-  ) : link;
+  );
 }
 
 function PrLink({ pr, home }: { pr: OpenPrBlock; home: string | null }) {
@@ -315,7 +317,7 @@ interface RowProps {
   sharedAction?: boolean;
   closures?: boolean;
   hasReasonFact?: boolean;
-  first?: boolean;
+  first?: "live" | "stale";
   target: InspectTarget | null;
 }
 
@@ -350,7 +352,7 @@ export function sharedSetting(waits: readonly (WaitReason | null | undefined)[])
     : undefined;
 }
 
-function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedAction = false, closures = false, hasReasonFact = false, first = false, target }: RowProps) {
+function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedAction = false, closures = false, hasReasonFact = false, first, target }: RowProps) {
   const { current, inspect } = useInspector();
   const [focus, setFocus] = usePaneMemory<string | null>(MAP_FOCUS, null);
   const id = issueId(i);
@@ -373,7 +375,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
       data-key={id}
       data-issue={node?.id ?? id}
       data-hot={hot ? "" : undefined}
-      data-first={first ? tone : undefined}
+      data-first={first === "live" ? tone : first}
       data-said={said ? "" : undefined}
       data-closures={closures ? "" : undefined}
       data-shared={sharedAction && wait?.kind === "blocker" ? "" : undefined}
@@ -421,7 +423,7 @@ function FlowRow({ i, n, facts, node, external, wait, hot, said = false, sharedA
             {i.title}
           </span>
         )}
-        {first ? <span className="fq-first" data-tone={tone}>{wait && tone !== "hold" ? WAIT_WORD[wait.kind] : "Up next"}</span> : null}
+        {first === "live" ? <span className="fq-first" data-tone={tone} aria-hidden={tone === "hold" ? undefined : true}>{wait && tone !== "hold" ? WAIT_WORD[wait.kind] : "Up next"}</span> : null}
         {external ? (
           <span className={`fq-pill${said ? " sr" : ""}`}>
             <Mark state="external" word="external" pill />
@@ -579,8 +581,6 @@ function Placeholder({ failed }: { failed: boolean }) {
   );
 }
 
-const PRESS_ONLY = { press: true } as const;
-
 function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
   const open = (v.runs ?? []).filter(runOpen).length;
@@ -591,9 +591,9 @@ function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   ].filter(Boolean);
   return (
     <details className="fq-limits">
-      <summary className="num"><span className="sr">Tickets and limits: </span>{bits.join(" · ")}</summary>
+      <summary className="num"><span className="sr">Tickets and limits: </span>{live ? bits.join(" · ") : "Limits from the last read"}</summary>
       <div className="fq-limit-data">
-        <p className="fq-cap-line num">{!live ? "Last read · " : ""}{slotsLine(v)}</p>
+        <p className="fq-cap-line num">{live ? "" : "Last read · "}{slotsLine(v)}</p>
         <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
         <p>{LAUNCH_SAYS[v.launch || "ask"]}</p>
         {cap.heldBy !== "execution" && cap.heldBy !== "tickets" ? <p>{heldSays(cap)}</p> : null}
@@ -669,7 +669,8 @@ export function FlowQueue() {
     return { ready, blocked, skipped };
   }, [v, waitOf]);
   const live = useSteady(read.live, PRESS_ONLY);
-  const slots = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live]);
+  const slotsNow = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live]);
+  const slots = useSteady(slotsNow, PRESS_ONLY);
   const canSet = !!settings && settings.access !== "models";
   const show = settings?.show;
   const openSetting = useCallback((key: WaitSetting, from: HTMLElement) => {
@@ -818,7 +819,7 @@ export function FlowQueue() {
   const toggle = (k: "blocked" | "skipped") => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const cap = capacityOf(v);
   const waits = readyRows.map((r) => r.wait);
-  const upNext = live ? nextUp(v.queue) : null;
+  const upNext = nextUp(v.queue);
   const readyShare = sharedWait(waits);
   const unknown = waits.length >= SHARE_MIN && waits.every(w => !w);
   const setting = sharedSetting(waits);
@@ -828,6 +829,7 @@ export function FlowQueue() {
   const primary = blockedRows.filter((r) => !grouped.has(r));
   const blockedShare = sharedWait(primary.map((r) => r.b.wait));
   const blocker = commonBlocker(primary.map((r) => r.b));
+  const holder = blocker && slots.get(refKey(issueId(blocker.ref)));
   const block = (r: Block) => {
     const { b, node, external, hot } = r;
     const shared = !grouped.has(r) && !!blocker;
@@ -864,7 +866,7 @@ export function FlowQueue() {
       {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
       <div className="fq-cap" data-part="capacity">
         {ctl}
-        <SlotDetails v={v} live={read.live} />
+        <SlotDetails v={v} live={live} />
         {cap.heldBy === "execution" || cap.heldBy === "tickets" ? <p className="meta">{heldSays(cap)}</p> : null}
         <p className={`meta${filter.on ? "" : " sr"}`} data-part="scope">
           {scopeLine(v, filter.on, readyRows.length)}
@@ -897,7 +899,7 @@ export function FlowQueue() {
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (
-                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} first={r.i === upNext} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
+                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} first={r.i !== upNext ? undefined : live ? "live" : "stale"} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
           ) : filter.on && v.queue.length ? (
@@ -934,6 +936,7 @@ export function FlowQueue() {
                 <>
                   {release}{" "}
                   <WaitGo l={blocker} row={primary[0].b} near={[]} group />
+                  {holder ? <>{" "}<SlotBadge slot={holder} /></> : null}
                 </>
               ) : release,
               total: v.blocked.length,

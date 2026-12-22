@@ -531,7 +531,7 @@ describe("Board views", () => {
     expect([...document.querySelectorAll<HTMLElement>("[data-pane]")].map((p) => p.dataset.pane)).toEqual(["flow", "graph", "runs", "routing"]);
     expect(screen.queryByRole("link", { name: /on the full board/ })).toBeNull();
     expect(document.querySelector('[data-pane="graph"]')).toHaveTextContent("No open tickets or issues to draw.");
-    expect(screen.getByRole("list", { name: "Ready queue" })).toHaveTextContent("widgets#3Ready one");
+    expect(screen.getByRole("list", { name: "Ready queue" })).toHaveTextContent(/widgets#3.*Ready one/);
     expect(screen.getByRole("link", { name: "Skip to Launch routing" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit layout" })).toBeNull();
   });
