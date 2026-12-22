@@ -50,14 +50,19 @@ import {
   type RouteView,
 } from "./newIssues";
 import { ThreadLink } from "./NeedsYou";
+import { useSense } from "./sense";
+import { TriageLead, type Lane } from "./TriageLead";
+import { useGlide } from "../layout/glide";
+import { Icon } from "../layout/icons";
+import { Ago, TaskTitle } from "../layout/TaskTitle";
 import "./newIssues.css";
 
-function storedBy(): NewBy {
+function storedBy(): NewBy | null {
   try {
     const v = safeStorage()?.getItem(NEW_BY_KEY);
-    return NEW_BY.find((b) => b === v) ?? "repo";
+    return NEW_BY.find((b) => b === v) ?? null;
   } catch {
-    return "repo";
+    return null;
   }
 }
 
@@ -360,18 +365,37 @@ interface RowProps {
   live: boolean;
   stale: boolean;
   frozen: RouteShape | null;
+  again: boolean;
   checked: boolean;
   failed: boolean;
+  short: boolean;
   onToggle: (id: string) => void;
 }
 
-function Row({ i, now, busy, act, arrive, live, stale, frozen, checked, failed, onToggle }: RowProps) {
+function sameDay(i: NewIssueView, before: NewIssueView | undefined, now: number): boolean {
+  const said = (x: NewIssueView) => age((x.dismissed ? x.dismissedAt : x.at) ?? "", now);
+  return !!before && /^\d+d$/.test(said(i)) && said(i) === said(before);
+}
+
+function RefText({ i, short }: { i: NewIssueView; short: boolean }) {
+  const cut = short ? i.label.search(/[#!][^#!]*$/) : 0;
+  if (cut <= 0) return <>{i.label}</>;
+  return (
+    <>
+      <span className="ni-l-repo">{i.label.slice(0, cut)}</span>
+      {i.label.slice(cut)}
+    </>
+  );
+}
+
+function Row({ i, now, busy, act, arrive, live, stale, frozen, again, checked, failed, short, onToggle }: RowProps) {
   const { current, inspect } = useInspector();
   const target: InspectTarget = { kind: "new", key: i.id };
   const L = newLabels(i);
   const st = statusOf(i);
   const covers = coversOf(i);
   const why = rowWhy(i);
+  const plain = st.word === "open" && !covers.length;
   const gh = safeUrl(i.url);
   const th = safeUrl(i.threadLink);
   const when = i.dismissed ? i.dismissedAt : i.at;
@@ -395,6 +419,7 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, checked, failed, 
       data-covered={covers.length ? "" : undefined}
       data-disposition={i.disposition}
       data-reason={i.reason}
+      data-plain={plain ? "" : undefined}
       data-live={live ? "" : undefined}
       data-stale={stale ? "" : undefined}
       data-arrive={arrive ? "" : undefined}
@@ -412,46 +437,27 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, checked, failed, 
           onChange={() => onToggle(i.id)}
         />
       </label>
-      <div className="ni-1">
+      <div className="ni-2">
         <span className="ni-l" title={refOf(i)}>
           {gh ? (
             <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
-              {i.label}
+              <RefText i={i} short={short} />
             </a>
           ) : (
-            i.label
+            <RefText i={i} short={short} />
           )}
         </span>
-        <span className="ni-st" title={why ?? undefined}>
-          <Mark state={st.mark} word={st.word} pill />
-        </span>
-        {live ? (
-          <span className="ni-live" title="Arrived live during this session">
-            Live
-          </span>
-        ) : null}
-        <button type="button" className="ni-t" title={tip} aria-label={`Inspect ${i.label}${i.title ? `: ${i.title}` : ""}`} onClick={(e) => inspect(target, e.currentTarget)}>
-          {i.title || "Inspect"}
-        </button>
-        {covers.length ? (
-          <span className="ni-cov">
-            {covers.map((c) => (
-              <CoverBadge key={`${c.kind}:${c.thread}`} c={c} label={i.label} />
-            ))}
-          </span>
-        ) : null}
-      </div>
-      <div className="ni-2">
         <span className="ni-when">
-          {i.dismissed ? "dismissed" : "filed"}{" "}
+          <span className="sr">{i.dismissed ? "dismissed" : "filed"} </span>
           <span className="num" title={stamp(when) ?? local ?? undefined}>
-            {ago || clock(local)}
+            {ago ? again ? <span className="ni-again">{ago}</span> : <Ago text={ago} /> : clock(local)}
           </span>
         </span>
         <span className="ni-th" title={i.threadTitle ?? undefined}>
           {th ? (
             <ThreadLink href={th} label={`Open the thread that filed ${i.label}`}>
-              {i.threadTitle || "filing thread"}
+              <Icon name="message" small />
+              <span className="ni-th-t">{i.threadTitle || "filing thread"}</span>
             </ThreadLink>
           ) : i.threadTitle ? (
             i.threadTitle
@@ -459,9 +465,29 @@ function Row({ i, now, busy, act, arrive, live, stale, frozen, checked, failed, 
             "thread unknown"
           )}
         </span>
+      </div>
+      <div className="ni-1">
+        <button type="button" className="ni-t" title={tip} aria-label={`Inspect ${i.label}${i.title ? `: ${i.title}` : ""}`} onClick={(e) => inspect(target, e.currentTarget)}>
+          {i.title ? <TaskTitle text={i.title} /> : "Inspect"}
+        </button>
+        {live ? (
+          <span className="ni-live" title="Arrived live during this session">
+            Live
+          </span>
+        ) : null}
+        <span className="ni-st" title={why ?? undefined}>
+          <Mark state={st.mark} word={st.word} pill={i.disposition !== "triage"} />
+        </span>
         {why ? (
           <span className="ni-why" title={why}>
             <span className="ni-why-t">{why}</span>
+          </span>
+        ) : null}
+        {covers.length ? (
+          <span className="ni-cov">
+            {covers.map((c) => (
+              <CoverBadge key={`${c.kind}:${c.thread}`} c={c} label={i.label} />
+            ))}
           </span>
         ) : null}
       </div>
@@ -597,7 +623,8 @@ export function NewIssues() {
   const { inspect } = useInspector();
   const [dismissed, setDismissed] = useNewView();
   const [show, setShowMem] = useNewShow();
-  const [by, setByMem] = usePaneMemory<NewBy>("new:by", INITIAL_BY);
+  const sense = useSense();
+  const [picked, setByMem] = usePaneMemory<NewBy | null>("new:by", INITIAL_BY);
   const [err, setErr] = usePaneMemory<string | null>("new:error", null);
   const [said, setSaid] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -636,7 +663,12 @@ export function NewIssues() {
   const matched = useMemo(() => (filter.on ? all.filter((i) => filter.newIssue(i)) : all), [all, filter]);
   const counts = useMemo(() => showCounts(matched), [matched]);
   const list = useMemo(() => (dismissed ? matched : matched.filter((i) => inShow(i, show))), [matched, dismissed, show]);
-  const groups = useMemo(() => newGroups(list, by), [list, by]);
+  const sorted = !!sense && list.some((i) => sense.reports[i.id]);
+  const isHeld = pointerIn || focusIn;
+  const kindOn = useRef(sorted);
+  if (!isHeld) kindOn.current = sorted;
+  const by: NewBy = kindOn.current ? (picked ?? "kind") : picked === "kind" || !picked ? "repo" : picked;
+  const groups = useMemo(() => newGroups(list, by, sense?.reports), [list, by, sense]);
   const shapeKey = `${by}|${dismissed}|${dismissed ? "" : show}|${filter.sig}`;
   const openById = useMemo(() => new Map(open.map((i) => [i.id, i])), [open]);
   const goneById = useMemo(() => new Map(gone.map((i) => [i.id, i])), [gone]);
@@ -656,7 +688,6 @@ export function NewIssues() {
     flip: gone.length > 0 || dismissed,
     gone: gone.length,
   });
-  const isHeld = pointerIn || focusIn;
   if (!isHeld || held.current?.key !== shapeKey) {
     held.current = snap();
     heldBarsH.current = 0;
@@ -1071,6 +1102,7 @@ export function NewIssues() {
     [board, busy, act, inspect, toHop],
   );
   const [menuOn, menu] = useRowMenu(".ni-row", build);
+  useGlide({ root: pane, rows: ".ni-row[data-key]", signature: `${shapeKey}|${shown.map((g) => `${g.id}:${g.rows.map((r) => r.i.id).join()}`).join("|")}`, paused: holding });
 
   if (!board) return <p className="pane-note">Loading the board.</p>;
 
@@ -1111,6 +1143,15 @@ export function NewIssues() {
     if (!row?.dataset.key) return;
     e.preventDefault();
     toggleSelect(row.dataset.key);
+  };
+
+  const toLane = (to: Lane["to"], calm: boolean) => {
+    const els = [...(pane.current?.querySelectorAll<HTMLElement>("group" in to ? ".ni-hd" : ".ni-row") ?? [])];
+    const el = els.find((x) => ("group" in to ? x.dataset.group === to.group : x.dataset.key === to.row));
+    if (!el) return;
+    if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
+    el.scrollIntoView?.({ block: "start", behavior: calm ? "auto" : "smooth" });
+    el.focus({ preventScroll: true });
   };
 
   const heading = dismissed ? "Dismissed issues" : "Triage";
@@ -1166,10 +1207,11 @@ export function NewIssues() {
   const clearShortcuts = !dismissed && show === "triage" && !filter.on && !shown.some((g) => g.rows.length);
 
   return (
-    <div ref={pane} className="ni-pane" data-view={dismissed ? "dismissed" : "open"} onFocus={track} onBlur={untrack}>
+    <div ref={pane} className="ni-pane" data-view={dismissed ? "dismissed" : "open"} data-picking={visibleSelected.length ? "" : undefined} onFocus={track} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
+      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} filtered={filter.on} now={now} onLane={toLane} />
       <div className="ni-ctl">
         {dismissed ? null : (
           <div className="ni-seg ni-show" role="group" aria-label="Triage views">
@@ -1180,7 +1222,7 @@ export function NewIssues() {
               return (
                 <button key={v} type="button" className="ni-seg-btn" data-show={v} aria-pressed={show === v} aria-label={label} onClick={() => setShow(v)}>
                   {NEW_SHOW_LABEL[v]}
-                  <span className="ni-seg-n num">{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
+                  <span className={v === "triage" && show === v && !filter.on ? "sr" : "ni-seg-n num"}>{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
                 </button>
               );
             })}
@@ -1198,8 +1240,15 @@ export function NewIssues() {
           {moreText}
         </button>
         <div className="ni-seg ni-by" role="group" aria-label="Group triage by">
-          {NEW_BY.map((b) => (
-            <button key={b} type="button" className="ni-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
+          {NEW_BY.filter((b) => b !== "kind" || kindOn.current).map((b) => (
+            <button
+              key={b}
+              type="button"
+              className="ni-seg-btn"
+              aria-pressed={by === b}
+              title={b === "kind" && sense ? `Sorted by ${sense.by} from each title. It never changes a report's status.` : undefined}
+              onClick={() => setBy(b)}
+            >
               {NEW_BY_LABEL[b]}
             </button>
           ))}
@@ -1376,7 +1425,7 @@ export function NewIssues() {
                   <span className="ni-hd-n num">{g.rows.length}</span>
                 </div>
               ) : null}
-              {g.rows.map((r) =>
+              {g.rows.map((r, at) =>
                 r.gone ? (
                   <GoneRow key={r.i.id} i={r.i} height={heights.current.get(r.i.id)} text={`${r.i.label} ${doneWord.current.get(r.i.id) ?? r.now ?? (dismissed ? "restored" : "gone")}`} />
                 ) : (
@@ -1390,8 +1439,10 @@ export function NewIssues() {
                     live={!dismissed && liveIds.has(r.i.id)}
                     stale={r.stale}
                     frozen={r.frozen}
+                    again={sameDay(r.i, g.rows[at - 1]?.i, now)}
                     checked={selected.has(r.i.id)}
                     failed={failedIds.has(r.i.id)}
+                    short={by === "repo"}
                     onToggle={toggleSelect}
                   />
                 ),

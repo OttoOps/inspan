@@ -583,6 +583,8 @@ describe("Triage pane", () => {
       expect(shown()).toEqual(["n5", "n1"]);
       expect(seg(/^To triage/)).toHaveAttribute("aria-pressed", "true");
       expect(seg(/^To triage/)).toHaveAccessibleName("To triage, 2 reports");
+      expect(seg(/^To triage/).querySelector(".ni-seg-n")).toBeNull();
+      expect(seg(/^Unverified/).querySelector(".ni-seg-n")).toHaveTextContent(/^1$/);
       expect(seg(/^Unverified/)).toHaveAccessibleName("Unverified, 1 report");
       expect(seg(/^Routed/)).toHaveAccessibleName("Routed, 1 report");
       expect(seg(/^Closed/)).toHaveAccessibleName("Closed, 2 reports");
