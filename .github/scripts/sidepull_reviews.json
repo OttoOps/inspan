@@ -1,0 +1,23 @@
+[
+  {
+    "previous": "ec0b27998aab4a40993cfb082aea139917c24706",
+    "previous_sums": "007a163d34748784726e6aeb6cccedc93d61f1c5d6bb8ee81e817ce1279b98c3",
+    "commit": "32f5af81d0858264b49567a163e25ec98dc951e2",
+    "sums": "812088ddab650c58383bf58b7e172fb2722a55a7515670f211d9a5819ad19601",
+    "reason": "Docs, replay page and Python typing markers only"
+  },
+  {
+    "previous": "32f5af81d0858264b49567a163e25ec98dc951e2",
+    "previous_sums": "812088ddab650c58383bf58b7e172fb2722a55a7515670f211d9a5819ad19601",
+    "commit": "b6caa4bc7a8a0ccb05710ced0364a0e4f2c6c8f0",
+    "sums": "4ece0ed3497f806aace6bb2d8151e7b0690adf86fdbe5f86bccefcff569c9bbe",
+    "reason": "Build caching, packaging and CLI-builder tests only"
+  },
+  {
+    "previous": "6dc72fdcb7726ead222f372d27c99b987a1a8f9d",
+    "previous_sums": "e25f6f68de579b51c054da743b5915b752164e0a6991e997cdeb21333a1c985c",
+    "commit": "88a36809beeb7e6eaa748d4f512cfe2961af68cb",
+    "sums": "3ebe1aeeaf2385cff80655fa29abb83652ff8c0a9eb7223582d9df0cdda06f1a",
+    "reason": "Release retries and Docker packaging only"
+  }
+]
