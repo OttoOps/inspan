@@ -135,18 +135,16 @@ test("aligns idle and running tickets under their headings, with a first ticket 
   await holdStream(page, state);
   await page.goto("./");
   const ix = pane(page, "issues");
-  const labels = ix.locator(".ix-cols .ix-counts");
-  await expect(labels).toBeVisible();
   await expect(ix.locator(".ix-group")).toHaveCount(3);
   const widgets = head(page, "repo:acme/widgets");
   await expect(widgets.locator(".ix-hd-peek")).toHaveText("Prepare invoices");
-  await expect(widgets.locator(".ix-counts > *")).toHaveText(["2", "1", "1", ""]);
-  const lefts = await ix.locator(".ix-counts").evaluateAll((els) => els.map((e) => [...e.children].map((s) => Math.round(s.getBoundingClientRect().left))));
+  await expect(widgets.locator(".pip")).toHaveCount(2);
+  const lefts = await ix.locator(".ix-hd .pips").evaluateAll((els) => els.map((e) => [...e.children].map((s) => [(s as HTMLElement).dataset.pip, Math.round(s.getBoundingClientRect().left)])));
+  expect(lefts[0]!.map(([state]) => state)).toEqual(["run", "idle"]);
   for (const row of lefts.slice(1)) expect(row).toEqual(lefts[0]);
   await widgets.click();
   await expect(row(page, "th-widgets-1")).toBeVisible();
   await ix.getByRole("button", { name: "State", exact: true }).click();
-  await expect(labels).toHaveCount(0);
   await listFits(page);
 });
 
@@ -165,13 +163,16 @@ test("keeps the worker and its ticket distinct on pause", async ({ page, isMobil
   const ix = pane(page, "issues");
   await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
   const r = row(page, "th-widgets-12");
-  const pauseWorker = r.getByRole("button", { name: "Pause worker widgets#12 PR 1/1", exact: true });
-  const pauseTicket = r.getByRole("button", { name: "Pause ticket widgets#12", exact: true });
-  await expect(pauseWorker.locator(".icon-btn-text")).toBeVisible();
-  await expect(pauseTicket.locator(".icon-btn-text")).toBeVisible();
+  if (isMobile) await r.getByRole("button", { name: /^Inspect widgets#12/ }).tap();
+  else await r.hover();
+  const at = isMobile ? page.getByRole("dialog") : r;
+  const pauseWorker = at.getByRole("button", { name: "Pause worker widgets#12 PR 1/1", exact: true });
+  const pauseTicket = at.getByRole("button", { name: "Pause ticket widgets#12", exact: true });
+  await expect(pauseWorker).toContainText("Pause worker");
+  await expect(pauseTicket).toContainText("Pause ticket");
   if (isMobile) {
     const [a, b] = await Promise.all([pauseWorker.boundingBox(), pauseTicket.boundingBox()]);
-    expect(a && b && a.height >= 44 && b.height >= 44 && a.y >= b.y + b.height).toBeTruthy();
+    expect(a && b && a.height >= 44 && b.height >= 44 && Math.abs(a.y - b.y) >= 44).toBeTruthy();
     await pauseWorker.tap();
   } else await pauseWorker.click();
   await expect.poll(() => posts).toEqual(["/api/links/w-12/pause"]);
@@ -227,9 +228,10 @@ test.describe("desktop", () => {
     await open(page);
     const ix = pane(page, "issues");
     await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
-    await row(page, "th-widgets-12").getByRole("button", { name: "Pause ticket widgets#12", exact: true }).click();
-    await row(page, "th-gizmo-30").getByRole("button", { name: "Resume gizmo#30" }).click();
-    await row(page, "pending:ledger#41").getByRole("button", { name: "Retry the launch of ledger#41" }).click();
+    for (const [key, name] of [["th-widgets-12", "Pause ticket widgets#12"], ["th-gizmo-30", "Resume gizmo#30"], ["pending:ledger#41", "Retry the launch of ledger#41"]] as const) {
+      await row(page, key).hover();
+      await row(page, key).getByRole("button", { name, exact: true }).click();
+    }
     await expect
       .poll(() => posts)
       .toEqual(["POST /api/links/th-widgets-12/pause {}", "POST /api/links/th-gizmo-30/resume {}", 'POST /api/pending/ledger%2341/retry {"launchId":"L41"}']);
@@ -253,7 +255,7 @@ test.describe("desktop", () => {
     await slot(page, "issues", 900);
     const t = await r.locator(".ix-1").boundingBox();
     const side = await r.locator(".ix-side").boundingBox();
-    expect(t && side && Math.abs(t.y - side.y) < 8 && side.x > t.x).toBe(true);
+    expect(t && side && side.y >= t.y + t.height - 2 && side.x > t.x).toBe(true);
     await fits(page, "issues");
     await listFits(page);
     await slot(page, "issues", 480);
@@ -261,7 +263,7 @@ test.describe("desktop", () => {
     await fits(page, "issues");
     await listFits(page);
     await slot(page, "issues", 320);
-    await expect.poll(() => shown(r.locator(".ix-mk"))).toBe(false);
+    await expect.poll(() => shown(r.locator(".ix-mk"))).toBe(true);
     const seg = await pane(page, "issues").locator(".ix-seg").boundingBox();
     const body = await pane(page, "issues").locator(".pane-body").boundingBox();
     expect(seg && body && seg.width > body.width - 40).toBe(true);
@@ -379,6 +381,7 @@ test.describe("icon row actions", () => {
       await expect(b.locator(".icon-btn-text")).toBeHidden();
       expect((await b.boundingBox())!.width).toBeLessThanOrEqual(24);
     }
+    await row(page, "th-gizmo-30").hover();
     await close.hover();
     const tip = close.locator("xpath=..").locator(".icon-btn-tip");
     await expect(tip).toBeVisible();

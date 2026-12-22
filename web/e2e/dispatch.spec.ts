@@ -279,8 +279,7 @@ test.describe("desktop", () => {
     await expect(row).toBeVisible();
     const nameWidth = () => row.locator(".ini-c-name").evaluate((el) => el.getBoundingClientRect().width);
     await slot(page, "initiatives", 1100);
-    expect(await shown(row.locator(".ini-c-open"))).toBe(true);
-    expect(await shown(row.locator(".ini-c-slots"))).toBe(true);
+    expect(await shown(row.locator(".ini-c-prog"))).toBe(true);
     expect(await nameWidth()).toBeGreaterThan(120);
     for (const width of [960, 800, 680]) {
       await slot(page, "initiatives", width);
@@ -330,7 +329,7 @@ test.describe("desktop", () => {
       .toBe(true);
     const t = await row.locator(".pr-t").boundingBox();
     const badge = await row.locator(".pr-b").boundingBox();
-    expect(t && badge && t.y >= badge.y + badge.height - 1).toBe(true);
+    expect(t && badge && Math.abs(t.y - badge.y) < 6 && badge.x >= t.x + t.width).toBe(true);
     await fits(page, "prs");
     await slot(page, "prs", 240);
     await expect.poll(() => shown(row.locator(".pr-age"))).toBe(false);
@@ -341,7 +340,7 @@ test.describe("desktop", () => {
     await open(page);
     await slot(page, "prs", 160);
     await slot(page, "initiatives", 240);
-    const gate = pane(page, "prs").locator('[data-key="pr:https://github.com/acme/widgets/pull/82"] .mark-w');
+    const gate = pane(page, "prs").locator('[data-key="pr:https://github.com/acme/widgets/pull/82"] .ask-link');
     await expect.poll(() => pane(page, "prs").locator(".pr-seg").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("column");
     expect(await gate.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     for (const b of await pane(page, "prs").locator(".pr-seg-btn").all()) expect(await b.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(24);
