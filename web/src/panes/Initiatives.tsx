@@ -232,6 +232,9 @@ function Investigate({
                 data-fit-row=""
                 data-key={key}
                 data-inv={x.key}
+                data-thread={x.thread ?? undefined}
+                data-track-ask={x.ask ?? undefined}
+                data-track-worker={x.worker ?? undefined}
                 data-init={row?.id}
                 data-kind={x.kind}
                 data-inspected={selected ? "true" : undefined}

@@ -303,3 +303,23 @@
 @media (max-width: 640px) {
   .bench-dock { padding: var(--sp-xs) 6px 6px; }
 }
+
+.bench-dock [data-tracked] {
+  position: relative;
+  --tracking: color-mix(in srgb, var(--accent) 9%, transparent);
+  background-image: linear-gradient(var(--tracking), var(--tracking));
+}
+.bench-dock [data-tracked]::after {
+  content: ""; position: absolute; inset: 4px auto 4px 0; width: 3px; pointer-events: none;
+  background-color: var(--accent); border-radius: 2px;
+}
+.bench-dock .nc[data-tracked]::after { inset-block: 11px; }
+.bench-dock [data-tracked="above"]::after { transform-origin: bottom; }
+.bench-dock [data-tracked="below"]::after { transform-origin: top; }
+@media (prefers-reduced-motion: no-preference) {
+  .bench-dock [data-tracked]::after { animation: ticket-pickup .26s cubic-bezier(.18, .8, .25, 1); }
+}
+@media (forced-colors: active) {
+  .bench-dock [data-tracked]::after { border-inline-start: 3px solid Highlight; }
+}
+@keyframes ticket-pickup { from { transform: scaleY(.08); } }

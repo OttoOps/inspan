@@ -112,6 +112,8 @@ function Row({ r, now, jump, pin, usual, member }: { r: PrRow; now: number; jump
       data-member={member ? "" : undefined}
       data-qualified={r.pr && badge.includes("/") ? "" : undefined}
       data-thread={r.t.thread ?? undefined}
+      data-track-worker={r.w?.thread ?? undefined}
+      data-track-ask={r.s.card?.id}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
       data-pinned={pinned ? "" : undefined}
       data-usual={usual ? "" : undefined}
