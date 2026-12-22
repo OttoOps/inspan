@@ -964,6 +964,9 @@ impl Manager {
     }
 
     async fn spawn_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig, spec: &LaunchSpec) -> Spawned {
+        if let Err(why) = self.verify_worker(&spec.runtime, &spec.worker).await {
+            return Spawned::Refused(format!("Sidepull worker mismatch: {why:#}. Repair Local in Settings."));
+        }
         cfg.warn_if_linked_unavailable();
         let server = cfg.effective_server();
         if server == UnriddenServer::Python && !spec.python().is_file() {
@@ -1079,6 +1082,7 @@ impl Manager {
         if self.runtime().current_launch() != Some(p.launch_id) {
             return;
         }
+        let ready = checked.is_ok();
         match checked {
             Ok(_) if self.launch_spec().is_none_or(|spec| !runs(&spec, &p)) => {
                 self.runtime().stop_current(Phase::Idle).await;
@@ -1096,6 +1100,13 @@ impl Manager {
                 self.runtime().stop_current(Phase::Failed(why)).await;
             }
         }
+        drop(_ops);
+        self.schedule_pair_check(ready);
+    }
+
+    fn schedule_pair_check(self: &Arc<Self>, ready: bool) {
+        let manager = self.clone();
+        tokio::spawn(async move { manager.check_pair(ready).await });
     }
 
     /// Answers one bounded question set on the running worker by `deadline`. It never starts the worker inside the
