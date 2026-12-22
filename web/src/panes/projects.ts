@@ -5,6 +5,7 @@ import { projectNames, workBrief } from "./glanceBrief";
 import { glanceRows, initRows, investigations, type GlanceRow, type InitRow, type Investigation } from "./initiatives";
 import type { Milestone } from "./movement";
 import type { FlowIndex } from "./needs";
+import { readSense } from "./sense";
 import { healthCtx, minsText, type Dispatch } from "./tickets";
 
 export interface ProjectSource {
@@ -18,6 +19,7 @@ export interface ProjectSource {
 
 export interface Project extends GlanceRow {
   state: GlanceState;
+  short: string;
   why: string;
 }
 
@@ -72,8 +74,13 @@ export function projectsOf(source: ProjectSource): ReadonlyMap<string, Project> 
   if (before) return before;
   const { rows: read, inv, live } = readProjects(source);
   const rows = projectRows(read, inv, live);
-  const names = projectNames(rows.map((x) => ({ x })));
-  const projects = new Map(rows.map((x) => [x.id, { ...x, state: glanceState(x), why: projectWhy(x, names.get(x.id) ?? x.name) }]));
+  const names = projectNames(rows.map((x) => ({ x })), readSense(source.board.sense)?.names);
+  const projects = new Map(
+    rows.map((x) => {
+      const short = names.get(x.id) ?? x.name;
+      return [x.id, { ...x, state: glanceState(x), short, why: projectWhy(x, short) }];
+    }),
+  );
   known.set(source, projects);
   return projects;
 }

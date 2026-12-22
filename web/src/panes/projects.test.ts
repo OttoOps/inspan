@@ -7,6 +7,7 @@ import { flowWith, minsAgo, node, NOW, rollup, ticket, worker } from "../test/ti
 import { glanceState } from "./glance";
 import { FlowIndex } from "./needs";
 import { projectsOf, statusText, type ProjectSource } from "./projects";
+import { type PrRow, usualState } from "./prs";
 import { dispatchOf } from "./tickets";
 
 const WIDGETS = "repo:acme/widgets";
@@ -80,5 +81,32 @@ describe("shared project status", () => {
       const x = only(source([ticket(1, a), ticket(2, b)], flow, {}, cards), "run-1");
       expect([x.mark, glanceState(x)], JSON.stringify([a, b, cards.length, x.word])).toEqual([MARK[x.state], x.state]);
     }
+  });
+
+  it("gives each project one short name, picked from its own title, and leaves the status alone", () => {
+    const full = "Ship the new packing flow to every depot";
+    const named = (name: string, names: Record<string, string> = {}) => {
+      const from = source([ticket(1, { status: "running" })], flowWith([rollup("run-a", { name })], [node(1, "run-a")]));
+      return only({ ...from, board: { ...from.board, sense: { provider: "unridden", reports: {}, asks: {}, names } } }, "run-a");
+    };
+    expect(named("Fulfilment: ship the new packing flow").short).toBe("Fulfilment");
+    expect(named(full).short).toBe(full);
+    const picked = named(full, { [full]: "packing flow" });
+    expect([picked.short, picked.name, picked.state, picked.word]).toEqual(["packing flow", full, "moving", "Advancing"]);
+  });
+});
+
+describe("usualState", () => {
+  const rows = (...words: string[]) => words.map((word) => ({ s: { word } }) as PrRow);
+
+  it("names the state most rows of a longer list share", () => {
+    expect(usualState(rows("Building", "Building", "Building", "Ready"))).toEqual({ word: "Building", n: 3 });
+    expect(usualState(rows("Ready", "Ready", "Ready", "In review", "Draft", "Draft", "Behind"))).toEqual({ word: "Ready", n: 3 });
+  });
+
+  it("names none for a short list or an even split", () => {
+    expect(usualState(rows("Building", "Building", "Building"))).toBeNull();
+    expect(usualState(rows("Building", "Building", "Ready", "Ready"))).toBeNull();
+    expect(usualState(rows("Ready", "Ready", "Ready", "Draft", "Draft", "Draft"))).toBeNull();
   });
 });

@@ -146,7 +146,8 @@ function stationOf(w: TreeWorker | null, pr: LivePr | null, t: Ticket, cards: re
 
 export function stepText(w: TreeWorker | null, of: number): string {
   const st = w?.step;
-  return st?.n ? `Step ${st.n}/${of || st.of || st.n}` : "";
+  const last = of || st?.of || st?.n || 0;
+  return st?.n && last > 1 ? `Step ${st.n}/${last}` : "";
 }
 
 export function routeOf(t: Ticket): { of: number; merged: number; step: number } | null {
@@ -154,6 +155,7 @@ export function routeOf(t: Ticket): { of: number; merged: number; step: number }
   const prog = t.progress ?? null;
   if (!prog && ws.length < 2) return null;
   const of = Math.max(prog?.of ?? 0, ws.length);
+  if (of < 2) return null;
   const top = ws.reduce((m, w) => Math.max(m, w.step?.n ?? 0), 0) || ws.length;
   const merged = prog ? (prog.merged ?? 0) : ws.filter((w) => w.pr && prVerdict(w.pr) === "merged").length;
   return { of, merged, step: prog?.step ? prog.step : Math.min(top, of) };
@@ -274,7 +276,7 @@ export function shortLabel(w: TreeWorker, t: Ticket): string {
 export const prKey = (t: Ticket) => (t.issue ? shortRef(t.issue) : t.label);
 
 export function prParent(r: PrRow): string {
-  return [prKey(r.t), stepText(r.w, r.of)].filter(Boolean).join(" · ");
+  return [prKey(r.t), r.pr ? stepText(r.w, r.of) : ""].filter(Boolean).join(" · ");
 }
 
 export function prBadge(r: PrRow): string {
@@ -290,6 +292,14 @@ export function prTally(rows: readonly PrRow[], open = false): string {
   if (!open) for (const r of rows) c.set(r.s.word, (c.get(r.s.word) ?? 0) + 1);
   const n = rows.length;
   return [`${n} ${n === 1 ? "PR" : "PRs"}`, ...[...c].map(([w, k]) => (n === 1 ? "" : `${k} `) + w.toLowerCase())].join(" · ");
+}
+
+export function usualState(rows: readonly PrRow[]): { word: string; n: number } | null {
+  if (rows.length < 4) return null;
+  const c = new Map<string, number>();
+  for (const r of rows) c.set(r.s.word, (c.get(r.s.word) ?? 0) + 1);
+  const [top, next] = [...c].sort((a, b) => b[1] - a[1]);
+  return top && top[1] > 2 && top[1] > (next?.[1] ?? 0) ? { word: top[0], n: top[1] } : null;
 }
 
 export type PrFilter = "active" | "merged" | "all";

@@ -8,6 +8,7 @@ import { Icon } from "../layout/icons";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
 import { activityLabel, glanceState, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
+import { useSense } from "./sense";
 import { GlanceChanges } from "./GlanceChanges";
 import { useGlanceVisit } from "./glanceVisit";
 import { GlanceProjects, Progress } from "./GlanceProjects";
@@ -103,13 +104,14 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
     if (!holdComparison) hadHistory.current = !!since?.activity;
   });
   const hidden = d.attention.due.length - asks.length;
-  const names = projectNames(lists.all.items);
+  const picked = useSense()?.names;
+  const names = projectNames(lists.all.items, picked);
   const last = moved.movement?.events[0];
   const related = last?.kind === "merge" && !uncertain
     ? last.tickets.filter((t, i) => !t.missing && t.issue && filter.historyTicket(last, i)).map(t => refKey(t.issue))
     : [];
   const affected = downstream(all, fx, new Set(related));
-  const lead = headline(all, scope === "current", uncertain, asks.length);
+  const lead = headline(all, scope === "current", uncertain, asks.length, picked);
   const running = lists.all.items.filter(s => !s.gone && s.x.workers.length).map(s => s.x);
   const extras = !selected && scope === "current" && !uncertain && !filter.on && !changes
     ? lists.all.items.filter(s => !s.gone && !s.x.current && s.x.motion)

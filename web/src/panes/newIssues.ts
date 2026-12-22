@@ -7,12 +7,13 @@ import type { Desc } from "../filter/match";
 import { changeRef, onForge } from "../forge";
 import type { MarkState } from "./Mark";
 import { safeUrl } from "./needs";
+import { REPORT_KINDS, type ReportKind } from "./sense";
 import type { TreePr } from "./tickets";
 
-export const NEW_BY = ["repo", "thread", "newest"] as const;
+export const NEW_BY = ["kind", "repo", "thread", "newest"] as const;
 export type NewBy = (typeof NEW_BY)[number];
-export const NEW_BY_LABEL: Readonly<Record<NewBy, string>> = { repo: "Repository", thread: "Filing thread", newest: "Newest" };
-export const NEW_BY_WORD: Readonly<Record<NewBy, string>> = { repo: "repository", thread: "filing thread", newest: "newest first" };
+export const NEW_BY_LABEL: Readonly<Record<NewBy, string>> = { kind: "Kind", repo: "Repository", thread: "Filing thread", newest: "Newest" };
+export const NEW_BY_WORD: Readonly<Record<NewBy, string>> = { kind: "kind", repo: "repository", thread: "filing thread", newest: "newest first" };
 export const NEW_BY_KEY = "t3board.newBy";
 
 export const NEW_SHOWS = ["triage", "unverified", "routed", "closed", "all"] as const;
@@ -212,9 +213,16 @@ export function newAt(i: NewIssueView): number {
   return Date.parse((i.dismissed ? i.dismissedAt : i.at) ?? "") || 0;
 }
 
-export function newGroups(list: readonly NewIssueView[], by: NewBy): NewGroup[] {
+export const KIND_NAME: Readonly<Record<ReportKind, string>> = { broken: "Broken", experience: "Improvements", upkeep: "Upkeep" };
+
+export function newGroups(list: readonly NewIssueView[], by: NewBy, kinds: Readonly<Record<string, ReportKind>> = {}): NewGroup[] {
   const sorted = [...list].sort((a, b) => newAt(b) - newAt(a));
   if (by === "newest") return [{ id: "newest", name: "", rows: sorted }];
+  if (by === "kind")
+    return [...REPORT_KINDS, null].flatMap((k) => {
+      const rows = sorted.filter((i) => (kinds[i.id] ?? null) === k);
+      return rows.length ? [{ id: k ?? "unsorted", name: k ? KIND_NAME[k] : "Not sorted yet", rows }] : [];
+    });
   const repo = by === "repo";
   const byId = new Map<string, NewGroup>();
   for (const i of sorted) {

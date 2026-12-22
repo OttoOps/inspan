@@ -27,11 +27,13 @@ function projectTopic(name: string): string {
   const title = compact(name).replace(/^Epic:\s+/i, "");
   const topic = /^([^:]{3,32}):\s+\S/.exec(title)?.[1];
   const subject = /^Make ([A-Z][\w-]*(?: [A-Z][\w-]*){0,2}) (?:a|an|the) /.exec(title)?.[1];
-  return topic || subject || title || name;
+  return topic || subject || "";
 }
 
-export function projectNames(items: readonly { x: Pick<InitRow, "id" | "name"> }[]): Map<string, string> {
-  const choices = items.map(({ x }) => ({ id: x.id, topic: projectTopic(x.name), full: x.name.replace(/^Epic:\s+/i, "") }));
+export type ShortNames = Readonly<Record<string, string>>;
+
+export function projectNames(items: readonly { x: Pick<InitRow, "id" | "name"> }[], picked: ShortNames = {}): Map<string, string> {
+  const choices = items.map(({ x }) => ({ id: x.id, topic: projectTopic(x.name) || picked[x.name] || compact(x.name).replace(/^Epic:\s+/i, "") || x.name, full: x.name.replace(/^Epic:\s+/i, "") }));
   const seen = new Set<string>();
   const shared = new Set<string>();
   for (const { topic } of choices) {
@@ -76,7 +78,11 @@ export function downstream(items: readonly Kept<GlanceRow>[], fx: FlowIndex, mer
   return affected;
 }
 
-export function workBrief(row: GlanceRow, name?: string) {
+const tight = (text: string) => text.replace(/(\S+#(\d+)) · #\2 (PR \d+\/\d+)/g, (_, ref: string, _n, pr: string) => (pr === "PR 1/1" ? ref : `${ref} ${pr}`));
+
+export const workBrief = (row: GlanceRow, name?: string) => tight(briefOf(row, name));
+
+function briefOf(row: GlanceRow, name?: string) {
   const state = glanceState(row);
   const title = taskTitle(row.motion);
   const motion = name && title.startsWith(name + ": ") ? title.slice(name.length + 2) : title;
@@ -127,7 +133,7 @@ export interface Headline {
   tone?: GlanceState;
 }
 
-export function headline(items: readonly Kept<GlanceRow>[], current: boolean, uncertain: boolean, due: number): Headline {
+export function headline(items: readonly Kept<GlanceRow>[], current: boolean, uncertain: boolean, due: number, picked?: ShortNames): Headline {
   const live = items.filter(s => !s.gone);
   const total = live.length;
   const count = (state: GlanceState) => live.filter(s => glanceState(s.x) === state).length;
@@ -143,7 +149,7 @@ export function headline(items: readonly Kept<GlanceRow>[], current: boolean, un
   const subjects = (n: number) => ` ${noun}${total === 1 ? "" : "s"} ${n === 1 ? "is" : "are"}`;
   if (blocked === 1) {
     const project = live.find(s => glanceState(s.x) === "blocked")!;
-    const name = projectNames(items).get(project.key);
+    const name = projectNames(items, picked).get(project.key);
     if (name && name.length <= 20 && !project.x.foot) return { focus: name, rest: " has a blocker", tone: "blocked" };
   }
   if (blocked) return { focus: part(blocked), rest: ` ${noun}${total === 1 ? "" : "s"} ${blocked === 1 ? "has" : "have"} blockers`, tone: "blocked" };

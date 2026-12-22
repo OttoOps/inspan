@@ -1,3 +1,4 @@
+import { LazyGraph } from "./graph/lazy";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBoardApi } from "./api/board";
@@ -39,8 +40,17 @@ store.start();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
-if (initialView(storage) === "dispatch") Workbench.preload().catch(() => undefined);
-window.addEventListener("load", () => InspectorDrawer.warm(), { once: true });
+const firstView = initialView(storage);
+if (firstView === "dispatch") Workbench.preload().catch(() => undefined);
+if (firstView === "queue") LazyGraph.warm();
+window.addEventListener(
+  "load",
+  () => {
+    InspectorDrawer.warm();
+    LazyGraph.warm();
+  },
+  { once: true },
+);
 createRoot(root).render(
   <StrictMode>
     <BoardStoreProvider store={store}>

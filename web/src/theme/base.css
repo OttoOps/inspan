@@ -19,6 +19,8 @@ ol, ul { list-style: none; }
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; top: 0; left: 0;
 }
+.ttl { display: inline-block; max-width: 100%; vertical-align: bottom; overflow: inherit; text-overflow: inherit; }
+.ttl::first-letter { text-transform: uppercase; }
 .num { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
