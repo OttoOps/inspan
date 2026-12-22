@@ -4645,6 +4645,8 @@ the label. The planner names the reason instead: open blockers, a stacked pull
 request, a `blocked` label, a blocker the flow cannot find, or its parent's open
 ticket. When it can only suspect a hold, it says so with "May": a file conflict
 with a running ticket, or a milestone that every issue in the flow shares.
+It can't see an open pull request that would hold an issue until that issue is
+in the queue.
 
 Each picked issue shows:
 
@@ -4726,8 +4728,7 @@ the current picks:
   `flow.launch` says. The description gives the free ticket slots: the
   planner sends the issues in the order you picked them, and the board
   refuses the rest once it reaches its [ticket cap](config.md#the-ticket-cap).
-  An issue held by blockers or conflicts launches anyway, and the description
-  names it.
+  An issue on hold launches anyway, and the description names it.
 
 Each issue then shows its own result, and the footer sums them up. When some
 failed, **Retry N failed** sends the same action again for those issues only.

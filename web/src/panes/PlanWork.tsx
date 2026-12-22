@@ -20,6 +20,7 @@ import {
   candidates,
   epicPick,
   flowModeLabel,
+  heldUp,
   itemResults,
   laneNamed,
   planForecast,
@@ -62,7 +63,7 @@ export function usePlan(): PlanApi | null {
 
 const MARK: Readonly<Record<PlanState, MarkState>> = {
   ready: "pr-green",
-  blocked: "fail",
+  blocked: "wait",
   skipped: "idle",
   held: "wait",
   optedOut: "idle",
@@ -120,16 +121,18 @@ function useDraft() {
   const [said, setSaid] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   const readAgain = useReadAgain(setSaid);
-  const keep = useRef<ReadonlySet<string>>(new Set());
+  const turns = useRef(0);
+  const keep = useRef<ReadonlyMap<string, number>>(new Map());
   useLayoutEffect(() => {
-    keep.current = new Set(picked.map((p) => p.key));
+    const was = keep.current;
+    keep.current = new Map(picked.map((p) => [p.key, was.get(p.key) ?? ++turns.current]));
   }, [picked]);
-  const record = useCallback((action: PlanAction, per: Iterable<readonly [string, ItemResult]>) => {
-    const mine = [...per].filter(([k]) => keep.current.has(k));
+  const record = useCallback((action: PlanAction, sent: ReadonlyMap<string, number>, per: Iterable<readonly [string, ItemResult]>) => {
+    const mine = [...per].filter(([k]) => sent.has(k) && keep.current.get(k) === sent.get(k));
     setResults((prev) => new Map([...prev, ...mine]));
     setByAction((prev) => new Map([...prev, ...mine.map(([k, r]) => [actKey(k, action), r] as const)]));
   }, []);
-  return { picked, setPicked, results, setResults, byAction, setByAction, record, said, setSaid, busy, setBusy, readAgain };
+  return { picked, setPicked, results, setResults, byAction, setByAction, keep, record, said, setSaid, busy, setBusy, readAgain };
 }
 
 type Draft = ReturnType<typeof useDraft>;
@@ -193,7 +196,7 @@ function PickedRow({
 }) {
   const u = item.url ? safeUrl(item.url) : null;
   const tag = fateTag(item);
-  const warn = item.launch.ok && (item.blockers.length > 0 || item.state === "blocked");
+  const warn = item.launch.ok && heldUp(item);
   const showState = item.state !== "ready" && item.state !== "optedOut";
   const named = item.state === "blocked" && !!item.lineSegs;
   const told = item.add.ok || item.state === "blocked" || item.state === "ready";
@@ -237,7 +240,7 @@ function PickedRow({
         )}
         {item.blockers.length && !named ? (
           <p className="pl-meta" data-part="blockers" data-check={warn || undefined}>
-            {`Blocked by ${item.blockers.join(", ")}.`}
+            {`Blocked by ${item.blockers.join(", ")}${item.moreBlockers ? " and more" : ""}.`}
           </p>
         ) : null}
         {item.hold && !item.blockers.length ? (
@@ -551,6 +554,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
     if (!go.length) return;
     setBusy(true);
     setSaid({ text: action === "launch" ? `Launching ${issues(go.length)}...` : `Adding ${issues(go.length)} to the queue...`, bad: false });
+    const sent = draft.keep.current;
     store.bulkFlow(bulkArgs({ action }, go)).then(
       (res) => {
         setBusy(false);
@@ -559,14 +563,14 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
           return;
         }
         const per = itemResults(action, res);
-        record(action, per);
+        record(action, sent, per);
         const sum = bulkSummary({ action }, res, new Map(go.map((i) => [i.ref, { id: i.key, name: i.label }])));
         setSaid("err" in sum ? { text: sum.err, bad: true } : { text: sum.text, bad: !sum.ok });
       },
       (e: unknown) => {
         setBusy(false);
         const unknown: ItemResult = { ok: false, text: "No reply came back, so this may or may not have applied. Read the flow again to see where it stands. To send it again, remove it and pick it again.", action, retry: false };
-        record(action, go.map((i) => [i.key, unknown] as const));
+        record(action, sent, go.map((i) => [i.key, unknown] as const));
         setSaid({ text: `Could not tell whether the change applied: ${errText(e)}`, bad: true });
       },
     );

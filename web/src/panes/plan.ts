@@ -49,6 +49,7 @@ export interface PlanItem {
   line: string;
   lineSegs?: Seg[];
   blockers: string[];
+  moreBlockers?: boolean;
   order: string | null;
   subIssues: number;
   queueAt?: number | null;
@@ -264,7 +265,7 @@ function joinHolds(v: FlowView): (node: GraphNode) => JoinHold | null {
     const key = refKey(node.id);
     const bl = openBlockersOf(node, nodes);
     const more = node.moreBlockers ? " and more" : "";
-    if (bl.length) return { kind: "blocked", text: `Blocked by ${bl.slice(0, 2).map(short).join(", ")}${bl.length > 2 ? ` +${bl.length - 2}` : more}` };
+    if (bl.length) return { kind: "blocked", text: `Blocked by ${bl.slice(0, 2).map(short).join(", ")}${bl.length > 2 ? ` +${bl.length - 2}` : ""}${more}` };
     if (more) return { kind: "blocked", text: `Blocked by more than ${FLOW_FORGE.name} lists` };
     const base = stacked.get(key);
     if (base) return { kind: "blocked", text: `Stacked on ${short(base)}` };
@@ -333,7 +334,8 @@ function stateOf(node: GraphNode | null, ctx: PlanCtx, repo: string, l: ReturnTy
   if (b) {
     const bi = v.blocked[b.n]!;
     const names = bi.blockers.map((r) => `${r.repo}#${r.number}`);
-    const segs = blockerSegs(bi)?.map((x) => (typeof x === "string" || "pr" in x ? x : { ...x, home: null }));
+    const ambiguous = repoNames(v);
+    const segs = blockerSegs(bi)?.map((x) => (typeof x === "string" || "pr" in x ? x : { ...x, ref: { ...x.ref, label: x.ref.repo ? shortRef(x.ref.repo, x.ref.number, ambiguous) : x.ref.label }, home: null }));
     const why = segs ? segs.map((x) => (typeof x === "string" ? x : "pr" in x ? prLinkLabel(x.pr, x.home) : refText(x.ref, null))).join("") : "waiting on other work";
     return {
       state: "blocked",
@@ -440,6 +442,7 @@ export function planItem(raw: string, ctx: PlanCtx): PlanItem | null {
     github: true,
     ...s,
     order,
+    moreBlockers: !!node?.moreBlockers,
     subIssues: node?.subIssues.length ?? 0,
     launch: launchGate(node),
   };
@@ -776,7 +779,7 @@ function shortSkip(items: readonly PlanItem[], v: FlowView | null, flowCap: Flow
   const passed = line.findIndex((i) => !picked.has(refKey(issueId(i))));
   const last = Math.max(...items.map((i) => (i.queueAt ? i.queueAt - 1 : Infinity)));
   if (passed >= 0 && passed < last) return `Skips ahead of #${passed + 1} (${shortRef(line[passed]!.repo, line[passed]!.number, repoNames(v))})`;
-  if (flowCap && !flowCap.free) return `Skips the wait for a ${slotWait(flowCap)} slot`;
+  if (flowCap && !flowCap.free && flowCap.heldBy !== "tickets") return `Skips the wait for a ${slotWait(flowCap)} slot`;
   return v.launch === "ask" ? "Starts with no launch card" : "Starts ahead of auto-launch";
 }
 
@@ -796,6 +799,8 @@ function shortOffReason(items: readonly PlanItem[], action: PlanAction, ctx: Pla
   if (reasons.length === 1) return reasons[0]!.replace(/\.$/, "");
   return action === "addToFlow" ? "None of these can join the queue" : "None of these can launch now";
 }
+
+export const heldUp = (i: Pick<PlanItem, "blockers" | "state" | "hold">): boolean => i.blockers.length > 0 || i.state === "blocked" || (!!i.hold && i.hold.kind !== "maybe");
 
 export function planForecast(items: readonly PlanItem[], ctx: PlanCtx): PlanForecast {
   const room = roomOf(ctx.board?.capacity) ?? (typeof ctx.room === "number" ? { used: 0, cap: ctx.room, free: Math.max(0, ctx.room), slots: null } : null);
@@ -845,7 +850,7 @@ export function planForecast(items: readonly PlanItem[], ctx: PlanCtx): PlanFore
   let launchForecast: ActionForecast;
   if (launchN > 0) {
     const skip = shortSkip(launchItems, ctx.v, flowCap);
-    const early = launchItems.filter((i) => i.blockers.length || i.state === "blocked");
+    const early = launchItems.filter(heldUp);
     const stay = items.length - launchN;
     const free = room?.free ?? null;
     const fitPart =
@@ -857,7 +862,7 @@ export function planForecast(items: readonly PlanItem[], ctx: PlanCtx): PlanFore
             ? `only ${free} of ${launchN} fit (${launchN - free} refused)`
             : `uses ${launchN} of ${free} free`;
     const summary = [skip, fitPart, stay ? `${stay} ${stay === 1 ? "stays" : "stay"} as is` : ""].filter(Boolean).join(" · ");
-    const anyway = early.length ? `${early.map((i) => i.label).join(", ")} ${early.length === 1 ? "is" : "are"} held by blockers or conflicts and ${early.length === 1 ? "launches" : "launch"} anyway.` : "";
+    const anyway = early.length ? `${early.map((i) => i.label).join(", ")} ${early.length === 1 ? "is" : "are"} on hold and ${early.length === 1 ? "launches" : "launch"} anyway.` : "";
     const refused = free !== null && free <= 0;
     const partly = !refused && free !== null && free < launchN ? `Only ${plural(free, "ticket slot")} free. Sent in picked order; the board refuses the rest.` : "";
     const warning = refused ? "No ticket slot is free now, so the board will refuse these launches." : [partly, anyway].filter(Boolean).join(" ") || null;
@@ -878,7 +883,7 @@ export function planForecast(items: readonly PlanItem[], ctx: PlanCtx): PlanFore
     const flowNote = !ctx.flowOn || !ctx.v?.enabled
       ? "Flow queue is off. Pick or type an issue to launch now."
       : flowCap && !flowCap.free
-        ? `The queue waits for a ${slotWait(flowCap)} slot. Launch now skips the wait.`
+        ? `The queue waits for a ${slotWait(flowCap)} slot.${flowCap.heldBy === "tickets" ? "" : " Launch now skips the wait."}`
         : flowCap
           ? `${flowCap.free} of ${flowCap.flow.cap} flow slots free.`
           : "Pick issues or type a reference or lane.";

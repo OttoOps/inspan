@@ -5,6 +5,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import { flowView } from "../test/fixtures";
 import { blocked, issue, ref, run } from "../test/flow";
 import { node } from "../test/tickets";
+import { capacityOf } from "./queue";
 import { type Candidate, candidates, compareQueueOrder, coveredRepos, epicPick, itemResults, laneNamed, optInRule, planForecast, planItem, planRefs, policyLines, predictedPlace, readyHeaderWhy, runningTally, runPicks, search, searchRuns, UNCOVERED_LOCK } from "./plan";
 
 const open = (n: number, over: Partial<GraphNode> = {}) => node(n, null, { ticket: null, optIn: { on: false, inFlow: false }, createdAt: "2026-12-05T00:00:00Z", ...over });
@@ -53,6 +54,9 @@ describe("plan items", () => {
     expect(planItem("acme/widgets#3", ctx())).toMatchObject({ state: "blocked", blockers: ["acme/widgets#9"], line: "In the queue, but held: blocked by widgets#9." });
     const conflicted = view({ blocked: [blocked(3, { fileConflicts: [{ ...ref(2), files: ["src/a.rs"] }], unresolved: ["acme/gone#1"] })] });
     expect(planItem("acme/widgets#3", ctx(conflicted))!.line).toBe("In the queue, but held: file conflict with widgets#2 (src/a.rs); unresolved: acme/gone#1.");
+    const twins = view({ blocked: [blocked(3, { blockers: [ref(9), { ...ref(9), repo: "beta/widgets", url: "https://github.com/beta/widgets/issues/9" }] })] });
+    twins.graph!.nodes.push(open(9, { repo: "beta/widgets", id: "beta/widgets#9" }));
+    expect(planItem("acme/widgets#3", ctx(twins))!.line).toBe("In the queue, but held: blocked by acme/widgets#9, beta/widgets#9.");
   });
 
   it("explains a skipped issue", () => {
@@ -287,8 +291,27 @@ describe("forecast and placement", () => {
     expect(cast(twins, 9, 2).launch.summary).toMatch(/^Skips ahead of #1 \(beta\/widgets#1\) · /);
   });
 
+  it("promises no way past a full ticket cap, which a launch also needs", () => {
+    const v = view();
+    const base = capacityOf(v);
+    const capped = (heldBy: "tickets" | "execution") => ({ ...v, capacity: { ...base, free: 0, heldBy } });
+    expect(cast(capped("execution"), 3, 1).launch.summary).toMatch(/^Skips the wait for a worker slot · /);
+    expect(cast(capped("tickets"), 0, 1).launch.summary).toBe("Starts with no launch card · 0 slots free (will be refused)");
+  });
+
+  it.each([
+    ["a blocked label", { labels: ["blocked"] }, true],
+    ["blockers GitHub cut short", { moreBlockers: true }, true],
+    ["its parent's open ticket", { parent: "acme/widgets#11" }, true],
+    ["nothing", {}, false],
+  ])("warns before launching an unqueued issue held by %s", (_, over, held) => {
+    const base = view();
+    const v = { ...base, graph: { ...base.graph!, nodes: [...base.graph!.nodes, open(30, over)] } };
+    expect(planForecast([planItem("acme/widgets#30", ctx(v))!], ctx(v)).launch.warning).toBe(held ? "acme/widgets#30 is on hold and launches anyway." : null);
+  });
+
   it("warns of a held issue even when only part of the picks fit", () => {
-    expect(cast(view(), 1, 3, 2).launch.warning).toBe("Only 1 ticket slot free. Sent in picked order; the board refuses the rest. acme/widgets#3 is held by blockers or conflicts and launches anyway.");
+    expect(cast(view(), 1, 3, 2).launch.warning).toBe("Only 1 ticket slot free. Sent in picked order; the board refuses the rest. acme/widgets#3 is on hold and launches anyway.");
   });
 
   it("gives no queue place to an issue the flow would hold", () => {
@@ -303,6 +326,7 @@ describe("forecast and placement", () => {
     expect(joins({})).toEqual({ at: 3, hold: undefined, row: "Joins queue #3", says: "Adds opt-in label (joins at #3) · asks in Needs you" });
     for (const [over, edges, text] of [
       [{ moreBlockers: true }, [], "Blocked by more than GitHub lists"],
+      [{ blockedBy: ["acme/widgets#1", "acme/widgets#2", "acme/widgets#9"], moreBlockers: true }, [], "Blocked by widgets#1, widgets#2 +1 and more"],
       [{ labels: ["Blocked"] }, [], "Labelled blocked"],
       [{ parent: "acme/widgets#11" }, [], "Held while its parent's ticket is open"],
       [{ warnings: [{ kind: "unresolved", message: "", role: "blocker" }] }, [], "Names a blocker the flow cannot find"],
