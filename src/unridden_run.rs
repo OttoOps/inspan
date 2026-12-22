@@ -562,6 +562,7 @@ enum Phase {
     Idle,
     Contended,
     Starting,
+    Validating,
     Ready,
     Failed(String),
     Stopped,
@@ -703,6 +704,7 @@ impl Runtime {
 }
 
 pub(crate) enum WorkerUse {
+    Probe(BTreeMap<String, Query>),
     Test(BTreeMap<String, Query>),
     Decision(BTreeMap<String, Query>),
     Fixed(FixedRubric),
@@ -776,7 +778,7 @@ impl Manager {
             _ => false,
         };
         match phase {
-            Phase::Starting => view(WorkerState::Starting, None),
+            Phase::Starting | Phase::Validating => view(WorkerState::Starting, None),
             Phase::Ready if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
             Phase::Ready if stale => view(
                 WorkerState::Unavailable,
@@ -1082,6 +1084,7 @@ impl Manager {
         if self.runtime().current_launch() != Some(p.launch_id) {
             return;
         }
+        let validating = self.checking_pair();
         let ready = checked.is_ok();
         match checked {
             Ok(_) if self.launch_spec().is_none_or(|spec| !runs(&spec, &p)) => {
@@ -1091,7 +1094,7 @@ impl Manager {
                 self.runtime().set(|s| {
                     if s.current.as_ref().is_some_and(|c| c.launch_id == p.launch_id) {
                         p.limits.send_replace(Some(limits));
-                        s.phase = Phase::Ready;
+                        s.phase = if validating { Phase::Validating } else { Phase::Ready };
                     }
                 });
             }
@@ -1101,12 +1104,37 @@ impl Manager {
             }
         }
         drop(_ops);
-        self.schedule_pair_check(ready);
+        if validating {
+            self.schedule_pair_check(ready, p.launch_id);
+        }
     }
 
-    fn schedule_pair_check(self: &Arc<Self>, ready: bool) {
+    fn schedule_pair_check(self: &Arc<Self>, ready: bool, launch: u64) {
         let manager = self.clone();
-        tokio::spawn(async move { manager.check_pair(ready).await });
+        tokio::spawn(async move {
+            let (state, questions) = synthetic();
+            let ok = ready
+                && manager
+                    .ask_worker(
+                        state,
+                        tokio::time::Instant::now(),
+                        None,
+                        &manager.worker_config(),
+                        WorkerUse::Probe(questions),
+                        None,
+                    )
+                    .await
+                    .result
+                    .is_ok();
+            if ok {
+                let _ops = manager.runtime().ops.lock().await;
+                if manager.runtime().current_launch() != Some(launch) {
+                    return;
+                }
+                manager.runtime().set(|s| s.phase = Phase::Ready);
+            }
+            manager.check_pair(ok).await;
+        });
     }
 
     /// Answers one bounded question set on the running worker by `deadline`. It never starts the worker inside the
@@ -1138,7 +1166,8 @@ impl Manager {
         let (phase, current) = self.runtime().snapshot();
         let p = match (phase, current) {
             (Phase::Ready, Some(p)) => p,
-            (Phase::Starting, _) => {
+            (Phase::Validating, Some(p)) if matches!(usage, WorkerUse::Probe(_)) => p,
+            (Phase::Starting | Phase::Validating, _) => {
                 return Asked::refused(DecideError::unavailable("the local model is still starting"));
             }
             (Phase::Stopped, _) => {
@@ -1217,7 +1246,10 @@ impl Manager {
         let dynamic;
         let compiled = match usage {
             WorkerUse::Fixed(fixed) => p.rubrics.get(fixed, &limits, &p.api_model),
-            WorkerUse::Test(questions) | WorkerUse::Decision(questions) | WorkerUse::Glance(questions) => {
+            WorkerUse::Probe(questions)
+            | WorkerUse::Test(questions)
+            | WorkerUse::Decision(questions)
+            | WorkerUse::Glance(questions) => {
                 dynamic = CompiledRubric::new(questions, &limits, &p.api_model);
                 dynamic.as_ref()
             }

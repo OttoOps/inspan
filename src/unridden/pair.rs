@@ -18,6 +18,8 @@ enum Phase {
 #[serde(rename_all = "camelCase")]
 struct Pair {
     id: String,
+    #[serde(default)]
+    armed: bool,
     binary: String,
     target: String,
     previous: Option<String>,
@@ -157,6 +159,7 @@ impl Manager {
         ensure!(self.load_record()? == original, "Local changed while preparing the update");
         let pair = Pair {
             id: crate::board::random_id(),
+            armed: false,
             binary: hash(&std::env::current_exe()?).await?,
             target: env!("CARGO_PKG_VERSION").into(),
             previous,
@@ -235,14 +238,21 @@ impl Manager {
         Ok(())
     }
 
-    pub(crate) async fn check_pair(self: &Arc<Self>, ready: bool) {
-        let Ok(Some(pair)) = Pair::read(&self.root) else { return };
-        if pair.target != env!("CARGO_PKG_VERSION") || !matches!(pair.phase, Phase::Testing | Phase::Deferred) {
-            return;
-        }
-        let ok = ready && self.test_worker(&self.worker_config()).await.ok;
+    pub(crate) fn checking_pair(&self) -> bool {
+        Pair::read(&self.root).is_ok_and(|pair| {
+            pair.is_some_and(|p| {
+                p.target == env!("CARGO_PKG_VERSION") && matches!(p.phase, Phase::Testing | Phase::Deferred)
+            })
+        })
+    }
+
+    pub(crate) async fn check_pair(self: &Arc<Self>, ok: bool) {
         if let Err(e) = self.finish_pair(ok).await {
             tracing::error!("could not complete the Sidepull update: {e:#}");
+            return;
+        }
+        if let Err(e) = self.recover_pair().await {
+            tracing::error!("could not reconcile the Sidepull update: {e:#}");
         }
     }
 
@@ -334,6 +344,7 @@ impl crate::wf::Wf {
         }
         self.watch_update();
         pair.active = m.owns_ready_worker();
+        pair.armed = true;
         pair.save(&m.root)?;
         Ok(MayRestart::Go)
     }
@@ -362,4 +373,69 @@ pub(crate) async fn restore(state: &Path, handoff: &str) -> Result<()> {
     let Some(mut pair) = Pair::read(&manager.root)? else { return Ok(()) };
     ensure!(pair.id == handoff, "another update now owns Local");
     pair.rollback(&manager)
+}
+
+pub(crate) async fn settle(state: &Path, exe: &Path) -> Result<()> {
+    let root = state.join(FOLDER);
+    if !root.join(PAIR).try_exists()? {
+        return Ok(());
+    }
+    let Some(_guard) = crate::upgrade::try_lock_updates(state)? else { return Ok(()) };
+    let Some(pair) = Pair::read(&root)? else { return Ok(()) };
+    let Some(previous) = &pair.previous_hash else { return Ok(()) };
+    let backup = crate::upgrade::sibling(exe, ".old");
+    if pair.previous.as_deref() == Some(env!("CARGO_PKG_VERSION")) && pair.armed && pair.phase == Phase::Prepared {
+        let on_disk = hash(exe).await?;
+        if on_disk == pair.binary {
+            ensure!(&hash(&backup).await? == previous, "the previous Inspan binary changed");
+            std::fs::rename(&backup, exe)?;
+        } else {
+            ensure!(&on_disk == previous, "a different Inspan binary was installed");
+        }
+        std::fs::remove_file(root.join(PAIR))?;
+    } else if pair.target == env!("CARGO_PKG_VERSION") && pair.phase == Phase::Healthy {
+        ensure!(hash(exe).await? == pair.binary, "a different host completed the update");
+        if backup.try_exists()? && &hash(&backup).await? == previous {
+            std::fs::remove_file(backup)?;
+        }
+        std::fs::remove_file(root.join(PAIR))?;
+    }
+    Ok(())
+}
+
+impl Manager {
+    pub async fn recover_pair(self: &Arc<Self>) -> Result<()> {
+        let Some(pair) = Pair::read(&self.root)? else { return Ok(()) };
+        let Some(previous) = &pair.previous_hash else { return Ok(()) };
+        let Some(state) = self.root.parent() else { return Ok(()) };
+        let exe = std::env::current_exe()?;
+        if pair.phase == Phase::Healthy {
+            return settle(state, &exe).await;
+        }
+        if pair.phase != Phase::Failed || pair.target != env!("CARGO_PKG_VERSION") {
+            return Ok(());
+        }
+        let Some(_guard) = crate::upgrade::try_lock_updates(state)? else { return Ok(()) };
+        let Some(now) = Pair::read(&self.root)? else { return Ok(()) };
+        ensure!(now.id == pair.id && now.phase == Phase::Failed, "Local changed during recovery");
+        let backup = crate::upgrade::sibling(&exe, ".old");
+        ensure!(
+            hash(&exe).await? == pair.binary && &hash(&backup).await? == previous,
+            "the previous or current Inspan binary changed. Refusing to replace it"
+        );
+        ensure!(std::env::args_os().nth(1).is_some_and(|a| a == "serve"), "only the service can recover its host");
+        if let Some(drain) = &self.drain {
+            drain.finish().await;
+        }
+        self.shutdown_worker().await;
+        std::fs::rename(&backup, &exe)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let err = std::process::Command::new(&exe).args(std::env::args_os().skip(1)).exec();
+            Err(err).context("restarting the previous Inspan")
+        }
+        #[cfg(not(unix))]
+        bail!("restart the service to load the previous Inspan")
+    }
 }
