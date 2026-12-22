@@ -53,7 +53,7 @@ export function BehindLine({ behind, broken }: { behind: Behind; broken: boolean
           {cells.map((c, i) => <i key={i} data-cell={c} />)}
         </span>
       ) : null}
-      {name ? <span className="dc-left num">{total === null ? `${open} open` : `${left} left`}</span> : null}
+      {name ? <span className="dc-left num">{total === null ? `${open} open` : `${left} ${left === 1 ? "issue" : "issues"} left`}</span> : null}
     </span>
   );
 }
