@@ -262,6 +262,9 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Cells beside the Flow slots count | One per slot: a used slot takes its ticket's state color, in the order of the list; a faint cell is free |
 | Branch before a pull request | Open or draft with no check or review running; a clock means one is running |
 | Lines meeting at Flow slots | Each ticket uses one slot. The heavier line traces the ticket selected for details. |
+| Row of cells behind the slots button | One cell per execution slot, in the state color of the ticket that holds it. The words under it name each color with its count. A faint cell is free |
+| Crossed-out key | That shortcut is off |
+| Menu or panel grows out of a point | It belongs to the row or button at that point |
 | Slot marks beside a project | Its occupied flow slots, in the same order as the list above. The outline follows the selected ticket. |
 | Branches from an issue | Issues waiting on it. Only the ones with no other known condition count as released when it closes. |
 | Dot beside a Triage report | Filed in the last 24 hours |
@@ -360,6 +363,7 @@ The Inspan board relies on tonal layering and light. A pane has no outline: it s
 
 - **Grounded Surfaces (Elevation 0):** The `canvas`, telemetry `strip`, panels on `surface`, group headers and inset bars on `surface-raised`, and decision cards on `interrupt-surface`, `blocker-surface` and `done-surface` sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
 - **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, the top-right `.done-dock` confirmations (`z-index: 35`, below the top bar and beneath the drawer scrims; top-center at phone width), and the bottom-center `.tp-toast-dock` theme notices (`z-index: 50`). Floating surfaces carry `--shadow-pop`, a `0 12px 32px` shadow in dark mode and `0 12px 28px` in light mode, in the theme's `shadow-pop` color.
+- **Light mode:** White surfaces stand on a blue-gray `canvas`, so depth comes from the ground and a soft shadow instead of outlines. Glyphs, bars and cells use the `--need-mark`, `--fail-mark`, `--done-mark`, `--run-mark` and `--pause-mark` colors. Light mode brightens them from the same text roles and keeps them at 3:1 or better, while words keep the darker role at 4.5:1. They derive from the roles, so a custom theme gets them too.
 - **Modal Scrims:** Drawers dim the underlying workspace with `rgba(6, 9, 14, 0.45)` (`.backdrop`, `z-index: 55`), while native modal dialogs use `rgba(6, 9, 14, 0.55)`.
 
 ## Shapes

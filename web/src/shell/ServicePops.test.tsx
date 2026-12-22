@@ -42,7 +42,7 @@ describe("Update button", () => {
     expect(btn).toHaveAttribute("aria-expanded", "false");
     await user.click(btn);
     const pop = screen.getByRole("group", { name: "inspan update" });
-    expect(pop).toHaveTextContent("Inspan 0.36.0 is out; you run 0.35.0.");
+    expect(pop).toHaveTextContent("Inspan 0.36.0 is outYou run 0.35.0");
     expect(within(pop).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
     expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", offer.notes);
     expect(within(pop).getByRole("button", { name: "Update now" })).toHaveFocus();
@@ -65,7 +65,7 @@ describe("Update button", () => {
     const notes = "https://example.test/releases/tag/v0.37.0";
     await emit({ update: { ...offer, latest: "0.37.0", notes } });
     expect(button).toHaveAccessibleName("Update to 0.37.0");
-    expect(pop).toHaveTextContent("Inspan 0.37.0 is out; you run 0.35.0.");
+    expect(pop).toHaveTextContent("Inspan 0.37.0 is outYou run 0.35.0");
     expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", notes);
     await user.click(within(pop).getByRole("button", { name: "Update now" }));
     await emit({ update: { ...offer, latest: "0.38.0" } });
@@ -566,7 +566,7 @@ describe("Automatic updates", () => {
     const { emit } = renderPops(memoryStorage(), { startUpdate, updateRestart });
     await emit({ update: { ...offer, progress: auto({ stage: "waiting" }) }, restart: { calls: 1, drainSecs: 40 } });
     await user.click(screen.getByRole("button", { name: "Waiting to update to 0.36.0" }));
-    expect(group()).toHaveTextContent("Inspan is updating itself to 0.36.0.");
+    expect(group()).toHaveTextContent("Inspan is updating itself to 0.36.0");
     expect(within(group()).getByText("Wait for tool calls")).toHaveAttribute("aria-current", "step");
     expect(group()).toHaveTextContent("Inspan 0.36.0 is downloaded. It installs once no tool calls are running.");
     expect(group()).toHaveTextContent("1 tool call is running.");
