@@ -87,9 +87,9 @@ describe("PRs in progress pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0 None active");
   });
 
-  it("groups active pull requests by initiative in the Initiatives order", async () => {
+  it("leads Active with the only initiative with a failing PR, preserving the order of the others", async () => {
     await mount({ tree: tree() });
-    expect(groupIds()).toEqual(["repo:acme/widgets", "repo:acme/gizmo", "repo:acme/ledger"]);
+    expect(groupIds()).toEqual(["repo:acme/gizmo", "repo:acme/widgets", "repo:acme/ledger"]);
     expect(head("repo:acme/gizmo").querySelector(".pr-hd-r")).toHaveTextContent(/^1 PR$/);
     expect(head("repo:acme/gizmo")).toHaveAccessibleName(/^acme\/gizmo, 1 PR · ci failing$/);
     expect(head("repo:acme/widgets").querySelector(".pr-hd-r")).toHaveTextContent(/^1 PR · 1 worker$/);
@@ -158,6 +158,7 @@ describe("PRs in progress pane", () => {
     expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(80)]);
     expect(within(document.querySelector(".pr-list")!).getByText("Merged")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "All, 4 pull requests · 1 worker" }));
+    expect(groupIds()).toEqual(["repo:acme/widgets", "repo:acme/gizmo", "repo:acme/ledger"]);
     expect(rowKeys(document.querySelector(".pr-list")!).sort()).toEqual([url(80), url(81), "pr:https://github.com/acme/gizmo/pull/90", "pr:https://github.com/acme/ledger/pull/95", "w:w-12c"].sort());
   });
 

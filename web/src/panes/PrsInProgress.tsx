@@ -61,7 +61,11 @@ const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 function shownPrs(view: ShownDispatch, mode: PrFilter): PrView {
   const { d, shown, board, filter } = view;
   const loose = loosePrs(board.loosePrs);
-  return prView(d, shown.attention.due, mode, filter.on ? { keep: filter.pr, order: shown, loose } : { loose });
+  const v = prView(d, shown.attention.due, mode, filter.on ? { keep: filter.pr, order: shown, loose } : { loose });
+  if (mode === "active" && !filter.on && v.groups.filter(g => g.attention).length === 1) {
+    v.groups.sort((a, b) => Number(b.attention) - Number(a.attention));
+  }
+  return v;
 }
 
 export function prMenu(row: HTMLElement): MenuSpec | null {
