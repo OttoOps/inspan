@@ -273,6 +273,11 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Horizontal thread across an Activity row | One ticket's milestones across the last hour (and before the `<1h` break), aligned under the same clock |
 | Dashed vertical line across the Activity clock | When you last visited; everything to its right is new since then |
 | Dashed time break between Activity rows | A gap of 15 minutes or more between updates, marked quiet when nothing happened on the board during it |
+| Three-bar meter beside a Triage report | Severity cue from report kind and title wording (3 red bars: severe broken cue; 2 red: broken; 1 blue: improvement; muted tick: upkeep or handled) |
+| Proportional bar beside a Triage age | How long the report has waited; turns violet at 4 days or more |
+| Bracketed group of Triage rows | Reports with similar titles in the same repository, grouped to review before launching both |
+| Blue running chip on a Triage report | Active ticket in the same repository sharing title terms (may overlap, not confirmed coverage) |
+| Bar beside Launch in Triage | Free ticket and execution slots on the machine (green healthy, amber tight, red cap full) |
 
 ## Typography
 

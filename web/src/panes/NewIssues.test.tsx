@@ -1316,4 +1316,82 @@ describe("Triage pane", () => {
       await waitFor(() => expect(calls.filter((c) => c.step === "restore")).toEqual([{ id: "n2", step: "restore" }]));
     });
   });
+
+  describe("mail-speed focus deck and visual judgment", () => {
+    it("clusters likely duplicates together, shows machine room beside Launch, and lets s/e/u sort and undo", async () => {
+      const reply = vi.fn(async () => ({ ok: true }));
+      const dupes = [
+        newIssue("a1", "acme/atlas", 552, { title: "Search loses filters after opening a result in a new tab", at: "2026-12-01T10:20:00Z", reason: "open", github: ghOpen("acme/atlas", 552) }),
+        newIssue("b1", "acme/ledger", 490, { title: "Sync deletes pending invoices after a disconnect", at: "2026-12-01T10:10:00Z", reason: "open", github: ghOpen("acme/ledger", 490) }),
+        newIssue("a2", "acme/atlas", 551, { title: "Search loses filters when you go back to the results", at: "2026-12-01T09:00:00Z", reason: "open", github: ghOpen("acme/atlas", 551) }),
+      ];
+      const { user, api } = await mount(
+        issues({
+          newIssues: dupes,
+          capacity: {
+            slotsUsed: 23,
+            slotsCap: 30,
+            slotsFree: 7,
+            activeWorkUsed: 24,
+            activeWorkCap: 40,
+            activeWorkFree: 16,
+            activeRunningWorkers: 10,
+            waitingPersonOpenTickets: 0,
+            waitingPersonLaunchOffers: 0,
+          },
+          tree: [{ label: "ledger#101", repo: "acme/ledger", status: "running", title: "Split the sync engine's write path", thread: "th-101" }],
+        }),
+        reply,
+      );
+
+      expect(document.querySelector(".ni-cluster")).toBeInTheDocument();
+      expect(document.querySelector(".ni-cluster-hd")).toHaveTextContent("2 similar titles");
+      const deck = screen.getByLabelText("Focused report: atlas#552");
+      expect(within(deck).getByText("7 ticket slots free · 16 exec free")).toBeInTheDocument();
+      expect(within(deck).getByText(/1 similar report in atlas/)).toBeInTheDocument();
+
+      row("a1").querySelector<HTMLElement>(".ni-t")!.focus();
+      await user.keyboard("e");
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledWith("a1", "dismiss");
+      expect(status()).toBe("Dismissed atlas#552.");
+      expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+
+      await user.keyboard("u");
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledWith("a1", "restore");
+      expect(status()).toBe("Restored atlas#552.");
+
+      await user.keyboard("s");
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledWith("a1", "launch");
+      expect(status()).toBe("Launched atlas#552.");
+    });
+
+    it("surfaces related running work honestly and flags full ticket capacity next to Launch", async () => {
+      const report = newIssue("b1", "acme/ledger", 490, { title: "Sync deletes pending invoices after a disconnect", at: "2026-12-01T10:10:00Z", reason: "open", github: ghOpen("acme/ledger", 490) });
+      await mount(
+        issues({
+          newIssues: [report],
+          capacity: {
+            slotsUsed: 30,
+            slotsCap: 30,
+            slotsFree: 0,
+            activeWorkUsed: 24,
+            activeWorkCap: 40,
+            activeWorkFree: 16,
+            activeRunningWorkers: 10,
+            waitingPersonOpenTickets: 0,
+            waitingPersonLaunchOffers: 0,
+          },
+          tree: [{ label: "ledger#101", repo: "acme/ledger", status: "running", title: "Split the sync engine's write path", thread: "th-101" }],
+        }),
+      );
+
+      const deck = screen.getByLabelText("Focused report: ledger#490");
+      expect(within(deck).getByText(/may overlap/)).toBeInTheDocument();
+      expect(within(deck).getByRole("button", { name: /Inspect related running ticket ledger#101/ })).toBeInTheDocument();
+      expect(within(deck).getByText("Ticket cap full (30/30)")).toBeInTheDocument();
+    });
+  });
 });

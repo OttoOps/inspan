@@ -6,6 +6,7 @@ import { Lead, JumpCounts, type LeadTone, type JumpCount } from "../layout/Lead"
 import { age } from "./needs";
 import { taskTitle } from "./glanceBrief";
 import type { NewBy, NewGroup, NewShow } from "./newIssues";
+import { ageShapeOf, clusterSimilar } from "./triageJudge";
 
 const DAY = 86_400_000;
 const LANES = 6;
@@ -80,11 +81,17 @@ export function TriageLead({
   onLane: (to: Lane["to"], calm: boolean) => void;
 }) {
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  const clusters = useMemo(() => clusterSimilar(rows), [rows]);
   const n = rows.length;
   const [one, many, tone] = SAYS[dismissed ? "dismissed" : show];
   if (!n) return null;
   const times = rows.map(filedAt).filter(Number.isFinite);
   const today = times.filter((t) => now - t < DAY).length;
+  const agingCount = rows.filter((r) => {
+    const b = ageShapeOf(r.dismissed ? r.dismissedAt : r.at, now).band;
+    return b === "aging" || b === "stale";
+  }).length;
+  const simCount = clusters.clusters.reduce((sum, c) => sum + c.size, 0);
   const newest = by === "newest" || n < 2 ? null : rows.reduce((a, b) => (filedAt(b) > filedAt(a) ? b : a));
   const last = newest && newest.id !== rows[0]?.id ? newest : null;
   const lastAge = last ? age((last.dismissed ? last.dismissedAt : last.at) ?? "", now) : "";
@@ -101,45 +108,60 @@ export function TriageLead({
   }));
   return (
     <div className="ni-lead">
-      <Lead
-        tone={tone}
-        focus={n}
-        rest={` ${n === 1 ? one : many}`}
-        sub={
-          <>
-            {today ? (
-              <>
-                <b className="num">{today}</b> new today
-              </>
-            ) : (
-              "None new today"
-            )}
-            {oldest && n > 1 ? (
-              <>
-                {" · oldest "}
-                <b className="num">{oldest}</b>
-              </>
-            ) : null}
-          </>
-        }
-      >
-        {last ? (
-          <button
-            type="button"
-            className="ni-last"
-            title={last.title ?? undefined}
-            aria-label={`Latest: ${taskTitle(last.title ?? last.label)}, ${last.label}, ${lastAge}. Go to it`}
-            onClick={() => onLane({ row: last.id }, still())}
-          >
-            <span className="num">
-              <span className="ni-latest">Latest</span>
-              {" "}{last.label}{lastAge ? ` · ${lastAge.replace(/ \d+m$/, "")}` : ""}
-            </span>
-            <Icon name="chevron" small />
-            <b>{taskTitle(last.title ?? last.label)}</b>
-          </button>
-        ) : null}
-      </Lead>
+      <div className="ni-lead-main">
+        <Lead
+          tone={tone}
+          focus={n}
+          rest={` ${n === 1 ? one : many}`}
+          sub={
+            <>
+              {today ? (
+                <>
+                  <b className="num">{today}</b> new today
+                </>
+              ) : (
+                "None new today"
+              )}
+              {simCount ? (
+                <>
+                  {" · "}
+                  <b className="num">{simCount}</b> similar
+                </>
+              ) : null}
+              {agingCount ? (
+                <>
+                  {" · "}
+                  <b className="num">{agingCount}</b> waiting 4d+
+                </>
+              ) : oldest && n > 1 ? (
+                <>
+                  {" · oldest "}
+                  <b className="num">{oldest}</b>
+                </>
+              ) : null}
+              {last ? (
+                <span className="ni-last-wrap">
+                  {" · "}
+                  <button
+                    type="button"
+                    className="ni-last"
+                    title={last.title ?? undefined}
+                    aria-label={`Latest: ${taskTitle(last.title ?? last.label)}, ${last.label}, ${lastAge}. Go to it`}
+                    onClick={() => onLane({ row: last.id }, still())}
+                  >
+                    <span className="ni-latest">Latest</span>{" "}
+                    <span className="num">
+                      {last.label}
+                      {lastAge ? ` (${lastAge.replace(/ \d+m$/, "")})` : ""}
+                    </span>
+                    <Icon name="chevron" small />
+                  </button>
+                </span>
+              ) : null}
+            </>
+          }
+        />
+      </div>
       {jumps.length > 1 ? <JumpCounts rows={jumps} label={LANE_LABEL[by]} /> : null}
     </div>
   );
