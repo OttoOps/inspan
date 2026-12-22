@@ -139,7 +139,7 @@ function InvCells({ x, on, inspect, trace, project }: {
       {ask && project ? (
         <AskLink card={ask.card} target={ask.target} text={`${ask.target} ${askWord(ask.card)}`} jump={project.jump} className="ini-inv-ask" />
       ) : null}
-      <span className="ini-inv-acts">
+      <span className={glance || x.ask ? "ini-inv-acts" : "ini-inv-acts peek"}>
         {x.ask ? (
           <button type="button" className="ini-inv-btn" aria-label={`Open the ask on ${x.work}`} onClick={(e) => inspect({ kind: "card", key: x.ask ?? "" }, e.currentTarget)}>
             Open ask
