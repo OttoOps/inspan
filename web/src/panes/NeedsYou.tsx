@@ -598,7 +598,9 @@ function useDecision(card: PlacedCard, glance = false) {
   const pill = tilePr(context, preview?.raw);
   const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
   const tree = useBoard((s) => s.board?.tree);
-  return { ...decisionOf(context, pill, tree ?? [], pillUrl, preview?.raw), request: preview?.text ?? null };
+  const result = decisionOf(context, pill, tree ?? [], pillUrl, preview?.raw);
+  const parentIssue = !glance && tree && result.change ? ticketOf(card, tree)?.issue : null;
+  return { ...result, parentIssue, request: preview?.text ?? null };
 }
 
 const ASK_VERB: Readonly<Record<AskKind, string>> = { approve: "Approve", choose: "Choose", provide: "Provide", unblock: "Unblock" };
@@ -1202,6 +1204,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : o;
   const head = context !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
   const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
+  const parent = brief && tkey?.repo && typeof card.repo === "string"
+    && decision.parentIssue === `${card.repo}${tkey.num}` && card.repo.split("/").at(-1) === tkey.repo;
   const subject = !request || heading ? (
     <RefTab.Provider value={-1}>
       <span className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={brief ? undefined : openDetails}>
@@ -1230,7 +1234,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     >
       <p className="nc-top nc-open" onClick={openDetails}>
         {reviewPrompt ? <span className="nc-title">{reviewPrompt.question}</span> : brief ? subject : null}
-        {tkey ? (
+        {parent && tkey ? (
+          <span className="nc-key nc-issue" title={decision.parentIssue ?? undefined}>
+            Issue <span className="nc-repo">{tkey.repo}</span><span className="nc-num num">{tkey.num}</span>
+          </span>
+        ) : tkey ? (
           <span className="nc-key" hidden={!!repeats}>
             <span className="nc-num num">{tkey.num}</span>
             {tkey.repo ? <span className="nc-repo">{tkey.repo}</span> : null}

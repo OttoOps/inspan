@@ -591,6 +591,8 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .nc[data-brief] .nc-q { min-block-size: 0; margin-top: 4px; color: var(--fg-2); font: 450 14px/19px var(--sans); }
 .nc[data-brief] .nc-q[data-head] { display: inline; margin-inline-start: 8px; font: 500 13px/18px var(--mono); }
 .nc[data-brief] .nc-key[hidden] { display: none; }
+.nc[data-brief] .nc-issue:not([hidden]) { gap: 0; max-width: 46%; color: var(--fg-2); font-size: 13px; }
+.nc-issue .nc-repo { margin-inline-start: 4px; }
 .nc[data-brief] .nc-target { line-height: 19px; }
 .nc-list:has(.nc[data-brief]) > .nc-item { align-self: stretch; }
 .nc[data-brief] .nc-btn.nc-answer { background: color-mix(in srgb, var(--fg) 9%, var(--surface-2)); color: var(--fg); border-color: color-mix(in srgb, var(--fg) 50%, var(--surface-2)); }
