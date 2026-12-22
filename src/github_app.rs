@@ -981,8 +981,10 @@ pub fn ignored_opt_out() -> Option<&'static str> {
     (off && agent_session()).then_some(IGNORED_OPT_OUT)
 }
 
+pub(crate) const TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
+
 pub fn token_in_env() -> bool {
-    ["GH_TOKEN", "GITHUB_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+    TOKENS.iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
 }
 
 #[derive(Debug)]
@@ -1094,11 +1096,28 @@ pub(crate) fn own_config() -> Result<Option<GithubAppConfig>> {
     if token_in_env() {
         return Ok(None);
     }
+    saved_config()
+}
+
+fn saved_config() -> Result<Option<GithubAppConfig>> {
     Ok(crate::config::Config::load(&crate::config::default_path())?.github_app)
 }
 
 pub async fn own_call_token(owner: &str, names: &[&str]) -> Result<Option<Secret>, String> {
-    let Some(config) = own_config().map_err(|e| format!("{e:#}"))? else {
+    call_token(own_config(), owner, names).await
+}
+
+/// The App token that a process started without this one's GitHub tokens would get.
+pub(crate) async fn call_token_without_env(owner: &str, names: &[&str]) -> Result<Option<Secret>, String> {
+    call_token(saved_config(), owner, names).await
+}
+
+async fn call_token(
+    config: Result<Option<GithubAppConfig>>,
+    owner: &str,
+    names: &[&str],
+) -> Result<Option<Secret>, String> {
+    let Some(config) = config.map_err(|e| format!("{e:#}"))? else {
         return Ok(None);
     };
     match route(Some(&config), GithubApp::default_cache_path(), owner, names, Timestamp::now()).await {

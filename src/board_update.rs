@@ -345,7 +345,7 @@ impl UpdateJob {
             id.to_string(),
         ];
         let mut args = args;
-        if automatic || crate::upgrade::token_in_env() {
+        if automatic || crate::github_app::token_in_env() {
             args.push("--strict-provenance".to_string());
         }
         let env = PASSED_ENV

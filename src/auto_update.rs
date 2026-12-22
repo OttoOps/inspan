@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::board_update::{StartRefused, public_text};
+use crate::board_update::{StartRefused, UpdateStage, public_text};
 use crate::release::Version;
 use crate::wf::Wf;
 
@@ -225,11 +225,18 @@ impl Wf {
                 continue;
             };
             if let Some(why) = self.no_automatic_install(&v).await {
-                let unavailable = matches!(why, AutoUpdate::Unavailable { .. });
-                self.show_automatic(Some((v, why)));
+                let tried = why == AutoUpdate::Tried;
+                self.show_automatic(Some((v.clone(), why)));
+                let recheck = async {
+                    if tried {
+                        let reason = self.called_off(&v).await;
+                        self.show_automatic(Some((v.clone(), AutoUpdate::Unavailable { reason })));
+                    }
+                    tokio::time::sleep(RECHECK).await;
+                };
                 tokio::select! {
                     () = next_lookup(found) => {}
-                    () = tokio::time::sleep(RECHECK), if unavailable => {}
+                    () = recheck => {}
                 }
                 continue;
             }
@@ -266,6 +273,20 @@ impl Wf {
         Some(AutoUpdate::Unavailable { reason })
     }
 
+    /// Why the running update to `v` ended without an attempt. Never returns when it ends another way.
+    async fn called_off(&self, v: &Version) -> String {
+        while self.update_busy() {
+            tokio::time::sleep(RETRY).await;
+        }
+        let untried = |v: &Version| self.updater().is_some_and(|u| matches!(was_tried(&u.state_dir, v), Ok(false)));
+        let ended = self.update_progress().filter(|p| p.stage == UpdateStage::Cancelled);
+        let reached = ended.as_ref().and_then(|p| Version::parse(p.to.as_deref()?));
+        match ended {
+            Some(p) if untried(v) && reached.is_some_and(|to| to >= *v && untried(&to)) => p.note.unwrap_or_default(),
+            _ => std::future::pending().await,
+        }
+    }
+
     async fn quiet(&self) {
         loop {
             self.drain.quiet().await;
@@ -280,7 +301,7 @@ impl Wf {
         match self.start(Some(v)).await.map_err(|e| *e) {
             Ok(_) => {
                 tracing::info!(version = %v, "started an automatic update (autoUpdate)");
-                false
+                true
             }
             Err(StartRefused::Busy(_)) => {
                 tokio::time::sleep(RETRY).await;
@@ -305,7 +326,7 @@ mod tests {
     use futures_util::future::BoxFuture;
     use serde_json::Value;
 
-    use crate::board_update::{Launcher, UpdateJob, UpdateStage, Updater, read_progress, write_progress};
+    use crate::board_update::{Launcher, UpdateJob, Updater, read_progress, write_progress};
     use crate::config::Config;
 
     fn v(s: &str) -> Version {
@@ -564,6 +585,39 @@ mod tests {
         assert!(!was_tried(dir.path(), &v("99.0.0")).unwrap(), "not a failed attempt");
         *locked(&s.launcher.cannot_verify) = None;
         s.until("installed without another lookup", |s| s.jobs() == 1).await;
+    }
+
+    #[tokio::test]
+    async fn an_update_that_could_not_verify_its_release_says_why_and_is_started_again() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        for found in ["99.0.0", "99.0.1"] {
+            let s = Service::start(&source, dir.path(), settings(true, true), Fakes::default());
+            s.until("installed", |s| s.jobs() == 1).await;
+            settle_attempt(dir.path(), Some(&v("99.0.0")), &v(found), &Version::current()).unwrap();
+            forget(dir.path(), &v(found)).unwrap();
+            let mut p = read_progress(dir.path()).unwrap();
+            (p.to, p.note, p.stage) = (Some(found.into()), Some("gh lost its login".into()), UpdateStage::Cancelled);
+            write_progress(dir.path(), &p).unwrap();
+            s.until("unavailable", |s| s.automatic()["state"] == "unavailable").await;
+            assert_eq!(s.automatic()["reason"], "gh lost its login");
+            s.until("started again without another lookup", |s| s.jobs() == 2).await;
+            s.child_wrote(UpdateStage::Failed);
+            s.stays_at(2).await;
+            forget(dir.path(), &v("99.0.0")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_that_found_a_release_tried_before_is_not_started_again() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        mark_tried(dir.path(), &v("99.0.1")).unwrap();
+        let s = Service::start(&source, dir.path(), settings(true, true), Fakes::default());
+        s.until("installed", |s| s.jobs() == 1).await;
+        assert!(!settle_attempt(dir.path(), Some(&v("99.0.0")), &v("99.0.1"), &Version::current()).unwrap());
+        let mut p = read_progress(dir.path()).unwrap();
+        (p.to, p.stage) = (Some("99.0.1".into()), UpdateStage::Cancelled);
+        write_progress(dir.path(), &p).unwrap();
+        s.stays_at(1).await;
     }
 
     #[tokio::test]

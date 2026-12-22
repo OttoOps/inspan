@@ -576,7 +576,7 @@ function runtime(m: ConfModel): Item[] {
       }),
       toggle(sec, ["autoUpdate"], {
         label: "Install new releases automatically",
-        help: "Inspan waits until no tool calls are running, then installs the release and restarts by itself. Requires Check for updates, and a signed-in gh to check where each release was built. Without it, or in a build from a checkout or a service your system doesn't manage, the board only shows the offer.",
+        help: "Inspan waits until no tool calls are running, then installs the release and restarts by itself. Requires Check for updates, and gh signed in, or the GitHub App, to check where each release was built. Without it, or in a build from a checkout or a service your system doesn't manage, the board only shows the offer.",
       }),
       n("watcherIntervalSecs", { label: "Watcher interval", unit: "seconds", min: 0, help: "Less than 5 runs as 5." }),
     ),
