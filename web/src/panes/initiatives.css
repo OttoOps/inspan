@@ -372,6 +372,9 @@
   text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
 }
 .ini-pane[data-pattern] .ini-ask:hover { text-decoration-color: currentColor; }
+.ini-tab [data-decide] .ini-c-health { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ini-pane[data-pattern] [data-decide] .ini-c-att { max-width: 100%; justify-self: start; justify-content: start; align-items: center; gap: 0 14px; }
+.ini-decide { font: 500 12.5px/1.4 var(--sans); color: var(--fg-2); }
 .ini-pane[data-pattern] :is(.ini-c-open, .ini-why),
 .ini-pane[data-pattern] tr:has(.ini-ask, .ini-launch, .ini-att:not([data-said])) .ini-c-slots { display: none; }
 .ini-pane[data-pattern="across"] tr[data-mark="fail"] .ini-why { display: block; color: var(--fg-2); max-width: 100%; }
