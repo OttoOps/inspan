@@ -454,8 +454,16 @@ the same things.
   is hidden, every held change lands together: cards slide to their new
   places over at most 200 ms, or jump there when the system asks for reduced
   motion, and a click on a card that moved or arrived is ignored for 400 ms
-  so that it cannot land on a card you did not aim at. The same 400 ms guard
-  covers every card when the pane moves on screen, such as when a status
+  so that it cannot land on a card you did not aim at. When that leaves no
+  card in the pane and Needs you sets its own height, the dashed line stays
+  until the pane can shrink too. The pane waits while the pointer is over any
+  pane, a mouse button is down, focus is in another pane, a dialog is open,
+  you are editing the layout or the tab is hidden. The dashed line then goes
+  and the panes below move up in one step. [Glance](#glance) lets the line go
+  without waiting for the pane. The receipt of your answer always drops into
+  its place beside "No decisions due" from the title bar, or from the top of
+  the pane on a phone, and with reduced motion it is there at once. The same
+  400 ms guard covers every card when the pane moves on screen, such as when a status
   change makes the header taller or shorter. Neither guard holds a card's
   Undo, so a pending reply can always be cancelled. When a card leaves the
   top row while a done notice floats over the top of the list, as it does

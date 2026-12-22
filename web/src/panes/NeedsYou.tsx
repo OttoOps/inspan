@@ -31,7 +31,7 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { requestIntent, taskTitle } from "./glanceBrief";
 import { useSense, type AskKind } from "./sense";
 import { TaskTitle } from "../layout/TaskTitle";
-import { BehindLine, Checks, FateGlyph, sentWord, Trail, VerdictMark, type Sent } from "./Decision";
+import { BehindLine, Checks, FateGlyph, sentWord, TAKEOFF, Trail, VerdictMark, type Flights, type Sent } from "./Decision";
 import { behindOf, factsOf, fateOf, treePr, type Behind } from "./decisionFacts";
 import "./needs.css";
 import { CardLink, DISCUSS_EVENT, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
@@ -44,7 +44,7 @@ import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { timing } from "../layout/spring";
 import { singleKey } from "../shell/keys";
-import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, useGlance } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, useGlance, WorkbenchContext } from "../layout/context";
 import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
@@ -2083,7 +2083,7 @@ export function NeedsYou() {
     setAnswered((was) => [...was.filter((x) => x.key !== key), next]);
   }, []);
   const landed = useRef(new Set<string>());
-  const flights = useRef(new Map<string, DOMRect>()).current;
+  const flights = useRef<Flights>(new Map()).current;
   const flow = useBoard((s) => s.flow.data);
   const sends = useBoard((s) => s.sends);
   const offline = useBoard((s) => s.connection !== "live");
@@ -2190,7 +2190,7 @@ export function NeedsYou() {
   const [frame, setFrame] = useState<HTMLElement | null>(null);
   const [folded, setFolded] = useState(false);
   const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy, !folded);
-  const held = hold.held;
+  const workbench = useContext(WorkbenchContext);
   const prior = useRef<string[] | null>(null);
   const last = useRef(new Map<string, PlacedCard>());
   const reveal = useRef(new Set<string>());
@@ -2226,6 +2226,15 @@ export function NeedsYou() {
     allOn.current = false;
     seenKeys.current = null;
   }
+  const parting = !glance && !hold.held && !shown.length && !!prior.current?.length && !!workbench?.fits("needs");
+  const held = hold.held || parting;
+  useLayoutEffect(() => {
+    if (!parting) return;
+    return workbench?.releaseWithFit(() => {
+      prior.current = null;
+      bump();
+    });
+  }, [parting, workbench]);
   if ((wasHeld.current && !held) || asked.current) firsts.current = boxesOf(hold.list.el());
   const bn = useMemo(() => {
     const b = cards && tree ? bottleneckOf(cards, fx, tree) : null;
@@ -2250,7 +2259,10 @@ export function NeedsYou() {
   for (const x of trail) {
     if (flights.has(x.key)) continue;
     const from = itemsOf(hold.list.el()).find((li) => li.dataset.key === x.key && li.dataset.gone === undefined)?.querySelector(".nc-sending, .nc-act");
-    if (from) flights.set(x.key, from.getBoundingClientRect());
+    if (from) {
+      const at = from.getBoundingClientRect();
+      if (at.width) flights.set(x.key, { x: at.left, y: at.top, scale: TAKEOFF });
+    }
   }
   const mine = new Map(trail.map((x) => [x.key, x]));
   const goneText = (k: string, id: string, changed: boolean) => (mine.has(k) && !changed ? `${sentWord(mine.get(k)!)} ${mine.get(k)!.what}` : changed ? `${id} changed` : all.some((c) => cardKey(c) === k) ? `${id} hidden by the filter` : snoozedIds.has(k) ? `${id} snoozed` : `${id} resolved`);
@@ -2899,7 +2911,7 @@ export function NeedsYou() {
             offline={offline}
             lastLiveAt={lastLiveAt}
             phone={!!phone}
-            trail={<Trail sent={trail} flights={flights} />}
+            trail={<Trail sent={trail} flights={flights} row />}
             freeMark={freeMark}
           />
         ) : null}

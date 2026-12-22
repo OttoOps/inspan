@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
+import { WorkbenchContext } from "../layout/context";
+import { WorkbenchController } from "../layout/controller";
 import { boardState, card } from "../test/fixtures";
 import { mountPane, NOW } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
@@ -804,6 +806,62 @@ describe("Needs you live updates", () => {
       fireEvent.click(screen.getByRole("button", { name: "Show 1 card update in Needs you" }));
       expect(screen.getByText("The canary is still booting.")).toBeInTheDocument();
       expect(document.activeElement).toBe(item("c6").querySelector("article"));
+    });
+  });
+
+  describe("when the last card clears", () => {
+    const mountFitted = async (fits: boolean) => {
+      const controller = new WorkbenchController([]);
+      controller.attachFitter({ fits: (id) => fits && id === "needs", request: () => {} });
+      const pane = await mountPane(
+        <WorkbenchContext.Provider value={controller}>
+          <NeedsYou />
+        </WorkbenchContext.Provider>,
+        boardState({ cards: [c1] }),
+      );
+      fireEvent.pointerEnter(list());
+      await pane.emit(boardState({ rev: 2, cards: [] }));
+      fireEvent.pointerLeave(list());
+      return { ...pane, controller };
+    };
+
+    it("keeps the dashed line until the pane can fit again, then drops it", async () => {
+      const { controller } = await mountFitted(true);
+      await wait(IDLE_MS * 5);
+      expect(keys()).toEqual(["gone:c1 resolved"]);
+      expect(document.querySelector(".all-clear")).toBeNull();
+      act(() => controller.release());
+      expect(keys()).toEqual([]);
+      expect(document.querySelector(".all-clear")).toBeInTheDocument();
+      expect(controller.awaitsFit()).toBe(false);
+    });
+
+    it("shows a card that arrives while the dashed line waits, with no N new button", async () => {
+      const { emit, controller } = await mountFitted(true);
+      await wait(IDLE_MS * 5);
+      await emit(boardState({ rev: 3, cards: [c2] }));
+      expect(keys()).toEqual(["c2"]);
+      expect(screen.queryByRole("button", { name: /new .*in Needs you/ })).toBeNull();
+      expect(controller.awaitsFit()).toBe(false);
+    });
+
+    it("holds the dashed line for the pointer again when it comes back before the pane fits", async () => {
+      const { controller } = await mountFitted(true);
+      await wait(IDLE_MS * 5);
+      expect(controller.awaitsFit()).toBe(true);
+      fireEvent.pointerEnter(list());
+      expect(controller.awaitsFit()).toBe(false);
+      expect(keys()).toEqual(["gone:c1 resolved"]);
+      fireEvent.pointerLeave(list());
+      await wait(IDLE_MS);
+      expect(controller.awaitsFit()).toBe(true);
+    });
+
+    it("drops the dashed line after the idle second when nothing refits the pane", async () => {
+      await mountFitted(false);
+      await wait(IDLE_MS);
+      expect(keys()).toEqual([]);
+      expect(document.querySelector(".all-clear")).toBeInTheDocument();
     });
   });
 });

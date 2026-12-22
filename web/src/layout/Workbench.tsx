@@ -6,7 +6,7 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent, type RefObject } from "react";
 import { GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
@@ -186,19 +186,29 @@ export function watchFit(root: HTMLElement, api: DockviewApi, controller: Workbe
     if (under && home.contains(under) && pointerY !== null && pointerY >= bottom) return false;
     return !(focus && home.contains(focus) && focus.getBoundingClientRect().bottom > bottom);
   };
+  const parks = () => controller.anyMaximized() || controller.foldedSizes().length > 0;
   const fit = () => {
     const id = layout().fitting();
     const home = id ? root.querySelector(`[data-pane="${id}"]`) : null;
     if (!home || api.width === 0 || api.height === 0) {
       if (!id) for (const el of root.querySelectorAll<HTMLElement>(".pane-body[data-room]")) setRoom(el, null);
       wanted = false;
+      controller.release();
       return;
     }
-    const parked = controller.anyMaximized() || controller.foldedSizes().length > 0;
-    if (parked) for (const el of root.querySelectorAll<HTMLElement>(".pane-body[data-room]")) setRoom(el, null);
+    const parked = parks();
+    if (parked) {
+      for (const el of root.querySelectorAll<HTMLElement>(".pane-body[data-room]")) setRoom(el, null);
+      controller.release();
+    }
     const busy = pressed || !!doc.querySelector("dialog:modal") || controller.isEditing() || parked;
     reread();
-    wanted = busy || !still(under, home) || !still(active(), home) || layout().fit(api, (from, to) => stays(home, from, to)) === "held";
+    const releasing = controller.awaitsFit();
+    const focus = active();
+    wanted = busy || !still(under, home) || (releasing && !!under && home.contains(under)) || !(still(focus, home) || (releasing && home.contains(focus)));
+    if (wanted) return;
+    if (releasing) flushSync(() => controller.release());
+    wanted = layout().fit(api, releasing ? undefined : (from, to) => stays(home, from, to)) === "held";
   };
   const request = () => {
     cancelAnimationFrame(frame);
@@ -275,9 +285,11 @@ export function watchFit(root: HTMLElement, api: DockviewApi, controller: Workbe
   win?.addEventListener("focus", back);
   root.addEventListener("scroll", retry, true);
   const unsubscribe = controller.subscribe(retry);
+  const detach = controller.attachFitter({ fits: (id) => layout().fitting() === id && !parks(), request });
   return {
     request,
     stop() {
+      detach();
       cancelAnimationFrame(frame);
       content.disconnect();
       mutations.disconnect();

@@ -38,7 +38,7 @@ export interface PresetChoice {
 export interface LayoutStore {
   onReady(api: DockviewApi): void;
   settle(api: DockviewApi): boolean;
-  fit(api: DockviewApi, allow: (from: number, to: number) => boolean): FitResult;
+  fit(api: DockviewApi, allow?: (from: number, to: number) => boolean): FitResult;
   fitting(): string | null;
   begin(): void;
   changed(moved?: boolean): void;
@@ -221,7 +221,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   );
 
   const fit = useCallback(
-    (dock: DockviewApi, allow: (from: number, to: number) => boolean): FitResult => {
+    (dock: DockviewApi, allow?: (from: number, to: number) => boolean): FitResult => {
       if (loading.current || pendingSize.current) return "same";
       const result = fitter.current?.fit?.(dock, allow) ?? "same";
       if (result === "fitted") requestAnimationFrame(() => controller.recordDefaults());
