@@ -146,6 +146,23 @@ describe("Plan work", () => {
     expect(within(stateLine).getByRole("link", { name: "PR #64" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/64");
   });
 
+  it("says when an unqueued issue has more blockers than GitHub lists", async () => {
+    const nodes = [open(6, { title: "Tidy the widget", blockedBy: ["acme/widgets#9"], moreBlockers: true }), open(9)];
+    const { user } = await mountPane(
+      <PlanProvider>
+        <Opener />
+      </PlanProvider>,
+      boardState({ flow: true }),
+      { flow: view({ queue: [], blocked: [], graph: { nodes, edges: [], warnings: [] } }) },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Plan work" }));
+    await settle();
+    const dlg = screen.getByRole("dialog", { name: "Plan work" });
+    await user.click(within(dlg).getByRole("button", { name: /widgets#6/ }));
+    expect(dlg.querySelector('.pl-item [data-part="blockers"]')).toHaveTextContent("Blocked by acme/widgets#9 and more.");
+  });
+
   it("tells a screen reader what each button does or why it is off", async () => {
     const { user, dlg } = await mount();
     const button = (name: string) => within(dlg).getByRole("button", { name });

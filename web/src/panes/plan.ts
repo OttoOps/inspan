@@ -770,7 +770,9 @@ export interface PlanForecast {
   launch: ActionForecast;
 }
 
-function shortSkip(items: readonly PlanItem[], v: FlowView | null, flowCap: FlowCapacity | null): string {
+const passesWait = (c: FlowCapacity, room: Room | null): boolean => !c.free && c.heldBy !== "tickets" && !(c.tickets.cap > 0 && !c.tickets.free) && room?.free !== 0;
+
+function shortSkip(items: readonly PlanItem[], v: FlowView | null, flowCap: FlowCapacity | null, room: Room | null): string {
   if (!v?.enabled) return "Starts a ticket at once";
   if (v.launch === "off") return "Starts while flow launch is off";
   const picked = new Set(items.map((i) => i.key));
@@ -779,7 +781,7 @@ function shortSkip(items: readonly PlanItem[], v: FlowView | null, flowCap: Flow
   const passed = line.findIndex((i) => !picked.has(refKey(issueId(i))));
   const last = Math.max(...items.map((i) => (i.queueAt ? i.queueAt - 1 : Infinity)));
   if (passed >= 0 && passed < last) return `Skips ahead of #${passed + 1} (${shortRef(line[passed]!.repo, line[passed]!.number, repoNames(v))})`;
-  if (flowCap && !flowCap.free && flowCap.heldBy !== "tickets") return `Skips the wait for a ${slotWait(flowCap)} slot`;
+  if (flowCap && passesWait(flowCap, room)) return `Skips the wait for a ${slotWait(flowCap)} slot`;
   return v.launch === "ask" ? "Starts with no launch card" : "Starts ahead of auto-launch";
 }
 
@@ -849,7 +851,7 @@ export function planForecast(items: readonly PlanItem[], ctx: PlanCtx): PlanFore
 
   let launchForecast: ActionForecast;
   if (launchN > 0) {
-    const skip = shortSkip(launchItems, ctx.v, flowCap);
+    const skip = shortSkip(launchItems, ctx.v, flowCap, room);
     const early = launchItems.filter(heldUp);
     const stay = items.length - launchN;
     const free = room?.free ?? null;
@@ -883,7 +885,7 @@ export function planForecast(items: readonly PlanItem[], ctx: PlanCtx): PlanFore
     const flowNote = !ctx.flowOn || !ctx.v?.enabled
       ? "Flow queue is off. Pick or type an issue to launch now."
       : flowCap && !flowCap.free
-        ? `The queue waits for a ${slotWait(flowCap)} slot.${flowCap.heldBy === "tickets" ? "" : " Launch now skips the wait."}`
+        ? `The queue waits for a ${slotWait(flowCap)} slot.${passesWait(flowCap, room) ? " Launch now skips the wait." : ""}`
         : flowCap
           ? `${flowCap.free} of ${flowCap.flow.cap} flow slots free.`
           : "Pick issues or type a reference or lane.";
