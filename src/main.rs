@@ -52,7 +52,28 @@ struct PortArgs {
 }
 
 #[derive(Subcommand)]
+enum ComponentWorker {
+    Prepare {
+        #[command(flatten)]
+        state: StateArgs,
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        active: bool,
+        #[arg(long)]
+        previous: Option<String>,
+        #[arg(long)]
+        previous_hash: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Cmd {
+    #[command(hide = true)]
+    ComponentWorker {
+        #[command(subcommand)]
+        command: ComponentWorker,
+    },
     #[cfg(all(unix, feature = "unridden"))]
     #[command(hide = true)]
     UnriddenWorker(inspan::unridden_prepared::Worker),
@@ -1610,6 +1631,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::UnriddenWorker(worker) => {
             worker.serve().await?;
         }
+        Cmd::ComponentWorker {
+            command: ComponentWorker::Prepare { state, config, active, previous, previous_hash },
+        } => {
+            inspan::unridden::pair::prepare(&state_dir(&state), &config, active, previous, previous_hash).await?;
+        }
         Cmd::Serve { port, state, no_watcher, log_file } => {
             let takeover = state.state_dir.is_none().then(take_over_legacy_state);
             init_logging(log_file.as_deref())?;
@@ -1630,6 +1656,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             app.wf.set_usage_source(Some(Arc::new(T3Usage::production())));
             let (listener, addr) =
                 server::bind(port.port).await.with_context(|| format!("binding 127.0.0.1:{}", port.port))?;
+            if let Some(manager) = app.wf.unridden() {
+                manager.resume_pair().await?;
+            }
             tracing::info!(%addr, store = %app.store.path().display(), "inspan serving MCP at /mcp");
             tokio::spawn(warm_up(app.clone()));
             if port.port != 0 {
