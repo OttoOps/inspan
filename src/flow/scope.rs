@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use anyhow::{Result, bail};
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Read, RepoPrs, Target, canonicalize_repo, node_key, parse_node, tickets_query};
+use super::{Read, RepoPrs, Target, TicketFields, canonicalize_repo, node_key, parse_node, tickets_query};
 use crate::flow_body::BodyRef;
 use crate::flow_run::{FlowRun, RunState};
 use crate::github::errors;
@@ -213,7 +213,7 @@ fn mark(r: &Read) -> String {
 
 impl Wf {
     pub(crate) async fn epic_head(&self, repo: &str, number: u64) -> Result<EpicHead> {
-        let (query, vars) = tickets_query(&[(repo.to_string(), number)], true);
+        let (query, vars) = tickets_query(&[(repo.to_string(), number)], TicketFields::Full);
         let resp = self.github.graphql(&query, vars).await?;
         if !resp["data"].is_object() {
             bail!("reading {repo}#{number}'s sub-issues failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));

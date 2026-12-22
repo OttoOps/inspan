@@ -1241,12 +1241,24 @@ GitHub remotes when `flow.repos` is omitted, with `flow.includeRepos` and
 | `enabled` | `false` when `flow.maxTickets` is unset, whether the config has no `flow` block or sets repo overrides only. Without `{ graph: true }`, every list is empty and `wf.flow()` reads nothing from GitHub. |
 | `launch`, `maxTickets` | The config's values, or `null` and `0` when the launch queue is off. |
 | `maxTicketsTotal` | The config's [ticket cap](config.md#the-ticket-cap) on open board tickets, set even when the launch queue is off. |
-| `active` | The flow tickets that count against `maxTickets`: those in `running` that are not paused, plus unpaused open tickets the flow can't tie to a repository but can't rule out either, such as one in a T3 project it can't read. `0` when the launch queue is off. |
+| `active` | The [flow slots](config.md#flow-slots) in use: the tickets in `running` with no `uncounted`, plus unpaused open tickets the flow can't tie to a repository but can't rule out either, such as one in a T3 project it can't read. An epic's watcher, or a ticket recorded against an issue outside GitHub, is never one of those. `0` when the launch queue is off. |
 | `free` | `maxTickets` minus `active`, never below zero and never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers, nor more than the free [execution slots](config.md#execution-slots) under `maxActiveWork`. |
-| `running` | The flow tickets: `label`, `repo`, `number`, `url`, and the ticket's `thread` and `link`, plus `node`, the issue's GitHub node ID, when the ticket recorded one. `thread` is `null` for a launch that hasn't joined yet. A ticket whose issue has closed isn't listed. |
+| `running` | The open board tickets for covered issues: `label`, `repo`, `number`, `url`, and the ticket's `thread` and `link`, plus `node`, the issue's GitHub node ID, when the ticket recorded one, and `uncounted` when the ticket takes no flow slot. `thread` is `null` for a launch that hasn't joined yet. A ticket whose issue has closed isn't listed. |
 | `queue` | The ready issues in launch order. |
 | `blocked` | The matching issues held back by an open native or body-parsed blocker, an open `prStack` dependency, an unowned open pull request closing or referencing the issue (`openPrs`), a `fileConflict` with a running ticket when `flow.serializeFileConflicts` is enabled, an unresolved blocker reference, a plain `blocked` label, or `blocked: external`, in the same order. |
 | `skipped` | Ready issues kept out of the picks, in the same order: skipped on a launch card, or still open after their own ticket finished. Each comes back once its labels or blockers change. |
+
+`uncounted` says why a ticket in `running` takes no
+[flow slot](config.md#flow-slots). When more than one reason applies, it gives
+the first of these. Later releases can add reasons, so treat one you don't know
+as "takes no slot".
+
+| `uncounted` | The ticket |
+|---|---|
+| `pullRequest` | has no recorded issue, and its label names a pull request. |
+| `watchesRun` | is an epic's watcher, which [the ticket cap](config.md#the-ticket-cap) leaves out too. |
+| `notInFlow` | is for an issue that doesn't match `flow.optIn` and isn't a member of an active or paused flow run. |
+| `paused` | is paused. |
 
 Each issue in `queue`, `blocked` and `skipped` has `repo`, `number`, `label`, `url`,
 `title`, `priority`, `milestone`, `createdAt`, `parent` and `unblockedBy`.

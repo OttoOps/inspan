@@ -14,7 +14,7 @@ use crate::flow_git::{
     self, ActiveBranchLink, ActivePartLink, CodeDepEdge, FileConflictEdge, IssueFileInput, LiveConflictInput,
     LocalRepoInfo, OpenPr, PrStackEdge, RepoPrs, SourceControlInput, TargetPath,
 };
-use crate::flow_run::{FlowRun, NoticeReads, RunState, RunTarget, RunViews, plan_active_runs};
+use crate::flow_run::{FlowRun, NoticeReads, RunMembers, RunState, RunTarget, RunViews, plan_active_runs};
 use crate::github::{
     FLOW_BRANCH_MERGED, FLOW_ISSUE_CLOSED_BY_PRS_TAIL, FLOW_ISSUE_CROSS_REFS_TAIL, FLOW_ISSUE_OPEN_PRS, FLOW_OPEN_PRS,
     FLOW_OPEN_PRS_TAIL, FLOW_PR_FILES, FLOW_RESERVE_OPEN_PRS, FLOW_RESERVE_OPEN_PRS_TAIL, errors, flow_pr_fields,
@@ -42,12 +42,29 @@ const LOCAL_REPO_CONCURRENCY: usize = 4;
 const FLOW_QUEUED: &str = "flow_queued";
 pub const FLOW_TICKETS: &str = "query FlowTickets(";
 
+const TICKET_KIND: &str = " kind: issueOrPullRequest(number: $n{i}) { __typename }";
+
+macro_rules! issue_state_fields {
+    () => {
+        "id number title url body createdAt state"
+    };
+}
+
+macro_rules! opt_in_fields {
+    () => {
+        "labels(first: 100) { nodes { name } }
+        milestone { title dueOn }"
+    };
+}
+
 macro_rules! issue_fields {
     () => {
         concat!(
-            "id number title url body createdAt state
-        labels(first: 100) { nodes { name } }
-        milestone { title dueOn }
+            issue_state_fields!(),
+            "
+        ",
+            opt_in_fields!(),
+            "
         parent { id number title url createdAt state repository { nameWithOwner } }
         blockedBy(first: 100) { totalCount nodes { id number title url createdAt state repository { nameWithOwner } } }
         subIssues(first: 100) { totalCount nodes { id number title url createdAt state repository { nameWithOwner } } }
@@ -332,6 +349,19 @@ pub struct FlowTicket {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub uncounted: Option<Uncounted>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum Uncounted {
+    PullRequest,
+    WatchesRun,
+    NotInFlow,
+    Paused,
 }
 
 /// A sub-issue the flow holds back while its parent's ticket is open: the parent's key, and the
@@ -569,6 +599,13 @@ struct Reads {
     aliases: std::collections::HashMap<String, String>,
     open_prs: BTreeMap<String, RepoPrs>,
     workspaces: BTreeMap<String, Vec<PathBuf>>,
+    ticketed: Ticketed,
+}
+
+#[derive(Clone, Default)]
+struct Ticketed {
+    issues: Vec<Read>,
+    pull_requests: HashSet<String>,
 }
 
 struct ResolvedRepo {
@@ -591,7 +628,14 @@ pub(crate) struct MissingFlowIssue {
 struct TicketReads {
     closed: HashSet<String>,
     missing: HashSet<String>,
+    pull_requests: HashSet<String>,
     extra: Vec<Read>,
+}
+
+impl TicketReads {
+    fn ticketed(&self) -> Ticketed {
+        Ticketed { issues: self.extra.clone(), pull_requests: self.pull_requests.clone() }
+    }
 }
 
 struct LiveChecks {
@@ -2144,23 +2188,29 @@ fn missing_ticket(resp: &Value, err: &Value, asks: &[(String, u64)]) -> Option<S
     .then(|| node_key(repo, *number))
 }
 
-fn tickets_query(asks: &[(String, u64)], full: bool) -> (String, Value) {
+#[derive(Clone, Copy)]
+enum TicketFields {
+    State,
+    OptIn,
+    Full,
+}
+
+fn tickets_query(asks: &[(String, u64)], want: TicketFields) -> (String, Value) {
     let mut params = Vec::new();
     let mut fields = Vec::new();
     let mut vars = serde_json::Map::new();
     for (i, (repo, number)) in asks.iter().enumerate() {
         let (owner, name) = repo.split_once('/').unwrap_or_default();
         params.push(format!("$o{i}: String!, $r{i}: String!, $n{i}: Int!"));
-        fields.push(if full {
-            format!(
-                "t{i}: repository(owner: $o{i}, name: $r{i}) {{ nameWithOwner issue(number: $n{i}) {{ {} }} }}",
-                issue_fields!()
-            )
-        } else {
-            format!(
-                "t{i}: repository(owner: $o{i}, name: $r{i}) {{ nameWithOwner issue(number: $n{i}) {{ id number title url body createdAt state }} }}"
-            )
-        });
+        let (issue, kind) = match want {
+            TicketFields::State => (issue_state_fields!(), ""),
+            TicketFields::OptIn => (concat!(issue_state_fields!(), " ", opt_in_fields!()), TICKET_KIND),
+            TicketFields::Full => (issue_fields!(), TICKET_KIND),
+        };
+        let kind = kind.replace("{i}", &i.to_string());
+        fields.push(format!(
+            "t{i}: repository(owner: $o{i}, name: $r{i}) {{ nameWithOwner issue(number: $n{i}) {{ {issue} }}{kind} }}"
+        ));
         vars.insert(format!("o{i}"), json!(owner));
         vars.insert(format!("r{i}"), json!(name));
         vars.insert(format!("n{i}"), json!(number));
@@ -2284,6 +2334,8 @@ struct PlanInputs<'a> {
     cap_free: usize,
     forced: &'a HashSet<String>,
     unheld: &'a HashSet<String>,
+    watchers: &'a HashSet<String>,
+    members: &'a RunMembers,
 }
 
 fn plan_flow(
@@ -2291,8 +2343,22 @@ fn plan_flow(
     inputs: PlanInputs<'_>,
     mut meta_get: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<FlowPlan> {
-    let PlanInputs { reads: r, tickets, closed, done, ended, sc, owned_prs, write, cap, cap_free, forced, unheld } =
-        inputs;
+    let PlanInputs {
+        reads: r,
+        tickets,
+        closed,
+        done,
+        ended,
+        sc,
+        owned_prs,
+        write,
+        cap,
+        cap_free,
+        forced,
+        unheld,
+        watchers,
+        members,
+    } = inputs;
     let tickets = placed_by_node(tickets, r.reads.iter().map(|r| &r.issue));
     let max_tickets = cfg.max_tickets.unwrap_or(0);
     let capacity_repos = r.capacity_repos();
@@ -2323,17 +2389,40 @@ fn plan_flow(
     let mut running: Vec<FlowTicket> = Vec::new();
     let mut active_running_keys: HashSet<String> = HashSet::new();
     let mut extra_running = 0usize;
-    let mut paused_running = 0usize;
+    let known: HashMap<String, &Read> =
+        r.reads.iter().chain(&r.ticketed.issues).map(|x| (node_key(&x.issue.repo, x.issue.number), x)).collect();
+    let watches = |t: &Ticket| t.thread.as_ref().is_some_and(|thread| watchers.contains(thread));
+    let outside = |t: &Ticket, key: &str| {
+        known.get(key).is_some_and(|x| {
+            !elsewhere(t, x.issue.node.as_deref())
+                && !matches_opt_in(cfg.opt_in.as_ref(), x, false)
+                && !members.has(key, t.node.as_deref())
+        })
+    };
+    let uncounted = |t: &Ticket, key: &str| {
+        if t.issue.is_none() && r.ticketed.pull_requests.contains(key) {
+            Some(Uncounted::PullRequest)
+        } else if watches(t) {
+            Some(Uncounted::WatchesRun)
+        } else if outside(t, key) {
+            Some(Uncounted::NotInFlow)
+        } else {
+            t.paused.then_some(Uncounted::Paused)
+        }
+    };
     for t in tickets {
         let in_unreadable_project = t.project.as_deref().is_some_and(|p| r.unreadable_projects.contains(p));
         let Some((repo, number)) = ticket_repo_canonical(&capacity_repos, aliases, &t) else {
-            let ambiguous_legacy = t.issue.is_none()
-                && t.repo.is_none()
+            let ambiguous_legacy = t.repo.is_none()
                 && t.label
                     .rsplit_once('#')
                     .is_some_and(|(name, num)| num.parse::<u64>().is_ok() && capacity_repos.is_ambiguous_short(name));
             let unplaced_under_unavailable = r.has_unavailable_discovery && t.project.is_none();
-            if !t.paused && (in_unreadable_project || ambiguous_legacy || unplaced_under_unavailable) {
+            if !t.paused
+                && !watches(&t)
+                && t.issue.is_none()
+                && (in_unreadable_project || ambiguous_legacy || unplaced_under_unavailable)
+            {
                 extra_running += 1;
             }
             continue;
@@ -2345,8 +2434,8 @@ fn plan_flow(
         {
             continue;
         }
+        let uncounted = uncounted(&t, &rk);
         active_running_keys.insert(rk);
-        paused_running += usize::from(t.paused);
         running.push(FlowTicket {
             url: format!("https://github.com/{repo}/issues/{number}"),
             label: t.label,
@@ -2355,6 +2444,7 @@ fn plan_flow(
             thread: t.thread,
             link: t.link,
             node: t.node,
+            uncounted,
         });
     }
     let (mut queue, mut blocked, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
@@ -2485,7 +2575,7 @@ fn plan_flow(
     queue.sort_by(queue_order);
     skipped.sort_by(queue_order);
     blocked.sort_by(|a, b| queue_order(&a.issue, &b.issue));
-    let active = running.len() - paused_running + extra_running;
+    let active = running.iter().filter(|t| t.uncounted.is_none()).count() + extra_running;
     let view = FlowView {
         enabled: true,
         launch: Some(cfg.launch),
@@ -4769,6 +4859,7 @@ impl Wf {
             aliases,
             open_prs,
             workspaces,
+            ticketed: Ticketed::default(),
         })
     }
 
@@ -4799,10 +4890,11 @@ impl Wf {
         }
         let mut closed = HashSet::new();
         let mut missing = HashSet::new();
+        let mut pull_requests = HashSet::new();
         let mut reads = Vec::new();
         for chunk in asks.chunks(50) {
             let issues: Vec<(String, u64)> = chunk.iter().map(|(_, i)| i.clone()).collect();
-            let (query, vars) = tickets_query(&issues, full);
+            let (query, vars) = tickets_query(&issues, if full { TicketFields::Full } else { TicketFields::OptIn });
             let resp = self.github.graphql(&query, vars).await?;
             if !resp["data"].is_object() {
                 bail!(
@@ -4823,6 +4915,9 @@ impl Wf {
                     }
                 }
                 let final_repo = actual.unwrap_or(query_repo);
+                if t["kind"]["__typename"] == "PullRequest" {
+                    pull_requests.insert(node_key(final_repo, *number));
+                }
                 let issue = &t["issue"];
                 if issue["state"] == "CLOSED" {
                     closed.insert(node_key(final_repo, *number));
@@ -4839,7 +4934,7 @@ impl Wf {
                 }
             }
         }
-        Ok(TicketReads { closed, missing, extra: reads })
+        Ok(TicketReads { closed, missing, pull_requests, extra: reads })
     }
 
     pub async fn flow(&self, with_graph: bool) -> Result<Value> {
@@ -4922,11 +5017,12 @@ impl Wf {
                 (scan, on.unwrap_or(tickets))
             }
             None => {
-                let tickets = match on {
-                    Some(tickets) => tickets,
-                    None => self.stored_tickets()?,
+                let (tickets, claimed) = match on {
+                    Some(tickets) => (tickets, None),
+                    None => (self.stored_tickets()?, Some(self.open_tickets()?)),
                 };
-                (std::sync::Arc::new(self.flow_scan(cfg.as_ref(), with_graph, scope, &tickets).await?), tickets)
+                let asked = claimed.as_ref().unwrap_or(&tickets);
+                (std::sync::Arc::new(self.flow_scan(cfg.as_ref(), with_graph, scope, asked).await?), tickets)
             }
         };
         let aliases = &scan.reads.aliases;
@@ -5532,7 +5628,7 @@ impl Wf {
             .map(|n| (cand_repo.clone(), n))
             .collect();
         for chunk in asks.chunks(50) {
-            let (query, vars) = tickets_query(chunk, false);
+            let (query, vars) = tickets_query(chunk, TicketFields::State);
             let resp = self.github.graphql(&query, vars).await?;
             let absent =
                 self.check_live_ticket_errors(&resp, chunk, &running_threads, missing, &mut sc.static_issue_paths)?;
@@ -5674,8 +5770,12 @@ impl Wf {
             ended.push(p);
         }
         ended.extend(latest_unpinned_by_slug.into_values().filter_map(|(l, p)| handoff(l).then_some(p)));
+        let watch = self.run_watch()?;
+        let watchers =
+            board_links.iter().filter(|l| !l.closed && self.watches_run(l, &watch)).map(|l| l.child.clone()).collect();
+        let members = RunMembers::of(&self.flow_runs()?);
         let cap = top.max_tickets_total;
-        let cap_free = self.flow_room_in(top)?;
+        let cap_free = self.flow_room_in(top, &watch)?;
         let owned_prs = self.collect_owned_ticket_prs(&tickets, &r.capacity_repos(), &r.aliases)?;
         let plan = plan_flow(
             cfg,
@@ -5692,6 +5792,8 @@ impl Wf {
                 cap_free,
                 forced,
                 unheld: &unheld,
+                watchers: &watchers,
+                members: &members,
             },
             |k| self.store.meta_get(k),
         )?;
@@ -5719,7 +5821,7 @@ impl Wf {
             .filter_map(|k| k.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?))))
             .collect();
         for chunk in asks.chunks(50) {
-            let (query, vars) = tickets_query(chunk, false);
+            let (query, vars) = tickets_query(chunk, TicketFields::State);
             let resp = match self.github.graphql(&query, vars).await {
                 Ok(r) => r,
                 Err(e) => {
@@ -6034,8 +6136,9 @@ impl Wf {
         }
         self.recheck_watcher_slugs().await;
         let mut reads = self.flow_reads(Some(&cfg), false, None).await?;
-        let TicketReads { closed, missing, mut extra } =
-            self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
+        let ticket_reads = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
+        reads.ticketed = ticket_reads.ticketed();
+        let TicketReads { closed, missing, mut extra, .. } = ticket_reads;
         reads.aliases = self.repo_aliases_snapshot();
         let dismissed_rows = self.store.flow_dismissed_edges()?;
         self.resolve_body_dependencies(&mut reads, &mut extra, false, &dismissed_rows).await?;
@@ -6334,8 +6437,9 @@ impl Wf {
             Some(c) => {
                 self.recheck_watcher_slugs().await;
                 let mut reads = self.flow_reads(Some(c), false, None).await?;
-                let TicketReads { closed, missing, mut extra } =
-                    self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
+                let ticket_reads = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
+                reads.ticketed = ticket_reads.ticketed();
+                let TicketReads { closed, missing, mut extra, .. } = ticket_reads;
                 reads.aliases = self.repo_aliases_snapshot();
                 let dismissed_rows = self.store.flow_dismissed_edges()?;
                 self.resolve_body_dependencies(&mut reads, &mut extra, false, &dismissed_rows).await?;
@@ -7080,6 +7184,7 @@ mod prop_tests {
                         aliases: std::collections::HashMap::new(),
                         open_prs: BTreeMap::new(),
                         workspaces: BTreeMap::new(),
+                        ticketed: Ticketed::default(),
                     },
                     tickets: sc.tickets.clone(),
                     closed: &sc.closed,
@@ -7092,6 +7197,8 @@ mod prop_tests {
                     cap_free: usize::MAX,
                     forced: &HashSet::new(),
                     unheld: &HashSet::new(),
+                    watchers: &HashSet::new(),
+                    members: &RunMembers::default(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -7117,6 +7224,7 @@ mod prop_tests {
                         aliases: std::collections::HashMap::new(),
                         open_prs: BTreeMap::new(),
                         workspaces: BTreeMap::new(),
+                        ticketed: Ticketed::default(),
                     },
                     tickets: perm_tickets,
                     closed: &sc.closed,
@@ -7129,6 +7237,8 @@ mod prop_tests {
                     cap_free: usize::MAX,
                     forced: &HashSet::new(),
                     unheld: &HashSet::new(),
+                    watchers: &HashSet::new(),
+                    members: &RunMembers::default(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -7243,6 +7353,7 @@ mod prop_tests {
                         aliases: std::collections::HashMap::new(),
                         open_prs: BTreeMap::new(),
                         workspaces: BTreeMap::new(),
+                        ticketed: Ticketed::default(),
                     },
                     tickets: sc.tickets.clone(),
                     closed: &sc.closed,
@@ -7255,6 +7366,8 @@ mod prop_tests {
                     cap_free: cap.saturating_sub(sc.tickets.len()),
                     forced: &HashSet::new(),
                     unheld: &HashSet::new(),
+                    watchers: &HashSet::new(),
+                    members: &RunMembers::default(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -7291,7 +7404,23 @@ mod prop_tests {
 
             // Running count and free-slot capacity bounds derived from input tickets.
             let max_tickets = sc.cfg.max_tickets.unwrap_or(0);
-            let occupied = expected_running.len() + expected_ambiguous;
+            let in_flow = |repo: &str, number: u64| {
+                let read = sc.reads.iter().find(|r| r.issue.repo == repo && r.issue.number == number);
+                read.is_none_or(|r| {
+                    let opt = sc.cfg.opt_in.as_ref();
+                    let label = opt.and_then(|o| o.label.as_ref());
+                    let milestone = opt.and_then(|o| o.milestone.as_ref());
+                    label.is_none_or(|want| r.labels.iter().any(|l| l.eq_ignore_ascii_case(want)))
+                        && milestone.is_none_or(|want| r.issue.milestone.as_ref().is_some_and(|m| m.title == *want))
+                })
+            };
+            let expected_uncounted: Vec<Option<Uncounted>> = expected_running
+                .iter()
+                .map(|(repo, number)| (!in_flow(repo, *number)).then_some(Uncounted::NotInFlow))
+                .collect();
+            let actual_uncounted: Vec<Option<Uncounted>> = view.running.iter().map(|rt| rt.uncounted).collect();
+            assert_eq!(actual_uncounted, expected_uncounted);
+            let occupied = expected_uncounted.iter().filter(|u| u.is_none()).count() + expected_ambiguous;
             let cap_free = cap.saturating_sub(sc.tickets.len());
             let expected_free = max_tickets.saturating_sub(occupied).min(cap_free);
             assert_eq!(view.max_tickets, max_tickets);
@@ -7352,8 +7481,8 @@ mod prop_tests {
             assert!(pp.offered.len() + pp.picks.len() <= cap_free);
             assert!(pp.picks.len() <= most.unwrap_or(usize::MAX));
             assert!(pp.picks.len() <= view.queue.len());
-            if expected_running.len() <= max_tickets {
-                assert!(expected_running.len() + pp.offered.len() + pp.picks.len() <= max_tickets);
+            if occupied <= max_tickets {
+                assert!(occupied + pp.offered.len() + pp.picks.len() <= max_tickets);
             }
             if expected_free == 0 {
                 assert!(pp.offered.is_empty() && pp.picks.is_empty());

@@ -360,7 +360,7 @@ export function capacityRows(c: FlowCapacity, launch: Launch | null): CapRow[] {
   const rows: CapRow[] = [
     { key: "free", term: "Free flow slots", value: `${c.free}`, note: mode === "off" ? `${heldSays(c)} Launch is off, so the flow fills none of them on its own.` : heldSays(c), full: c.free === 0 },
     { key: "flow.launch", term: "Launch mode", value: mode, note: LAUNCH_SAYS[mode], full: mode === "off" },
-    { key: "flow.maxTickets", term: "Flow limit", value: used(c.flow), note: "Unpaused flow tickets and flow launches under way count against flow.maxTickets.", full: c.flow.free === 0 },
+    { key: "flow.maxTickets", term: "Flow limit", value: used(c.flow), note: "Unpaused tickets for issues in the flow, and flow launches under way, count against flow.maxTickets.", full: c.flow.free === 0 },
   ];
   const also = [
     c.pendingLaunches ? `${c.pendingLaunches} ${c.pendingLaunches === 1 ? "launch" : "launches"} under way` : "",

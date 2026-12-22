@@ -282,7 +282,9 @@ impl Wf {
         t.flow_reads = Some(mark.elapsed());
         let raw = if scope.is_none() { reads.reads.clone() } else { Vec::new() };
         let mark = Instant::now();
-        let super::TicketReads { closed, mut extra, .. } = self.ticket_reads(&reads, tickets, with_graph).await?;
+        let ticket_reads = self.ticket_reads(&reads, tickets, with_graph).await?;
+        reads.ticketed = ticket_reads.ticketed();
+        let super::TicketReads { closed, mut extra, .. } = ticket_reads;
         t.ticket_reads = Some(mark.elapsed());
         reads.aliases = self.repo_aliases_snapshot();
         let dismissed = self.store.flow_dismissed_edges()?;

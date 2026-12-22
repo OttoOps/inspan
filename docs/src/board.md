@@ -82,7 +82,8 @@ says what it counts, so nothing needs a hover:
   cap or the execution slots. With launch off it adds that the flow fills
   none of them on its own,
 - **Launch mode**, `flow.launch`, and what a free slot does under it,
-- **Flow limit**, `flow.maxTickets` used and free,
+- **Flow limit**, `flow.maxTickets` used and free, counting
+  [flow slots](config.md#flow-slots),
 - **In line**, the launches under way, the open launch cards and the ready
   issues the flow may launch,
 - one row per active or paused flow run, its slots busy and free.
@@ -99,8 +100,8 @@ a line saying what counts against them:
   tickets open on the board, launches still waiting to join included and
   epic watchers left out, and the free ones,
 - the workers running,
-- the flow's `maxTickets`, the most unpaused flow tickets, when a flow queue
-  is set but has not loaded,
+- the flow's `maxTickets`, the most [flow slots](config.md#flow-slots) in use
+  at once, when a flow queue is set but has not loaded,
 - the open epic watchers, which use neither budget,
 - every wait cause, zeros included, and "flow waits unknown" while the flow
   queue has not loaded,
@@ -2314,7 +2315,9 @@ and effort between the pool and its members.
 **Flow queue** previews the launch mode, [ticket cap](config.md#the-ticket-cap)
 and [execution slots](config.md#execution-slots) as you edit. A blank slot
 limit follows the ticket cap. **Ask first** and **Automatic** require a
-**Flow ticket limit**. Manual launches count toward the total ticket cap.
+**Flow ticket limit**. A ticket you launch by hand always counts toward the
+ticket cap, and toward the flow limit only when its issue is
+[in the flow](config.md#flow-slots).
 Open **Ticket cap & execution slots** to see the valid slot range and
 adjust both limits. **Off** keeps the queue visible and stops new launches
 from Flow, including those in runs. To turn the queue off too, choose

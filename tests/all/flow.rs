@@ -1475,7 +1475,8 @@ async fn a_ticket_whose_repo_the_board_knows_is_read_there_and_picks_read_only_s
     assert_eq!(node(&f, "other/widgets#5")["title"], "Fork work");
     assert_eq!(node(&f, "acme/widgets#5")["ticket"], Value::Null);
     assert_eq!(labels(&f["running"]), ["widgets#6"]);
-    assert_eq!(f["free"], 2);
+    assert_eq!(f["running"][0]["uncounted"], "notInFlow");
+    assert_eq!(f["free"], 3);
     assert_eq!(labels(&f["queue"]), ["widgets#5"]);
     assert_eq!(node(&f, "acme/widgets#5")["ready"], true);
     h.github.close_issue(REPO, 6);
@@ -11788,6 +11789,266 @@ async fn a_paused_flow_ticket_frees_its_max_tickets_slot_too() {
     assert_eq!(f["free"], 1, "{f}");
     assert_eq!(labels(&f["running"]), ["widgets#1", "widgets#2"], "a paused ticket stays a flow ticket");
     assert_eq!(labels(&json!(flow_cards(&h))), ["widgets#3"]);
+}
+
+fn uncounted(f: &Value) -> Vec<(String, Option<String>)> {
+    let why = |t: &Value| t["uncounted"].as_str().map(String::from);
+    let label = |t: &Value| t["label"].as_str().unwrap().to_string();
+    f["running"].as_array().unwrap().iter().map(|t| (label(t), why(t))).collect()
+}
+
+fn counts(label: &str) -> (String, Option<String>) {
+    (label.into(), None)
+}
+
+fn left_out(label: &str, why: &str) -> (String, Option<String>) {
+    (label.into(), Some(why.into()))
+}
+
+async fn assert_flow_used(h: &H, used: u64, why: &str) -> Value {
+    let f = flow(h).await;
+    for f in [&f, &graph(h).await, &h.app.wf.flow(false).await.unwrap()] {
+        assert_eq!(f["active"], used, "{why}: {f}");
+        assert_eq!(f["capacity"]["flow"]["used"], used, "{why}: {f}");
+    }
+    f
+}
+
+fn merged_pr(h: &H, number: u64) {
+    let mut pr = inspan::fake::github_pr("abc", "UNKNOWN", false);
+    pr["state"] = json!("MERGED");
+    h.github.set_pr(REPO, number, pr);
+}
+
+#[tokio::test]
+async fn an_epics_watcher_takes_no_flow_slot_until_its_run_ends() {
+    let h = flowing(4);
+    epic(&h);
+    relabel(&h, 10, &[FLOW]);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    join_launched(&h, 10).await;
+    let f = assert_flow_used(&h, 0, "a ticket waiting on its run card watches").await;
+    assert_eq!(uncounted(&f), [left_out("widgets#10", "watchesRun")]);
+    assert_eq!(f["free"], 4, "{f}");
+
+    let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&card, "start run").await.unwrap();
+
+    let f = assert_flow_used(&h, 1, "only the run's member holds a slot").await;
+    assert_eq!(uncounted(&f), [left_out("widgets#10", "watchesRun"), counts("widgets#11")]);
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    let f = assert_flow_used(&h, 2, "the epic's ticket counts again").await;
+    assert_eq!(uncounted(&f)[0], counts("widgets#10"));
+}
+
+#[tokio::test]
+async fn a_label_that_names_a_pull_request_takes_no_flow_slot() {
+    for opt_in in [json!({"label": FLOW}), Value::Null] {
+        let mut cfg = json!({"flow": {"repos": [REPO], "maxTickets": 1, "launch": "auto"}});
+        if !opt_in.is_null() {
+            cfg["flow"]["optIn"] = opt_in;
+        }
+        let h = H::build(Vec::new(), Config::from_value(cfg).unwrap());
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        issue(&h, REPO, 1, &[FLOW], 1);
+        merged_pr(&h, 81);
+        ticket(&h, "mcp:t81", "widgets#81").await;
+
+        let f = assert_flow_used(&h, 0, "#81 is no issue").await;
+
+        assert_eq!(uncounted(&f), [left_out("widgets#81", "pullRequest")]);
+        let pick = next(&h).await;
+        assert_eq!(pick["picked"][0]["label"], "widgets#1", "{pick}");
+    }
+}
+
+#[tokio::test]
+async fn an_issue_outside_the_opt_in_filter_takes_no_flow_slot() {
+    let cfg = json!({"flow": {"repos": [REPO], "optIn": {"label": FLOW, "milestone": "v1.0"}, "maxTickets": 4}});
+    let h = H::build(Vec::new(), Config::from_value(cfg).unwrap());
+    for (n, labels, milestone) in
+        [(1, &[FLOW][..], "V1.0"), (2, &[], "v1.0"), (3, &[FLOW], "v2.0"), (4, &["Flow"], "v1.0")]
+    {
+        issue(&h, REPO, n, labels, n as u32);
+        h.github.set_milestone(REPO, n, milestone, None);
+        ticket(&h, &format!("mcp:t{n}"), &format!("widgets#{n}")).await;
+    }
+
+    let f = assert_flow_used(&h, 2, "two issues match both filters").await;
+
+    assert_eq!(
+        uncounted(&f),
+        [
+            counts("widgets#1"),
+            left_out("widgets#2", "notInFlow"),
+            left_out("widgets#3", "notInFlow"),
+            counts("widgets#4")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn with_no_opt_in_every_covered_issue_takes_a_flow_slot() {
+    let cfg = json!({"flow": {"repos": [REPO], "maxTickets": 2}});
+    let h = H::build(Vec::new(), Config::from_value(cfg).unwrap());
+    issue(&h, REPO, 1, &[], 1);
+    ticket(&h, "mcp:t1", "widgets#1").await;
+
+    let f = assert_flow_used(&h, 1, "no filter leaves the issue out").await;
+
+    assert_eq!(uncounted(&f), [counts("widgets#1")]);
+}
+
+#[tokio::test]
+async fn a_run_member_outside_the_filter_takes_a_flow_slot_while_the_run_is_open() {
+    let h = flowing(4);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    join_launched(&h, 11).await;
+    relabel(&h, 11, &[]);
+
+    let f = assert_flow_used(&h, 1, "an active run's member is in the flow").await;
+    assert_eq!(uncounted(&f), [counts("widgets#11")]);
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    assert_flow_used(&h, 1, "so is a paused run's").await;
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    let f = assert_flow_used(&h, 0, "a cancelled run's is not").await;
+    assert_eq!(uncounted(&f), [left_out("widgets#11", "notInFlow")]);
+}
+
+#[tokio::test]
+async fn an_issue_github_cannot_read_keeps_its_flow_slot() {
+    let h = flowing(4);
+    issue(&h, REPO, 1, &[], 1);
+    ticket(&h, "mcp:t1", "widgets#1").await;
+    ticket(&h, "mcp:t2", "widgets#2").await;
+    h.fake.put(inspan::fake::thread("mcp:t3", "running", T0));
+    h.wf("mcp:t3", "join", json!({"parent": BOARD, "label": "widgets#3", "role": "ticket", "issue": "acme/widgets#3"}))
+        .await;
+    merged_pr(&h, 3);
+
+    let f = assert_flow_used(&h, 2, "GitHub answers for neither issue").await;
+
+    assert_eq!(uncounted(&f), [left_out("widgets#1", "notInFlow"), counts("widgets#2"), counts("widgets#3")]);
+}
+
+#[tokio::test]
+async fn a_ticket_whose_issue_moved_away_keeps_its_flow_slot() {
+    let h = flowing(4);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    h.fake.put(inspan::fake::thread("mcp:t1", "running", T0));
+    h.wf("mcp:t1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket", "issue": "acme/widgets#1"}))
+        .await;
+    assert_flow_used(&h, 1, "its issue is in the flow").await;
+    assert!(h.app.store.link_get("mcp:t1").unwrap().unwrap().identity.issue_node.is_some());
+
+    relabel(&h, 1, &[]);
+    h.github.update_issue(REPO, 1, json!({"id": "I_recreated"}));
+
+    let f = assert_flow_used(&h, 1, "the unlabelled #1 is another issue").await;
+    assert_eq!(uncounted(&f), [counts("widgets#1")]);
+}
+
+#[tokio::test]
+async fn a_jira_ticket_takes_no_flow_slot_when_its_projects_repo_is_unreadable() {
+    let cfg = Config::from_value(json!({"flow": {"maxTickets": 1, "launch": "auto"}})).unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+    issue(&h, TOOLS, 2, &[], 1);
+    let mut th = inspan::fake::thread("mcp:j1", "running", T0);
+    th["projectId"] = json!("p-widgets");
+    h.fake.put(th);
+    let join = |issue: &str| json!({"parent": BOARD, "label": "PROJ-1", "role": "ticket", "issue": issue});
+    h.wf("mcp:j1", "join", join("https://jira.acme.example/browse/PROJ-1")).await;
+
+    assert_flow_used(&h, 0, "PROJ-1 is no GitHub issue").await;
+}
+
+#[tokio::test]
+async fn a_paused_flow_ticket_says_why_it_takes_no_slot() {
+    let h = flowing(4);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, REPO, 2, &[], 2);
+    ticket(&h, "mcp:t1", "widgets#1").await;
+    ticket(&h, "mcp:t2", "widgets#2").await;
+    h.wf("mcp:t1", "pause", json!({})).await;
+    h.wf("mcp:t2", "pause", json!({})).await;
+
+    let f = assert_flow_used(&h, 0, "both are paused").await;
+
+    let why = [left_out("widgets#1", "paused"), left_out("widgets#2", "notInFlow")];
+    assert_eq!(uncounted(&f), why, "resuming #2 would still take no slot");
+}
+
+async fn one_slot_beside_uncounted_tickets(launch: &str) -> H {
+    let h = flowing_with(1, launch);
+    epic(&h);
+    relabel(&h, 10, &[FLOW]);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    join_launched(&h, 10).await;
+    merged_pr(&h, 81);
+    ticket(&h, "mcp:t81", "widgets#81").await;
+    issue(&h, REPO, 13, &[], 4);
+    ticket(&h, "mcp:t13", "widgets#13").await;
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    h
+}
+
+#[tokio::test]
+async fn picks_card_answers_waits_and_wf_flow_share_one_flow_count() {
+    let h = one_slot_beside_uncounted_tickets("ask").await;
+    let f = assert_flow_used(&h, 0, "none of the three takes the slot").await;
+    assert_eq!(f["free"], 1, "{f}");
+
+    let pick = next(&h).await;
+    assert_eq!((&pick["free"], &pick["picked"][0]["label"]), (&json!(1), &json!("widgets#1")), "{pick}");
+    let id = pick["picked"][0]["card"].as_str().unwrap().to_string();
+    let answered = h.app.wf.answer(&id, "launch").await.unwrap();
+    assert_eq!(answered["launched"]["ok"], true, "{answered}");
+
+    let f = assert_flow_used(&h, 1, "the launched issue fills it").await;
+    assert_eq!(f["queue"][0]["wait"]["kind"], "flowFull", "{f}");
+    assert!(f["queue"][0]["wait"]["next"].as_str().unwrap().contains("1 of 1 flow slots are in use"), "{f}");
+    let full = next(&h).await;
+    assert_eq!((&full["free"], &full["picked"]), (&json!(0), &json!([])), "{full}");
+}
+
+#[tokio::test]
+async fn an_auto_pick_fills_the_slot_uncounted_tickets_leave_free() {
+    let h = one_slot_beside_uncounted_tickets("auto").await;
+
+    let pick = next(&h).await;
+
+    assert_eq!(pick["picked"][0]["launched"]["ok"], true, "{pick}");
+    assert_eq!(next(&h).await["picked"], json!([]));
+    assert_flow_used(&h, 1, "one pick filled the one slot").await;
+}
+
+#[tokio::test]
+async fn a_launch_by_hand_outside_the_flow_leaves_the_slot_free_from_its_claim_on() {
+    let h = flowing(1);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, REPO, 13, &[], 2);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&gate));
+
+    let (launched, ()) = within("the launch by hand", async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#13' })"), async {
+            gate.arrived().await;
+            assert_flow_used(&h, 0, "the claimed launch is outside the flow").await;
+            assert_eq!(next(&h).await["picked"][0]["label"], "widgets#1");
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(result(&launched)["ok"], true);
+    assert_flow_used(&h, 0, "so is the launched ticket").await;
 }
 
 #[tokio::test]

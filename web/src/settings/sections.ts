@@ -417,7 +417,7 @@ function flow(m: ConfModel): Item[] {
         placeholder: "Off",
         help: invalid ? "Check the ticket and execution limits before saving."
           : typeof max === "number" && typeof cap === "number"
-            ? `Flow can use ${max} of ${cap} tickets. Manual launches count toward the total.`
+            ? `Flow can use ${max} of ${cap} tickets. A ticket you launch by hand counts toward the ${max} only when its issue is in the flow.`
             : "Limits how many open tickets come from Flow.",
       }),
     ),

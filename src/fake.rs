@@ -2492,7 +2492,8 @@ fn repo_canonical(st: &GhState, variables: &Value) -> Value {
     json!({"data": {"repository": {"nameWithOwner": name}}})
 }
 
-fn flow_tickets(st: &GhState, variables: &Value) -> Value {
+fn flow_tickets(st: &GhState, query: &str, variables: &Value) -> Value {
+    let with_kind = query.contains("kind: issueOrPullRequest");
     let mut data = serde_json::Map::new();
     let mut errs = Vec::new();
     for i in 0.. {
@@ -2515,12 +2516,25 @@ fn flow_tickets(st: &GhState, variables: &Value) -> Value {
         if issue.is_none() {
             errs.push(json!({"type": "NOT_FOUND", "path": [alias, "issue"], "message": "no issue"}));
         }
+        let kind = match &issue {
+            _ if !with_kind => Value::Null,
+            Some(_) => json!({"__typename": "Issue"}),
+            None if st.prs.contains_key(&issue_key(&repo, number)) => json!({"__typename": "PullRequest"}),
+            None => {
+                errs.push(json!({"type": "NOT_FOUND", "path": [alias, "kind"], "message": "no issue or pull request"}));
+                Value::Null
+            }
+        };
         let name = issue
             .as_ref()
             .and_then(|_| st.issues.get(&issue_key(&repo, number)).and_then(|v| v["nameWithOwner"].as_str()))
             .or(canonical.as_deref())
             .unwrap_or(&raw_repo);
-        data.insert(alias, json!({"nameWithOwner": name, "issue": issue}));
+        let mut repository = json!({"nameWithOwner": name, "issue": issue});
+        if with_kind {
+            repository["kind"] = kind;
+        }
+        data.insert(alias, repository);
     }
     let mut out = json!({"data": data});
     if !errs.is_empty() {
@@ -3118,7 +3132,7 @@ impl FakeGitHub {
             return Ok(flow_branch_merged(&st, variables));
         }
         if op == "flowTickets" {
-            return Ok(flow_tickets(&st, variables));
+            return Ok(flow_tickets(&st, query, variables));
         }
         if op == "closingPrs" {
             return Ok(closing_prs(&st, query, variables));

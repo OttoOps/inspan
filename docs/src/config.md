@@ -1186,7 +1186,7 @@ leaves the flow queue and launching off.
 | `excludeRepos` | `[]` | `owner/name` repositories removed from the covered list, taking precedence over `repos`, discovery and `includeRepos`. |
 | `optIn.label` | unset | Optional label filter for the launch queue. When set, only open issues with this label enter `queue`, `blocked` or `skipped`. Other open issues still appear in the dependency graph so transitive blocker chains stay intact. |
 | `optIn.milestone` | unset | Optional milestone title filter for the launch queue, matched ignoring case. When both `optIn.label` and `optIn.milestone` are set, an issue must match both. When `optIn` is omitted, any open issue in a covered repo can enter the queue. |
-| `maxTickets` | unset | Enables the launch queue and caps how many flow tickets can be open on the board at once, from 1 to [`maxActiveWork`](#execution-slots), which is [`maxTicketsTotal`](#the-ticket-cap) when unset. Required when `launch` is `ask` or `auto`. Omit it for graph-only repository overrides. It is also the default slot count of a [flow run](globals.md#flow-runs). |
+| `maxTickets` | unset | Enables the launch queue and caps how many [flow slots](#flow-slots) can be in use at once, from 1 to [`maxActiveWork`](#execution-slots), which is [`maxTicketsTotal`](#the-ticket-cap) when unset. Required when `launch` is `ask` or `auto`. Omit it for graph-only repository overrides. It is also the default slot count of a [flow run](globals.md#flow-runs). |
 | `launch` | `ask` when `maxTickets` is set, else `off` | How a free slot launches the next ready issue: `ask` raises a launch card, `auto` launches it, and `off` launches nothing. A [flow run](globals.md#flow-runs)'s members launch on their own under `ask` too, and nothing launches under `off`. |
 | `serializeFileConflicts` | `false` | When `true`, serializes `fileConflict` pairs: holds an issue out of `queue` while a conflicting ticket is running, and prevents colliding ready issues from launching or being offered at the same time (keeping the higher-priority issue in queue order). |
 
@@ -1222,19 +1222,44 @@ An issue with a `profile:<name>` label launches with that
 of that name, or Inspan cannot read them, the flow launches it without one
 and says so in the activity feed.
 
-A flow ticket is an open board ticket, or a launch still waiting to join, for
-an open issue in a covered repo. A ticket whose issue has closed no longer takes
-a slot. Tickets without a recorded issue reference or repository are matched by
+### Flow slots
+
+An open board ticket, or a launch still waiting to join, takes one
+`maxTickets` slot when all of these hold, however many sub-issues or workers it
+runs:
+
+- Its issue is open and in a covered repo.
+- Its issue is in the flow: it matches `optIn`, or it is a member of an active
+  or paused [flow run](globals.md#flow-runs). With no `optIn`, every issue in a
+  covered repo is in the flow.
+- It isn't an epic's watcher, as [the ticket cap](#the-ticket-cap) describes
+  one.
+- It isn't paused.
+
+A ticket you launch by hand follows the same rule: it takes a slot when its
+issue is in the flow, even when that puts the flow over `maxTickets`, and none
+when it isn't. A ticket with no recorded issue is matched by its label, such as
+`widgets#41`. When that number is a pull request, the ticket takes no slot.
+
+A ticket keeps its slot when Inspan can't tell: when it can't read the ticket's
+repo or issue on GitHub, or when the issue it recorded is no longer the one at
+that number.
+
+Tickets without a recorded issue reference or repository are matched by
 short label only when that repository name is unique among covered repos and
 the repos Inspan has asked GitHub about while following a flow run's renamed
-repos, including any GitHub couldn't confirm. A
-ticket takes one `maxTickets` slot however many sub-issues or workers it runs.
-The free slots
-are `maxTickets` minus the flow tickets that are not paused, and never fewer
-than zero. They also
-never exceed the room left under [`maxTicketsTotal`](#the-ticket-cap), which
-counts every open board ticket, flow or not, except an epic's watcher, nor
-the free [execution slots](#execution-slots) under `maxActiveWork`.
+repos, including any GitHub couldn't confirm.
+
+[`wf.flow()`](globals.md#wfflow) lists the open tickets for covered issues in
+`running`, each with the reason in `uncounted` when it takes no slot. The flow's
+picks, the check made when you answer a launch card and each issue's `wait` use
+that same count.
+
+The free slots are `maxTickets` minus the slots in use, and never fewer than
+zero. They also never exceed the room left under
+[`maxTicketsTotal`](#the-ticket-cap), which counts every open board ticket,
+flow or not, except an epic's watcher, nor the free
+[execution slots](#execution-slots) under `maxActiveWork`.
 
 ### Trackers
 
