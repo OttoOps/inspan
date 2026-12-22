@@ -87,7 +87,7 @@ describe("Finished pane", () => {
     await mount(archive({ tree }));
     const row = within(doneList()).getByRole("listitem");
     expect(row.querySelector(".fin-l")).toHaveTextContent("other#12");
-    expect(within(row).getByRole("link", { name: "Issue acme/widgets#12 for other#12 on GitHub" })).toHaveTextContent("#12");
+    expect(within(row).getByRole("link", { name: "Issue acme/widgets#12 for other#12 on GitHub" })).toHaveTextContent("acme/widgets#12");
   });
 
   it("names each Done row's change on its own forge", async () => {
