@@ -145,7 +145,7 @@ describe("Telemetry strip", () => {
     const drawn = [...use.querySelectorAll("rect")].map((r) => r.getAttribute("data-tone"));
     expect(drawn).toEqual(["need", "run", "run", "used", "free", "free", "free", "free"]);
     const waits = pop.getByRole("region", { name: "What is waiting" });
-    expect(waits).toHaveTextContent("1 card for you");
+    expect(waits).toHaveTextContent("1 decision for you");
     expect(waits).toHaveTextContent("1 for a flow slot");
     expect(waits).toHaveTextContent("Trim the exportwidgets#5");
   });
