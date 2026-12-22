@@ -2291,7 +2291,7 @@ export function NeedsYou() {
       changes += swap.length;
     }
     for (const x of returning) slots.push({ key: cardKey(x.card), ...x });
-    if (!glance && !whole) {
+    if (!glance && !phone && !whole) {
       for (const [i, x] of slots.entries()) {
         const row = columnsAt.current;
         if (!("gone" in x) || x.changed || i >= row || !mine.has(x.key) || store.draft(x.key)) continue;
