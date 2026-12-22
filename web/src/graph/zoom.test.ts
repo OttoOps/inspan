@@ -8,7 +8,7 @@ import { dispatchOf } from "../panes/tickets";
 import { boardState, flowView } from "../test/fixtures";
 import { node, NOW, rollup, ticket } from "../test/tickets";
 import { graphData } from "./model";
-import { zoomBanner, zoomEdgeText, zoomModeOf, zoomModel, zoomOpen, zoomTarget, zoomTile, zoomTop, type ZoomModel } from "./zoom";
+import { quietGroups, zoomBanner, zoomEdgeText, zoomModeOf, zoomModel, zoomOpen, zoomTarget, zoomTile, zoomTop, type ZoomModel } from "./zoom";
 
 const id = (n: number) => `acme/widgets#${n}`;
 const free = (n: number, init: string | null, over: Partial<GraphNode> = {}) => node(n, init, { ticket: null, ...over });
@@ -151,5 +151,25 @@ describe("graph zoom model", () => {
       ["Ready", ["widgets#5"]],
       ["Not started", []],
     ]);
+  });
+});
+
+describe("quiet groups", () => {
+  const idle = (n: number, over = {}) => rollup(`idle-${n}`, { epicId: null, progress: { ...rollup("x").progress, running: 0, ready: 0, waiting: 0, graphReady: [], graphWaiting: [] }, health: { state: "idle", reason: "" }, ...over });
+  const model = (count: number) =>
+    setup({
+      initiatives: [rollup("run-a", { epicId: id(7) }), ...Array.from({ length: count }, (_, i) => idle(i))],
+      graph: { nodes: [...nodes(), ...Array.from({ length: count }, (_, i) => free(50 + i, `idle-${i}`))], edges: [], warnings: [] },
+    }).m;
+
+  it("folds idle groups once there are enough of them to crowd out live work", () => {
+    expect(quietGroups(model(5)).map((g) => g.id)).toEqual(["idle-0", "idle-1", "idle-2", "idle-3", "idle-4"]);
+    expect(quietGroups(model(4))).toEqual([]);
+  });
+
+  it("never folds a group with a ticket, ready work or work it holds up", () => {
+    const ids = quietGroups(model(6)).map((g) => g.id);
+    expect(ids).not.toContain("run-a");
+    expect(ids).not.toContain("run-b");
   });
 });

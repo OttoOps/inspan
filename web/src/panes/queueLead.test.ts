@@ -3,7 +3,8 @@ import type { FlowView } from "../api/generated/FlowView";
 import { card, flowView } from "../test/fixtures";
 import { at, blocked, issue, ref, run, wait } from "../test/flow";
 import { node } from "../test/tickets";
-import { lastRead, LEAD_OFF, LEAD_UNCONFIRMED, leadOf, runStarts, type LeadInput } from "./queueLead";
+import { sharedWait } from "./FlowQueue";
+import { holdLine, lastRead, LEAD_OFF, LEAD_UNCONFIRMED, leadOf, runStarts, splitLine, type LeadInput } from "./queueLead";
 
 const all: Pick<LeadInput, "filtering" | "match" | "count"> = { filtering: false, match: () => true, count: (n) => n };
 
@@ -112,6 +113,9 @@ describe("queue landing summary", () => {
     const l = lead(v);
     expect(l).toMatchObject({ kind: "blocked", line: "Nothing can start yet: 2 issues wait on other work, and 2 runs are open.", waiting: 2, openRuns: 2, runs: 3 });
     expect(l.bottleneck?.label).toBe("widgets#5");
+    expect(l.holds).toBe("2 issues");
+    const one = { ...v, topBottleneck: { ...v.topBottleneck!, directCount: 1, directIssues: ["acme/widgets#4"], transitiveCount: 1, transitiveIssues: ["acme/widgets#4"] } };
+    expect(lead(one).holds).toBe("widgets#4");
     expect(lead({ ...v, blocked: [blocked(4)], runs: [] }).line).toBe("Nothing can start yet: 1 issue waits on other work.");
   });
 
@@ -177,5 +181,34 @@ describe("run starts", () => {
     const labels = (m: Map<string, { label: string }[]>) => Object.fromEntries([...m].map(([k, xs]) => [k, xs.map((x) => x.label)]));
     expect(labels(runStarts(v))).toEqual({ a: ["widgets#3", "widgets#1"], b: ["widgets#4"] });
     expect(labels(runStarts(flowView({ queue: [queued(1)] })))).toEqual({});
+  });
+});
+
+describe("what holds the queue", () => {
+  const by = (n: number, kind: Parameters<typeof wait>[0]) => blocked(n, { wait: wait(kind, [at.issue(9)]) });
+
+  it("counts blocked issues by the kind of work they wait on", () => {
+    expect(holdLine([by(1, "blocker"), by(2, "cycle"), by(3, "openPr"), blocked(4, { external: true }), by(5, "blockedLabel")])).toBe("1 waits on outside work, 2 on other issues, 1 on an open PR, 1 on something else.");
+    expect(holdLine([by(1, "blocker"), by(2, "openPr"), by(3, "prStack")])).toBe("1 waits on another issue, 2 on open PRs.");
+  });
+
+  it("stays silent when every issue waits the ordinary way", () => {
+    expect(holdLine([])).toBe("");
+    expect(holdLine([by(1, "blocker"), by(2, "blocker")])).toBe("");
+    expect(holdLine([blocked(1, { external: true }), by(2, "external")])).toBe("All of them wait on outside work.");
+  });
+
+  it("splits a line into its headline and its reason without losing a character", () => {
+    expect(splitLine("Nothing can start yet: 3 issues wait on other work.")).toEqual(["Nothing can start yet", ": ", "3 issues wait on other work."]);
+    expect(splitLine("Ready. Waits until a ticket finishes: 2 of 2 in use.")).toEqual(["Ready", ". ", "Waits until a ticket finishes: 2 of 2 in use."]);
+    expect(splitLine("Reading the flow queue.")).toEqual(["Reading the flow queue.", "", ""]);
+  });
+
+  it("says a wait once when at least three rows share it", () => {
+    const full = wait("flowFull", [at.setting("flow.maxTickets")], { next: "a flow ticket finishes" });
+    const other = wait("blocker", [at.issue(5)], { next: "widgets#5 closes" });
+    expect(sharedWait([full, full])).toBeNull();
+    expect(sharedWait([full, full, full])?.line).toMatch(/^All 3 wait until a flow ticket finishes/);
+    expect(sharedWait([full, other, full, null, full])?.line).toMatch(/^3 wait until a flow ticket finishes/);
   });
 });

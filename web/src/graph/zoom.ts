@@ -231,8 +231,21 @@ export function zoomRow(m: ZoomModel, g: ZGroup, c: Ctx): ZoomRow {
 
 const slotsText = (x: ZoomRow, watcher: string) => `${plural(x.slots, "slot", "slots")}${x.watchers ? watcher : ""}`;
 
+const QUIET_MIN = 5;
+
+export function quietGroups(m: ZoomModel): ZGroup[] {
+  const quiet = m.groups.filter((g) => {
+    const row = m.projects.get(g.id);
+    return !!row && !row.tickets.length && !row.ready && !row.offers.length && !g.out.length;
+  });
+  return quiet.length >= QUIET_MIN ? quiet : [];
+}
+
 export interface ZoomTile {
   id: string;
+  short: string;
+  done: number;
+  total: number | null;
   name: string;
   mark: MarkState;
   word: string;
@@ -258,7 +271,13 @@ export function zoomTile(m: ZoomModel, g: ZGroup, c: Ctx): ZoomTile {
   const note = x.tag ? `${x.tag} · local state only (no ${FLOW_FORGE.name} dependency edges)` : edges.length ? edges.join(" · ") : x.att.text;
   const tone = x.tag ? "" : edges.length ? (g.out.length ? "a-blk" : "a-in") : x.att.tone;
   const said = [x.name, statusText(x), x.why, `${x.meta ? `${x.meta}, ` : ""}${plural(count, "graph node", "graph nodes")}`, spoken.join(", "), note].filter(Boolean).join(". ");
-  return { id: g.id, name: x.name, mark: x.mark, word: x.word, silent: x.silent, why: x.why, meta: x.meta, count, facts, spoken, note, tone, adhoc: g.id === AD_HOC, said };
+  const project = m.projects.get(g.id);
+  return {
+    short: project?.short ?? x.name,
+    done: project?.done ?? 0,
+    total: project && !project.more ? project.total : null,
+    id: g.id, name: x.name, mark: x.mark, word: x.word, silent: x.silent, why: x.why, meta: x.meta, count, facts, spoken, note, tone, adhoc: g.id === AD_HOC, said,
+  };
 }
 
 export interface ZoomBanner {
