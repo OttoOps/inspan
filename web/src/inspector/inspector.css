@@ -9,24 +9,18 @@
   display: flex; flex-direction: column; min-height: 0;
   background: var(--surface); color: var(--fg);
   border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-pop);
-  animation: insp-in var(--spring-slow); transition: translate var(--spring-move);
+  transition: translate var(--spring-slow);
   container: insp / inline-size;
 }
-.insp[data-leaving] { z-index: 59; translate: 100%; }
+.insp[data-leaving] { z-index: 59; translate: 100%; transition: translate var(--spring-move); }
+@starting-style { .insp { translate: 100%; } }
 .app > .insp[data-docked] {
   position: relative; inset: auto; z-index: 1; grid-column: 2; grid-row: -2;
   width: auto; max-width: none; min-width: 0;
-  box-shadow: none; animation: none; transition: none;
+  box-shadow: none; transition: none;
 }
 .insp-none { padding: 18px 20px; color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .insp-queue { flex: none; height: 39px; padding: 10px 20px; border-top: 1px solid var(--border); color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@keyframes insp-in {
-  from { transform: translateX(100%); }
-  to { transform: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .insp { animation: none; }
-}
 
 .insp-top {
   flex: none; display: flex; align-items: center; gap: var(--sp-sm); min-width: 0;
