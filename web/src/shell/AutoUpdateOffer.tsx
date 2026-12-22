@@ -19,6 +19,8 @@ async function enable(store: BoardStore): Promise<string | null> {
   const { file, revision, errors } = await store.settings.get();
   if (!isObj(file)) throw new Error(errors.map((e) => e.message).join(" ") || "Inspan could not read its settings file.");
   if (inexact(file)) throw new Error("A number in the settings file is too large for the browser to keep exactly. Turn on autoUpdate with inspan config edit.");
+  if (file.updateCheck === false)
+    throw new Error("They need update checks, which are off in the settings file. Turn on Check for updates in Settings, under Runtime, then try again.");
   const saved = await store.settings.save({ revision, file: { ...file, autoUpdate: true } });
   return saved.restart === null ? `Automatic updates are not running yet: ${saved.warnings.join(" ")}` : null;
 }

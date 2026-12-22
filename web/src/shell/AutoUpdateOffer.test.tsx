@@ -85,6 +85,26 @@ describe("Automatic updates offer", () => {
     expect(strip()).toBeNull();
   });
 
+  it("saves nothing while the settings file has update checks off", async () => {
+    const user = userEvent.setup();
+    const saveSettings = vi.fn(async (): Promise<Saved> => ({ revision: "r3", restart: [], warnings: [] }));
+    const settings = vi
+      .fn<BoardApi["settings"]>()
+      .mockResolvedValueOnce(view({ file: { ...FILE, updateCheck: false } }))
+      .mockResolvedValue(view({ revision: "r2", file: { ...FILE, updateCheck: true } }));
+    const { offer } = renderOffer({ saveSettings, settings });
+    await offer({ ghProblem: null });
+    await user.click(button("Enable auto-updates"));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Automatic updates are still off. They need update checks, which are off in the settings file. Turn on Check for updates in Settings, under Runtime, then try again.",
+    );
+    expect(saveSettings).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    await user.click(button("Enable auto-updates"));
+    expect(saveSettings.mock.calls).toEqual([[{ revision: "r2", file: { ...FILE, updateCheck: true, autoUpdate: true } }]]);
+    expect(strip()).toBeNull();
+  });
+
   it("keeps the prompt with the error when a save is refused, and reads the settings again on a retry", async () => {
     const user = userEvent.setup();
     const saveSettings = vi

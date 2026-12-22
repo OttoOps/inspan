@@ -3205,9 +3205,11 @@ a newer release is out, and only when all of these hold:
 
 **Enable auto-updates** saves `autoUpdate` through the
 [settings API](#settings-api) and keeps every other key in the file. If the
-save fails, the strip shows the error and you can try again. **Dismiss**
-changes no setting, and the header still shows new releases. You can turn
-automatic updates on later in the Runtime settings.
+save fails, the strip shows the error and you can try again. If the file
+already has `updateCheck` off, the strip saves nothing and asks you to turn on
+**Check for updates** first. **Dismiss** changes no setting, and the header
+still shows new releases. You can turn automatic updates on later in the
+Runtime settings.
 
 The service stores the answer in `store.db`, so it holds for every browser,
 after a restart and for later releases. Turning `autoUpdate` on anywhere, in
