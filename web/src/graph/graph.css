@@ -195,7 +195,7 @@
 .gzn.low .iname { font-weight: 550; }
 .gzn.low > .gz-why { -webkit-line-clamp: 1; font-size: 12.5px; }
 .stack-pane .gzsum:not(.compact), .stack-pane .gz-quiet-list {
-  grid-template-columns: minmax(0, 1fr); gap: 0; width: min(100%, 560px);
+  grid-template-columns: minmax(0, 1fr); gap: 0; width: min(100%, 490px);
 }
 .stack-pane .gzsum:not(.compact) .gzn {
   display: grid; grid-template-columns: minmax(0, 1fr) 96px; align-items: center;

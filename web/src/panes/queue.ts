@@ -141,6 +141,21 @@ export function blockerSegs(b: BlockedIssue): Seg[] | null {
   return parts.flatMap((p, i) => (i ? ["; ", ...p] : p));
 }
 
+export function moreConditions(b: BlockedIssue) {
+  return b.moreBlockers || b.fileConflicts?.length || b.openPrs?.length || b.prStack?.length || b.unresolved?.length;
+}
+
+export function closureOnly(b: BlockedIssue): boolean {
+  const w = b.wait;
+  if (w?.kind !== "blocker" || w.actor !== "work" || w.hold !== "enforced" || b.external || b.blockedLabel || moreConditions(b) || !b.blockers.length) return false;
+  const links = waitLinks(w, b).links;
+  const expected = `${b.blockers.map(r => r.label).join(", ")} close${b.blockers.length === 1 ? "s" : ""}`;
+  return expected === w.next && links.length === b.blockers.length && links.every((link, n) => {
+    const ref = b.blockers[n];
+    return ref && link.kind === "issue" && issueId(link.ref) === issueId(ref) && link.ref.url === ref.url;
+  });
+}
+
 export function blockedFacts(b: BlockedIssue, shared = false): Seg[][] {
   const segs = shared ? null : blockerSegs(b);
   return [...(segs ? [segs] : []), [`priority: ${b.priority || "none"}`]];

@@ -6,7 +6,7 @@ import { queuedFlow } from "../test/queued";
 import { flowWith, minsAgo, node, NOW, rollup, ticket, worker } from "../test/tickets";
 import { glanceState } from "./glance";
 import { FlowIndex } from "./needs";
-import { projectsOf, statusText, type ProjectSource } from "./projects";
+import { projectCue, projectsOf, statusText, type ProjectSource } from "./projects";
 import { type PrRow, usualState } from "./prs";
 import { dispatchOf } from "./tickets";
 
@@ -27,6 +27,18 @@ describe("shared project status", () => {
     const x = only(source([silent(12)]));
     expect([x.state, x.mark, x.word, x.silent, x.why]).toEqual(["stalled", "pause", "Stalled", 300, "No progress in 5h. Cause unknown."]);
     expect(statusText(x)).toBe("Stalled, silent 5h");
+    expect(projectCue(x)).toBe("Cause unknown.");
+    expect(projectCue({ ...x, stale: true })).toBe(x.why);
+  });
+
+  it("names an operator blocker and the same ticket’s first wait without repeating its identity", () => {
+    const blocker = "widgets#12 · Waiting for your reply";
+    const firstWait = "widgets#12 · Waiting for CI";
+    const delay = firstWait + " · widgets#12 · widgets#12 PR 1/1 · Waiting for CI";
+    const x = { ...only(source([silent(12)])), state: "blocked" as const, blocker, firstWait, delay, why: [blocker, delay].join(" · ") };
+    expect(projectCue(x)).toBe("widgets#12 · Waiting for your reply · Waiting for CI");
+    expect(projectCue({ ...x, stale: true })).toBe(x.why);
+    expect(projectCue({ ...x, firstWait: "widgets#1 · Paused" })).toBe(x.why);
   });
 
   it("follows Glance when a recent paused ticket sits beside a silent one", () => {

@@ -116,6 +116,19 @@ describe("queue landing summary", () => {
     expect(l.holds).toBe("2 issues");
     const one = { ...v, topBottleneck: { ...v.topBottleneck!, directCount: 1, directIssues: ["acme/widgets#4"], transitiveCount: 1, transitiveIssues: ["acme/widgets#4"] } };
     expect(lead(one).holds).toBe("widgets#4");
+    const pair = wait("blocker", [at.issue(5), at.issue(6)], { next: "widgets#5, widgets#6 close" });
+    const row = blocked(4, { blockers: [ref(5), ref(6)], wait: pair });
+    const several = { ...one, blocked: [row] };
+    expect(lead(several).blockers).toBe(2);
+    expect(holdLine([row, blocked(7, { external: true })])).toBe("1 waits on outside work, 1 on other issues.");
+    expect(lead({ ...several, stale: true }).blockers).toBeNull();
+    for (const extra of [
+      { moreBlockers: true },
+      { blockedLabel: true },
+      { wait: { ...pair, next: "the issue is reviewed" } },
+      { wait: { ...pair, targets: [at.issue(5), at.issue(6, "other/widgets")] } },
+      { blockers: [{ ...ref(5), url: "" }, ref(6)] },
+    ]) expect(lead({ ...one, blocked: [{ ...row, ...extra }] }).blockers).toBeNull();
     expect(lead({ ...v, blocked: [blocked(4)], runs: [] }).line).toBe("Nothing can start yet: 1 issue waits on other work.");
   });
 

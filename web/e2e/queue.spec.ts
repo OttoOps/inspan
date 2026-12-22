@@ -241,7 +241,8 @@ test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
   await expect(p.locator('[data-col="ready"] .fq-row')).toHaveCount(2);
   await expect(p.locator('[data-col="ready"] [data-part="slot"]')).toHaveText(["Offered next", "Queued"]);
   await expect(p.locator('[data-key="acme/widgets#1"] [data-part="why"]')).toHaveText("priority: high · unblocked by #9");
-  await expect(p.locator('[data-key="acme/widgets#4"]')).toContainText("blocked by #5");
+  await expect(p.locator('[data-key="acme/widgets#4"] [data-part="wait"]')).toContainText("Waits until widgets#5 closes.");
+  await expect(p.locator('[data-key="acme/widgets#4"] .fq-closure')).toHaveText("Must close first");
   await expect(page.locator('[data-pane="flow"] .pane-summary-text')).toHaveText("1 of 2 free");
   await expect(p.locator('[data-part="capacity"] .fq-cap-line')).toHaveText("1 of 2 flow slots free · launch: ask");
   const fold = p.getByRole("button", { name: /Skipped/ });

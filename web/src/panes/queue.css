@@ -170,6 +170,14 @@ button.fq-h:hover { background: var(--surface-hover); }
 .fq-row[data-shared] { grid-template-columns: 0 minmax(0, 1fr) auto; border-inline-start: 2px solid var(--red-bd); }
 .fq-row[data-shared] .fq-n { display: none; }
 .fq-open, .fq-l a[data-go] { display: inline-flex; align-items: center; gap: 5px; min-height: 24px; vertical-align: middle; }
+.fq-pair { display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; }
+.fq-closure { color: var(--fg); }
+.fq-priority { order: 2; font-size: 12px; color: var(--fg-2); }
+.fq-priority[data-priority="high"] { font-weight: 650; color: var(--ochre-text); }
+.fq-row[data-closures] { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+.fq-row[data-closures] .fq-n { display: none; }
+.fq-row[data-closures] :is(.fq-1,.fq-3) { grid-column: 1; }
+.fq-row[data-closures][data-hot] { background: color-mix(in srgb, var(--red-bg) 34%, transparent); border-inline-start: 2px solid var(--fail); }
 .fq-open { justify-content: center; min-width: 28px; margin-left: 4px; }
 .fq-l a[data-go] { color: var(--accent); }
 @media (pointer: coarse) {
@@ -186,6 +194,7 @@ button.fq-h:hover { background: var(--surface-hover); }
   flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none;
   font: 600 14px/20px var(--sans); color: var(--fg); text-align: left; overflow-wrap: anywhere; cursor: pointer;
 }
+.fq-row[data-closures] .fq-t { max-width: 54ch; text-wrap: balance; }
 .fq-t:hover { text-decoration: underline; }
 .fq-t-plain { cursor: default; }
 .fq-t-plain:hover { text-decoration: none; }
@@ -370,4 +379,7 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
   button.fq-h, button.fq-chip { min-height: 44px; align-items: center; }
   .ql .ni-btn, .ql-plan .ni-btn, .fq-go, .fq-adv > summary { min-height: 44px; height: auto; }
   .fq-adv > summary { line-height: 40px; }
+  .fq-row[data-closures] .fq-closure { flex-basis: 100%; }
+  .fq-row[data-closures] .fq-gos { flex: 1 1 190px; gap: 8px; }
+  .fq-row[data-closures] .fq-adv { align-self: flex-start; }
 }
