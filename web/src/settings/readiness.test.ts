@@ -53,9 +53,9 @@ describe("slotReadiness", () => {
   });
 
   it("distinguishes unset, over limit, sign-in required, and broken error states", () => {
-    expect(slotReadiness({}, "ticket")).toMatchObject({ kind: "unset", mark: "wait", badge: "Unset", answer: "Not set", detail: "No enabled instances" });
-    expect(slotReadiness({ ...DATA, ticket: null }, "ticket")).toMatchObject({ kind: "unset", mark: "wait", badge: "Unset", detail: "Pick a model to run" });
-    expect(slotReadiness({ ...DATA, worker: null }, "worker")).toMatchObject({ kind: "unset", mark: "wait", badge: "Unset", detail: "Uses workflow default" });
+    expect(slotReadiness({}, "ticket")).toMatchObject({ kind: "unset", mark: "wait", badge: "Not set", detail: "" });
+    expect(slotReadiness({ ...DATA, ticket: null }, "ticket")).toMatchObject({ kind: "unset", mark: "wait", badge: "Not set", detail: "Pick a model to run" });
+    expect(slotReadiness({ ...DATA, worker: null }, "worker")).toMatchObject({ kind: "unset", mark: "wait", badge: "Not set", detail: "Uses workflow default" });
     expect(slotReadiness({ ...DATA, ticket: { mode: "pool", pool: "gone", source: "user", error: "unknown pool" } }, "ticket")).toMatchObject({
       kind: "broken",
       mark: "fail",

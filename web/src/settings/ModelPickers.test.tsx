@@ -79,12 +79,11 @@ describe("ModelPickers", () => {
     const user = userEvent.setup();
     const { modelsFn } = await setup();
     expect(modelsFn).toHaveBeenCalled();
+    expect(screen.getByText("Everyone’s next launch or question uses these. Each one saves on its own.")).toBeVisible();
     expect(within(sec("Ticket launches")).queryByLabelText("Instance")).toBeNull();
     expect(within(sec("Ticket launches")).getByText("widgets (acme/widgets): repo sets Codex · gpt")).toBeInTheDocument();
     expect(within(sec("Worker launches")).getByText("pool fast")).toBeInTheDocument();
-    expect(within(sec("Worker launches")).getByText("user config")).toBeInTheDocument();
     expect(within(sec("Ask box")).getByText("Codex · gpt")).toBeInTheDocument();
-    expect(within(sec("Ask box")).getByText("board setting")).toBeInTheDocument();
 
     await openPicker(user, "Ticket launches");
     expect(btn("Ticket launches", "Specific model")).toHaveAttribute("aria-pressed", "true");
@@ -102,8 +101,10 @@ describe("ModelPickers", () => {
     expect(within(sec("Worker launches")).getByText("claudeAgent · opus · high · round-robin (2 members)")).toBeVisible();
     expect(btn("Worker launches", "Save worker model")).toBeEnabled();
     expect(btn("Worker launches", "Use workflow default")).toBeEnabled();
+    expect(within(sec("Worker launches")).getByText("Works on pull requests. Project and repo overrides still win. Source: user config.")).toBeVisible();
 
     await openPicker(user, "Ask box");
+    expect(within(sec("Ask box")).getByText("Answers new questions that start a thread. Source: board setting.")).toBeVisible();
     expect(within(sec("Ask box")).queryByRole("button", { name: "Use workflow default" })).toBeNull();
   });
 
@@ -166,7 +167,7 @@ describe("ModelPickers", () => {
     expect(msg("Ticket launches")).toHaveAttribute("aria-live", "polite");
     expect(screen.getByRole("status")).toHaveTextContent("Ticket launch model saved: pool mix (mixed).");
     expect(within(sec("Ticket launches")).getByText("pool mix (mixed)")).toBeInTheDocument();
-    expect(within(sec("Ticket launches")).getByText("user config")).toBeInTheDocument();
+    expect(within(sec("Ticket launches")).getByText(/Source: user config\.$/)).toBeInTheDocument();
     await waitFor(() => expect(modelsFn.mock.calls.length).toBeGreaterThan(calls));
   });
 

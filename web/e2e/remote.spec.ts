@@ -95,7 +95,7 @@ test("a paired device that may not edit the service config gets the model picker
   await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await expect(dlg.getByRole("heading", { level: 3, name: "Launch models" })).toBeVisible();
-  await expect(dlg.getByText(/defaults apply to everyone/)).toBeVisible();
+  await expect(dlg.getByText(/Everyone’s next launch|No T3 instance is enabled/)).toBeVisible();
   await expect(dlg.getByRole("region", { name: "Ticket launches" })).toBeVisible();
   await expect(dlg.getByRole("region", { name: "Worker launches" })).toBeVisible();
   await expect(dlg.getByRole("region", { name: "Ask box" })).toBeVisible();
