@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import http.server
+import json
+import re
+import shutil
+import socket
+import subprocess
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.request
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+SNAPSHOT = "ddc50ed4f76a3fea0c0c49afd815a461e3592b6ad4f818ba892382712c972553"
+ARCHIVES = {
+    "0.116.0": "fc7a319965f9df400a78d4ec1aa73993ee8a74839859981b48ede8c4f3be7818",
+    "0.117.0": "47a1c716b9f2f07a3f887b62f2fa7860dcad3d6e50fb1ef36115b24f6c19216a",
+}
+MODEL = "3cf61de12daa015ee0f7b68e7b7c541405bf220e1e942bad8b47cab827d7df80"
+CACHE = {
+    "src05.tar.gz": "7f61d40b82d7ac422179c8a43964648f9bb8704d8c773ae2aee2e552f6b831b1",
+    "cpu.tar.gz": "e81693d0a1cff20b10fe75d727c0b8f57a48dc8b9af53875625fdf433f642c75",
+    "uv.tar.gz": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+    "gemma.gguf": MODEL,
+}
+LOCAL = "/api/settings/unridden"
+COMPONENTS = "/api/settings/components"
+
+
+def require(ok: object, message: str) -> None:
+    if not ok:
+        raise RuntimeError(message)
+
+
+def sha(path: Path) -> str:
+    with path.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
+
+
+def binary(assets: Path, root: Path, version: str) -> Path:
+    archive = assets / f"{version}.tar.gz"
+    require(sha(archive) == ARCHIVES[version], f"unverified release {version}")
+    dest = root / version
+    dest.mkdir()
+    with tarfile.open(archive) as source:
+        (member,) = [m for m in source if m.isfile() and Path(m.name).name == "inspan"]
+        member.name = "inspan"
+        source.extract(member, dest, filter="data")
+    return dest / "inspan"
+
+
+class Board:
+    def __init__(self, port: int) -> None:
+        self.url = f"http://127.0.0.1:{port}"
+        with urllib.request.urlopen(self.url, timeout=3) as page:
+            match = re.search(rb'name="inspan-csrf" content="([^"]+)"', page.read())
+            if not match:
+                raise RuntimeError("board assets missing")
+            self.csrf = match[1].decode()
+
+    def request(self, route: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        body = json.dumps(data).encode() if data is not None else None
+        request = urllib.request.Request(
+            self.url + route,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Inspan-CSRF": self.csrf,
+                "Origin": self.url,
+            },
+        )
+        with urllib.request.urlopen(request, timeout=300) as response:
+            result: dict[str, Any] = json.load(response)
+            return result
+
+
+def invoke(*cmd: str) -> None:
+    subprocess.run(cmd, check=True, timeout=60)
+
+
+@contextmanager
+def server(exe: Path, root: Path, **extra: str) -> Iterator[Board]:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    name = f"inspan-proof-{port}"
+    env = {
+        "HOME": str(root),
+        "XDG_CONFIG_HOME": str(root / ".config"),
+        "XDG_STATE_HOME": str(root / "state"),
+        "XDG_CACHE_HOME": str(root / ".cache"),
+        "INSPAN_CONFIG": str(root / "config.json"),
+        "INSPAN_NO_UPDATE_CHECK": "1",
+        "PATH": f"{root}/.local/bin:/usr/bin:/bin",
+        **extra,
+    }
+    invoke(
+        "systemd-run",
+        "--user",
+        "--collect",
+        f"--unit={name}",
+        "--quiet",
+        f"--working-directory={root}",
+        "-p",
+        "LimitNOFILE=1048576",
+        *(f"--setenv={key}={value}" for key, value in env.items()),
+        str(exe),
+        "serve",
+        "--no-watcher",
+        "--port",
+        str(port),
+        "--state-dir",
+        str(root / "store"),
+    )
+    try:
+        for _ in range(150):
+            try:
+                board = Board(port)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError(f"{name} did not start")
+        yield board
+    finally:
+        invoke("systemctl", "--user", "stop", name)
+
+
+def install(board: Board) -> None:
+    board.request(LOCAL + "/install", {"model": "e4b"})
+    end = time.monotonic() + 600
+    while time.monotonic() < end:
+        status = board.request(LOCAL)
+        job = status["job"]
+        require(job["stage"] not in ("failed", "cancelled"), str(job))
+        if job["stage"] == "done":
+            require(status["active"] == "e4b", "model not selected")
+            return
+        time.sleep(1)
+    raise RuntimeError("Gemma install deadline")
+
+
+def answer(board: Board) -> None:
+    result = board.request(LOCAL + "/test", {})
+    deadline = time.monotonic() + 300
+    if not result["ok"] and "starting" in (result["message"] or ""):
+        while True:
+            current = board.request(LOCAL + "/worker")
+            if current["state"] == "ready":
+                break
+            require(current["state"] in ("starting", "installed"), str(current))
+            require(time.monotonic() < deadline, "cold start timeout")
+            time.sleep(0.5)
+        result = board.request(LOCAL + "/test", {})
+    require(
+        result["ok"] and result["answers"],
+        f"local decision failed: {result.get('message')}",
+    )
+    print("verified local answer", result["latencyMs"], "ms", flush=True)
+
+
+def transition(assets: Path, root: Path, candidate: Path | None) -> None:
+    old = binary(assets, root, "0.116.0")
+    new = binary(assets, root, "0.117.0") if candidate is None else candidate
+    folder = root / "store/unridden"
+    cache = folder / "downloads"
+    cache.mkdir(parents=True, mode=0o700)
+    for name, digest in CACHE.items():
+        require(sha(assets / name) == digest, f"unverified {name}")
+        shutil.copyfile(assets / name, cache / digest)
+    with server(old, root) as board:
+        install(board)
+        board.request(LOCAL + "/worker/start", {})
+        answer(board)
+        (model,) = list((folder / "models").glob("*.gguf"))
+        before = model.stat()
+        record = json.loads((folder / "install.json").read_text())
+        require(record["runtime"]["version"] == "0.5.0", "old runtime not installed")
+    if candidate is not None:
+        invoke(
+            str(candidate),
+            "component-worker",
+            "prepare",
+            "--state-dir",
+            str(root / "store"),
+            "--config",
+            str(root / "config.json"),
+            "--active",
+        )
+    with server(new, root) as board:
+        status = board.request(LOCAL)
+        require(status["version"] == "0.6.1", "wrong target for pinned transition")
+        if candidate is None:
+            test = board.request(LOCAL + "/test", {})
+            require(
+                status["buildsRuntime"]
+                and status["runtime"] is None
+                and not test["ok"]
+                and test["code"] == "unavailable",
+                "repair gap not observed",
+            )
+            print(
+                "negative control: 0.5.0 present, 0.6.1 required, Local unavailable until repair"
+            )
+        else:
+            require(status["runtime"]["version"] == "0.6.1", "wrong runtime")
+            answer(board)
+    after = model.stat()
+    require(
+        (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+        and sha(model) == MODEL,
+        "unchanged weights replaced",
+    )
+    print("verified original Gemma file and digest")
+
+
+def replay(
+    rows: list[dict[str, str]], assets: Path, root: Path, candidate: Path
+) -> None:
+    archive = assets / "drawbar.tar.gz"
+    require(
+        sha(archive)
+        == "27b4e5552c18e66a2648e2a53df18f1d0a0476d94e89e3004afc2d167587230e",
+        "Drawbar digest",
+    )
+    dest = root / ".local/opt/drawbar"
+    dest.mkdir(parents=True)
+    with tarfile.open(archive) as source:
+        (member,) = [m for m in source if m.isfile() and Path(m.name).name == "drawbar"]
+        member.name = "drawbar"
+        source.extract(member, dest, filter="data")
+    links = root / ".local/bin"
+    links.mkdir()
+    for name in ["drawbar", "git"]:
+        (links / name).symlink_to(dest / "drawbar")
+    drawbar_sha = sha(dest / "drawbar")
+    latest = {"inspan": "0.130.0", "sidepull": "0.8.0", "drawbar": "0.34.0"}
+    counts: Counter[str] = Counter()
+    offline: set[str] = set()
+
+    class Releases(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            project = self.path.split("/")[1]
+            counts[project] += 1
+            if project in offline or self.path != f"/{project}/latest":
+                self.send_error(503)
+                return
+            self.send_response(302)
+            self.send_header("Location", f"/{project}/tag/v{latest[project]}")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    def check(board: Board) -> None:
+        start = time.monotonic()
+        view = board.request(COMPONENTS + "/check", {})
+        require(time.monotonic() - start < 45, "release check blocked the page")
+        require(
+            view["machine"] and len(view["components"]) == 3,
+            "missing host or component",
+        )
+        seen = {c["id"]: c for c in view["components"]}
+        for name, tag in latest.items():
+            item = seen[name]
+            require(
+                item["latest"] == tag and item["checkedAt"],
+                f"{name} misreported {tag}: {item}",
+            )
+            require(bool(item["error"]) == (name in offline), f"{name} stale state")
+        require(seen["sidepull"]["required"] == "0.6.1", "pin substituted")
+        require(seen["sidepull"]["installed"] == "0.6.1", "lost installed worker")
+        require(seen["sidepull"]["action"] != "update", "offered unchecked worker")
+        require(seen["drawbar"]["installed"] == "0.36.2", "incorrect Drawbar detection")
+        require(seen["inspan"]["action"] != "update", "offered a downgrade")
+        require(str(root) not in json.dumps(view), "diagnostic paths leaked")
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Releases) as releases:
+        thread = threading.Thread(target=releases.serve_forever, daemon=True)
+        thread.start()
+        urls = {
+            key: f"http://127.0.0.1:{releases.server_port}/{project}"
+            for key, project in [
+                ("INSPAN_RELEASES_URL", "inspan"),
+                ("INSPAN_SIDEPULL_RELEASES_URL", "sidepull"),
+                ("INSPAN_DRAWBAR_RELEASES_URL", "drawbar"),
+            ]
+        }
+        try:
+            with server(candidate, root, **urls) as board:
+                board.request(COMPONENTS)
+                require(not counts, "checks ran while disabled")
+            config = root / "config.json"
+            config.write_text(
+                json.dumps({**json.loads(config.read_text()), "updateCheck": True})
+            )
+            with server(candidate, root, INSPAN_NO_UPDATE_CHECK="0", **urls) as board:
+                for row in rows:
+                    project = row["release_url"].split("/")[4]
+                    latest[project] = row["tag"][1:]
+                    check(board)
+                offline.add("drawbar")
+                check(board)
+                offline.clear()
+                check(board)
+            require(
+                all(counts[key] >= len(rows) for key in latest),
+                "release source skipped",
+            )
+            require(
+                sha(dest / "drawbar") == drawbar_sha, "read-only check changed Drawbar"
+            )
+            print("20/20 release checks, disabled, isolated outage and recovery passed")
+        finally:
+            releases.shutdown()
+            thread.join()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--releases", type=Path, required=True)
+    parser.add_argument("--assets", type=Path, default=Path("assets"))
+    parser.add_argument("--subject", choices=["baseline", "candidate"], required=True)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--expect-repair-gap", action="store_true")
+    parser.add_argument("--require-zero-manual-sync", action="store_true")
+    args = parser.parse_args()
+    require(
+        args.expect_repair_gap == (args.subject == "baseline")
+        and args.require_zero_manual_sync == (args.subject == "candidate")
+        and bool(args.candidate) == args.require_zero_manual_sync,
+        "wrong verifier mode",
+    )
+    require(sha(args.releases) == SNAPSHOT, "release history changed")
+    with tempfile.TemporaryDirectory(dir=args.assets.parent.resolve()) as scratch:
+        root = Path(scratch)
+        config = {
+            "updateCheck": False,
+            "decisions": {
+                "provider": "unridden",
+                "unridden": {"device": "cpu", "timeoutSecs": 120},
+            },
+        }
+        (root / "config.json").write_text(json.dumps(config))
+        rows = list(
+            csv.DictReader(args.releases.read_text().splitlines(), delimiter="\t")
+        )
+        require(len(rows) == 20, "incomplete history")
+        transition(
+            args.assets.resolve(), root, args.candidate and args.candidate.resolve()
+        )
+        if args.candidate:
+            replay(rows, args.assets.resolve(), root, args.candidate.resolve())
+
+
+if __name__ == "__main__":
+    main()
