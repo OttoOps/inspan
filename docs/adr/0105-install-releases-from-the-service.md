@@ -52,13 +52,17 @@ release than the service saw, it moves the record to that version before the
 download. A rollback marks the release that failed even when a person started
 the update, and a manual downgrade marks the release it leaves. A cancelled
 update removes its mark. When the service can't read the file, it installs
-nothing automatically and the board says why.
+nothing automatically and the board says why. The file belongs to one state
+directory, so a terminal update marks a release for the service only when it
+uses the same one.
 
 ## Consequences
 
 An unattended update interrupts no tool call on any platform. New calls get
-the usual retry message for the seconds between `go` and the restart, where
-option a would refuse them for the whole download.
+the usual retry message between `go` and the restart, where option a would
+refuse them for the whole download too. The updater replaces the binary and
+syncs the workflow skills in that time, which takes seconds, or a minute or
+more when the sync is slow.
 
 A service that always has a call in flight never updates by itself. The board
 shows that it is waiting, and **Update now** skips the wait.

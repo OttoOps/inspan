@@ -276,6 +276,9 @@ impl Reporter {
 
     pub fn cancel(&self, why: &str) {
         let mut last = self.last();
+        if last.stage == UpdateStage::Cancelled {
+            return;
+        }
         last.stage = UpdateStage::Cancelled;
         last.note = Some(why.to_string());
         last.at = jiff::Timestamp::now().to_string();
@@ -449,7 +452,10 @@ impl Wf {
     }
 
     pub(crate) fn update_busy(&self) -> bool {
-        self.update_progress().is_some_and(|p| !p.stage.finished()) || self.update_running()
+        let install = self.updater().and_then(|u| u.install_dir.clone());
+        self.update_progress().is_some_and(|p| !p.stage.finished())
+            || self.update_running()
+            || install.is_some_and(|dir| crate::upgrade::update_lock_held(&dir).unwrap_or(false))
     }
 
     pub fn public_update_progress(&self) -> Option<UpdateProgress> {
