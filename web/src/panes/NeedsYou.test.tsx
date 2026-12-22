@@ -323,7 +323,7 @@ describe("Needs you pane", () => {
 
   it("shows a single-line all-clear strip when nothing waits", async () => {
     await mount(boardState());
-    expect(screen.getByText("All clear.")).toBeInTheDocument();
+    expect(screen.getByText("No decisions due.")).toBeInTheDocument();
     expect(screen.getByTestId("summary")).toHaveTextContent("0 All clear clear");
   });
 
@@ -1683,7 +1683,7 @@ describe("Needs you pane", () => {
       await emit(boardState({ cards: [] }));
       const tile = screen.getByRole("article");
       expect(tile).toHaveAttribute("data-stale");
-      expect(screen.queryByText("All clear.")).toBeNull();
+      expect(screen.queryByText("No decisions due.")).toBeNull();
       await user.click(screen.getByRole("button", { name: "Stop dictating" }));
       await act(async () => v.flushed());
       await tick(0);
@@ -1695,7 +1695,7 @@ describe("Needs you pane", () => {
       await user.click(within(tile).getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("article")).toBeNull();
       await away(user);
-      expect(screen.getByText("All clear.")).toBeInTheDocument();
+      expect(screen.getByText("No decisions due.")).toBeInTheDocument();
       expect(screen.getByRole("list", { name: "Kept drafts" })).toHaveTextContent("“hold for now”");
     });
 
@@ -1781,7 +1781,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await emit(boardState({ rev: 2, cards: [] }));
     await away(user);
-    expect(screen.getByText("All clear.")).toBeInTheDocument();
+    expect(screen.getByText("No decisions due.")).toBeInTheDocument();
     await tick(5000);
     expect(api.answerCard).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("c1 was resolved elsewhere. Nothing was sent. Your reply was \u201cmerge\u201d.");
@@ -1858,7 +1858,7 @@ describe("Needs you pane", () => {
     within(notice).getByRole("button", { name: "Dismiss this notice" }).focus();
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("All clear.").closest("p")).toHaveFocus();
+    expect(screen.getByText("No decisions due.").closest("p")).toHaveFocus();
     expect(screen.getByTestId("summary")).toHaveTextContent("0 All clear clear");
   });
 

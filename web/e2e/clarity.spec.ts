@@ -83,6 +83,19 @@ const statusOf = (page: Page, rows: string, id: "init" | "group") =>
     id,
   );
 
+test("keeps both investigations and full progress beside their actions", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop stack");
+  await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1440, height: 900 });
+  const rows = page.locator("[data-pane=initiatives] [data-inv]");
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) {
+    const meter = row.locator(".ini-inv-progress .ini-txt");
+    await expect(meter).toBeInViewport({ ratio: 1 });
+    expect(await meter.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
+    for (const button of await row.getByRole("button").all()) await expect(button).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test("gives each project one status in every view", async ({ page, isMobile }) => {
   test.skip(isMobile, "reads the desktop views side by side");
   const board = loadBoard(asksFor(6));

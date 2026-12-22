@@ -69,7 +69,7 @@ describe("Needs you in Glance", () => {
     const { user } = await mount(boardState({ cards: [snoozed("s1", "widgets#12"), snoozed("s2", "widgets#13")] }));
     expect(line()).toHaveTextContent("Nothing needs you now2 snoozed");
     expect(within(line()).getByRole("status")).toHaveClass("all-clear");
-    expect(screen.queryByText("All clear.")).toBeNull();
+    expect(screen.queryByText("No decisions due.")).toBeNull();
     const more = within(line()).getByRole("button", { name: "2 snoozed" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     await user.click(more);

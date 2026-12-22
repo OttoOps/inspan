@@ -365,7 +365,7 @@ function SearchIcon() {
   );
 }
 
-export function FilterBar({ includeRollups = false }: { includeRollups?: boolean }) {
+export function FilterBar({ includeRollups = false, glance = false }: { includeRollups?: boolean; glance?: boolean }) {
   const ctl = useFilterController();
   const s = useFilterState();
   const board = useBoard((x) => x.board);
@@ -499,7 +499,8 @@ export function FilterBar({ includeRollups = false }: { includeRollups?: boolean
             type="search"
             className="fb-q"
             data-reload-safe=""
-            placeholder="Search tickets, cards and activity (/)"
+            placeholder={glance ? "Search tickets, cards and activity (/)" : "Search board (/)"}
+            title="Search tickets, cards and activity"
             aria-label="Search the board"
             aria-keyshortcuts="/"
             autoComplete="off"

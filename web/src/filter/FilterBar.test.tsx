@@ -65,7 +65,7 @@ describe("FilterBar", () => {
 
   it("shows the search box the old board had", async () => {
     await mount();
-    expect(search()).toHaveAttribute("placeholder", "Search tickets, cards and activity (/)");
+    expect(search()).toHaveAttribute("placeholder", "Search board (/)");
     expect(screen.getByRole("search", { name: "Filter the board" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Context: All$/ })).toBeInTheDocument();
   });

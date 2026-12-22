@@ -807,7 +807,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
           {canEdit && !focusOn ? <span ref={setGlanceSlot} className="glance-slot" /> : null}
         </TopBar>
         <Telemetry onNeedsJump={onNeedsJump} onQueue={onQueue}>
-          <FilterBar includeRollups={bucket === "phone" || dashboard} />
+          <FilterBar includeRollups={bucket === "phone" || dashboard} glance={dashboard} />
         </Telemetry>
         <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={paneOffline ? "true" : undefined}>
           {solo ? (

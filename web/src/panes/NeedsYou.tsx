@@ -2662,7 +2662,7 @@ export function NeedsYou() {
         ) : (
           <p className="all-clear" role="status" tabIndex={-1} {...freeMark}>
             <Icon name="clear" small />
-            <span className="all-clear-text">All clear.</span>
+            <span className="all-clear-text">No decisions due.</span>
           </p>
         )}
         {!glance && !slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}

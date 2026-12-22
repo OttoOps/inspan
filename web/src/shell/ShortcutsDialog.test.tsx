@@ -207,7 +207,7 @@ describe("the card, chord and list keys", () => {
     fireEvent.keyDown(document.body, { key: "r" });
     fireEvent.pointerEnter(document.querySelector('[data-pane="needs"] .nc-list')!);
     await emit(boardState({ rev: 3, cards: [...cards.slice(0, 3), blocker] }));
-    const search = screen.getByPlaceholderText("Search tickets, cards and activity (/)");
+    const search = screen.getByPlaceholderText("Search board (/)");
     act(() => search.focus());
     await drainFrames();
     expect(search).toHaveFocus();
@@ -233,7 +233,7 @@ describe("the card, chord and list keys", () => {
     await renderApp(three());
     act(() => tile("c1").focus());
     act(() => (document.activeElement as HTMLElement).blur());
-    await user.click(screen.getByPlaceholderText("Search tickets, cards and activity (/)"));
+    await user.click(screen.getByPlaceholderText("Search board (/)"));
     await user.keyboard("widgets#13");
     await wait(QUERY_DELAY_MS);
     expect(tile("c1")).toBeNull();
@@ -311,7 +311,7 @@ describe("the card, chord and list keys", () => {
     act(() => within(tile("c3")).getAllByRole("button")[0]?.focus());
     await user.keyboard("{Escape}");
     expect(tile("c3")).toHaveFocus();
-    act(() => screen.getByPlaceholderText("Search tickets, cards and activity (/)").focus());
+    act(() => screen.getByPlaceholderText("Search board (/)").focus());
     await user.keyboard("{Escape}");
     expect(tile("c1")).toHaveFocus();
   });
