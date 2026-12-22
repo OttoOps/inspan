@@ -23,6 +23,7 @@ import { ModelPickers } from "./ModelPickers";
 import { useSettings } from "./SettingsProvider";
 import { stashPut, stashTake, useAuthStash, type ConfStash } from "./stash";
 import { TypesafeKey } from "./TypesafeKey";
+import { ComponentPanel } from "./ComponentPanel";
 import { Unridden } from "./Unridden";
 import { WorkflowSlots } from "./WorkflowSlots";
 import "./settings.css";
@@ -541,6 +542,7 @@ export function SettingsDialog() {
                     <p className="meta">{m.data ? "This file can't be edited here." : "Loading settings..."}</p>
                   )}
                 </div>
+                {sec === "components" && sec === tab && open ? <ComponentPanel choose={choose} /> : null}
                 {sec === "decisions" && sec === tab ? <Unridden active={open} local={getAt(m.draft ?? undefined, ["decisions", "provider"]) === "unridden"} /> : null}
               </section>
             ))}

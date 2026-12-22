@@ -514,3 +514,26 @@ async fn saving_automatic_updates_answers_the_offer_and_a_failed_save_does_not()
     assert!(!s.h.app.config().auto_update);
     assert_eq!(offer(&s).await, Value::Null);
 }
+
+#[tokio::test]
+async fn component_checks_obey_consent_and_do_not_start_updates() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = start(H::build(vec![], Config { update_check: false, ..Config::default() })).await;
+    with_updater(&s.h, state_dir(&s.h), launcher.clone());
+    let route = "/api/settings/components";
+    let view = s.get(route).await;
+    assert_eq!(view["checksEnabled"], false);
+    assert_eq!(view["components"].as_array().unwrap().len(), 3);
+    assert_eq!(view["components"][0]["installed"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(view["components"][1]["required"], inspan::unridden_pins::Manifest::pinned().runtime.version);
+    for item in view["components"].as_array().unwrap() {
+        assert!(item["latest"].is_null());
+        assert_eq!(item["action"], "unavailable");
+    }
+    let check = "/api/settings/components/check";
+    assert_eq!(s.post(check, json!({}), None, None).await.status(), 403);
+    let checked = s.post(check, json!({}), Some(&s.csrf()), None).await;
+    assert_eq!(checked.status(), 200);
+    assert_eq!(checked.json::<Value>().await.unwrap(), view);
+    assert!(launcher.jobs().is_empty());
+}

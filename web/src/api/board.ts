@@ -15,6 +15,7 @@ import type { SettingsBody } from "./generated/SettingsBody";
 import type { SettingsView } from "./generated/SettingsView";
 import type { TypesafeKeyStatus } from "./generated/TypesafeKeyStatus";
 import type { TypesafeKeyTest } from "./generated/TypesafeKeyTest";
+import type { Components } from "./generated/Components";
 import type { UnriddenStatus } from "./generated/UnriddenStatus";
 import type { UnriddenTest } from "./generated/UnriddenTest";
 import type { UnriddenWorker } from "./generated/UnriddenWorker";
@@ -461,6 +462,9 @@ export interface BoardApi {
   putTypesafeKey(key: string): Promise<TypesafeKeyStatus>;
   clearTypesafeKey(): Promise<TypesafeKeyStatus>;
   testTypesafeKey(): Promise<TypesafeKeyTest>;
+  components(options?: RequestOptions): Promise<Components>;
+  checkComponents(options?: RequestOptions): Promise<Components>;
+  updateInspan(version: string): Promise<UpdateStarted>;
   unridden(options?: RequestOptions): Promise<UnriddenStatus>;
   installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
   cancelUnridden(job: string): Promise<UnriddenStatus>;
@@ -551,6 +555,9 @@ export function createBoardApi(http: HttpClient): BoardApi {
     putTypesafeKey: (key) => http.request<TypesafeKeyStatus>("PUT", "/api/settings/typesafe-key", { body: { key } }),
     clearTypesafeKey: () => http.request<TypesafeKeyStatus>("DELETE", "/api/settings/typesafe-key"),
     testTypesafeKey: () => http.request<TypesafeKeyTest>("POST", "/api/settings/typesafe-key/test"),
+    components: (options) => http.get<Components>("/api/settings/components", options),
+    checkComponents: (options) => http.request<Components>("POST", "/api/settings/components/check", { ...options, body: {} }),
+    updateInspan: (version) => http.request<UpdateStarted>("POST", "/api/settings/components/inspan", { body: { version } }),
     unridden: (options) => http.get<UnriddenStatus>("/api/settings/unridden", options),
     installUnridden: (model, quant) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/install", { body: { model, quant } }),
     cancelUnridden: (job) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/cancel", { body: { job } }),

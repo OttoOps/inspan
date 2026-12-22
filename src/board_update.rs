@@ -499,15 +499,37 @@ impl Wf {
     }
 
     pub(crate) async fn start(&self, automatic: Option<&Version>) -> Result<UpdateProgress, Box<StartRefused>> {
+        self.launch_update(automatic, None).await
+    }
+
+    pub(crate) async fn start_selected(&self, selected: &Version) -> Result<UpdateProgress, Box<StartRefused>> {
+        self.launch_update(None, Some(selected)).await
+    }
+
+    async fn launch_update(
+        &self,
+        automatic: Option<&Version>,
+        selected: Option<&Version>,
+    ) -> Result<UpdateProgress, Box<StartRefused>> {
         let u = self.updater().ok_or_else(|| Box::new(StartRefused::Unavailable))?;
         let shown = |p: Option<UpdateProgress>| p.map(|p| self.public(p));
         let Ok(_gate) = u.gate.try_lock() else {
             return Err(Box::new(StartRefused::Busy(shown(progress(&u.state_dir)))));
         };
         let dir = &u.state_dir;
+        if let Some(version) = selected
+            && !self.component_offered(version)
+        {
+            return Err(Box::new(StartRefused::Failed("Check again and review the current release.".into(), None)));
+        }
         if automatic.is_none()
             && let Some(p) = progress(dir).filter(|p| p.automatic && p.stage == UpdateStage::Waiting)
         {
+            if let Some(version) = selected
+                && p.to.as_deref() != Some(&version.to_string())
+            {
+                return Err(Box::new(StartRefused::Busy(shown(Some(p)))));
+            }
             self.auto.stop_waiting(&p.id);
             return Ok(self.public(p));
         }
@@ -532,7 +554,7 @@ impl Wf {
                 crate::auto_update::record_attempt(dir, v).map_err(failed)?;
                 Some(v.clone())
             }
-            None => self.release.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            None => selected.cloned().or_else(|| self.release.lock().unwrap_or_else(|e| e.into_inner()).clone()),
         };
         let to = to.filter(|v| *v > Version::current()).map(|v| v.to_string());
         let mut started = UpdateProgress::new(UpdateStage::Started, to);
@@ -541,7 +563,13 @@ impl Wf {
         drop(lock);
         self.changed();
         self.watch_update();
-        let job = UpdateJob::new(u.exe.clone(), dir.clone(), u.port, &started.id, started.automatic);
+        let mut job = UpdateJob::new(u.exe.clone(), dir.clone(), u.port, &started.id, started.automatic);
+        if let Some(version) = selected {
+            job.args.extend(["--version".into(), version.tag()]);
+            if !job.args.iter().any(|a| a == "--strict-provenance") {
+                job.args.push("--strict-provenance".into());
+            }
+        }
         let launched = match tokio::time::timeout(LAUNCH_DEADLINE, u.launcher.launch(&job)).await {
             Ok(r) => r,
             Err(_) => Err(anyhow::anyhow!("the service manager did not answer in {}s", LAUNCH_DEADLINE.as_secs())),
