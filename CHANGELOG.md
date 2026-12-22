@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0](https://github.com/OttoOps/inspan/compare/v1.2.0...v1.3.0) - 2026-12-22
+
+### Added
+
+- *(board)* show code and quotes in full messages
+- *(board)* redesign full message reading room
+
+### Fixed
+
+- *(board)* wrap long code lines on phones
+- *(board)* keep Full message's answers in view
+
+### Other
+
+- speed up release builds (ADR-0106)
+- measure done notices once they settle
+- compare settled sizes in whole pixels
+- describe the new full message dialog
+
 ## [1.2.0](https://github.com/OttoOps/inspan/compare/v1.1.0...v1.2.0) - 2026-12-22
 
 ### Added
