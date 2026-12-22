@@ -224,7 +224,7 @@ describe("Full message from the drawer", () => {
     await user.click(screen.getByRole("button", { name: "Open full message" }));
     const dialog = await screen.findByRole("dialog", { name: "widgets#12" });
     await vi.waitFor(() => expect(dialog.querySelector("blockquote")).not.toBeNull());
-    expect(dialog.querySelector("figure.fm-code-block pre code")).toHaveTextContent('"batchSize": 250');
+    expect(dialog.querySelector("figure.md-code pre code")).toHaveTextContent('"batchSize": 250');
     const reader = dialog.querySelector(".fm-reader")!;
     expect(reader).not.toHaveTextContent('"retry":');
     expect(reader).not.toHaveTextContent('"drop":');
@@ -233,7 +233,7 @@ describe("Full message from the drawer", () => {
     expect(call).not.toHaveTextContent("relaunches the worker -");
   });
 
-  it("shows Drop ticket cleanly and preserves a reply draft across close and reopen", async () => {
+  it("shows Drop ticket cleanly and writes a reply in the card's own box", async () => {
     const user = userEvent.setup();
     const sources = fakeEventSources();
     const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), message: vi.fn(async () => ({}) as never) });
@@ -253,13 +253,14 @@ describe("Full message from the drawer", () => {
     await vi.waitFor(() => expect(within(dialog).getByText("no message body")).toBeInTheDocument());
     expect(within(dialog).getByRole("button", { name: "drop, reply to c1 widgets#12" })).toHaveTextContent("Drop ticket");
     expect(dialog).not.toHaveTextContent(' - "retry":');
-    await user.click(within(dialog).getByRole("button", { name: "Reply" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Reply to c1 widgets#12" }), "Hold until noon");
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(within(dialog).getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+    expect(screen.queryByRole("dialog", { name: "widgets#12" })).toBeNull();
+    const box = await screen.findByPlaceholderText(/reply|answer/i);
+    await vi.waitFor(() => expect(box).toHaveFocus());
+    await user.type(box, "Hold until noon");
     await user.click(open);
     dialog = await screen.findByRole("dialog", { name: "widgets#12" });
-    expect(within(dialog).getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveValue("Hold until noon");
-    expect(within(dialog).getByText("Draft saved")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Reply in your own words to c1 widgets#12" })).toHaveTextContent("Finish your reply");
   });
 
   it("stays compact when there is nothing more to read beyond the card", async () => {

@@ -3,6 +3,7 @@ import { useOptionalBoardStore } from "../store/react";
 import { mdPlain, type Block, type Line, type ListBlock } from "./markdown";
 import { safeUrl } from "./needs";
 import { RefTok } from "./RefChip";
+import "./markdown.css";
 
 function MdLink({ href, children }: { href: string; children: ReactNode }) {
   const store = useOptionalBoardStore();
@@ -221,6 +222,21 @@ export function Markdown({ blocks, kv = false, className }: { blocks: Block[]; k
         </h4>
       );
     if (b.t === "table") return <Table key={i} b={b} />;
+    if (b.t === "code")
+      return (
+        <figure key={i} className="md-code">
+          {b.lang ? <figcaption>{b.lang}</figcaption> : null}
+          <pre tabIndex={0}>
+            <code>{b.lines.join("\n")}</code>
+          </pre>
+        </figure>
+      );
+    if (b.t === "quote")
+      return (
+        <blockquote key={i} className="md-quote">
+          <Markdown blocks={b.blocks} kv={kv} className={className} />
+        </blockquote>
+      );
     if (b.t === "p")
       return (
         <p key={i}>

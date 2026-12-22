@@ -1,6 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { mergePr, parseAsk, tilePr } from "./needs";
-import { actionText, askAt, askCovered, gateBody, gateParts, mdBlocks, mdPlain, mdTableRows, optWhy, requestText, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
+import { actionText, askAt, askCovered, gateBody, gateParts, mdBlocks, mdPlain, mdTableRows, optWhy, requestText, TABLE_MAX_COLS, TABLE_MAX_ROWS, type Block } from "./markdown";
+
+const shape = (b: Block): unknown =>
+  b.t === "code" ? { code: b.lines, lang: b.lang } : b.t === "quote" ? { quote: b.blocks.map(shape) } : b.t === "p" || b.t === "h" ? b.lines.map(mdPlain).join("|") : b.t === "table" ? "table" : b.items.map((it) => it.map(mdPlain).join("|"));
+
+describe("mdBlocks code and quotes", () => {
+  it("keeps a fenced block as it was written", () => {
+    expect(mdBlocks('Before\n```json\n{\n  "a": 1\n\n- "retry": no\n```\nAfter').map(shape)).toEqual(["Before", { code: ["{", '  "a": 1', "", '- "retry": no'], lang: "json" }, "After"]);
+    expect(mdBlocks("~~~\n```\nx\n~~~").map(shape)).toEqual([{ code: ["```", "x"], lang: "" }]);
+    expect(mdBlocks("1. one\n   ```\n   x\n   ```\n2. two").map(shape)).toEqual([["one"], { code: ["x"], lang: "" }, ["two"]]);
+  });
+
+  it("reads on after a fence that never closes, unless the text was cut", () => {
+    expect(mdBlocks("```\nlog\n\nMerge it?").map(shape)).toEqual(["```|log", "Merge it?"]);
+    expect(mdBlocks("Log:\n```\nline 1", true).map(shape)).toEqual(["Log:", { code: ["line 1"], lang: "" }]);
+  });
+
+  it("nests quotes to a limit", () => {
+    expect(mdBlocks("> Queue full\n> - shard 2\n\nNext").map(shape)).toEqual([{ quote: ["Queue full", ["shard 2"]] }, "Next"]);
+    expect(() => mdBlocks(">".repeat(50_000) + " deep")).not.toThrow();
+  });
+
+  it("never takes an answer or the question from code", () => {
+    const parts = gateParts(["retry", "drop"], '```\n- "retry": from the log\n```\n- "retry": relaunches the worker');
+    expect(parts.why[0]?.map(mdPlain)).toEqual(["relaunches the worker"]);
+    expect(parts.blocks.map(shape)).toEqual([{ code: ['- "retry": from the log'], lang: "" }]);
+  });
+});
 
 describe("mdBlocks inline work", () => {
   it("parses long hostile lines in linear time", () => {
