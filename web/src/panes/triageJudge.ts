@@ -1,20 +1,32 @@
+import { cardThread } from "../api/board";
 import type { Capacity } from "../api/generated/Capacity";
 import type { NewIssueView } from "../api/generated/NewIssueView";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import { taskTitle } from "./glanceBrief";
 import { minsSince } from "./initiatives";
-import { coversOf, newAt, newLabels } from "./newIssues";
+import { coversOf, newAt, newLabels, type NewBy, type NewGroup } from "./newIssues";
 import type { ReportKind } from "./sense";
-import { ticketState, titleOf, type Ticket } from "./tickets";
+import { ticketState, titleOf, type Ticket, type TicketState } from "./tickets";
 
 export type SeverityTier = 0 | 1 | 2 | 3;
 
 export interface SeverityInfo {
   kind: ReportKind;
   tier: SeverityTier;
+  cueRank: number;
   inferred: boolean;
   cue: string | null;
   shortCue: string | null;
+  matchedText: string | null;
   reason: string;
+  plainReason: string;
+}
+
+export interface GroupMarkCounts {
+  risky: number;
+  broken: number;
+  improvement: number;
+  upkeep: number;
 }
 
 export type AgeBand = "fresh" | "recent" | "aging" | "stale";
@@ -35,10 +47,38 @@ export interface DuplicateCluster {
   sharedPrefix: string | null;
 }
 
+export interface OpenPrSummary {
+  number: number;
+  verdict: string | null;
+}
+
 export interface RelatedTicket {
   ticket: Ticket;
+  state: TicketState;
   running: boolean;
   shared: string[];
+  sharedWords: string[];
+  matchedIn: "title" | "note" | "both";
+  openPrs: OpenPrSummary[];
+  latestHead: string | null;
+  latestIso: string | null;
+  workerCount: number;
+}
+
+export interface RepoAttentionTicket {
+  ticket: Ticket;
+  state: "fail" | "need";
+}
+
+export interface RepoPulse {
+  running: number;
+  needsYou: number;
+  blocked: number;
+  open: number;
+  attention: RepoAttentionTicket[];
+  attentionBlocked: number;
+  attentionNeedsYou: number;
+  otherReports: NewIssueView[];
 }
 
 export interface LaunchRoom {
@@ -51,6 +91,7 @@ export interface LaunchRoom {
   execFree: number;
   running: number;
   tone: "ok" | "tight" | "full";
+  verdict: string;
   short: string;
   detail: string;
 }
@@ -59,12 +100,12 @@ const DAY_MINS = 24 * 60;
 const STALE_MINS = 7 * DAY_MINS;
 const AGING_MINS = 4 * DAY_MINS;
 
-const SEVERE_PATTERNS: ReadonlyArray<readonly [RegExp, string, string]> = [
-  [/\b(deletes?|data\s+loss|corrupt(?:s|ed|ion)?|wipes?|overwrites?)\b/i, "mentions data loss", "deletes data"],
-  [/\b(crash(?:es|ed|ing)?|panic(?:s|ked)?|deadlock(?:s|ed)?|oom)\b/i, "mentions crash", "crash"],
-  [/\b(loops?|infinite|hangs?|freez(?:es?|ing))\b/i, "mentions hang or loop", "loops"],
-  [/\b(security|vuln(?:erability)?|auth(?:entication|orization)?\s+bypass|leak(?:s|ed|ing)?\s+(?:token|secret|key))\b/i, "mentions security", "security"],
-  [/\b(billing|invoice(?:s)?|checkout|payment(?:s)?)\b/i, "mentions billing or checkout", "billing"],
+const SEVERE_PATTERNS: ReadonlyArray<readonly [RegExp, string, string, number]> = [
+  [/\b(deletes?|data\s+loss|corrupt(?:s|ed|ion)?|wipes?|overwrites?)\b/i, "mentions data loss", "data loss?", 5],
+  [/\b(security|vuln(?:erability)?|auth(?:entication|orization)?\s+bypass|leak(?:s|ed|ing)?\s+(?:token|secret|key))\b/i, "mentions security", "security?", 4],
+  [/\b(crash(?:es|ed|ing)?|panic(?:s|ked)?|deadlock(?:s|ed)?|oom)\b/i, "mentions crash", "crash?", 3],
+  [/\b(loops?|infinite|hangs?|freez(?:es?|ing))\b/i, "mentions hang or loop", "loops?", 2],
+  [/\b(billing|invoice(?:s)?|checkout|payment(?:s)?)\b/i, "mentions billing or checkout", "billing?", 1],
 ];
 
 const BROKEN_RE =
@@ -191,6 +232,22 @@ export function contentStems(text: string | null | undefined, exclude?: Readonly
   return out;
 }
 
+function surfaceWordsForStems(text: string | null | undefined, wanted: ReadonlySet<string>): string[] {
+  if (!text || !wanted.size) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of text.matchAll(/[A-Za-z0-9]+/g)) {
+    const raw = m[0];
+    const lower = raw.toLowerCase();
+    const s = stem(lower);
+    if ((wanted.has(s) || wanted.has(lower)) && !seen.has(lower)) {
+      seen.add(lower);
+      out.push(raw);
+    }
+  }
+  return out;
+}
+
 export function severityOf(i: NewIssueView, senseKind?: ReportKind | null): SeverityInfo {
   const title = taskTitle(i.title ?? "");
   const handled = i.dismissed || i.disposition === "closed" || i.disposition === "routed" || coversOf(i).length > 0;
@@ -211,36 +268,96 @@ export function severityOf(i: NewIssueView, senseKind?: ReportKind | null): Seve
 
   let cue: string | null = null;
   let shortCue: string | null = null;
+  let matchedText: string | null = null;
+  let cueRank = 0;
   if (i.reason === "reopened") {
     cue = "reopened on GitHub";
     shortCue = "reopened";
+    cueRank = 6;
   } else if (kind === "broken") {
-    for (const [re, label, tag] of SEVERE_PATTERNS) {
-      if (re.test(title)) {
+    for (const [re, label, tag, rank] of SEVERE_PATTERNS) {
+      const m = re.exec(title);
+      if (m) {
         cue = label;
         shortCue = tag;
+        matchedText = m[0];
+        cueRank = rank;
         break;
       }
     }
+    if (!matchedText) {
+      const m = BROKEN_RE.exec(title);
+      if (m) matchedText = m[0];
+    }
+  } else if (kind === "upkeep") {
+    const m = UPKEEP_RE.exec(title);
+    if (m) matchedText = m[0];
   }
 
   if (handled) {
-    const word = i.disposition === "closed" ? "Closed" : i.disposition === "routed" || coversOf(i).length > 0 ? "Covered" : "Dismissed";
-    return { kind, tier: 0, inferred, cue: null, shortCue: null, reason: word };
+    const word = i.dismissed ? "Dismissed" : i.disposition === "closed" ? "Closed" : i.disposition === "routed" ? "Covered" : "Maybe done already";
+    return { kind, tier: 0, cueRank: 0, inferred, cue: null, shortCue: null, matchedText: null, reason: word, plainReason: word };
   }
 
   if (kind === "broken") {
     const tier: SeverityTier = cue ? 3 : 2;
     const src = inferred ? "Title suggests broken" : "Broken";
-    return { kind, tier, inferred, cue, shortCue, reason: cue ? `${src} · ${cue}` : src };
+    const reason = cue ? `${src} · ${cue}` : src;
+    const plainReason =
+      i.reason === "reopened"
+        ? "Reopened on GitHub after a prior close"
+        : matchedText
+          ? `Looks broken: the title says "${matchedText}"`
+          : "Looks broken from its title";
+    return { kind, tier, cueRank, inferred, cue, shortCue, matchedText, reason, plainReason };
   }
   if (i.reason === "reopened") {
-    return { kind, tier: 3, inferred, cue, shortCue, reason: "Reopened on GitHub" };
+    return {
+      kind,
+      tier: 3,
+      cueRank: 6,
+      inferred,
+      cue,
+      shortCue,
+      matchedText: null,
+      reason: "Reopened on GitHub",
+      plainReason: "Reopened on GitHub after a prior close",
+    };
   }
   if (kind === "upkeep") {
-    return { kind, tier: 0, inferred, cue: null, shortCue: null, reason: inferred ? "Title suggests upkeep" : "Upkeep" };
+    const reason = inferred ? "Title suggests upkeep" : "Upkeep";
+    const plainReason = matchedText ? `Looks like upkeep: the title says "${matchedText}"` : "Looks like upkeep from its title";
+    return { kind, tier: 0, cueRank: 0, inferred, cue: null, shortCue: null, matchedText, reason, plainReason };
   }
-  return { kind, tier: 1, inferred, cue: null, shortCue: null, reason: "Improvement" };
+  return {
+    kind,
+    tier: 1,
+    cueRank: 0,
+    inferred,
+    cue: null,
+    shortCue: null,
+    matchedText: null,
+    reason: "Improvement",
+    plainReason: "Looks like an improvement from its title",
+  };
+}
+
+export function reasonTooltip(info: SeverityInfo, senseBy?: string | null): string {
+  const kindWord = info.kind === "broken" ? "broken" : info.kind === "upkeep" ? "upkeep" : "an improvement";
+  if (!info.inferred && senseBy) return `Sorted as ${kindWord} by ${senseBy} from the title (guess)`;
+  return `Guessed as ${kindWord} from the title wording`;
+}
+
+export function groupMarkCounts(rows: readonly NewIssueView[], kinds?: Readonly<Record<string, ReportKind>>): GroupMarkCounts {
+  const out: GroupMarkCounts = { risky: 0, broken: 0, improvement: 0, upkeep: 0 };
+  for (const r of rows) {
+    const sev = severityOf(r, kinds?.[r.id]);
+    if (sev.tier === 3) out.risky++;
+    else if (sev.tier === 2) out.broken++;
+    else if (sev.tier === 1) out.improvement++;
+    else out.upkeep++;
+  }
+  return out;
 }
 
 export function ageShapeOf(iso: string | null | undefined, now: number): AgeShape {
@@ -358,6 +475,20 @@ export function clusterSimilar(rows: readonly NewIssueView[]): ClusterIndex {
   return { byIssue, clusters };
 }
 
+function compareSeverity(a: NewIssueView, b: NewIssueView, kinds?: Readonly<Record<string, ReportKind>>): number {
+  const sa = severityOf(a, kinds?.[a.id]);
+  const sb = severityOf(b, kinds?.[b.id]);
+  if (sa.tier !== sb.tier) return sb.tier - sa.tier;
+  if (sa.cueRank !== sb.cueRank) return sb.cueRank - sa.cueRank;
+  const la = newLabels(a);
+  const lb = newLabels(b);
+  if (a.disposition === "triage" || b.disposition === "triage") {
+    const actionableDiff = Number(lb.primary !== "none") - Number(la.primary !== "none");
+    if (actionableDiff !== 0) return actionableDiff;
+  }
+  return 0;
+}
+
 export function arrangeGroupRows(
   rows: readonly NewIssueView[],
   opts: {
@@ -370,16 +501,7 @@ export function arrangeGroupRows(
   const { clusters, prioritize, kinds } = opts;
   const base = [...rows];
   if (prioritize) {
-    base.sort((a, b) => {
-      const la = newLabels(a);
-      const lb = newLabels(b);
-      const sa = severityOf(a, kinds?.[a.id]);
-      const sb = severityOf(b, kinds?.[b.id]);
-      const actionableDiff = Number(la.primary !== "none") - Number(lb.primary !== "none");
-      if (actionableDiff !== 0) return -actionableDiff;
-      if (sa.tier !== sb.tier) return sb.tier - sa.tier;
-      return newAt(b) - newAt(a);
-    });
+    base.sort((a, b) => compareSeverity(a, b, kinds) || newAt(b) - newAt(a));
   }
   if (!clusters.clusters.length) return base;
   const inGroup = new Set(base.map((r) => r.id));
@@ -401,9 +523,82 @@ export function arrangeGroupRows(
   return out;
 }
 
-const GENERIC_OVERLAP = new Set(["issue", "report", "status", "result", "control", "dialog", "option", "setting", "settings", "worker", "queue", "change", "update", "state", "mode"]);
+export function arrangeGroups(
+  groups: readonly NewGroup[],
+  opts: {
+    by: NewBy;
+    clusters: ClusterIndex;
+    kinds?: Readonly<Record<string, ReportKind>>;
+    now: number;
+  },
+): NewGroup[] {
+  const { by, clusters, kinds, now } = opts;
+  if (by === "newest") return [...groups];
+  const arranged = groups.map((g) => ({
+    ...g,
+    rows: arrangeGroupRows(g.rows, { clusters, prioritize: true, kinds, now }),
+  }));
+  if (by === "kind") return arranged;
+  return arranged.sort((a, b) => {
+    const wa = a.rows[0];
+    const wb = b.rows[0];
+    if (wa && wb) {
+      const sevDiff = compareSeverity(wa, wb, kinds);
+      if (sevDiff !== 0) return sevDiff;
+    }
+    if (b.rows.length !== a.rows.length) return b.rows.length - a.rows.length;
+    return a.name.localeCompare(b.name);
+  });
+}
 
-export function relatedWorkOf(i: NewIssueView, tickets: readonly Ticket[]): RelatedTicket[] {
+const GENERIC_OVERLAP = new Set([
+  "issue",
+  "report",
+  "status",
+  "result",
+  "control",
+  "dialog",
+  "option",
+  "setting",
+  "settings",
+  "worker",
+  "queue",
+  "change",
+  "update",
+  "state",
+  "mode",
+  "test",
+  "tests",
+]);
+
+function openPrsOf(t: Ticket): OpenPrSummary[] {
+  const seen = new Set<number>();
+  const out: OpenPrSummary[] = [];
+  const add = (pr: { number?: number | null; state?: string | null; verdict?: string | null } | null | undefined) => {
+    if (!pr?.number || seen.has(pr.number)) return;
+    if (pr.state === "merged" || pr.state === "closed") return;
+    seen.add(pr.number);
+    out.push({ number: pr.number, verdict: pr.verdict ?? pr.state ?? null });
+  };
+  add(t.pr);
+  for (const w of t.workers ?? []) {
+    if (!w.done) add(w.pr);
+  }
+  return out;
+}
+
+function cardsForTicket(t: Ticket, cards: readonly PlacedCard[]): PlacedCard[] {
+  if (!cards.length || !t.thread) return [];
+  return cards.filter((c) => !c.resolved && (cardThread(c) === t.thread || c.ticket === t.thread));
+}
+
+function effectiveTicketState(t: Ticket, cards: readonly PlacedCard[]): TicketState {
+  const tCards = cardsForTicket(t, cards);
+  if (tCards.some((c) => c.kind === "blocker")) return "fail";
+  return ticketState(t, tCards);
+}
+
+export function relatedWorkOf(i: NewIssueView, tickets: readonly Ticket[], cards: readonly PlacedCard[] = []): RelatedTicket[] {
   if (!i.repo || !i.title || i.dismissed || i.disposition === "closed") return [];
   const skip = new Set([...repoParts(i.repo), ...GENERIC_OVERLAP]);
   const want = new Set(contentStems(i.title, skip));
@@ -413,28 +608,76 @@ export function relatedWorkOf(i: NewIssueView, tickets: readonly Ticket[]): Rela
     if (t.done || t.status === "done") continue;
     if (t.repo !== i.repo) continue;
     if (t.issue && i.label && t.issue.toLowerCase().endsWith(i.label.toLowerCase())) continue;
-    const tStems = contentStems(titleOf(t), skip);
-    const shared = tStems.filter((s) => want.has(s));
+    const tTitle = titleOf(t);
+    const titleShared = contentStems(tTitle, skip).filter((s) => want.has(s));
+    const noteHead = t.latest?.head ?? null;
+    const noteShared = noteHead ? contentStems(noteHead, skip).filter((s) => want.has(s)) : [];
+    const shared = [...new Set([...titleShared, ...noteShared])];
     if (!shared.length) continue;
-    const st = ticketState(t, []);
-    const running = st === "run" || st === "launch";
-    out.push({ ticket: t, running, shared });
+    const matchedIn: RelatedTicket["matchedIn"] = titleShared.length && noteShared.length ? "both" : titleShared.length ? "title" : "note";
+    const state = effectiveTicketState(t, cards);
+    const running = state === "run" || state === "launch";
+    const sharedSet = new Set(shared);
+    const sharedWords = surfaceWordsForStems(tTitle, sharedSet);
+    const workerCount = (t.workers ?? []).filter((w) => !w.done).length;
+    out.push({
+      ticket: t,
+      state,
+      running,
+      shared,
+      sharedWords: sharedWords.length ? sharedWords : shared,
+      matchedIn,
+      openPrs: openPrsOf(t),
+      latestHead: noteHead,
+      latestIso: t.latest?.iso ?? t.lastProgressAt ?? null,
+      workerCount,
+    });
   }
-  out.sort((a, b) => Number(b.running) - Number(a.running) || b.shared.length - a.shared.length || a.ticket.label.localeCompare(b.ticket.label));
+  out.sort(
+    (a, b) =>
+      Number(b.running) - Number(a.running) ||
+      Number(b.state === "need" || b.state === "fail") - Number(a.state === "need" || a.state === "fail") ||
+      b.shared.length - a.shared.length ||
+      a.ticket.label.localeCompare(b.ticket.label),
+  );
   return out;
 }
 
-export function repoActiveCounts(repo: string | null | undefined, tickets: readonly Ticket[]): { running: number; open: number } {
-  if (!repo) return { running: 0, open: 0 };
+export function repoPulseOf(
+  repo: string | null | undefined,
+  tickets: readonly Ticket[],
+  cards: readonly PlacedCard[],
+  reports: readonly NewIssueView[],
+  excludeId: string,
+  excludeTicketThreads?: ReadonlySet<string>,
+): RepoPulse {
+  if (!repo) {
+    return { running: 0, needsYou: 0, blocked: 0, open: 0, attention: [], attentionBlocked: 0, attentionNeedsYou: 0, otherReports: [] };
+  }
   let running = 0;
+  let needsYou = 0;
+  let blocked = 0;
   let open = 0;
+  const attention: RepoAttentionTicket[] = [];
   for (const t of tickets) {
     if (t.done || t.status === "done" || t.repo !== repo) continue;
     open++;
-    const st = ticketState(t, []);
-    if (st === "run" || st === "launch") running++;
+    const st = effectiveTicketState(t, cards);
+    if (st === "fail") {
+      blocked++;
+      if (!t.thread || !excludeTicketThreads?.has(t.thread)) attention.push({ ticket: t, state: "fail" });
+    } else if (st === "need") {
+      needsYou++;
+      if (!t.thread || !excludeTicketThreads?.has(t.thread)) attention.push({ ticket: t, state: "need" });
+    } else if (st === "run" || st === "launch") {
+      running++;
+    }
   }
-  return { running, open };
+  attention.sort((a, b) => Number(b.state === "fail") - Number(a.state === "fail") || a.ticket.label.localeCompare(b.ticket.label));
+  const attentionBlocked = attention.filter((a) => a.state === "fail").length;
+  const attentionNeedsYou = attention.filter((a) => a.state === "need").length;
+  const otherReports = reports.filter((r) => r.id !== excludeId && r.repo === repo && !r.dismissed && r.disposition === "triage");
+  return { running, needsYou, blocked, open, attention, attentionBlocked, attentionNeedsYou, otherReports };
 }
 
 export function launchRoomOf(c: Capacity | null | undefined): LaunchRoom | null {
@@ -443,16 +686,27 @@ export function launchRoomOf(c: Capacity | null | undefined): LaunchRoom | null 
   const execFree = Math.max(0, c.activeWorkFree);
   const launchable = Math.min(ticketFree, execFree);
   const tone: LaunchRoom["tone"] = ticketFree === 0 || execFree === 0 ? "full" : launchable <= 2 ? "tight" : "ok";
+  let verdict: string;
   let short: string;
-  if (ticketFree === 0) short = `Ticket cap full (${c.slotsUsed}/${c.slotsCap})`;
-  else if (execFree === 0) short = `Exec slots full (${c.activeWorkUsed}/${c.activeWorkCap})`;
-  else short = `${ticketFree} ticket ${ticketFree === 1 ? "slot" : "slots"} free · ${execFree} exec free`;
+  if (ticketFree === 0) {
+    verdict = "Ticket cap full - launch refused";
+    short = `${c.slotsUsed}/${c.slotsCap} open tickets · ${execFree} exec free`;
+  } else if (execFree === 0) {
+    verdict = "Exec slots full - may wait or refuse";
+    short = `${c.activeWorkUsed}/${c.activeWorkCap} exec in use · ${ticketFree} ticket free`;
+  } else if (launchable <= 2) {
+    verdict = `Tight: room for ${launchable} more now`;
+    short = `${ticketFree} ticket slot${ticketFree === 1 ? "" : "s"} free · ${execFree} exec free`;
+  } else {
+    verdict = "Room to start now";
+    short = `${ticketFree} ticket slot${ticketFree === 1 ? "" : "s"} free · ${execFree} exec free`;
+  }
   const detail =
     ticketFree === 0
-      ? `Open tickets ${c.slotsUsed}/${c.slotsCap} (new launches refused) · Execution ${c.activeWorkUsed}/${c.activeWorkCap}`
+      ? `Open tickets ${c.slotsUsed}/${c.slotsCap} (cap reached; new launches are refused) · Execution ${c.activeWorkUsed}/${c.activeWorkCap}`
       : execFree === 0
-        ? `Execution slots ${c.activeWorkUsed}/${c.activeWorkCap} full · Open tickets ${c.slotsUsed}/${c.slotsCap}`
-        : `Room for ${launchable} more ${launchable === 1 ? "launch" : "launches"} now (${c.slotsUsed}/${c.slotsCap} open tickets, ${c.activeWorkUsed}/${c.activeWorkCap} execution slots, ${c.activeRunningWorkers} running)`;
+        ? `Execution slots ${c.activeWorkUsed}/${c.activeWorkCap} full (launch can wait or be refused) · Open tickets ${c.slotsUsed}/${c.slotsCap}`
+        : `Capacity shows room for ${launchable} more now (${c.slotsUsed}/${c.slotsCap} tickets, ${c.activeWorkUsed}/${c.activeWorkCap} exec, ${c.activeRunningWorkers} running). A launch can still wait or be refused if capacity or GitHub state changes.`;
   return {
     launchable,
     ticketUsed: c.slotsUsed,
@@ -463,6 +717,7 @@ export function launchRoomOf(c: Capacity | null | undefined): LaunchRoom | null 
     execFree,
     running: c.activeRunningWorkers,
     tone,
+    verdict,
     short,
     detail,
   };

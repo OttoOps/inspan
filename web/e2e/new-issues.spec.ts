@@ -142,6 +142,15 @@ async function focusReport(page: Page, id: string): Promise<void> {
   if ((await r.getAttribute("data-active")) === "true") return;
   await r.locator(".ni-sev-col").click();
   await expect(r).toHaveAttribute("data-active", "true");
+  await r.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+}
+
+async function pickBox(page: Page, id: string, label: string): Promise<Locator> {
+  const box = row(page, id).getByRole("checkbox", { name: `Select ${label}` });
+  const select = pane(page, "newIssues").getByRole("button", { name: "Select", exact: true });
+  if (await select.isVisible()) await select.click();
+  await expect(box).toBeVisible();
+  return box;
 }
 
 async function openReport(page: Page, id: string): Promise<void> {
@@ -226,9 +235,13 @@ test("groups by repository, filing thread and newest and remembers across reload
   await openIssues(page);
   const p = pane(page, "newIssues");
   const heads = p.locator(".ni-hd");
-  await expect(heads).toHaveText(["acme/widgets2", "acme/gizmo1"]);
+  const headed = async (want: string[]) => {
+    await expect(heads).toHaveCount(want.length);
+    await expect.poll(() => heads.evaluateAll((els) => els.map((el) => `${el.querySelector(".ni-hd-t")?.textContent} ${el.querySelector(".ni-hd-n")?.textContent}`))).toEqual(want);
+  };
+  await headed(["acme/widgets 2", "acme/gizmo 1"]);
   await p.getByRole("button", { name: "Filing thread" }).click();
-  await expect(heads).toHaveText(["Fix flaky sync2", "Export work1"]);
+  await headed(["Fix flaky sync 2", "Export work 1"]);
   await expect(status(page)).toHaveText("Triage grouped by filing thread.");
   await p.getByRole("button", { name: "Newest" }).click();
   await expect(heads).toHaveCount(0);
@@ -337,7 +350,7 @@ test("selects reviewed items, handles partial dismissal failure and recovers via
   const p = pane(page, "newIssues");
 
   if (testInfo.project.name === "phone") {
-    await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).tap();
+    await (await pickBox(page, "n1", "widgets#21")).tap();
     await row(page, "n2").getByRole("checkbox", { name: "Select widgets#22" }).tap();
   } else {
     await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
@@ -829,9 +842,9 @@ test("an arrival held behind focus shows as N new and appears on click with Live
   await more.press("Enter");
   await expect(row(page, "n9")).toBeVisible();
   await expect(row(page, "n9")).toHaveAttribute("data-live", "");
-  await expect(row(page, "n9").getByRole("checkbox", { name: "Select widgets#30" })).not.toBeChecked();
   await expect(more).toHaveCount(0);
   await expect(p.locator(".ni-row .ni-t").first()).toBeFocused();
+  await expect(await pickBox(page, "n9", "widgets#30")).not.toBeChecked();
 });
 
 test("a row that gains cover badges above the pointer does not move the row it aimed at", async ({ page }) => {
@@ -895,7 +908,7 @@ test("closing the only selected report during a pointer hold keeps the list stat
   const seen = await serveActions(page);
   const emit = await liveStream(page, state());
   await openIssues(page);
-  await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
+  await (await pickBox(page, "n1", "widgets#21")).click();
   await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toBeVisible();
 
   const target = await reportAct(page, "n2", "Dismiss", "widgets#22");
@@ -981,6 +994,51 @@ test("mixed live arrival and backlog update during a hold do not reflow the tool
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
 });
 
+test("changes waiting behind a hold never move the rows or the controls at any width", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "phone", "The phone width is covered by the test above");
+  const emit = await liveStream(page, state());
+  await openIssues(page);
+  const p = pane(page, "newIssues");
+  const s = state();
+  const newer = issue("n9", "acme/widgets", 99, { title: "Brand new live report", at: new Date().toISOString() });
+  for (const width of [390, 660, 720, 1000, 1120, 1280, 1600]) {
+    await page.mouse.move(0, 0);
+    await page.setViewportSize({ width, height: 800 });
+    await emit(s);
+    await expect(row(page, "n9")).toHaveCount(0);
+    await row(page, "n3").hover();
+    const places = () => p.locator(".ni-row, .ni-seg-btn").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    const before = await places();
+    await emit(counted({ ...s, newIssues: [newer, ...s.newIssues] }));
+    const more = p.getByRole("button", { name: "Show 1 live arrival in Triage" });
+    await expect(more).toBeVisible();
+    expect(await places(), `${width}px`).toEqual(before);
+    const [pill, controls] = [(await more.boundingBox())!, await p.locator(".ni-seg-btn, .ni-row").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))];
+    expect(controls.filter((c) => c.left < pill.x + pill.width && c.right > pill.x && c.top < pill.y + pill.height && c.bottom > pill.y), `${width}px`).toEqual([]);
+  }
+});
+
+test("the phone keeps checkboxes behind Select, and Done puts them away with the selection", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "Wide panes show the checkbox on hover");
+  await openIssues(page);
+  const p = pane(page, "newIssues");
+  const boxes = p.locator(".ni-chk");
+  await expect(boxes.first()).toBeHidden();
+  await p.getByRole("button", { name: "Select", exact: true }).tap();
+  const n1 = row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" });
+  await n1.tap();
+  await expect(n1).toBeChecked();
+  await expect(p.getByRole("region", { name: "Selection actions" })).toBeVisible();
+  await n1.tap();
+  await expect(n1).toBeVisible();
+  await n1.tap();
+  await p.getByRole("button", { name: "Done", exact: true }).tap();
+  await expect(boxes.first()).toBeHidden();
+  await expect(p.getByRole("region", { name: "Selection actions" })).toHaveCount(0);
+  await p.getByRole("button", { name: "Select", exact: true }).tap();
+  await expect(n1).not.toBeChecked();
+});
+
 test("many batch dismissal errors scroll inside the alert and keep the report list, deselection, and Retry reachable", async ({ page }) => {
   const many = Array.from({ length: 24 }, (_, idx) =>
     issue(`n${idx + 1}`, "acme/widgets", 100 + idx, { title: `Batch failure report ${idx + 1}` }),
@@ -994,7 +1052,7 @@ test("many batch dismissal errors scroll inside the alert and keep the report li
 
   const root = pane(page, "newIssues");
   await expect(root.locator(".ni-row")).toHaveCount(24);
-  await row(page, "n1").getByRole("checkbox", { name: "Select widgets#100" }).click();
+  await (await pickBox(page, "n1", "widgets#100")).click();
   await root.getByRole("button", { name: "Select visible (24)" }).click();
   const dismissBtn = root.getByRole("button", { name: "Dismiss 24 selected reports locally" });
   await dismissBtn.focus();
@@ -1024,7 +1082,7 @@ test("closing an offscreen focused selected report during a pointer hold does no
   const seen = await serveActions(page);
   const emit = await liveStream(page, state());
   await openIssues(page);
-  await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
+  await (await pickBox(page, "n1", "widgets#21")).click();
   await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toBeVisible();
 
   const target = await reportAct(page, "n2", "Dismiss", "widgets#22");
