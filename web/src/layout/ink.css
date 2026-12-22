@@ -22,3 +22,24 @@
 [data-arrive]:is([data-state="fail"], :has(.s-fail, .s-alert, .k-fail)) { --flash: color-mix(in srgb, var(--fail) 16%, transparent); }
 
 .ico.ico-solid { fill: currentColor; stroke: none; }
+
+@supports (color: oklch(from red l c h)) {
+  :root[data-theme="light"] :is(.mark-ico, .ico-solid, .jr > i, .af-chrono-node > *, .af-lane-pt > *, .af-key > *, .ql-slots > span) {
+    color: oklch(from currentColor max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
+  }
+}
+:root[data-theme="light"] :is(.dc-cells, .ini-bar, .run-bar, .ni-room, .ni-sev, .cap-cells) {
+  --need: var(--need-mark); --fail: var(--fail-mark); --done: var(--done-mark); --accent: var(--run-mark); --pause: var(--pause-mark);
+}
+:root[data-theme="light"] .af-node-fail { stroke: var(--surface); }
+
+:root[data-theme="light"] .app:not([data-view="dispatch"]) > .main { background: var(--bg); }
+:root[data-theme="light"] .app:not(:has(.glance-home:not(:empty))) .pane { background: var(--surface); border-color: var(--hairline); }
+:root[data-theme="light"] .nc:not([data-verdict]:has(> .nc-sending)) {
+  background: var(--surface); border-color: var(--border);
+  box-shadow: 0 1px 2px var(--shade), 0 6px 16px -10px var(--shade);
+}
+:root[data-theme="light"] .nc[data-brief] .nc-btn.nc-answer:not([data-case="ready"], [data-answer="drop"], :hover) {
+  background: var(--surface); border-color: var(--border-strong); box-shadow: 0 1px 1px var(--shade);
+}
+:root[data-theme="light"] .phone-page:has(.nc) { background: var(--bg); }
