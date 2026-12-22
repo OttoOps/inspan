@@ -8,13 +8,16 @@ import { useInspector } from "../panes/inspect";
 import { useAttention } from "../panes/attention";
 import { prRows } from "../panes/prs";
 import { CAP_NOTE, capacityRows } from "../panes/queue";
-import { isWatcher, ticketsOf } from "../panes/tickets";
+import { Mark, type MarkState } from "../panes/Mark";
+import { activeSlotsOf, cardsByThread, isWatcher, rowState, ticketsOf, type RowState, type Ticket } from "../panes/tickets";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
+import "../layout/lead.css";
 import { useOutside, useStripExclusive } from "./popover";
 import { QUEUE_HREF, RouteIndicator, useKeepInView } from "./RoutePopover";
 import { routeHealth, routingOf, type Routing } from "./routing";
 import { connectionView, slotsOf, WAIT_SPOKEN, waitingOf, waitParts, type SlotsView } from "./telemetry";
+import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowView } from "../api/generated/FlowView";
 
 function useWaiting(board: BoardState) {
@@ -34,20 +37,13 @@ function Row({ term, full, children, note, k }: { term: string; full?: boolean; 
 }
 
 function FlowRows({ v }: { v: FlowView }) {
-  const stale = useBoard((st) => st.flow.error !== null) || v.stale === true;
-  const rows = capacityRows(v.capacity!, v.launch);
   return (
     <section className="cap-flow" aria-labelledby="cap-flow-h">
       <h3 className="cap-h" id="cap-flow-h">
         Flow queue
       </h3>
-      {stale ? (
-        <p className="cap-note" data-part="flow-stale">
-          The last flow read, kept after a failed refresh. Its numbers can differ from the board counts below until the next read.
-        </p>
-      ) : null}
       <dl className="cap-list">
-        {rows.map((r) => (
+        {capacityRows(v.capacity!, v.launch).map((r) => (
           <Row key={r.key} k={r.key} term={r.term} full={r.full} note={r.note}>
             {r.value}
           </Row>
@@ -56,6 +52,85 @@ function FlowRows({ v }: { v: FlowView }) {
     </section>
   );
 }
+
+const CELLS_MAX = 60;
+
+function Cells({ cap, runs }: { cap: number; runs: readonly { tone: MarkState | "used"; n: number }[] }) {
+  const used = runs.reduce((n, r) => n + r.n, 0);
+  const total = Math.max(cap, used, 1);
+  const whole = total > CELLS_MAX;
+  const gap = Math.min(0.2, total * 0.006);
+  let at = 0;
+  const rects = [...runs, { tone: "free" as const, n: total - used }].flatMap(({ tone, n }) => {
+    const from = at;
+    at += n;
+    if (whole) return n ? [<rect key={tone} data-tone={tone} x={from} width={n} height="1" />] : [];
+    return Array.from({ length: n }, (_, i) => <rect key={from + i} data-tone={tone} x={from + i + gap / 2} width={1 - gap} height="1" />);
+  });
+  return (
+    <svg className="cap-cells" viewBox={`0 0 ${total} 1`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      {rects}
+    </svg>
+  );
+}
+
+const SPENT = [
+  ["need", "need you"],
+  ["fail", "blocked"],
+  ["run", "running"],
+  ["launch", "launching"],
+  ["wait", "waiting"],
+  ["idle", "idle"],
+] as const;
+
+type Spent = (typeof SPENT)[number][0];
+
+function spentOf(state: RowState): Spent {
+  if (state === "blocked" || state === "fail") return "fail";
+  return state === "pause" || state === "done" ? "idle" : state;
+}
+
+function useSpent(tickets: readonly Ticket[], used: number) {
+  const due = useAttention()?.due;
+  return useMemo(() => {
+    const cards = cardsByThread(due ?? []);
+    const by = new Map<Spent, number>();
+    let left = used;
+    const take = (key: Spent, want: number) => {
+      const n = Math.min(left, want);
+      left -= n;
+      if (n) by.set(key, (by.get(key) ?? 0) + n);
+    };
+    for (const t of tickets) if (!t.done) take(spentOf(rowState(t, (t.thread && cards.get(t.thread)) || [])), activeSlotsOf(t));
+    return { runs: SPENT.flatMap(([tone, word]) => (by.has(tone) ? [{ tone, word, n: by.get(tone)! }] : [])), other: left };
+  }, [tickets, due, used]);
+}
+
+function Limit({ term, used, cap, free, tag }: { term: string; used: number; cap: number; free: number; tag?: string }) {
+  return (
+    <div className="cap-limit">
+      <p className="cap-line">
+        <span>{term}</span>
+        <b className="num">{free > 0 ? `${free} free` : "Full"}</b>
+      </p>
+      <Cells cap={cap} runs={[{ tone: "used", n: used }]} />
+      <p className="cap-of num">
+        {used} of {cap}
+        {tag ? ` · ${tag}` : ""}
+      </p>
+    </div>
+  );
+}
+
+function flowLine(c: FlowCapacity, launch: FlowView["launch"]): string {
+  if (launch === "off") return "Flow launch is off, so nothing starts by itself.";
+  if (c.free <= 0) return `The flow is full${launch === "auto" ? ". The next issue starts" : ". It offers you the next issue"} when ${c.heldBy === "flow" ? "a flow slot" : c.heldBy === "tickets" ? "the ticket cap" : "an execution slot"} frees up.`;
+  const n = `${c.free} ${c.free === 1 ? "issue" : "issues"}`;
+  return launch === "auto" ? `The flow can start ${n} by itself.` : `The flow can offer you ${n} to start.`;
+}
+
+const IN_LINE = 3;
+const FLOW_TAG = { ask: "asks first", auto: "auto launch", off: "launch off" } as const;
 
 interface DetailsProps {
   board: BoardState;
@@ -71,33 +146,114 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   const tickets = useMemo(() => ticketsOf(board.tree), [board.tree]);
   const merged = useMemo(() => prRows(tickets, board.cards).filter((r) => r.merged).length, [tickets, board.cards]);
   const watchers = tickets.filter((t) => isWatcher(t) && !t.done).length;
+  const spent = useSpent(tickets, s.active.used);
   const waiting = useWaiting(board);
   const w = waitParts(waiting, true);
   const waits = [...(w?.parts.map((p) => `${p.n} on ${WAIT_SPOKEN[p.key]}`) ?? []), ...(waiting.flowUnknown ? ["flow waits unknown"] : [])];
   const execFull = s.full.includes("execution");
   const capFull = s.full.includes("ticket");
   const flow = useBoard((st) => st.flow.data);
+  const failed = useBoard((st) => st.flow.error !== null);
   const fv = board.flow && flow?.enabled && flow.capacity ? flow : null;
+  const cap = fv?.capacity;
+  const room = Math.max(0, Math.min(s.active.free, s.open.free));
+  const line = fv?.queue ?? [];
+  const nothing = !waiting.person && !waiting.dep && !waiting.slot && !waiting.flowUnknown;
   return (
     <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details">
-      {fv ? <FlowRows v={fv} /> : null}
-      <dl className="cap-list">
-        <Row term="Execution slots" full={execFull} note={fv ? CAP_NOTE.execution : undefined}>
-          {s.active.used} of {s.active.cap} used, {s.active.free} free{execFull ? ". Full" : ""}
-        </Row>
-        <Row term="Ticket cap" full={capFull} note={fv ? CAP_NOTE.tickets : undefined}>
-          {s.open.used} of {s.open.cap} open tickets, {s.open.free} free{capFull ? ". Full: new launches are refused" : ""}
-        </Row>
-        <Row term="Workers running">{s.running}</Row>
-        {s.maxTickets && !fv ? <Row term="Flow limit">{`${s.maxTickets} unpaused flow ${s.maxTickets === 1 ? "ticket" : "tickets"} at most`}</Row> : null}
-        {watchers ? <Row term="Epic watchers">{`${watchers} open, in neither budget`}</Row> : null}
-        <Row term="Waiting" k="waiting" note={w?.title.split("\n").join(". ")}>
-          {waits.join(" · ") || "Nothing waits"}
-        </Row>
-        <Row term="Merged">{`${merged} pull ${merged === 1 ? "request" : "requests"} on open tickets`}</Row>
-        {routing ? <Row term="Launch pool">{routeHealth(routing)}</Row> : null}
-      </dl>
-      <p className="why">A ticket takes one execution slot per unpaused worker, at least one. Paused tickets and epic watchers take none.</p>
+      <div className="lead">
+        <h2 className="lead-h">{room ? `Room for ${room} more ${room === 1 ? "ticket" : "tickets"}` : "No room for a new ticket"}</h2>
+        {capFull ? <p className="lead-s">The ticket cap is full, so new launches are refused.</p> : execFull ? <p className="lead-s">Every execution slot is in use.</p> : null}
+        {cap ? <p className="lead-s">{flowLine(cap, fv.launch)}</p> : null}
+        {fv && (failed || fv.stale === true) ? (
+          <p className="cap-note" data-part="flow-stale">
+            The last flow read, kept after a failed refresh. Flow numbers can be out of date.
+          </p>
+        ) : null}
+      </div>
+
+      <section className="cap-use" aria-label="Who is using the slots">
+        <p className="cap-line">
+          <span className="num">
+            {s.active.used} of {s.active.cap} slots in use
+          </span>
+          <b className="num">{execFull ? "Full" : `${s.active.free} free`}</b>
+        </p>
+        <Cells cap={s.active.cap} runs={spent.other ? [...spent.runs, { tone: "used", n: spent.other }] : spent.runs} />
+        <ul className="cap-who">
+          {spent.runs.map((r) => (
+            <li key={r.tone}>
+              <Mark state={r.tone} word={`${r.n} ${r.n === 1 && r.tone === "need" ? "needs you" : r.word}`} />
+            </li>
+          ))}
+          {spent.other ? <li>{spent.other} other</li> : null}
+        </ul>
+      </section>
+
+      <div className="cap-limits">
+        <Limit term="Tickets" {...s.open} />
+        {cap ? <Limit term="Flow" {...cap.flow} tag={FLOW_TAG[fv.launch ?? "ask"]} /> : null}
+      </div>
+
+      <section className="cap-waits" aria-label="What is waiting">
+        <div className="cap-line">
+          <span>Waiting</span>
+          {nothing ? (
+            <b>Nothing</b>
+          ) : (
+            <ul className="cap-who">
+              {waiting.person ? (
+                <li>
+                  <Mark state="need" word={`${waiting.person} ${waiting.person === 1 ? "card" : "cards"} for you`} />
+                </li>
+              ) : null}
+              {waiting.slot ? (
+                <li>
+                  <Mark state="launch" word={`${waiting.slot} for a flow slot`} />
+                </li>
+              ) : null}
+              {waiting.dep ? (
+                <li>
+                  <Mark state="wait" word={`${waiting.dep} on other work`} />
+                </li>
+              ) : null}
+              {waiting.flowUnknown ? <li>Flow queue not loaded</li> : null}
+            </ul>
+          )}
+        </div>
+        {line.length ? (
+          <ol className="cap-next">
+            {line.slice(0, IN_LINE).map((i) => (
+              <li key={`${i.repo}#${i.number}`}>
+                <span className="cap-next-t">{i.title || i.label}</span>
+                {i.title ? <span className="cap-next-l">{i.label}</span> : null}
+              </li>
+            ))}
+          </ol>
+        ) : null}
+      </section>
+
+      <details className="cap-all">
+        <summary>Every count, explained</summary>
+        {fv ? <FlowRows v={fv} /> : null}
+        <dl className="cap-list">
+          <Row term="Execution slots" full={execFull} note={fv ? CAP_NOTE.execution : undefined}>
+            {s.active.used} of {s.active.cap} used, {s.active.free} free{execFull ? ". Full" : ""}
+          </Row>
+          <Row term="Ticket cap" full={capFull} note={fv ? CAP_NOTE.tickets : undefined}>
+            {s.open.used} of {s.open.cap} open tickets, {s.open.free} free{capFull ? ". Full: new launches are refused" : ""}
+          </Row>
+          <Row term="Workers running">{s.running}</Row>
+          {s.maxTickets && !fv ? <Row term="Flow limit">{`${s.maxTickets} unpaused flow ${s.maxTickets === 1 ? "ticket" : "tickets"} at most`}</Row> : null}
+          {watchers ? <Row term="Epic watchers">{`${watchers} open, in neither budget`}</Row> : null}
+          <Row term="Waiting" k="waiting" note={w?.title.split("\n").join(". ")}>
+            {waits.join(" · ") || "Nothing waits"}
+          </Row>
+          <Row term="Merged">{`${merged} pull ${merged === 1 ? "request" : "requests"} on open tickets`}</Row>
+          {routing ? <Row term="Launch pool">{routeHealth(routing)}</Row> : null}
+        </dl>
+        <p className="why">A ticket takes one execution slot per unpaused worker, at least one. Paused tickets and epic watchers take none.</p>
+      </details>
       <a className="pop-link" href={QUEUE_HREF} onClick={onGo}>
         Open Queue
       </a>

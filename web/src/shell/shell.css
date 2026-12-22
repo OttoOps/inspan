@@ -231,17 +231,52 @@ a.hbtn { text-decoration: none; }
 
 .cap { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }
 .cap[data-open] .t-btn { background: var(--surface-hover); border-color: var(--border); color: var(--fg); }
-.t-full { color: var(--fail); font-weight: 700; }
-.cap-pop { translate: calc(-1 * var(--shift, 0px)) calc(-1 * var(--lift, 0px)); max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain; }
+.t-full { color: var(--fg); font-weight: 700; }
+.cap-pop {
+  width: 392px; gap: 14px; padding: var(--sp-lg);
+  translate: calc(-1 * var(--shift, 0px)) calc(-1 * var(--lift, 0px)); max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain;
+}
+.cap-pop .lead-s { margin-top: 4px; }
+.cap-line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-sm); color: var(--fg-2); font: var(--w-ui) var(--fs-text)/18px var(--sans); }
+.cap-line b { color: var(--fg); font-weight: var(--w-mark); }
+.cap-of { color: var(--fg-2); font-size: var(--fs-meta); }
+.cap-cells { display: block; width: 100%; height: 8px; margin-block: 5px; }
+.cap-use .cap-cells { height: 22px; margin-block: 7px 8px; }
+.cap-cells rect { fill: var(--fg-3); }
+.cap-cells [data-tone="free"] { fill: color-mix(in srgb, var(--fg) 13%, transparent); }
+.cap-cells [data-tone="need"] { fill: var(--need); }
+.cap-cells [data-tone="fail"] { fill: var(--fail); }
+.cap-cells [data-tone="run"] { fill: var(--accent); }
+.cap-cells [data-tone="launch"] { fill: color-mix(in srgb, var(--accent) 60%, var(--surface)); }
+.cap-cells [data-tone="wait"] { fill: color-mix(in srgb, var(--accent) 50%, var(--fg-3)); }
+@media (forced-colors: active) { .cap-cells rect { fill: CanvasText; } .cap-cells [data-tone="free"] { fill: GrayText; } }
+.cap-who { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; color: var(--fg-2); font-size: var(--fs-meta); line-height: 16px; }
+.cap-limits { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 20px; }
+.cap-waits { padding-top: 12px; border-top: 1px solid var(--hairline); }
+.cap-waits .cap-line { align-items: center; flex-wrap: wrap; justify-content: flex-start; gap: 4px 14px; }
+.cap-waits .cap-line > b { margin-left: auto; }
+.cap-next { display: grid; gap: 4px; margin: 10px 0 0; padding: 0; list-style: none; counter-reset: line; }
+.cap-next li { display: flex; align-items: baseline; gap: 8px; min-width: 0; counter-increment: line; }
+.cap-next li::before { content: counter(line); flex: none; width: 1ch; color: var(--fg-2); font: var(--w-ui) var(--fs-meta)/18px var(--mono); }
+.cap-next-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-next-l { flex: none; margin-left: auto; color: var(--fg-2); font: var(--w-text) var(--fs-meta)/18px var(--mono); }
+.cap-all > summary { min-height: 24px; color: var(--fg-2); font: var(--w-ui) var(--fs-text)/24px var(--sans); cursor: pointer; }
+.cap-all > summary:hover { color: var(--fg); }
+.cap-all[open] > summary { margin-bottom: 10px; }
+.cap-all > .why { margin-top: 10px; }
 .cap-list { display: grid; gap: 6px; margin: 0; }
-.cap-row { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: var(--sp-sm); }
-.cap-row dt { color: var(--fg-2); font-weight: 600; }
+.cap-row { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 2px var(--sp-sm); }
+.cap-row dt { color: var(--fg-2); font-weight: var(--w-ui); }
 .cap-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
-.cap-row[data-full] :is(dt, dd) { color: var(--fail); font-weight: 600; }
-.cap-row .cap-note { grid-column: 2; color: var(--fg-2); font-weight: 400; font-size: 12px; line-height: 16px; }
+.cap-row[data-full] :is(dt, dd) { color: var(--fg); font-weight: var(--w-mark); }
+.cap-note { color: var(--fg-2); font-weight: 400; font-size: 12px; line-height: 16px; }
+.cap-row .cap-note { grid-column: 2; color: var(--fg-2); }
 .cap-row[data-full] dd.cap-note { color: var(--fg-2); font-weight: 400; }
-.cap-flow > .cap-note { margin: 0 0 6px; color: var(--fg-2); font-size: 12px; line-height: 16px; }
 .cap-flow { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+@media (pointer: coarse) {
+  .cap-all > summary { min-height: 44px; line-height: 44px; }
+  .cap-pop > .pop-link { display: inline-flex; align-items: center; min-height: 44px; }
+}
 .cap-h { margin: 0 0 6px; font: 700 12.5px/18px var(--sans); color: var(--fg); }
 
 .t-group > .t-wait,
