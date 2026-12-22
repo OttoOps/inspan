@@ -11040,7 +11040,7 @@ impl Wf {
             let targets = [&mut ticket, &mut worker, &mut ask].into_iter();
             self.report_direct_reserves(&config, targets.chain(&mut repo_overrides).chain(&mut worker_repo_overrides))
                 .await;
-            self.report_pool_members([&mut ticket, &mut worker, &mut ask]).await?;
+            self.report_pool_members([&mut ticket, &mut worker, &mut ask], caps_err.is_none()).await;
             let mut launch_overrides = self
                 .launch_overrides(&config, &user, &scopes, projects_list.is_some(), &mut caps_base, caps_err.as_deref())
                 .await;

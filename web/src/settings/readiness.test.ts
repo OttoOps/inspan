@@ -117,7 +117,9 @@ describe("slotReadiness", () => {
     expect(badge("Not signed in")).toBe("Signed out");
     expect(badge("OAuth token has expired")).toBe("Signed out");
     expect(badge("401 Unauthorized")).toBe("Signed out");
+    expect(badge("Run codex login.")).toBe("Signed out");
     expect(badge("over the token budget")).toBe("Cannot run");
+    expect(badge("a dialog in the app needs an answer")).toBe("Cannot run");
   });
 
   it("never calls a job ready when its instance is off or T3 did not answer", () => {

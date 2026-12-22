@@ -372,6 +372,12 @@ async fn the_models_view_judges_each_pool_by_its_own_members() {
     assert_eq!((held["reserve"].as_f64(), held["usageLeft"].as_f64()), (Some(20.0), Some(5.0)));
     assert_eq!(v["ask"]["members"][2]["limitedUntil"], RESET);
     assert_eq!(v["worker"].get("members"), None, "a direct model lists no members: {}", v["worker"]);
+
+    b.h.fake.fault(Rule::on("orchestrator_capabilities").fail(Failure::down("T3 unreachable (fake)")));
+    let (status, v) = b.get("/api/models").await;
+    assert_eq!(status, 200, "{v}");
+    assert!(v["capabilitiesError"].is_string(), "{v}");
+    assert_eq!((&v["ticket"]["members"], &v["ask"]["members"]), (&Value::Null, &Value::Null));
 }
 
 fn run(id: &str, n: u64, instance: &str, completed: &str) -> Value {

@@ -42,7 +42,7 @@ export interface LeadState {
 
 const SHARED = "Everyone’s next launch or question uses these. Each one saves on its own.";
 
-const AUTH_RE = /unauth|authenticat|authoriz|sign(ed)?.?(in|out)|log(ged)? ?(in|out)\b|credential|token (has )?(expired|is invalid)|(expired|invalid) token/i;
+const AUTH_RE = /unauth|authenticat|authoriz|\bsign(ed)?.?(in|out)\b|\blog(ged)? ?(in|out)\b|credential|token (has )?(expired|is invalid)|(expired|invalid) token/i;
 
 function num(v: number | null | undefined): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
