@@ -273,6 +273,7 @@ class TestReleaseGraph(unittest.TestCase):
     def test_a_rejected_linux_build_is_replaced_by_a_mac_build(self) -> None:
         text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         rebuild = text.split("\n  build-on-mac:\n", 1)[1].split("\n  sign-mac-build:\n", 1)[0]
+        self.assertIn("!cancelled()", rebuild)
         self.assertIn("needs.sign-macos.outputs.signed != 'true'", rebuild)
         self.assertIn("needs.sign-macos.result != 'skipped'", rebuild)
         targets = re.search(r"targets: '(.*)'", rebuild)

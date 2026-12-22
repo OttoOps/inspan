@@ -74,4 +74,4 @@ if __name__ == "__main__":
     print(f"code={json.dumps(code)}")
     print(f"web={json.dumps(web)}")
     print(f"macos={json.dumps(macos)}")
-    print(f"macos_build={json.dumps(macos or event == 'push')}")
+    print(f"macos_build={json.dumps(macos or (code and event == 'push'))}")

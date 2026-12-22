@@ -169,8 +169,10 @@ jobs:
       - run: python3 .github/scripts/check_macho.py objects target/aarch64-apple-darwin
       - run: python3 .github/scripts/check_macho.py binary target/aarch64-apple-darwin/debug/inspan
       - name: Pack the tests
+        if: needs.changes.outputs.macos == 'true'
         run: tar -cf - -T "$RUNNER_TEMP/files.txt" | zstd -T0 -3 -o macos-tests.tar.zst
       - uses: actions/upload-artifact@v7
+        if: needs.changes.outputs.macos == 'true'
         with:
           name: macos-tests
           path: macos-tests.tar.zst
