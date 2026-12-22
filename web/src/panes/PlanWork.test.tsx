@@ -92,7 +92,7 @@ describe("Plan work", () => {
     expect(item.querySelector(".mf-g")).toHaveClass("s-idle");
     expect(item).toHaveTextContent("Joins #1");
     expect(within(item).getByText("Can be added to the queue.")).toBeInTheDocument();
-    expect(within(dlg).getByRole("region", { name: "What each action does" })).toHaveTextContent(/Adds opt-in label \(Joins at #1\) · asks in Needs you/);
+    expect(within(dlg).getByRole("region", { name: "What each action does" })).toHaveTextContent(/Adds opt-in label \(joins at #1\) · asks in Needs you/);
     expect(within(dlg).getByRole("button", { name: "Add 1 issue to the queue" })).toBeInTheDocument();
     expect(bulkFlow).not.toHaveBeenCalled();
   });
@@ -108,7 +108,11 @@ describe("Plan work", () => {
     await user.clear(box);
     await user.click(within(list).getByRole("button", { name: /widgets#3/ }));
     const waiting = dlg.querySelector<HTMLElement>('.pl-item[data-issue="acme/widgets#3"]')!;
-    expect(within(waiting).getByText("Blocked by acme/widgets#9.")).toBeInTheDocument();
+    const held = waiting.querySelector<HTMLElement>('[data-part="state"]')!;
+    expect(held).toHaveTextContent("In the queue, but held: blocked by widgets#9.");
+    expect(held).not.toHaveClass("sr");
+    expect(within(held).getByRole("link", { name: /widgets#9/ })).toHaveAttribute("href", expect.stringMatching(/acme\/widgets\/issues\/9$/));
+    expect(waiting.querySelector('[data-part="order"]')).toHaveTextContent("opened 2026-12-01");
     expect(within(waiting).getByText("Add to the queue: no. Already in the queue.")).toBeInTheDocument();
     expect(within(dlg).getByText(/These issues are not an epic or a run/)).toBeInTheDocument();
     expect(within(dlg).getByRole("button", { name: "Launch 2 issues now" })).toBeInTheDocument();
@@ -140,6 +144,57 @@ describe("Plan work", () => {
     const stateLine = item.querySelector<HTMLElement>('[data-part="state"]')!;
     expect(stateLine).toHaveTextContent("In the queue, but held: open PR #64 (draft by @forker).");
     expect(within(stateLine).getByRole("link", { name: "PR #64" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/64");
+  });
+
+  it("tells a screen reader what each button does or why it is off", async () => {
+    const { user, dlg } = await mount();
+    const button = (name: string) => within(dlg).getByRole("button", { name });
+    expect(button("Add to the queue")).toHaveAccessibleDescription("Pick an unqueued issue to add");
+    await user.click(within(dlg).getByRole("button", { name: /widgets#3/ }));
+    expect(button("Launch 1 issue now")).toHaveAccessibleDescription(/^Skips ahead of #1 .*acme\/widgets#3 is held by blockers or conflicts and launches anyway\.$/);
+    expect(button("Add to the queue")).toHaveAccessibleDescription("Already in the queue");
+    expect(button("Ask to launch, Rules")).toBeInTheDocument();
+  });
+
+  it("keeps running tickets from crowding out issues you can act on", async () => {
+    const nodes = [
+      ...Array.from({ length: 45 }, (_, n) => node(100 + n, null, { ticket: { thread: `th-${n}`, link: null, status: "running" }, optIn: { on: false, inFlow: false, locked: "A ticket is running for this issue" } })),
+      ...Array.from({ length: 42 }, (_, n) => open(200 + n)),
+    ];
+    const { user } = await mountPane(
+      <PlanProvider>
+        <Opener />
+      </PlanProvider>,
+      boardState({ flow: true }),
+      { flow: view({ blocked: [], graph: { nodes, edges: [], warnings: [] } }) },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Plan work" }));
+    await settle();
+    const dlg = screen.getByRole("dialog", { name: "Plan work" });
+    const list = within(dlg).getByRole("list", { name: "Issues in the flow" });
+    expect(within(list).getAllByRole("button")).toHaveLength(40);
+    expect(list).toHaveTextContent(/Ready in the queue 1.*Not queued 42/);
+    expect(within(dlg).getByText("Showing 40 of 43. Type more to narrow the list.")).toBeInTheDocument();
+    expect(within(dlg).getByRole("button", { name: /^Already on the board 45/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("forgets the result of an issue dropped while its request was on the way", async () => {
+    let reply = (_: unknown) => {};
+    const bulkFlow = vi.fn((_: BulkFlowArgs) => new Promise((done) => (reply = done)));
+    const { user, dlg } = await mount(bulkFlow as never);
+    const box = within(dlg).getByRole("searchbox", { name: "Issue, URL or search" });
+    await user.type(box, "acme/widgets#5 acme/widgets#6{Enter}");
+    await user.click(within(dlg).getByRole("button", { name: "Add 2 issues to the queue" }));
+    await user.click(within(dlg).getByRole("button", { name: "Remove acme/widgets#5 from the plan" }));
+    reply({ ok: false, action: "addToFlow", flow: null, results: [{ issue: "acme/widgets#5", ok: true, status: "added", permission: false }, { issue: "acme/widgets#6", ok: false, status: "error", error: "no", permission: false }] });
+    await settle();
+    expect(dlg.querySelector('.pl-item[data-issue="acme/widgets#5"]')).toBeNull();
+    await user.click(within(dlg).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: "Plan work" })).toHaveAttribute("data-drafted");
+    await user.click(screen.getByRole("button", { name: "Plan work" }));
+    await user.type(within(screen.getByRole("dialog", { name: "Plan work" })).getByRole("searchbox"), "acme/widgets#5{Enter}");
+    expect(screen.getByRole("dialog", { name: "Plan work" }).querySelector('.pl-item[data-issue="acme/widgets#5"] [data-part="result"]')).toBeNull();
   });
 
   it("shows each issue's result and retries only the failed ones", async () => {
