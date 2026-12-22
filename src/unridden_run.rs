@@ -237,6 +237,7 @@ pub(crate) struct LaunchSpec {
     pub shard_paths: Vec<PathBuf>,
     pub uv: Option<String>,
     pub worker: String,
+    pub server: UnriddenServer,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -582,6 +583,7 @@ struct Process {
     glancing: Arc<AtomicBool>,
     prepared: Option<PreparedActivity>,
     worker: String,
+    server: UnriddenServer,
     stop: watch::Sender<bool>,
     exit: watch::Sender<Option<String>>,
     lease: Mutex<Option<std::fs::File>>,
@@ -775,9 +777,10 @@ impl Manager {
         };
         match phase {
             Phase::Starting => view(WorkerState::Starting, None),
+            Phase::Ready if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
             Phase::Ready if stale => view(
                 WorkerState::Unavailable,
-                Some("the worker runs a model that is no longer active; the next start replaces it".into()),
+                Some("the worker runs a model or server that is no longer active; the next start replaces it".into()),
             ),
             Phase::Ready => view(WorkerState::Ready, None),
             Phase::Contended => view(WorkerState::Unavailable, Some(LEASE_BUSY.into())),
@@ -1051,6 +1054,7 @@ impl Manager {
             serving: Arc::default(),
             glancing: Arc::default(),
             worker: spec.worker.clone(),
+            server: spec.server,
             prepared,
             stop: watch::channel(false).0,
             exit: watch::channel(None).0,
@@ -1344,6 +1348,7 @@ fn runs(spec: &LaunchSpec, p: &Process) -> bool {
         && spec.installed.api_model == p.api_model
         && spec.shard_paths == p.shards
         && spec.runtime == p.runtime
+        && spec.server == p.server
 }
 
 fn query_kind(q: &Query) -> &'static str {
@@ -2708,6 +2713,7 @@ mod tests {
             shard_paths,
             uv: Some("cd".repeat(32)),
             worker: "ef".repeat(32),
+            server: UnriddenServer::Python,
         }
     }
 

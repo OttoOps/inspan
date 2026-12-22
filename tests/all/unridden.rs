@@ -2625,6 +2625,25 @@ async fn switching_to_python_on_a_python_free_runtime_needs_repair_then_provisio
     assert!(f.h.app.wf.unridden_installed().is_some());
 }
 
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
+async fn a_server_change_during_a_model_only_install_replaces_nothing() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.record();
+    f.release.mode("/large.gguf", Mode::Slow(1500));
+    f.manager.install("large", None).await.unwrap();
+    set_server(&f, UnriddenServer::Python).await;
+
+    let job = f.manager.wait().await.unwrap();
+    let why = job.error.unwrap_or_default();
+    assert_eq!(job.stage, JobStage::Failed, "{why}");
+    assert!(why.contains("decisions.unridden.server changed during the install"), "{why}");
+    assert_eq!(f.record(), before);
+    assert!(!f.large_file().exists());
+    assert!(f.cached(&f.large).exists(), "the download is kept for the next install");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn an_offline_repair_is_served_entirely_from_the_download_cache() {

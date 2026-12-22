@@ -1075,6 +1075,7 @@ impl Manager {
             shard_paths: recorded.shards.iter().map(|s| self.model_path(&s.file)).collect(),
             uv: rt.uv,
             worker: rt.worker,
+            server,
         })
     }
 
@@ -2045,7 +2046,7 @@ impl Manager {
             }
         }
         let cfg = self.worker_config();
-        if built.is_some() && cfg.effective_server() != plan.server {
+        if cfg.effective_server() != plan.server {
             undo(&moved);
             return Err(Stop::Failed(anyhow!(
                 "decisions.unridden.server changed during the install. Nothing was replaced. Retry the install to \
