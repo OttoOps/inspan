@@ -1,4 +1,4 @@
-.insp-scrim { position: fixed; inset: 0; z-index: 55; background: rgb(6 9 14 / 0.52); }
+.insp-scrim { position: fixed; inset: 0; z-index: 55; background: rgb(6 9 14 / 0.5); }
 :root[data-theme="light"] .insp-scrim { background: rgb(15 23 42 / 0.28); }
 
 .insp {
