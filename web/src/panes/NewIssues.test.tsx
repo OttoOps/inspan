@@ -620,7 +620,7 @@ describe("Triage pane", () => {
       expect(within(row("n11")).getByRole("link", { name: "View PR #88 for gizmo#11 on GitHub" })).toHaveTextContent("View PR #88");
 
       await user.click(seg(/^All/));
-      expect(shown()).toEqual(["n3", "n5", "n11", "n1", "n2"]);
+      expect(shown()).toEqual(["n5", "n3", "n11", "n1", "n2"]);
     });
 
     it("explains filtered versus global counts across segment buttons, summary and scope line", async () => {
@@ -1348,26 +1348,26 @@ describe("Triage pane", () => {
 
       expect(document.querySelector(".ni-cluster")).toBeInTheDocument();
       expect(document.querySelector(".ni-cluster-hd")).toHaveTextContent("2 similar titles");
-      const deck = screen.getByLabelText("Focused report: atlas#552");
-      expect(within(deck).getByText("7 ticket slots free · 16 exec free")).toBeInTheDocument();
-      expect(within(deck).getByText(/1 similar report in atlas/)).toBeInTheDocument();
+      const deck = screen.getByLabelText("Focused report: ledger#490");
+      expect(within(deck).getByText("Room to start now")).toBeInTheDocument();
+      expect(within(deck).getByText('Looks broken: the title says "deletes"')).toBeInTheDocument();
 
-      row("a1").querySelector<HTMLElement>(".ni-t")!.focus();
+      row("b1").querySelector<HTMLElement>(".ni-t")!.focus();
       await user.keyboard("e");
       await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("a1", "dismiss");
-      expect(status()).toBe("Dismissed atlas#552.");
+      expect(api.newIssue).toHaveBeenCalledWith("b1", "dismiss");
+      expect(status()).toBe("Dismissed ledger#490.");
       expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
 
       await user.keyboard("u");
       await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("a1", "restore");
-      expect(status()).toBe("Restored atlas#552.");
+      expect(api.newIssue).toHaveBeenCalledWith("b1", "restore");
+      expect(status()).toBe("Restored ledger#490.");
 
       await user.keyboard("s");
       await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("a1", "launch");
-      expect(status()).toBe("Launched atlas#552.");
+      expect(api.newIssue).toHaveBeenCalledWith("b1", "launch");
+      expect(status()).toBe("Launched ledger#490.");
     });
 
     it("still offers Undo after the last report is dismissed", async () => {
@@ -1450,9 +1450,78 @@ describe("Triage pane", () => {
       );
 
       const deck = screen.getByLabelText("Focused report: ledger#490");
-      expect(within(deck).getByText(/may overlap/)).toBeInTheDocument();
+      expect(within(deck).getByText(/Possible overlap in ledger/)).toBeInTheDocument();
+      expect(within(deck).getByText(/shares "sync"/)).toBeInTheDocument();
       expect(within(deck).getByRole("button", { name: /Inspect related running ticket ledger#101/ })).toBeInTheDocument();
-      expect(within(deck).getByText("Ticket cap full (30/30)")).toBeInTheDocument();
+      expect(within(deck).getByText("Ticket cap full - launch refused")).toBeInTheDocument();
+    });
+
+    it("matches overlap counts between row chip and panel, labels PRs and needs-you tickets, and counts only listed lower-card items", async () => {
+      const report = newIssue("b1", "acme/ledger", 490, { title: "Sync deletes pending invoices after a disconnect", at: "2026-12-01T10:10:00Z", reason: "open", github: ghOpen("acme/ledger", 490) });
+      const otherReport = newIssue("b2", "acme/ledger", 466, { title: "Clear import status after rollback", at: "2026-12-01T09:00:00Z", reason: "open", github: ghOpen("acme/ledger", 466) });
+      await mount(
+        issues({
+          newIssues: [report, otherReport],
+          sense: { provider: "unridden", names: {}, asks: {}, reports: { b1: "broken", b2: "broken" } },
+          cards: [
+            { id: "c1", kind: "gate", label: "ledger#103", ticket: "th-103", link: null, text: "Merge?", handle: null, options: [], at: "2026-12-01T10:00:00Z", atLocal: "10:00", token: "t1", repo: null, project: null },
+            { id: "c2", kind: "question", label: "ledger#102", ticket: "th-102", link: null, text: "Answer?", handle: null, options: [], at: "2026-12-01T10:00:00Z", atLocal: "10:00", token: "t2", repo: null, project: null },
+          ],
+          tree: [
+            { label: "ledger#101", repo: "acme/ledger", status: "running", title: "Split the sync engine's write path", thread: "th-101", pr: { number: 150, state: "open" } },
+            { label: "ledger#104", repo: "acme/ledger", status: "running", title: "Backfill sync cursors", thread: "th-104" },
+            { label: "ledger#103", repo: "acme/ledger", status: "idle", title: "Retire the v1 sync endpoint", thread: "th-103", pr: { number: 152, state: "open" } },
+            { label: "ledger#102", repo: "acme/ledger", status: "running", title: "Batch conflict resolution", thread: "th-102" },
+          ],
+        }),
+      );
+
+      expect(row("b1").querySelector(".ni-rel-chip")).toHaveTextContent("ledger#101 +2 · sync?");
+      const deck = screen.getByLabelText("Focused report: ledger#490");
+      expect(within(deck).getByText("PR #150")).toBeInTheDocument();
+      expect(within(deck).getByText("PR #152")).toBeInTheDocument();
+      expect(within(deck).getByText("needs you")).toBeInTheDocument();
+      expect(within(deck).getAllByRole("button", { name: /^Inspect related / })).toHaveLength(3);
+
+      const lower = screen.getByLabelText("More in ledger");
+      expect(within(lower).getByText("Other open tickets in ledger")).toBeInTheDocument();
+      expect(within(lower).getByText("1 needs you")).toBeInTheDocument();
+      expect(within(lower).getByText("Other waiting reports in ledger")).toBeInTheDocument();
+    });
+
+    it("opens the worst report inline on a phone width and keeps a held row still when a worse report arrives", async () => {
+      const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("ni-pane") || this.classList.contains("pane")) {
+          return { width: 390, height: 844, top: 0, left: 0, right: 390, bottom: 844, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        }
+        return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+      try {
+        const normal = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", at: "2026-12-01T10:10:00Z", reason: "open", github: ghOpen("acme/atlas", 552) });
+        const upkeep = newIssue("a2", "acme/jobs", 547, { title: "Upgrade the test runner", at: "2026-12-01T10:20:00Z", reason: "open", github: ghOpen("acme/jobs", 547) });
+        const { emit } = await mount(issues({ newIssues: [upkeep, normal] }));
+
+        expect(row("a1")).toHaveAttribute("data-active", "true");
+        expect(within(row("a1")).getByRole("button", { name: "Launch focused report atlas#552" })).toBeInTheDocument();
+        expect(within(row("a1")).getByRole("button", { name: "Dismiss focused report atlas#552" })).toBeInTheDocument();
+
+        row("a1").querySelector<HTMLElement>(".ni-t")!.focus();
+        const worse = newIssue("w1", "acme/ledger", 490, { title: "Sync deletes pending invoices after a disconnect", at: "2026-12-01T10:25:00Z", reason: "open", github: ghOpen("acme/ledger", 490) });
+        await emit(issues({ newIssues: [worse, upkeep, normal] }));
+
+        expect(row("w1")).toBeNull();
+        expect(row("a1")).toHaveAttribute("data-active", "true");
+        expect([...document.querySelectorAll(".ni-row")].map((r) => r.getAttribute("data-key"))).toEqual(["a1", "a2"]);
+
+        fireEvent.pointerLeave(paneRoot());
+        await act(async () => row("a1").querySelector<HTMLElement>(".ni-t")!.blur());
+        await settle();
+
+        expect(row("w1")).toBeInTheDocument();
+        expect([...document.querySelectorAll(".ni-row")].map((r) => r.getAttribute("data-key"))[0]).toBe("w1");
+      } finally {
+        rectSpy.mockRestore();
+      }
     });
   });
 });

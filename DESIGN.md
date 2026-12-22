@@ -294,11 +294,12 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Horizontal thread across an Activity row | One ticket's milestones across the last hour (and before the `>1h` break), aligned under the same clock. The words below say how long it took from its first milestone to where the row says it is now |
 | Dashed vertical line across the Activity clock | When you last visited; everything to its right is new since then |
 | Time break between Activity rows | Nothing happened on the board for 15 minutes or more |
-| Three-bar meter beside a Triage report | Severity cue from report kind and title wording (3 red bars: severe broken cue; 2 red: broken; 1 blue: improvement; muted tick: upkeep or handled) |
-| Proportional bar beside a Triage age | How long the report has waited; turns violet at 4 days or more |
+| Shape beside a Triage report | Report kind and guessed impact: solid red triangle for a severe broken wording cue or reopened issue, outlined red triangle for broken, outlined blue upward-arrow circle for improvement, muted ring for upkeep or handled |
+| Violet age on a Triage report | The report has waited 4 days or more |
+| Underline on a word in the Triage focus card | Red underline marks the title word behind a broken impact guess; blue underline marks the term shared with a possibly overlapping active ticket |
 | Bracketed group of Triage rows | Reports with similar titles in the same repository, grouped to review before launching both |
-| Blue running chip on a Triage report | Active ticket in the same repository sharing title terms (may overlap, not confirmed coverage) |
-| Bar beside Launch in Triage | Free ticket and execution slots on the machine (green healthy, amber tight, red cap full) |
+| Overlap chip on a Triage report | Active ticket(s) in the same repository sharing a title or progress-note term (`ticket +N · term?`, guess only, not confirmed coverage) |
+| Row of slot cells above Launch in Triage | Ticket-slot capacity and whether pressing Launch has room to start now (blue open, bright cell is this launch, faint free, red cap full) |
 | Row of cells above the models in Launch | One cell for each ticket the board can hold: blue is open now, empty is free, and white (dark in the light theme) is what this launch takes |
 | Mark and word on a typed line in Launch | What pressing Launch does with that line: it starts, is open already, is refused, waits to be read, or is held until you fix another line |
 | Amber note on a typed line in Launch | It will start, but check this first: it may overlap a running ticket, is blocked, is closed or finished once |
