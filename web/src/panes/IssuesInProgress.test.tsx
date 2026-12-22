@@ -79,16 +79,14 @@ describe("Issues in progress pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0 None open");
   });
 
-  it("keeps the first ticket clue beside comparable counts and distinguishes epic watchers from workers", async () => {
+  it("shows a glyph for each ticket in a folded group, worst first, and leaves out the epic watcher", async () => {
     const { user } = await mount({ tree: epicTree() });
-    const counts = (gid: string) => [...head(gid).querySelectorAll(".ix-counts > *")].map((n) => n.textContent);
-    expect(counts(EPIC)).toEqual(["4", "1", "2", "1 watcher"]);
-    expect(counts("repo:acme/ledger")).toEqual(["1", "0", "1", ""]);
-    expect(counts("ad_hoc")).toEqual(["3", "1", "2", ""]);
+    const pips = (gid: string) => [...head(gid).querySelectorAll<HTMLElement>("[data-pip]")].map((n) => n.dataset.pip);
+    expect(pips(EPIC)).toEqual(["run", "idle", "idle"]);
+    expect(pips("repo:acme/ledger")).toEqual(["idle"]);
     expect(head(EPIC).querySelector(".ix-hd-peek")).toHaveTextContent("Ticket 12");
     await user.click(head(EPIC));
-    expect(head(EPIC).querySelector(".ix-hd-peek")).toBeNull();
-    expect(counts(EPIC)).toEqual(["4", "1", "2", "1 watcher"]);
+    expect(pips(EPIC)).toEqual([]);
     expect(row("th-12")).toBeVisible();
   });
 
@@ -1053,8 +1051,6 @@ describe("Issues in progress pane", () => {
     const css = readFileSync(resolve(__dirname, "issues.css"), "utf8");
     const blocks = new Map([...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2] ?? ""]));
     expect(css).toMatch(/\.ix-list \{[^}]*overflow: auto/);
-    expect(blocks.get("max-width: 560px")).toMatch(/\.ix-side \{[^}]*grid-row: 2/);
-    expect(blocks.get("max-width: 360px")).toMatch(/\.ix-mk \{ display: none; \}/);
     expect(blocks.get("max-width: 360px")).toMatch(/\.ix-seg-btn \{[^}]*flex: 1 1 0/);
     expect(blocks.get("max-width: 220px")).toMatch(/\.ix-seg \{ flex-direction: column; \}/);
     expect(blocks.get("max-width: 220px")).toMatch(/\.ix-age \{ display: none; \}/);

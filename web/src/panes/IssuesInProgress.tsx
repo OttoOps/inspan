@@ -27,6 +27,7 @@ import {
   inheritedStatus,
   issueLayout,
   joinTag,
+  lastAt,
   markOf,
   noteBy,
   noteOf,
@@ -34,7 +35,6 @@ import {
   prChip,
   rowAt,
   stateWord,
-  ticketCounts,
   ticketPill,
   TIX_BY,
   TIX_BY_WORD,
@@ -52,6 +52,7 @@ import {
 } from "./issues";
 import { GONE_MS, pinStyle, useHeldHeights, useLiveEdge, type HeldHeights } from "./liveEdge";
 import { Mark, type MarkState } from "./Mark";
+import { minsSince } from "./initiatives";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
@@ -59,11 +60,13 @@ import { flashMs } from "./NewIssues";
 import { prNumIn, prRefIn, routeOf } from "./prs";
 import { taskTitle } from "./glanceBrief";
 import { groupSignature, ISSUE_PROGRESS, projectsOf, slotsText, statusText, type Project } from "./projects";
+import { Pips } from "./Pips";
 import { ProgressMeter } from "./ProgressMeter";
 import { ProjectStatus } from "./ProjectStatus";
 import { ctlItem, linkItem, openChange } from "./rowItems";
 import { ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
+import "../layout/peek.css";
 import "./issues.css";
 
 const BY_KEY = "t3board.tixBy";
@@ -178,7 +181,7 @@ interface RowCtx {
   pin: HeldHeights["pin"];
 }
 
-const TICKET_PR = ".ix-1 > a.ix-pr";
+const TICKET_PR = ".ix-2 > a.ix-pr";
 
 export function ticketMenu(row: HTMLElement): MenuSpec | null {
   if (row.dataset.gone !== undefined || !row.dataset.key) return null;
@@ -306,7 +309,7 @@ function Worker({
       {open ? (
         <button type="button" className="ix-wi" aria-label={`Inspect worker ${w.label ?? name}, ${WORDS[st]}`} onClick={(e) => open(e.currentTarget)}>
           <Mark state={st} word={WORDS[st]} />
-          {single && !link ? "Inspect worker" : null}
+          {single && !link ? <span className="ix-wi-t">Inspect worker</span> : null}
         </button>
       ) : (
         <Mark state={st} word={WORDS[st]} />
@@ -371,10 +374,42 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const act = activityOf(t);
   const first = cards[0];
   const pinned = ctx.pin(r.key);
+  const lone = wv.all.length === 1;
+  const workers = wv.all.length ? (
+    <span className="ix-ws" data-wopen={wopen ? "" : undefined}>
+      {wv.shown.map((w) => (
+        <Worker key={w.thread ?? w.label} w={w} t={t} cards={cards} inspect={target ? (worker, from) => open(from, worker) : null} ctx={ctx} />
+      ))}
+      {(wopen ? wv.extra || wv.done.length : wv.extra) ? (
+        <button
+          type="button"
+          className="ix-more"
+          aria-expanded={wopen}
+          aria-label={wopen ? `Show fewer workers for ${label}` : `Show all ${wv.all.length} workers for ${label}`}
+          title={wv.all.map((w) => `${w.label ?? ""} ${WORDS[workerState(w, cards)]}`).join(", ")}
+          onClick={() => ctx.flipWorkers(r.key)}
+        >
+          {wopen ? "Less" : `+${wv.extra} ${wv.extra === 1 ? "worker" : "workers"}`}
+        </button>
+      ) : null}
+      {wv.done.length && !wopen ? (
+        <button
+          type="button"
+          className="ix-more ix-wdone"
+          aria-expanded={false}
+          aria-label={`Show the ${wv.done.length} finished workers for ${label}`}
+          title={`${wv.done.map((w) => w.label ?? "").join(", ")} done`}
+          onClick={() => ctx.flipWorkers(r.key)}
+        >
+          <Mark state="done" word={`${wv.done.length} done`} />
+        </button>
+      ) : null}
+    </span>
+  ) : null;
   return (
     <div
       role="listitem"
-      className="ix-row"
+      className="ix-row peeks"
       data-fit-row=""
       data-key={r.key}
       data-thread={t.thread ?? undefined}
@@ -393,18 +428,24 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
       onClick={click}
     >
       <span className="ix-mk" data-lent={d?.inherit ? "" : undefined} title={word}>
-        <Mark state={markOf(st, cards)} word={word} />
+        <Mark state={markOf(st, cards)} word={word} mins={minsSince(lastAt(t, []).iso, ctx.now)} />
       </span>
       <div className="ix-1">
-        <span className="ix-l">
-          {tlink ? (
-            <ThreadLink href={tlink} label={`Open thread ${label}`}>
-              {label}
-            </ThreadLink>
+        {title ? (
+          target ? (
+            <button type="button" className="ix-t" aria-label={`${shared ? "Inspect epic" : "Inspect"} ${label}: ${title}`} onClick={(e) => open(e.currentTarget)}>
+              {shared ? "Inspect epic" : <TaskTitle text={title} />}
+            </button>
           ) : (
-            label
-          )}
-        </span>
+            <span className="ix-t">
+              <TaskTitle text={title} />
+            </span>
+          )
+        ) : target ? (
+          <button type="button" className="ix-t ix-t-bare" aria-label={`Inspect ${label}`} onClick={(e) => open(e.currentTarget)}>
+            {label}
+          </button>
+        ) : null}
         <span className="ix-state">
           {route ? (
             <span className="ix-step num" title={`Step ${route.step} of ${route.of} · ${route.merged} merged`}>
@@ -429,56 +470,37 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             </span>
           ) : null}
         </span>
-        {title ? (
-          target ? (
-            <button type="button" className="ix-t" aria-label={`${shared ? "Inspect epic" : "Inspect"} ${label}: ${title}`} onClick={(e) => open(e.currentTarget)}>
-              {shared ? "Inspect epic" : <TaskTitle text={title} />}
-            </button>
-          ) : (
-            <span className="ix-t">
-              <TaskTitle text={title} />
-            </span>
-          )
-        ) : target ? (
-          <button type="button" className="ix-t ix-t-bare" aria-label={`Inspect ${label}`} onClick={(e) => open(e.currentTarget)}>
-            Inspect
-          </button>
+        {first ? (
+          <div className="ix-asks">
+            {cards.map((c, i) => (
+              <AskLink
+                key={c.id}
+                card={c}
+                target={cards.length > 1 ? `${label} (${i + 1})` : label}
+                text={cards.length > 1 ? `View ${askWord(c)} ${i + 1}` : undefined}
+                className="ix-needs"
+                jump={ctx.jump}
+              />
+            ))}
+          </div>
         ) : null}
+      </div>
+      <div className="ix-2 peek">
+        <span className="ix-l">
+          {tlink ? (
+            <ThreadLink href={tlink} label={`Open thread ${label}`}>
+              {label}
+            </ThreadLink>
+          ) : (
+            label
+          )}
+        </span>
         {tag ? (
           <span className="ix-tag" data-stuck={t.status === "stuck" ? "" : undefined}>
             {tag}
           </span>
         ) : null}
         {chip ? <PrLink chip={chip} t={t} owner={label} withState={!samePill(chip, pill)} onInspect={target ? (from) => open(from) : null} /> : null}
-      </div>
-      {first ? (
-        <div className="ix-asks">
-          {cards.map((c, i) => (
-            <AskLink
-              key={c.id}
-              card={c}
-              target={cards.length > 1 ? `${label} (${i + 1})` : label}
-              text={cards.length > 1 ? `View ${askWord(c)} ${i + 1}` : undefined}
-              className="ix-needs"
-              jump={ctx.jump}
-            />
-          ))}
-        </div>
-      ) : null}
-      <div className="ix-side">
-        <PauseBtn x={t} label={label} ctx={ctx} scope={wv.all.some(canPause) ? "ticket" : undefined} />
-        {t.thread && canClose(t) ? <ActBtn action={{ kind: "close", thread: t.thread }} label="Close" aria={`Close ${label}`} ctx={ctx} /> : null}
-        {pa.retry && t.launchId ? (
-          <ActBtn action={{ kind: "retry", label, launchId: t.launchId }} label="Retry" aria={`Retry the launch of ${label}`} ctx={ctx} />
-        ) : null}
-        {pa.drop && t.launchId ? (
-          <ActBtn action={{ kind: "drop", label, launchId: t.launchId }} label="Drop" aria={`Drop the launch of ${label}`} ctx={ctx} />
-        ) : null}
-      </div>
-      <span className="ix-age num" title={at.iso ?? at.local ?? undefined}>
-        {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
-      </span>
-      <div className="ix-2" data-wopen={wopen ? "" : undefined}>
         {d?.chip ? (
           <span className={d.chipHide === "all" ? "sr" : "ix-chip"} data-hide={d.chipHide ?? undefined} title={d.chipHide === "all" ? undefined : (d.chipTip ?? undefined)}>
             {d.chip}
@@ -494,48 +516,34 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             {by ? ` ${note}` : note}
           </span>
         ) : null}
-        {wv.all.length ? (
-          <span className="ix-ws">
-            {wv.shown.map((w) => (
-              <Worker key={w.thread ?? w.label} w={w} t={t} cards={cards} inspect={target ? (worker, from) => open(from, worker) : null} ctx={ctx} />
-            ))}
-            {(wopen ? wv.extra || wv.done.length : wv.extra) ? (
-              <button
-                type="button"
-                className="ix-more"
-                aria-expanded={wopen}
-                aria-label={wopen ? `Show fewer workers for ${label}` : `Show all ${wv.all.length} workers for ${label}`}
-                title={wv.all.map((w) => `${w.label ?? ""} ${WORDS[workerState(w, cards)]}`).join(", ")}
-                onClick={() => ctx.flipWorkers(r.key)}
-              >
-                {wopen ? "Less" : `+${wv.extra} ${wv.extra === 1 ? "worker" : "workers"}`}
-              </button>
-            ) : null}
-            {wv.done.length && !wopen ? (
-              <button
-                type="button"
-                className="ix-more ix-wdone"
-                aria-expanded={false}
-                aria-label={`Show the ${wv.done.length} finished workers for ${label}`}
-                title={`${wv.done.map((w) => w.label ?? "").join(", ")} done`}
-                onClick={() => ctx.flipWorkers(r.key)}
-              >
-                <Mark state="done" word={`${wv.done.length} done`} />
-              </button>
-            ) : null}
-          </span>
-        ) : null}
+        {lone ? workers : null}
+        <div className="ix-side">
+          <PauseBtn x={t} label={label} ctx={ctx} scope={wv.all.some(canPause) ? "ticket" : undefined} />
+          {t.thread && canClose(t) ? <ActBtn action={{ kind: "close", thread: t.thread }} label="Close" aria={`Close ${label}`} ctx={ctx} /> : null}
+          {pa.retry && t.launchId ? (
+            <ActBtn action={{ kind: "retry", label, launchId: t.launchId }} label="Retry" aria={`Retry the launch of ${label}`} ctx={ctx} />
+          ) : null}
+          {pa.drop && t.launchId ? (
+            <ActBtn action={{ kind: "drop", label, launchId: t.launchId }} label="Drop" aria={`Drop the launch of ${label}`} ctx={ctx} />
+          ) : null}
+        </div>
+        <span className="ix-age num" title={at.iso ?? at.local ?? undefined}>
+          {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
+        </span>
       </div>
+      {lone ? null : workers}
     </div>
   );
 }
 
-function IssueColumns({ groups }: { groups: string }) {
+const LOUD: ReadonlySet<MarkState> = new Set(["fail", "alert", "pause"]);
+
+function ProgressOffer({ groups }: { groups: string }) {
   const [, publish] = usePaneMemory(ISSUE_PROGRESS, "");
-  const progress = useRef<HTMLSpanElement>(null);
+  const probe = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const el = progress.current;
-    if (!el || !groups || typeof ResizeObserver === "undefined") return;
+    const el = probe.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
     const check = () => publish(el.offsetWidth > 0 && el.closest('[data-preset="stacked-dispatch"]') ? groups : "");
     const watch = new ResizeObserver(check);
     watch.observe(el);
@@ -545,32 +553,7 @@ function IssueColumns({ groups }: { groups: string }) {
       publish("");
     };
   }, [groups, publish]);
-  return (
-    <div className="ix-cols" aria-hidden="true">
-      <span>Initiative</span>
-      {groups ? <span ref={progress} className="ix-progress">Progress</span> : null}
-      <span className="ix-counts">
-        {groups ? <span className="ix-slots">Slots</span> : null}
-        <span>Tickets</span>
-        <span>Running</span>
-        <span>Idle</span>
-        <span />
-      </span>
-    </div>
-  );
-}
-
-function Totals({ rows, project }: { rows: readonly IssueRow[]; project?: Project }) {
-  const { total, running, idle, rest } = ticketCounts(rows);
-  return (
-    <span className="ix-counts num" aria-hidden="true">
-      {project ? <span className="ix-slots">{project.slots}</span> : null}
-      <b>{total}</b>
-      <span data-zero={!running ? "" : undefined}>{running}</span>
-      <span data-zero={!idle ? "" : undefined}>{idle}</span>
-      <span>{rest}</span>
-    </span>
-  );
+  return <span ref={probe} className="ix-offer" aria-hidden="true" />;
 }
 
 function Tally({ text }: { text: string }) {
@@ -593,7 +576,7 @@ function Tally({ text }: { text: string }) {
 function Group({
   g,
   by,
-  columns,
+  measured,
   open,
   quietOpen,
   deco,
@@ -604,7 +587,7 @@ function Group({
 }: {
   g: IssueGroup;
   by: TixBy;
-  columns: "counts" | "progress" | null;
+  measured: boolean;
   open: boolean;
   quietOpen: boolean;
   deco: ReadonlyMap<string, RowDeco>;
@@ -617,7 +600,7 @@ function Group({
   const tally = tixTally(g, by);
   const shown = tixTally(g, by, open);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
-  const progress = columns === "progress" ? project : undefined;
+  const progress = measured ? project : undefined;
   const slots = progress ? slotsText(progress) : "";
   const keys = open ? "" : groupKeys(g, project && project.silent !== null ? ctx.read : null);
   const first = !open && g.items.find(({ r }) => r && !r.watcher && titleOf(r.t))?.r;
@@ -639,7 +622,7 @@ function Group({
     <div role="listitem" className="ix-group" data-group={g.id} data-kind={g.kind} data-attention={g.attention ? "" : undefined}>
       <button
         type="button"
-        className="ix-hd"
+        className="ix-hd peeks"
         data-fit-row="head"
         aria-expanded={open}
         aria-controls={id}
@@ -659,18 +642,22 @@ function Group({
           <span className="ix-hd-t">
             <ShortName full={g.name} short={project?.short ?? g.name} />
           </span>
+          {project && LOUD.has(project.mark) ? <span className="ix-hd-w" aria-hidden="true">{statusText(project)}</span> : null}
           {g.sub ? <span className="ix-hd-sub">{g.sub}</span> : null}
           {keys ? <span className="ix-hd-keys">{keys}</span> : null}
+        </span>
+        {progress ? <span className="ix-progress" aria-hidden="true"><ProgressMeter x={progress} /></span> : null}
+        {open ? null : <Pips rows={g.rows} now={ctx.now} />}
+        <span className="ix-hd-m peek">
+          <span className="ix-hd-r num">
+            <Tally text={shown} />
+          </span>
+          {slots ? <span className="ix-hd-slots num" aria-hidden="true">{slots}</span> : null}
           {peek && peek !== (project?.short || g.name) ? (
             <span className="ix-hd-peek" title={peek} aria-hidden="true">
               {peek}
             </span>
           ) : null}
-        </span>
-        {progress ? <span className="ix-progress" aria-hidden="true"><ProgressMeter x={progress} /></span> : null}
-        {columns ? <Totals rows={g.rows} project={progress} /> : null}
-        <span className="ix-hd-r num">
-          <Tally text={shown} />
         </span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} tickets`} hidden={!open}>
@@ -1012,7 +999,7 @@ export function IssuesInProgress() {
   const frame = shownL.current?.groups ?? L.groups;
   const comparable = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);
   const compareProgress = !tabbed && !unmatched && frame.length >= 4 && frame.some(g => g.rows.length > 1 || g.init?.progress.total != null);
-  const columns = !comparable ? null : compareProgress && L.groups.every(g => projects?.has(g.id)) ? "progress" : "counts";
+  const measured = comparable && compareProgress && L.groups.every(g => projects?.has(g.id));
   const goTo = (g: IssueGroup, r: IssueRow) => {
     setRunningOpen(false);
     land.current = r.key;
@@ -1106,13 +1093,13 @@ export function IssuesInProgress() {
           }}
           onFocusCapture={pins.reveal}
         >
-          {columns ? <IssueColumns groups={columns === "progress" ? groupSignature(L.groups) : ""} /> : null}
+          {measured ? <ProgressOffer groups={groupSignature(L.groups)} /> : null}
           {L.groups.map((g) => (
             <Group
               key={g.id}
               g={g}
               by={by}
-              columns={columns}
+              measured={measured}
               open={isOpen(g)}
               quietOpen={quietOpen(g)}
               deco={L.deco}
@@ -1140,7 +1127,8 @@ export function IssuesInProgress() {
       <Glide
         root={pane}
         rows=".ix-hd, .ix-row"
-        cue=".ix-hd-s .mark, .ix-side .mark"
+        cue=".ix-hd-s .mark, .ix-mk .mark"
+        push={folds}
         signature={L.groups.map((g) => `${g.id}:${isOpen(g)}:${projects?.get(g.id)?.state ?? ""}:${g.rows.map((r) => `${r.key}=${r.st}`).join()}`).join("\n")}
         paused={still}
       />
