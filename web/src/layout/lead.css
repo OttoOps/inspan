@@ -12,12 +12,12 @@
 
 .lead { min-width: 0; color: var(--fg); overflow-wrap: anywhere; }
 .lead-h {
-  margin: 0; font: 700 22px/1.2 var(--sans);
+  margin: 0; font: var(--w-mark) 22px/1.2 var(--sans);
   letter-spacing: -.024em; text-wrap: balance;
 }
 .lead-h strong { font-weight: inherit; color: var(--tone, var(--fg)); }
-.lead-s { margin: 5px 0 0; max-width: 46ch; color: var(--lead-muted); font: 500 13px/1.45 var(--sans); text-wrap: pretty; }
-.lead-s b, .lead-s strong { color: var(--fg); font-weight: 650; }
+.lead-s { margin: 5px 0 0; max-width: 46ch; color: var(--lead-muted); font: var(--w-text) var(--fs-text)/1.45 var(--sans); text-wrap: pretty; }
+.lead-s b, .lead-s strong { color: var(--fg); font-weight: var(--w-ui); }
 
 .jump-counts {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px;
@@ -27,10 +27,10 @@
 .jump-count-b {
   display: flex; align-items: center; gap: 5px; max-width: 100%; min-height: 32px;
   padding: 4px 6px; border: 0; border-radius: var(--r-md); background: none;
-  color: var(--fg-2); font: 550 14px/20px var(--sans); text-align: left;
+  color: var(--fg-2); font: var(--w-ui) var(--fs-title)/20px var(--sans); text-align: left;
 }
 button.jump-count-b { cursor: pointer; color: var(--fg); }
-.jump-count-n { color: var(--tone); font-weight: 700; }
+.jump-count-n { color: var(--tone); font-weight: var(--w-mark); }
 .jump-count-w { min-width: 0; overflow-wrap: anywhere; }
 .jump-count-b > .ico { color: var(--tone); flex: none; }
 .jump-count-b > .ico-sm { color: var(--fg-2); }

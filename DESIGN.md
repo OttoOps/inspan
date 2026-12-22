@@ -22,14 +22,14 @@ colors:
   text: "#eef2f7"
   text-2: "#a3b3c9"
   text-3: "#8395ae"
-  go: "#e29524"
-  go-hover: "#eba336"
-  go-ink: "#170f00"
+  go: "#eef2f7"
+  go-hover: "#ffffff"
+  go-ink: "#0c1017"
   series-1: "#7cc4fa"
   series-2: "#f0a46a"
   series-3: "#5fd0c4"
   series-4: "#c99bf0"
-  brand: "#e29524"
+  brand: "#7cc4fa"
   interrupt-fill: "#e29524"
   interrupt-ink: "#170f00"
   interrupt-text: "#f5bd63"
@@ -225,7 +225,7 @@ Each skin defaults to its namesake theme.
 
 ### Named Rules
 
-- **The Ochre Interrupt Rule.** Reserve the interrupt family strictly for human-action interrupts and active operational focal points: the Needs you count, the diamond and words that flag a decision in another pane, `View decision` links, `Merge gate` pills, primary approval and Launch buttons, and active navigation underlines. Never spend ochre on decorative chrome, passive labels, completed states or counts that do not count decisions: Initiatives, Issues in progress and PRs in progress keep a neutral count beside their decision flag, and turn red only for a blocker or failure. Two exceptions are named. Needs you tiles (ADR 0037) spend no ochre at rest: amber marks the pane's count badge, and tints a decision only as it arrives. The Dispatch brand mark (ADR 0049) draws its signal stroke in Dispatch's interrupt fill, as it did before themes, so the default look stays pixel for pixel; every other theme keeps `brand` out of the interrupt band.
+- **The Ochre Interrupt Rule.** Reserve the interrupt family strictly for human-action interrupts and active operational focal points: the Needs you count, the diamond and words that flag a decision in another pane, `View decision` links, `Merge gate` pills, and hot tab counts. The Launch button, dialog confirm buttons and the brand mark are neutral ink in Dispatch, because none of them is something the owner owes. Never spend ochre on decorative chrome, passive labels, completed states or counts that do not count decisions: Initiatives, Issues in progress and PRs in progress keep a neutral count beside their decision flag, and turn red only for a blocker or failure. Two exceptions are named. Needs you tiles (ADR 0037) spend no ochre at rest: amber marks the pane's count badge, and tints a decision only as it arrives. The Dispatch brand mark (ADR 0049) draws its signal stroke in Dispatch's interrupt fill, as it did before themes, so the default look stays pixel for pixel; every other theme keeps `brand` out of the interrupt band.
 - **The Full-Border Framing Rule.** Frame waiting gate cards, blocker alerts, and the all-clear confirmation bar with complete four-sided 1px tinted borders (`interrupt-border`, `blocker-border`, `done-border`) over the family's `surface`. Never use thick one-sided left accent stripes, which break Swiss grid alignment and introduce visual noise. Needs you tiles are the exception (ADR 0037): each sits flat on `surface-raised` with a `border` frame and no tint, and its one filled control, the reply, sits under the ticket number, filled in `text` with `surface-raised` text. A blocker tile stays flat and keeps its triple encoding in its kind line: `Blocker` in `blocker-text` with the warning triangle.
 - **The Quiet Health Rule.** Inside a pane body, draw a border only where it separates rows, frames a control, or frames something that needs attention: a tile, an answer, the all-clear strip, and the need, fail, alert and pause pills. Healthy and waiting pills show their mark and word with no outline, a step pill and an epic watcher chip are tint only, and `Advancing` reads in `text-2`. Name a stall or a failure in words and a shape, `Silent 90h` with pause bars or `Worker failed` with a cross, never color alone, and keep an expected wait, such as a ticket waiting on a release, apart from failure.
 - **The One Answer Rule.** Each view opens with the answer to its own question, in Glance's large type where the view has a lead: Triage says how many reports wait, Queue says what starts next or why nothing can, Activity says what changed since the last look. Say each fact once on a screen. When every row of a group shares a state, the group header says it and the rows keep only their mark. Work that is idle and healthy folds into one line that counts it.
@@ -249,13 +249,15 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Ring refills | The worker just reported |
 | Glyph rises into place | The state got better |
 | Glyph drops into place | The state got worse |
-| Tint behind a row, fading over `800ms` | It just changed, in the new state's color |
+| Tint behind a row, fading over `800ms` | It just changed, in the new state's color: red for a failure or blocker, amber for a decision, green for done, violet for a stall, blue otherwise |
 | Tint on a Needs you card, fading over `4s` | It just arrived: amber for a decision, red for a blocker, grey for a report |
 | Row slides | Its place changed, or a group above it opened or closed |
 | Row fades in | It is new |
 | Drawer grows out of a row | The drawer belongs to that row |
 | The same ticket lights up in every pane | These rows are one piece of work |
 | Dot beside a Triage report | Filed in the last 24 hours |
+| Solid glyph | Yours or broken: the amber diamond is a decision and the red triangle is a failure or blocker, the same shape in every pane. Every other state is drawn in outline |
+| Weight `650` on a row | The row waits on you or is broken. Healthy rows stay at `500` |
 | Verdict line on a decision | What the board can tell before you answer: `Ready to merge`, `Checks still running`, `Your call` |
 | Solid green answer | The pull request is ready and its checks pass; a plain answer is your call |
 | `?` beside a check | The board does not know it |
@@ -276,6 +278,23 @@ The Inspan board uses strictly zero-dependency system typography so local `inspa
 - **Technical Monospace (`--font-mono`):** `ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace`
 - **Character:** Authoritative Swiss departure-board legibility. Extra-bold tight-tracked headings (`800`, `-0.015em` to `-0.02em`) establish clean vertical landmarks, medium-bold titles (`700`) make human issue and PR descriptions immediately scannable, and uppercase technical monospace locks identifiers, commit SHAs, and status pills into rigid alignment.
 
+### Ink scale
+
+Five sizes and three weights, set as tokens in `web/src/theme/tokens.css`. `web/src/layout/ink.css` snaps the panes onto them, so a pane states a role and not a number.
+
+| Token | Value | Role |
+| --- | --- | --- |
+| `--fs-micro` | `11px` | Counts inside badges |
+| `--fs-meta` | `12px` | References, ages, state words, pills |
+| `--fs-text` | `13px` | Controls, summaries, prose |
+| `--fs-title` | `14px` | Row titles and base copy |
+| `--fs-head` | `16px` | Pane titles, decision titles, the brand |
+| `--w-text` | `400` | Metadata and prose |
+| `--w-ui` | `500` | Row titles, tabs, buttons, numbers |
+| `--w-mark` | `650` | Only what a scan needs: a decision, its answers, broken work, a `View decision` link, pane titles |
+
+The lead (`22px`) and Glance's fluid display sizes sit above the scale. Every number is tabular: `body` sets `font-variant-numeric: tabular-nums`.
+
 ### Hierarchy
 
 | Role | Font Family | Size | Weight | Line Height | Letter Spacing | Primary Usage |
@@ -289,6 +308,7 @@ The Inspan board uses strictly zero-dependency system typography so local `inspa
 ### Named Rules
 
 - **The Human-Title-First Rule.** Always lead issue rows, PR ledger entries, decision headlines, and inspector headers with the cleaned human-readable title in bold 14.5px-17px sans-serif rather than raw thread handles or bare issue numbers. Monospace reference badges (#254, PR #283) serve as fixed-width scanning anchors beside the title, never as substitutes for it.
+- **The Bold Is A Signal Rule.** Weight `650` marks a decision, its answers, broken work and pane titles. A healthy row, a tab, a button and a count stay at `500` or lighter, so a blurred screen still shows the decisions first and the failures second.
 - **The Tabular-Telemetry Rule.** Apply font-variant-numeric: tabular-nums (.num) to every live metric, slot fraction, progress percentage, timestamp, tab counter, and undo countdown so dynamic updates never jitter neighboring columns or shift layout widths.
 
 ## Layout
@@ -312,7 +332,7 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
 
 ## Elevation & Depth
 
-The Inspan board relies on flat architectural tonal layering rather than drop-shadow depth.
+The Inspan board relies on tonal layering and light. A pane has no outline: it sits on `canvas` with a `1px` top highlight and a soft contact shadow (`--lift`), and its title bar is parted from its body by a faint hairline (`--hairline`) with no fill of its own, so a tile inside a pane is one box and not three.
 
 - **Grounded Surfaces (Elevation 0):** The `canvas`, telemetry `strip`, panels on `surface`, group headers and inset bars on `surface-raised`, and decision cards on `interrupt-surface`, `blocker-surface` and `done-surface` sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
 - **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, the top-right `.done-dock` confirmations (`z-index: 35`, below the top bar and beneath the drawer scrims; top-center at phone width), and the bottom-center `.tp-toast-dock` theme notices (`z-index: 50`). Floating surfaces carry `--shadow-pop`, a `0 12px 32px` shadow in dark mode and `0 12px 28px` in light mode, in the theme's `shadow-pop` color.

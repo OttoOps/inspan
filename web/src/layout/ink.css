@@ -1,0 +1,23 @@
+:root :is(.pr-t, .ix-t, .af-name, .fq-t, .fin-t, .ini-name, .iname, .ni-t, .ix-hd-t, .pr-hd-t, .ni-hd-t, .ttl, .af-who, .ql-k, .nc-next-head, .ini-c-prog, .ini-done, .all-clear-text) { font-weight: var(--w-ui); }
+:root :is(.vtab-t, .vtab-long, .ni-seg-btn, .ix-seg-btn, .pr-seg-btn, .ni-btn, .fin-btn, .fin-tab, .pbtn, .icon-btn-text, .glance-toggle, .af-more, .cue-w, .ni-flip, .ni-wide, .ni-small, .nc-btn, .pr-rest, .ix-fold, .af-then, .ix-hd-w, .pane-summary-text) { font-weight: var(--w-ui); }
+:root :is(.pr-b, .af-age, .fq-cap-line, .ql-used, .fq-l a, .ini-txt b, .ix-l, .af-verb, .fin-l, .ini-decide, .nc-meaning) { font-weight: var(--w-text); }
+
+:root :is(.nc-title, .nc-opt-text, .nc-kind, .nc-jump-kind, .ask-link, .brand h1, .ini-inv-hd) { font-weight: var(--w-mark); }
+:root .ix-row:is([data-state="need"], [data-state="fail"]) .ix-t,
+:root .pr-row:is([data-kind="blocked"], [data-kind="gate"]) .pr-t,
+:root tr:is([data-mark="need"], [data-mark="fail"], [data-mark="alert"]) :is(.ini-name, .iname),
+:root [data-state="blocked"] > .iname,
+:root [aria-selected="true"] > :is(.vtab-t, .vtab-long) { font-weight: var(--w-mark); }
+
+:root :is(.ni-seg-btn, .pr-b, .af-age, .af-who, .fin-btn, .af-more, .ni-wide, .af-then, .ix-hd-w, .ni-small, .fq-cap-line, .pr-p, .pr-age, .ix-l, .af-verb, .fin-l, .fin-age, .ini-decide, .nc-meaning, .ini-inv-detail, .ini-inv-sub, .ni-seg-n, .ini-meta) { font-size: var(--fs-meta); }
+:root :is(.nc-jump-about, .ql-plan-btn, .fq-share, .af-msg) { font-size: var(--fs-text); }
+:root :is(.iname, .fq-t, .ql-line) { font-size: var(--fs-title); }
+:root .brand h1 { font-size: var(--fs-head); }
+
+[data-arrive] { --flash: color-mix(in srgb, var(--blue-text) 14%, transparent); }
+[data-arrive]:has(.s-done, .s-pr-merged, .s-pr-green) { --flash: color-mix(in srgb, var(--done) 14%, transparent); }
+[data-arrive]:has(.s-pause) { --flash: color-mix(in srgb, var(--pause) 14%, transparent); }
+[data-arrive]:is([data-state="need"], :has(.s-need, .nc)) { --flash: color-mix(in srgb, var(--need) 14%, transparent); }
+[data-arrive]:is([data-state="fail"], :has(.s-fail, .s-alert, .k-fail)) { --flash: color-mix(in srgb, var(--fail) 16%, transparent); }
+
+.ico.ico-solid { fill: currentColor; stroke: none; }

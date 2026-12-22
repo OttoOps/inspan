@@ -17,6 +17,7 @@ import "./theme/tokens.css";
 import "./theme/aliases.css";
 import "./theme/base.css";
 import "./shell/shell.css";
+import "./layout/ink.css";
 
 const storage = safeStorage();
 const loopback = isLoopbackHost(window.location.hostname);
