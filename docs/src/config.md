@@ -736,7 +736,7 @@ HTTPS origin:
 | `requirePairing` | `false` | When `true` in `"tailscale"` mode, requires both an allowed `Tailscale-User-Login` and a valid `__Host-inspan_session` pairing cookie minted with `inspan board pair`. Pairing is always required in `"pairing"` mode. |
 | `settingsUsers` | `[]` | Tailscale logins that may open the full [Settings](board.md#settings) dialog from a remote board in `"tailscale"` mode (matched case-insensitively). When omitted or empty, only the host's own login may. When non-empty, it replaces that default. Each entry must also be in `allowUsers` when `allowUsers` is set. Ignored outside `"tailscale"` mode, where a remote board gets only the model pickers, This browser and Themes in Settings. |
 
-`/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots` remain strictly loopback-only regardless of `board.remote`.
+`/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities` and `/slots` remain strictly loopback-only regardless of `board.remote`.
 See [Remote access](board.md#remote-access) for Tailscale Serve, pairing
 commands, and reverse-proxy examples, and [Security model](security.md#network)
 for the proxy trust rules.
@@ -2384,6 +2384,7 @@ each note on cold and warm calls.
 |---|---|---|
 | `updateCheck` | `true` | Enable service release checks and the CLI notice. The CLI checks at most once a day. Turning this off also disconnects the release relay and hides the board offer. Explicit `inspan update` still works. See [Update](getting-started.md#update). |
 | `updatePush` | `true` | When checks are enabled and the release source is the default, listen for announcements over HTTPS at `https://inspan-release.x8mzpth1zawyt.us-west-2.cs.amazonlightsail.com/releases/json`. The relay sees your public IP address. The service checks GitHub hourly when push is off, disconnected or using a different source. |
+| `autoUpdate` | `false` | Install each new release without asking. When a release check finds one, the service waits until no tool calls are running, installs it and restarts by itself. It tries each release once. Requires `updateCheck`; works with `updatePush` off. Saving either key as `false` cancels an update that is still waiting. Releases up to 0.132.1 refuse a config file with this key, so remove it before you go back to one. See [Automatic updates](board.md#automatic-updates). |
 
 ### Upstreams
 
@@ -2402,7 +2403,7 @@ each note on cold and warm calls.
 | `INSPAN_T3_ORIGIN` | T3's origin, when `server-runtime.json` has the wrong one. It must be loopback `http://` or `https://`; see [Security model](security.md#t3-sign-in) |
 | `T3CODE_HOME` | T3's home directory (default `~/.t3`) |
 | `INSPAN_TZ` | IANA time zone for times `wf` shows and the board API's preformatted time strings, such as `Europe/Berlin` (default: the host's system zone). The board itself shows times in the browser's zone. An unknown zone logs a warning and falls back to the system zone, or to UTC when the system zone cannot be read. |
-| `INSPAN_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`. `CI` does the same. |
+| `INSPAN_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`, so nothing installs automatically either. `CI` does the same. |
 | `INSPAN_GITHUB_APP` | No longer has an effect. `off` used to keep an agent session's `gh` and git on your own login; agent sessions now always use the [GitHub App](github-app.md#route-agents-through-the-app) when it is wired, and say so when the variable is set |
 | `INSPAN_RELEASES_URL` | Where `inspan update` and the checks look for releases (default `https://github.com/OttoOps/inspan/releases`); https, or plain http on `127.0.0.1` or `localhost` only, and with no user name, password, query string or fragment in it. The installers read it too. |
 | `RUST_LOG` | Log level |
@@ -2415,7 +2416,9 @@ and `vars`, the workflow links and messages, the board's cards and feed, hashed
 remote pairing tokens and browser sessions, pool member credits, limits and pick
 history, and the cached T3 catalog for when T3 is down. Everything survives
 restarts. Next to it, `update-check.json` holds the latest release the last
-check found and when. `github-app-tokens.json`, mode `0600`, holds the
+check found and when, and `auto-update.json` holds the releases
+[automatic updates](board.md#automatic-updates) won't try again.
+`github-app-tokens.json`, mode `0600`, holds the
 [GitHub App](github-app.md) installation tokens and lookups that
 `inspan github-app` cached, including owners found to have no installation
 and which repositories an installation set to selected repositories can reach,

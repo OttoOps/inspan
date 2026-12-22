@@ -349,11 +349,20 @@ directory with the service. Set `updateCheck` to `false` or
 `INSPAN_NO_UPDATE_CHECK=1` to disable both checks and the relay connection.
 Setting `CI` also disables them.
 
+To install new releases without being asked, set `autoUpdate` to `true`, or
+turn on **Install new releases automatically** in the board's Runtime
+settings. The service then runs the same update by itself once no tool calls
+are running, and restarts. It needs an install that `inspan update` can
+restart; a build from a checkout only shows the offer. Going back with
+`--version` keeps the release you left from installing itself again, but a
+later release still installs, so turn the setting off to stay on an old one.
+See [Automatic updates](board.md#automatic-updates).
+
 ## Commands
 
 | Command | Does |
 |---|---|
-| `inspan serve [--port N] [--state-dir D] [--no-watcher] [--log-file F]` | MCP Streamable HTTP at `/mcp`, `/healthz`, `/reload`, `/capabilities`, `/slots`, the board at `/` |
+| `inspan serve [--port N] [--state-dir D] [--no-watcher] [--log-file F]` | MCP Streamable HTTP at `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots`, the board at `/` |
 | `inspan stdio [--state-dir D] [--watcher]` | MCP over stdio; the caller is `$T3CODE_THREAD_ID` |
 | `inspan status` | The running service's `/healthz` |
 | `inspan exec <file\|->`, `inspan search <file\|->` | Call the running service's tools, for humans and scripts |
