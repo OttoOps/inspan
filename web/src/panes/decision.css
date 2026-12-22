@@ -67,6 +67,9 @@
 }
 .nc[data-verdict] .nc-btn[data-case="ready"]:hover { background: color-mix(in srgb, var(--emerald) 86%, var(--fg)); border-color: transparent; color: var(--emerald-ink); }
 .nc[data-verdict] .dc-checks { margin-top: 5px; }
+.nc.k-fail[data-verdict] .nc-target-in { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+.nc.k-fail[data-verdict] .nc-q { flex: 1 1 100%; order: 2; }
+.nc.k-fail[data-verdict] .dc-checks { order: 1; margin-top: 0; }
 .nc-jump .dc-verdict { gap: 5px; font-size: 12.5px; font-weight: 650; }
 .nc-jump .dc-verdict .mark-ico { width: 12px; height: 12px; }
 @container decisions (max-width: 480px) {
