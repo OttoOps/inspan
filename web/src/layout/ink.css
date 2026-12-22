@@ -5,6 +5,7 @@
 :root :is(.nc-title, .nc-opt-text, .nc-kind, .nc-jump-kind, .ask-link, .brand h1, .ini-inv-hd) { font-weight: var(--w-mark); }
 :root .ix-row:is([data-state="need"], [data-state="fail"]) .ix-t,
 :root .pr-row:is([data-kind="blocked"], [data-kind="gate"]) .pr-t,
+:root .af-row:is([data-tone="need"], [data-tone="fail"]) .af-name,
 :root tr:is([data-mark="need"], [data-mark="fail"], [data-mark="alert"]) :is(.ini-name, .iname),
 :root [data-state="blocked"] > .iname,
 :root [aria-selected="true"] > :is(.vtab-t, .vtab-long) { font-weight: var(--w-mark); }

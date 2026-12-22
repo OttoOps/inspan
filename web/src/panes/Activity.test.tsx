@@ -276,7 +276,7 @@ describe("Activity pane", () => {
       ev("m1", "widgets#9", "th-9", "Started worker", 38),
     ];
     await mount(feed(...entries));
-    expect(document.querySelector(".af-life")).toHaveTextContent("Last life");
+    expect(document.querySelector(".af-life")).toHaveTextContent("Latest");
     expect(document.querySelector(".af-life")).toHaveTextContent("3m");
     expect(document.querySelector(".af-gap")).toHaveTextContent("35m quiet");
     const strip = screen.getByRole("group", { name: /Last hour timeline/ });
