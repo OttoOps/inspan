@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import hashlib
 import http.server
 import json
+import os
 import re
 import shutil
 import socket
@@ -32,6 +34,11 @@ CACHE = {
     "cpu.tar.gz": "e81693d0a1cff20b10fe75d727c0b8f57a48dc8b9af53875625fdf433f642c75",
     "uv.tar.gz": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
     "gemma.gguf": MODEL,
+}
+TARGET = {
+    "src06.tar.gz": "aae687c58ec60b61a36110a9e46da082546b474a4d4a3dd9397401b60756c651",
+    "cpu06.tar.gz": "cdc4a4060eeadfc2596d3d045d0dfef91394dde737ad0af615b05499fa297f1c",
+    "uv.tar.gz": CACHE["uv.tar.gz"],
 }
 LOCAL = "/api/settings/unridden"
 COMPONENTS = "/api/settings/components"
@@ -88,12 +95,7 @@ def invoke(*cmd: str) -> None:
     subprocess.run(cmd, check=True, timeout=60)
 
 
-@contextmanager
-def server(exe: Path, root: Path, **extra: str) -> Iterator[Board]:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    name = f"inspan-proof-{port}"
+def unit(root: Path, offline: bool, **extra: str) -> list[str]:
     env = {
         "HOME": str(root),
         "XDG_CONFIG_HOME": str(root / ".config"),
@@ -104,16 +106,42 @@ def server(exe: Path, root: Path, **extra: str) -> Iterator[Board]:
         "PATH": f"{root}/.local/bin:/usr/bin:/bin",
         **extra,
     }
-    invoke(
-        "systemd-run",
-        "--user",
+    launcher = (
+        [
+            "sudo",
+            "-n",
+            "systemd-run",
+            f"--uid={os.getuid()}",
+            "-p",
+            "IPAddressDeny=any",
+            "-p",
+            "IPAddressAllow=localhost",
+        ]
+        if offline
+        else ["systemd-run", "--user"]
+    )
+    return [
+        *launcher,
         "--collect",
-        f"--unit={name}",
         "--quiet",
         f"--working-directory={root}",
         "-p",
         "LimitNOFILE=1048576",
         *(f"--setenv={key}={value}" for key, value in env.items()),
+    ]
+
+
+@contextmanager
+def server(
+    exe: Path, root: Path, offline: bool = False, **extra: str
+) -> Iterator[Board]:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    name = f"inspan-proof-{port}"
+    invoke(
+        *unit(root, offline, **extra),
+        f"--unit={name}",
         str(exe),
         "serve",
         "--no-watcher",
@@ -133,7 +161,11 @@ def server(exe: Path, root: Path, **extra: str) -> Iterator[Board]:
             raise RuntimeError(f"{name} did not start")
         yield board
     finally:
-        invoke("systemctl", "--user", "stop", name)
+        invoke(
+            *(["sudo", "-n", "systemctl"] if offline else ["systemctl", "--user"]),
+            "stop",
+            name,
+        )
 
 
 def install(board: Board) -> None:
@@ -186,18 +218,38 @@ def transition(assets: Path, root: Path, candidate: Path | None) -> None:
         before = model.stat()
         record = json.loads((folder / "install.json").read_text())
         require(record["runtime"]["version"] == "0.5.0", "old runtime not installed")
+        for filename, digest in TARGET.items():
+            require(sha(assets / filename) == digest, f"unverified {filename}")
+            shutil.copyfile(assets / filename, cache / digest)
+        if candidate is not None:
+            prior = (folder / "install.json").read_bytes()
+            command = [
+                *unit(root, True),
+                "--wait",
+                "--pipe",
+                str(candidate),
+                "component-worker",
+                "prepare",
+                "--state-dir",
+                str(root / "store"),
+                "--config",
+                str(root / "config.json"),
+                "--active",
+            ]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                during = executor.submit(answer, board)
+                subprocess.run(command, timeout=600, check=True)
+                during.result()
+            require(
+                prior == (folder / "install.json").read_bytes(),
+                "prepare replaced live worker",
+            )
+            answer(board)
     if candidate is not None:
-        invoke(
-            str(candidate),
-            "component-worker",
-            "prepare",
-            "--state-dir",
-            str(root / "store"),
-            "--config",
-            str(root / "config.json"),
-            "--active",
-        )
-    with server(new, root) as board:
+        with server(old, root, offline=True) as board:
+            board.request(LOCAL + "/worker/start", {})
+            answer(board)
+    with server(new, root, offline=candidate is not None) as board:
         status = board.request(LOCAL)
         require(status["version"] == "0.6.1", "wrong target for pinned transition")
         if candidate is None:
@@ -212,6 +264,10 @@ def transition(assets: Path, root: Path, candidate: Path | None) -> None:
             print(
                 "negative control: 0.5.0 present, 0.6.1 required, Local unavailable until repair"
             )
+            install(board)
+            board.request(LOCAL + "/worker/start", {})
+            answer(board)
+            print("positive control: historical repair restored Local")
         else:
             require(status["runtime"]["version"] == "0.6.1", "wrong runtime")
             answer(board)
@@ -243,8 +299,26 @@ def replay(
     links.mkdir()
     for name in ["drawbar", "git"]:
         (links / name).symlink_to(dest / "drawbar")
-    drawbar_sha = sha(dest / "drawbar")
-    latest = {"inspan": "0.130.0", "sidepull": "0.8.0", "drawbar": "0.34.0"}
+
+    def inventory() -> dict[str, str]:
+        result: dict[str, str] = {}
+        for top in [
+            root / ".local/bin",
+            dest,
+            root / ".config/systemd",
+            root / ".config/drawbar",
+            root / ".gitconfig",
+        ]:
+            for item in [top, *top.rglob("*")]:
+                if item.is_symlink():
+                    result[str(item)] = str(item.readlink())
+                elif item.is_file():
+                    result[str(item)] = sha(item)
+        return result
+
+    original = inventory()
+    successful: dict[str, str] = {}
+    latest = {"inspan": "0.130.1", "sidepull": "0.8.0", "drawbar": "0.34.3"}
     counts: Counter[str] = Counter()
     offline: set[str] = set()
 
@@ -277,12 +351,32 @@ def replay(
                 item["latest"] == tag and item["checkedAt"],
                 f"{name} misreported {tag}: {item}",
             )
+            if name in offline:
+                require(
+                    successful[name] == item["checkedAt"],
+                    "failed check advanced timestamp",
+                )
+            else:
+                successful[name] = item["checkedAt"]
             require(bool(item["error"]) == (name in offline), f"{name} stale state")
         require(seen["sidepull"]["required"] == "0.6.1", "pin substituted")
         require(seen["sidepull"]["installed"] == "0.6.1", "lost installed worker")
-        require(seen["sidepull"]["action"] != "update", "offered unchecked worker")
+        require(seen["sidepull"]["action"] == "paired", "offered unchecked worker")
         require(seen["drawbar"]["installed"] == "0.36.2", "incorrect Drawbar detection")
-        require(seen["inspan"]["action"] != "update", "offered a downgrade")
+        if offline:
+            require(seen["drawbar"]["action"] == "unavailable", "unsafe offline offer")
+        elif latest["drawbar"] == "0.36.3":
+            require(
+                seen["drawbar"]["action"] == "update"
+                or (
+                    seen["drawbar"]["action"] == "blocked" and seen["drawbar"]["reason"]
+                ),
+                "Drawbar upgrade silently suppressed",
+            )
+        else:
+            require(seen["drawbar"]["action"] == "current", "Drawbar downgrade")
+        wanted = "update" if latest["inspan"] == "99.1.0" else "current"
+        require(seen["inspan"]["action"] == wanted, "incorrect Inspan action")
         require(str(root) not in json.dumps(view), "diagnostic paths leaked")
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Releases) as releases:
@@ -297,18 +391,22 @@ def replay(
             ]
         }
         try:
-            with server(candidate, root, **urls) as board:
+            with server(candidate, root, offline=False, **urls) as board:
                 board.request(COMPONENTS)
                 require(not counts, "checks ran while disabled")
             config = root / "config.json"
             config.write_text(
                 json.dumps({**json.loads(config.read_text()), "updateCheck": True})
             )
-            with server(candidate, root, INSPAN_NO_UPDATE_CHECK="0", **urls) as board:
+            with server(
+                candidate, root, offline=False, INSPAN_NO_UPDATE_CHECK="0", **urls
+            ) as board:
                 for row in rows:
                     project = row["release_url"].split("/")[4]
                     latest[project] = row["tag"][1:]
                     check(board)
+                latest["inspan"] = "99.1.0"
+                check(board)
                 offline.add("drawbar")
                 check(board)
                 offline.clear()
@@ -317,9 +415,7 @@ def replay(
                 all(counts[key] >= len(rows) for key in latest),
                 "release source skipped",
             )
-            require(
-                sha(dest / "drawbar") == drawbar_sha, "read-only check changed Drawbar"
-            )
+            require(inventory() == original, "read-only check changed Drawbar")
             print("20/20 release checks, disabled, isolated outage and recovery passed")
         finally:
             releases.shutdown()
@@ -333,12 +429,19 @@ def main() -> None:
     parser.add_argument("--subject", choices=["baseline", "candidate"], required=True)
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--expect-repair-gap", action="store_true")
-    parser.add_argument("--require-zero-manual-sync", action="store_true")
+    parser.add_argument("--prepared-transition", action="store_true")
+    parser.add_argument("--commit")
     args = parser.parse_args()
+    if args.candidate:
+        require(
+            args.commit and re.fullmatch("[a-f0-9]{40}", args.commit),
+            "candidate commit required",
+        )
+        print("candidate", args.commit, sha(args.candidate), flush=True)
     require(
         args.expect_repair_gap == (args.subject == "baseline")
-        and args.require_zero_manual_sync == (args.subject == "candidate")
-        and bool(args.candidate) == args.require_zero_manual_sync,
+        and args.prepared_transition == (args.subject == "candidate")
+        and bool(args.candidate) == args.prepared_transition,
         "wrong verifier mode",
     )
     require(sha(args.releases) == SNAPSHOT, "release history changed")
