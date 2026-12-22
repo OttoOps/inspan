@@ -566,6 +566,17 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 
 .pane[data-pane="needs"]:not(.phone-pane) :is(.pane-signal.is-clear, .pane-signal.is-gate[title="Waiting"]) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 
+.bench[data-preset="stacked-dispatch"] .pane[data-pane="needs"]:not([data-folded], [data-maximized]):has(> .pane-body[data-room] > .nc-pane[data-empty]) {
+  background: var(--surface-2);
+  @container pane (min-width: 610px) {
+    .pane-bar { position: relative; top: calc(50% - var(--pane-bar) / 2); border-bottom-color: transparent; }
+    .pane-body { display: flex; align-items: center; padding-inline-start: max(154px, 19ch); overflow: visible; }
+    .nc-pane { transform: translateY(calc(var(--pane-bar) / -2)); }
+    .all-clear { font-weight: 500; color: var(--fg-2); }
+    .all-clear .ico { color: var(--done); }
+  }
+}
+
 .nc-list .nc[data-brief] { gap: 5px; padding: 12px 14px 8px; border-radius: var(--r-lg); }
 .nc[data-brief] .nc-top { flex-wrap: nowrap; min-block-size: 0; align-items: baseline; }
 .nc[data-brief] .nc-title {

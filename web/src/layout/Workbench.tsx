@@ -382,11 +382,16 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
     (id: string) => {
       if (!controller.isShown(id) && base.some((p) => p.id === id)) controller.show(id);
       controller.reveal(id);
-      if (layoutRef.current.active === GLANCE_PRESET) dock.current?.scrollIntoView?.({ block: "start" });
+      const current = layoutRef.current;
+      if (api && id === FOCUS_PANE && current.fitting() === id && current.active !== GLANCE_PRESET &&
+          !controller.isEditing() && !controller.anyMaximized() && !controller.foldedSizes().length) {
+        current.fit(api, (from, to) => to > from);
+      }
+      if (current.active === GLANCE_PRESET) dock.current?.scrollIntoView?.({ block: "start" });
       reveal.current = { id, until: performance.now() + REVEAL_MS };
       requestCheck.current();
     },
-    [controller, base],
+    [api, controller, base],
   );
   const ownsPane = useCallback((id: string) => controller.isShown(id), [controller]);
   useRegisterReveal(revealPane, ownsPane);
