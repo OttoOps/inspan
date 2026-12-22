@@ -1221,7 +1221,7 @@ test.describe("phone", () => {
     await expect(row.locator(".ini-c-open")).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-    const item = page.locator('[data-inv="silent:repo:acme/ledger"]');
+    const item = pane(page, "initiatives").locator('[data-inv="silent:repo:acme/ledger"]');
     await expect(item).toBeVisible();
     const box = await item.boundingBox();
     const first = await row.boundingBox();

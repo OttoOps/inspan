@@ -185,6 +185,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState<Said>({ text: "", urgent: false, n: 0 });
   const [unread, setUnread] = useState(false);
   const from = useRef<HTMLElement | null>(null);
+  const goingBack = useRef(0);
   const gen = useRef(0);
   const polls = useRef(new Map<string, { t: ReturnType<typeof setTimeout> | null }>());
   const answered = useRef<Set<string> | null>(null);
@@ -211,6 +212,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   const show = useCallback(
     (m: ComposerMode, el?: HTMLElement | null) => {
       if (!open) {
+        cancelAnimationFrame(goingBack.current);
         from.current = opener(el);
         closeInspector(false);
       }
@@ -229,8 +231,8 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
       const back = from.current;
       from.current = null;
       if (!focus) return;
-      requestAnimationFrame(() => {
-        if (back?.isConnected && !back.closest("[hidden]")) back.focus();
+      goingBack.current = requestAnimationFrame(() => {
+        if (back?.isConnected && !back.closest("[hidden], [inert]")) back.focus();
         else document.querySelector<HTMLElement>(`.top [data-composer="${mode}"]`)?.focus();
       });
     },
