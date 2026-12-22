@@ -4,7 +4,7 @@
   border: 1px solid var(--border-strong); border-radius: var(--r-md);
   background: var(--surface); color: var(--fg); box-shadow: var(--shadow-pop);
 }
-.settings-dlg[open] { display: flex; flex-direction: column; }
+.settings-dlg:is([open], [popover]) { display: flex; flex-direction: column; }
 .settings-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 @media (min-width: 700px) {
   .settings-dlg.models-only { width: min(780px, calc(100vw - 32px)); height: auto; max-height: calc(100dvh - 32px); }

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { LEAVING, useLeaving } from "../layout/leaving";
 import { Keys } from "./Keys";
 import { setShortcutsOn, useShortcutsOn } from "./shortcuts";
 import { VIEWS } from "./views";
@@ -91,17 +92,10 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
   const on = useShortcutsOn();
   const heading = useId();
 
+  const leaving = useLeaving(open, dialog);
+
   useEffect(() => {
-    const d = dialog.current;
-    if (!d) return;
-    if (open && !d.open) {
-      if (typeof d.showModal === "function") d.showModal();
-      else d.setAttribute("open", "");
-      d.querySelector<HTMLInputElement>(".keys-switch input")?.focus();
-    } else if (!open && d.open) {
-      if (typeof d.close === "function") d.close();
-      else d.removeAttribute("open");
-    }
+    if (open) dialog.current?.querySelector<HTMLInputElement>(".keys-switch input")?.focus();
   }, [open]);
 
   return (
@@ -109,10 +103,17 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
       ref={dialog}
       className="keys-dlg"
       aria-labelledby={heading}
-      onClose={onClose}
+      onClose={(e) => {
+        if (!e.currentTarget.open) onClose();
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape") e.stopPropagation();
       }}
+      {...(leaving ? LEAVING : null)}
     >
       <header className="keys-top">
         <h2 id={heading}>Keyboard shortcuts</h2>

@@ -17,16 +17,17 @@
   color: var(--fg);
   box-shadow: var(--shadow-pop);
 }
-.plan-dlg:not([open]) { display: none; }
+.plan-dlg:not([open], [popover]) { display: none; }
 .plan-dlg::backdrop { background: rgb(6 9 14 / 0.5); }
 :root[data-theme="light"] .plan-dlg::backdrop { background: rgb(15 23 42 / 0.28); }
 @media (prefers-reduced-motion: no-preference) {
-  dialog.plan-dlg[open] { animation: pl-slide var(--spring-slow); }
+  dialog.plan-dlg { transition: translate var(--spring-slow); }
+  dialog.plan-dlg[data-leaving] { transition: translate var(--spring-move); }
+  .plan-dlg::backdrop { transition: opacity var(--spring-move); }
 }
-@keyframes pl-slide {
-  from { transform: translateX(100%); }
-  to { transform: none; }
-}
+dialog.plan-dlg[popover] { display: flex; }
+dialog.plan-dlg[data-leaving] { opacity: 1; translate: 100%; }
+@starting-style { dialog.plan-dlg[open] { opacity: 1; translate: 100%; } }
 
 .pl-head { gap: 8px; }
 .pl-rules-btn {
@@ -60,11 +61,11 @@
   background: var(--bg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .pl-rules { animation: pl-drop var(--spring-fast); }
+  .pl-rules { transition: opacity var(--spring-fast), translate var(--spring-fast); }
+  .pl-rules[data-leaving] { transition: opacity var(--spring-tint), translate var(--spring-tint); }
 }
-@keyframes pl-drop {
-  from { opacity: 0; translate: 0 -6px; }
-}
+.pl-rules[data-leaving] { opacity: 0; translate: 0 -6px; }
+@starting-style { .pl-rules { opacity: 0; translate: 0 -6px; } }
 .pl-policy {
   display: grid;
   gap: 6px;
