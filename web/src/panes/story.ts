@@ -49,7 +49,6 @@ export interface GapNote {
   ms: number;
   label: string;
   tier: "short" | "medium" | "long";
-  silent: boolean;
 }
 
 export interface HourVerdict {
@@ -148,14 +147,14 @@ export function stepStage(f: FeedEntry, sub: string): string {
   return "Updated";
 }
 
-export function formatGap(ms: number, silent: boolean): GapNote | null {
+export function formatGap(ms: number): GapNote | null {
   if (ms < QUIET_GAP_MS) return null;
   const mins = Math.round(ms / 60_000);
   const hrs = Math.floor(mins / 60);
   const rem = mins % 60;
   const span = hrs ? (rem ? `${hrs}h ${rem}m` : `${hrs}h`) : `${mins}m`;
   const tier: GapNote["tier"] = mins >= 60 ? "long" : mins >= 30 ? "medium" : "short";
-  return { ms, label: silent ? `${span} quiet` : `${span} gap`, tier, silent };
+  return { ms, label: `${span} quiet`, tier };
 }
 
 function historyTicketThread(e: HistoryEvent): string | null {
@@ -302,7 +301,7 @@ export function buildActivityStory(opts: {
         const gapMs = prevAt - currAt;
         if (gapMs >= QUIET_GAP_MS) {
           const hadInner = allTimestamps.some((ts) => ts > currAt + 30_000 && ts < prevAt - 30_000);
-          gapBefore = formatGap(gapMs, !hadInner);
+          if (!hadInner) gapBefore = formatGap(gapMs);
         }
       }
     }
@@ -385,7 +384,7 @@ export function buildActivityStory(opts: {
   const topRowTone = groups[0] ? (rows.get(groups[0].key)?.tone ?? "move") : "move";
   const lastLifeTone: StoryTone | "quiet" = !lastLifeAt ? "quiet" : silentMs >= HOUR_MS ? "pause" : newestFeed === lastLifeAt ? topRowTone : "move";
 
-  const topSilence = lastLifeAt && silentMs >= QUIET_GAP_MS ? formatGap(silentMs, true) : null;
+  const topSilence = lastLifeAt && silentMs >= QUIET_GAP_MS ? formatGap(silentMs) : null;
 
   let headline = "";
   let headlineTone: StoryTone | "quiet" = "move";
