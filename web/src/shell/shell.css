@@ -494,13 +494,25 @@ a.hbtn { text-decoration: none; }
   .views::after { transition: left .34s var(--ease-out), right .34s var(--ease-out); }
   .vtab, .hbtn, .t-btn, .fb-btn, .pbtn { transition: background-color .16s ease-out, color .16s ease-out, border-color .16s ease-out; }
   .main > :is(.solo, .stack, .pair) { animation: arrive .28s ease-out; }
-  .fb-pop { animation: unfold .18s var(--ease-out); }
-  .pop { transform-origin: 24px 0; animation: grow var(--spring-move); }
+  .fb-pop { transition: opacity .18s var(--ease-out); }
+  .pop { transform-origin: 24px 0; transition: opacity var(--spring-move), scale var(--spring-move); }
   .upd-pop { transform-origin: calc(100% - 24px) 0; }
-  dialog[open] { animation: dlg-in .18s var(--ease-out); }
-  dialog[open]::backdrop { animation: unfold .18s var(--ease-out); }
+  .pop[data-leaving] { transition: opacity var(--spring-tint), scale var(--spring-tint); }
+  dialog { transition: opacity .18s var(--ease-out), translate .18s var(--ease-out); }
+  dialog::backdrop { transition: opacity .18s var(--ease-out); }
 }
 @keyframes arrive { from { opacity: 0; } }
-@keyframes unfold { from { opacity: 0; } }
-@keyframes grow { from { opacity: 0; transform: scale(.94); } }
-@keyframes dlg-in { from { opacity: 0; translate: 0 8px; } }
+
+.fb-pop[data-leaving] { z-index: 44; opacity: 0; }
+.pop[data-leaving] { z-index: 49; opacity: 0; scale: .94; }
+:where(dialog[popover]) { inset: 0; margin: auto; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+dialog[popover] { display: block; }
+dialog[data-leaving] { opacity: 0; translate: 0 8px; }
+dialog[data-leaving]::backdrop { opacity: 0; }
+@starting-style {
+  .fb-pop { opacity: 0; }
+  .pop { opacity: 0; scale: .94; }
+  dialog[open] { opacity: 0; translate: 0 8px; }
+  dialog[open]::backdrop { opacity: 0; }
+  dialog[data-leaving]::backdrop { opacity: 1; }
+}
