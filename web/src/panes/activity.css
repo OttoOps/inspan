@@ -449,7 +449,8 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 @media (pointer: coarse) {
   .af-hero-btn { min-height: 44px; padding: 0 6px; }
-  .af-pill { min-height: 44px; padding: 0 11px; border-block: 6px solid transparent; background-clip: padding-box; }
+  .af-pill { min-height: 44px; padding: 0 11px; }
+  .af-pills > .af-pill[data-tone] { border: 0 solid transparent; border-block-width: 6px; background-clip: padding-box; }
   .af-history { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 12px; }
   .af-loom-summary { gap: 2px; }
   .af-verdict-h { gap: 0 4px; }

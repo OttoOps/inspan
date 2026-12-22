@@ -898,7 +898,7 @@ a.nf-thread:hover { color: var(--accent); }
 
 @media (pointer: coarse) {
   .ni-btn, .ni-seg-btn, .ni-flip, .nf-btn, .nf-icon, .nf-detail-btn { min-height: 44px; }
-  .ni-seg-btn { border-block: 7px solid transparent; background-clip: padding-box; padding-inline: 10px; }
+  .ni-seg > .ni-seg-btn[aria-pressed] { border-block: 7px solid transparent; background-clip: padding-box; padding-inline: 10px; }
   .nf-icon { min-width: 44px; }
   .ni-pick { min-width: 36px; min-height: 36px; }
   .ni-chk { width: 18px; height: 18px; }
