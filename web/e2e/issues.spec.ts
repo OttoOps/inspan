@@ -280,6 +280,9 @@ test.describe("desktop", () => {
       .toBe("column");
     await fits(page, "issues");
     await listFits(page);
+    await page.evaluate(() => document.documentElement.style.setProperty("--sans", 'Verdana, "DejaVu Sans", sans-serif'));
+    await fits(page, "issues");
+    await listFits(page);
   });
 
   test("keeps row text at AA contrast in every theme and layout", async ({ page }) => {

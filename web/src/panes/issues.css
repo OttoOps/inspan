@@ -268,8 +268,8 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 @container pane (max-width: 220px) {
   .ix-1 { flex-wrap: wrap; }
-  .ix-asks { flex: 0 1 auto; max-width: 100%; }
-  .ix-asks .ask-link { white-space: normal; }
+  .ix-asks { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
+  .ix-asks .ask-link { flex: 0 1 auto; min-width: 0; white-space: normal; }
   .ix-ws .ix-act > .icon-btn-text { display: none; }
   .ix-2 > .ix-side { display: none; }
   .ix-seg { flex-direction: column; }
