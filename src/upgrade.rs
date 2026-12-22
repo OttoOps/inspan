@@ -17,6 +17,7 @@ const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(300);
 const LOCK_PATIENCE: Duration = Duration::from_secs(3);
 const SKILLS_WAIT: Duration = Duration::from_secs(60);
 const READY_PATIENCE: Duration = Duration::from_secs(60);
+const GH_WAIT: Duration = Duration::from_secs(30);
 
 pub struct Opts {
     pub check: bool,
@@ -164,9 +165,14 @@ async fn quiet(cmd: &str, args: &[&str]) -> Option<std::process::Output> {
     gh_like(cmd, args, None).await
 }
 
-async fn gh_like(cmd: &str, args: &[&str], token: Option<&Secret>) -> Option<std::process::Output> {
+fn quiet_command(cmd: &str, args: &[&str]) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(cmd);
     command.args(args).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1").env_remove(crate::github_app::THREAD_ENV);
+    command
+}
+
+async fn gh_like(cmd: &str, args: &[&str], token: Option<&Secret>) -> Option<std::process::Output> {
+    let mut command = quiet_command(cmd, args);
     if let Some(token) = token {
         command.env("GH_TOKEN", token.expose());
     }
@@ -177,9 +183,13 @@ async fn ok(cmd: &str, args: &[&str]) -> bool {
     quiet(cmd, args).await.is_some_and(|o| o.status.success())
 }
 
+async fn repo_token() -> Result<Option<Secret>, String> {
+    let Some((owner, name)) = crate::github_app::split_repo(REPO) else { return Ok(None) };
+    crate::github_app::own_call_token(owner, &[name]).await
+}
+
 async fn app_token() -> Option<Secret> {
-    let (owner, name) = crate::github_app::split_repo(REPO)?;
-    match crate::github_app::own_call_token(owner, &[name]).await {
+    match repo_token().await {
         Ok(token) => token,
         Err(reason) => {
             println!("{}", crate::github_app::fallback_line(&reason, "gh uses your own GitHub login"));
@@ -189,10 +199,90 @@ async fn app_token() -> Option<Secret> {
 }
 
 const OLD_GH: &str = "unknown command \"attestation\"";
-const OLD_GH_SKIP: &str =
-    "gh has no attestation command (it came in gh 2.49.0); skipped the provenance check. Upgrade gh to check it.";
+const AUTH_TOKEN: [&str; 4] = ["auth", "token", "--hostname", "github.com"];
+const TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
-async fn verify_provenance(file: &Path, strict: bool) -> Result<()> {
+pub(crate) fn token_in_env() -> bool {
+    TOKENS.iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
+#[derive(Clone, Copy)]
+enum NoCheck {
+    Login,
+    Command,
+}
+
+impl NoCheck {
+    fn skipped(self) -> &'static str {
+        match self {
+            NoCheck::Login => "gh is missing or not signed in; skipped the provenance check (gh attestation verify).",
+            NoCheck::Command => {
+                "gh has no attestation command (it came in gh 2.49.0); skipped the provenance check. Upgrade gh to check it."
+            }
+        }
+    }
+
+    fn refused(self) -> String {
+        match self {
+            NoCheck::Login => format!(
+                "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
+                 and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
+                platform::BIN
+            ),
+            NoCheck::Command => format!(
+                "gh has no attestation command (it came in gh 2.49.0), so the provenance check cannot run; \
+                 upgrade gh, or run `{} update` in a terminal",
+                platform::BIN
+            ),
+        }
+    }
+
+    fn unattended(self) -> String {
+        let (missing, fix) = match self {
+            NoCheck::Login if token_in_env() => (
+                "an automatic update does not receive GH_TOKEN or GITHUB_TOKEN, and gh has no login of its own",
+                "run gh auth login",
+            ),
+            NoCheck::Login => ("gh is missing or not signed in", "install gh and run gh auth login"),
+            NoCheck::Command => ("gh has no attestation command (it came in gh 2.49.0)", "upgrade gh"),
+        };
+        format!("{missing}, so a release's build provenance cannot be checked; {fix}")
+    }
+}
+
+async fn has_own_login() -> bool {
+    let mut gh = quiet_command("gh", &AUTH_TOKEN);
+    if !cfg!(windows) {
+        TOKENS.iter().for_each(|k| {
+            gh.env_remove(k);
+        });
+    }
+    gh.kill_on_drop(true).output().await.is_ok_and(|o| o.status.success())
+}
+
+async fn missing_for_provenance() -> Option<NoCheck> {
+    let help = quiet_command("gh", &["attestation", "verify", "--help"]).kill_on_drop(true).output().await;
+    match help {
+        Err(_) => return Some(NoCheck::Login),
+        Ok(o) if String::from_utf8_lossy(&o.stderr).contains(OLD_GH) => return Some(NoCheck::Command),
+        Ok(_) => {}
+    }
+    (!has_own_login().await && !matches!(repo_token().await, Ok(Some(_)))).then_some(NoCheck::Login)
+}
+
+/// Why an automatic update could not check a release's build provenance here, judged without the
+/// tokens in this process's environment, which the update's own process does not get.
+pub(crate) async fn cannot_verify() -> Option<String> {
+    match tokio::time::timeout(GH_WAIT, missing_for_provenance()).await {
+        Ok(missing) => missing.map(NoCheck::unattended),
+        Err(_) => Some(format!(
+            "gh did not answer in {}s, so a release's build provenance cannot be checked",
+            GH_WAIT.as_secs()
+        )),
+    }
+}
+
+async fn verify_provenance(file: &Path) -> Result<Option<NoCheck>> {
     let path = file.to_string_lossy();
     let verify = ["attestation", "verify", &path, "-R", REPO];
     let mut out = None;
@@ -200,33 +290,17 @@ async fn verify_provenance(file: &Path, strict: bool) -> Result<()> {
         out = gh_like("gh", &verify, Some(&token)).await;
     }
     if !out.as_ref().is_some_and(|o| o.status.success()) {
-        if ok("gh", &["auth", "token", "--hostname", "github.com"]).await {
+        if ok("gh", &AUTH_TOKEN).await {
             out = quiet("gh", &verify).await;
         } else if out.is_none() {
-            if strict {
-                bail!(
-                    "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
-                     and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
-                    platform::BIN
-                );
-            }
-            println!("gh is missing or not signed in; skipped the provenance check (gh attestation verify).");
-            return Ok(());
+            return Ok(Some(NoCheck::Login));
         }
     }
     let out = out.ok_or_else(|| anyhow!("could not run gh attestation verify"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         if err.contains(OLD_GH) {
-            if strict {
-                bail!(
-                    "gh has no attestation command (it came in gh 2.49.0), so the provenance check cannot run; \
-                     upgrade gh, or run `{} update` in a terminal",
-                    platform::BIN
-                );
-            }
-            println!("{OLD_GH_SKIP}");
-            return Ok(());
+            return Ok(Some(NoCheck::Command));
         }
         bail!(
             "gh attestation verify failed for {}: {}",
@@ -235,7 +309,7 @@ async fn verify_provenance(file: &Path, strict: bool) -> Result<()> {
         );
     }
     println!("Provenance OK: the archive has a build attestation from {REPO}");
-    Ok(())
+    Ok(None)
 }
 
 fn tar_program() -> PathBuf {
@@ -1939,6 +2013,13 @@ async fn may_restart(o: &Opts, automatic: Option<&Reporter>, want: &Version) -> 
     Ok(false)
 }
 
+fn leave_unverified(o: &Opts, automatic: &Reporter, want: &Version, why: &str) -> Result<()> {
+    auto_update::forget(&o.state_dir, want)?;
+    println!("Nothing was installed: {why}.");
+    automatic.cancel(why);
+    Ok(())
+}
+
 pub async fn run(o: Opts) -> Result<()> {
     let Some(progress) = &o.progress else { return update(&o, None).await };
     let _lock = match lock_updates_patiently(&o.state_dir).await {
@@ -2059,6 +2140,11 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
             exe.display()
         );
     }
+    if let Some(p) = automatic
+        && let Some(why) = cannot_verify().await
+    {
+        return leave_unverified(o, p, &want, &why);
+    }
     if let Some(p) = progress {
         p.stage(UpdateStage::Downloading, &want);
     }
@@ -2074,7 +2160,15 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     let work = Scratch::new()?;
     let file = work.0.join(&name);
     std::fs::write(&file, &archive)?;
-    verify_provenance(&file, o.strict_provenance).await?;
+    if let Some(missing) = verify_provenance(&file).await? {
+        if let Some(p) = automatic {
+            return leave_unverified(o, p, &want, &missing.unattended());
+        }
+        if o.strict_provenance {
+            bail!(missing.refused());
+        }
+        println!("{}", missing.skipped());
+    }
     let unpacked = work.0.join("x");
     std::fs::create_dir_all(&unpacked)?;
     extract(&file, &unpacked).await?;

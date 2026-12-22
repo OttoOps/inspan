@@ -13,6 +13,7 @@ use crate::wf::Wf;
 
 pub const TRIED_FILE: &str = "auto-update.json";
 const RETRY: Duration = Duration::from_secs(1);
+const RECHECK: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(300) };
 
 #[derive(Serialize, Deserialize, Default)]
 struct Attempts {
@@ -224,8 +225,12 @@ impl Wf {
                 continue;
             };
             if let Some(why) = self.no_automatic_install(&v).await {
+                let unavailable = matches!(why, AutoUpdate::Unavailable { .. });
                 self.show_automatic(Some((v, why)));
-                next_lookup(found).await;
+                tokio::select! {
+                    () = next_lookup(found) => {}
+                    () = tokio::time::sleep(RECHECK), if unavailable => {}
+                }
                 continue;
             }
             let calls = self.drain.in_flight();
@@ -254,7 +259,11 @@ impl Wf {
             Ok(false) => {}
             Err(e) => return Some(AutoUpdate::Unavailable { reason: format!("{e:#}") }),
         }
-        u.launcher.unavailable(&u.exe, u.port).await.map(|reason| AutoUpdate::Unavailable { reason })
+        let reason = match u.launcher.unavailable(&u.exe, u.port).await {
+            Some(reason) => reason,
+            None => u.launcher.cannot_verify().await?,
+        };
+        Some(AutoUpdate::Unavailable { reason })
     }
 
     async fn quiet(&self) {
@@ -307,6 +316,7 @@ mod tests {
     struct Fakes {
         jobs: Mutex<Vec<UpdateJob>>,
         unavailable: Option<&'static str>,
+        cannot_verify: Mutex<Option<&'static str>>,
     }
 
     impl Launcher for Fakes {
@@ -317,6 +327,10 @@ mod tests {
 
         fn unavailable<'a>(&'a self, _exe: &'a Path, _port: u16) -> BoxFuture<'a, Option<String>> {
             Box::pin(async { self.unavailable.map(String::from) })
+        }
+
+        fn cannot_verify(&self) -> BoxFuture<'_, Option<String>> {
+            Box::pin(async { locked(&self.cannot_verify).map(String::from) })
         }
     }
 
@@ -431,6 +445,7 @@ mod tests {
         let s = Service::start(&source, dir.path(), settings(true, true), Fakes::default());
         s.until("installed", |s| s.jobs() == 1).await;
         assert!(locked(&s.launcher.jobs)[0].automatic);
+        assert!(locked(&s.launcher.jobs)[0].args.contains(&"--strict-provenance".to_string()));
         let p = read_progress(dir.path()).unwrap();
         assert_eq!((p.stage, p.to.as_deref(), p.automatic), (UpdateStage::Started, Some("99.0.0"), true));
         assert!(was_tried(dir.path(), &v("99.0.0")).unwrap());
@@ -535,6 +550,30 @@ mod tests {
         s.wf.set_release(v("99.0.1"));
         assert_eq!(s.wf.update_view()["latest"], "99.0.1");
         assert!(s.automatic().is_null(), "says nothing about a release it has not judged yet");
+    }
+
+    #[tokio::test]
+    async fn a_machine_that_cannot_verify_releases_starts_once_it_can() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        let launcher = Fakes { cannot_verify: Mutex::new(Some("gh has no login")), ..Fakes::default() };
+        let s = Service::start(&source, dir.path(), settings(true, true), launcher);
+        s.until("unavailable", |s| s.automatic()["state"] == "unavailable").await;
+        s.stays_at(0).await;
+        assert_eq!(s.automatic()["reason"], "gh has no login");
+        assert_eq!(s.wf.update_view()["available"], true);
+        assert!(!was_tried(dir.path(), &v("99.0.0")).unwrap(), "not a failed attempt");
+        *locked(&s.launcher.cannot_verify) = None;
+        s.until("installed without another lookup", |s| s.jobs() == 1).await;
+    }
+
+    #[tokio::test]
+    async fn update_now_starts_on_a_machine_that_cannot_verify_releases() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        let launcher = Fakes { cannot_verify: Mutex::new(Some("gh has no login")), ..Fakes::default() };
+        let s = Service::start(&source, dir.path(), settings(true, true), launcher);
+        s.until("unavailable", |s| s.automatic()["state"] == "unavailable").await;
+        assert!(!s.wf.start_update().await.unwrap().automatic);
+        assert_eq!(s.jobs(), 1);
     }
 
     #[tokio::test]
