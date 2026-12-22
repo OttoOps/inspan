@@ -163,10 +163,10 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
         aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}
       >
-        <span className="dot" data-tone={s.full.length ? "warn" : "info"} aria-hidden="true" />
+        <span className="dot" data-tone={s.full.length ? "warn" : "info"} data-idle={s.running ? undefined : ""} aria-hidden="true" />
         <span className="num">
           <span className="sr">Capacity:</span> {s.active.used}/{s.active.cap} <span className="t-long">execution</span> slots
-          {execFull ? " full" : ""} · {s.running} <span className="t-long">{s.running === 1 ? "worker" : "workers"}</span> running
+          {execFull ? " full" : ""} · <b className="t-run">{s.running}</b> <span className="t-long">{s.running === 1 ? "worker" : "workers"}</span> running
           {capFull ? (
             <>
               {" "}

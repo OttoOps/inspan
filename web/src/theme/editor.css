@@ -5,7 +5,7 @@
 .te-body { display: grid; align-content: start; gap: var(--sp-md); min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
 .te-group { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .te-legend, .te-name .te-label {
-  padding: 0 2px; color: var(--fg-3); font: 600 11px/14px var(--sans); text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 0 2px; color: var(--fg-3); font: 650 12px/14px var(--sans);
 }
 .te-name { display: grid; gap: 4px; }
 .te-text, .te-hex, .te-select {

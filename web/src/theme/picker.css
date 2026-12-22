@@ -16,7 +16,7 @@
 .tp-group { display: grid; gap: 2px; }
 .tp-group-head {
   padding: var(--sp-sm) 6px 2px;
-  color: var(--fg-3); font: 600 11px/14px var(--sans); text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--fg-3); font: 650 12px/14px var(--sans);
 }
 .tp-note { padding: 4px 6px; color: var(--fg-2); }
 .tp-note.is-fail { color: var(--red-text); }
