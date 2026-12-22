@@ -215,18 +215,18 @@ describe("Needs you live updates", () => {
     await wait(5000);
     expect(api.answerCard).toHaveBeenCalled();
     await emit(boardState({ rev: 2, cards: [c2, c3] }));
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
     expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
     await wait(IDLE_MS * 3);
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
     fireEvent.pointerLeave(body);
     await wait(IDLE_MS / 2);
     fireEvent.pointerEnter(body);
     await wait(IDLE_MS * 3);
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
     fireEvent.pointerLeave(body);
     await wait(IDLE_MS - 1);
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
     await wait(1);
     expect(keys()).toEqual(["c3", "c2"]);
     expect(document.activeElement).toBe(item("c3").querySelector("article"));
@@ -269,7 +269,7 @@ describe("Needs you live updates", () => {
     expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
     fireEvent.pointerLeave(body, { relatedTarget: title });
     await wait(IDLE_MS * 3);
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
     act(() => {
       frame.dispatchEvent(new MouseEvent("pointerleave"));
     });
@@ -294,7 +294,7 @@ describe("Needs you live updates", () => {
     expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
     fireEvent.pointerLeave(body);
     await wait(IDLE_MS * 3);
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
   });
 
   it("keeps holding on the stand-in a keyboard answer left though a pointer press came just before the key", async () => {
@@ -311,7 +311,7 @@ describe("Needs you live updates", () => {
     expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
     fireEvent.pointerLeave(body);
     await wait(IDLE_MS * 3);
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
   });
 
   it("holds again on a stand-in a mouse answer left once a key is pressed there", async () => {
@@ -325,7 +325,7 @@ describe("Needs you live updates", () => {
     fireEvent.keyDown(gone, { key: "Shift" });
     fireEvent.pointerLeave(body);
     await wait(IDLE_MS * 3);
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12", "c2"]);
     expect(document.activeElement).toBe(gone);
   });
 
@@ -534,7 +534,7 @@ describe("Needs you live updates", () => {
     await wait(5000);
     expect(api.answerCard).toHaveBeenCalled();
     await emit(boardState({ rev: 2, cards: [] }));
-    expect(keys()).toEqual(["gone:c1 resolved"]);
+    expect(keys()).toEqual(["gone:Merge sent widgets#12"]);
     expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
     fireEvent.pointerLeave(body);
     await wait(IDLE_MS);
