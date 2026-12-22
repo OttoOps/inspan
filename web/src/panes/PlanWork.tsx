@@ -5,6 +5,7 @@ import { useOpenRun, useShowRun } from "../graph/RunDialog";
 import { bulkArgs, bulkSummary } from "../graph/select";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { Seats } from "../launch/Manifest";
+import { Exits, Layer, useExit } from "../layout/Exits";
 import { useGlide } from "../layout/glide";
 import { Icon } from "../layout/icons";
 import { Lead } from "../layout/Lead";
@@ -409,6 +410,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
   const writing = useBoard((s) => s.flowBusy);
   useEffect(() => store.watchFlow(), [store]);
   const dialog = useRef<HTMLDialogElement>(null);
+  const exit = useExit(dialog);
   const input = useRef<HTMLInputElement>(null);
   const tray = useRef<HTMLDivElement>(null);
   const browse = useRef<HTMLDivElement>(null);
@@ -426,14 +428,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
   const { picked, setPicked, results, setResults, byAction, setByAction, record, said, setSaid, busy, setBusy, readAgain } = draft;
   const unread = !!snap.error || !!v?.stale;
 
-  useEffect(() => {
-    const d = dialog.current;
-    if (d && !d.open) {
-      if (typeof d.showModal === "function") d.showModal();
-      else d.setAttribute("open", "");
-    }
-    input.current?.focus();
-  }, []);
+  useEffect(() => input.current?.focus(), []);
 
   const items = useMemo(
     () =>
@@ -631,6 +626,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
           onClose();
         }
       }}
+      {...exit}
     >
       <div className="cmp-top pl-head">
         <h2 id={head}>Plan work</h2>
@@ -652,15 +648,17 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
         </button>
       </div>
 
-      {rulesOpen ? (
-        <section id={rulesId} className="pl-rules" data-part="policy" aria-label="How work starts">
-          <ul className="pl-policy">
-            {policy.map((l) => (
-              <li key={l}>{l}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <Exits>
+        {rulesOpen ? (
+          <Layer key="rules" as="section" id={rulesId} className="pl-rules" data-part="policy" aria-label="How work starts">
+            <ul className="pl-policy">
+              {policy.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          </Layer>
+        ) : null}
+      </Exits>
 
       <div className="pl-top-pin">
         {unread ? (
@@ -968,11 +966,13 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   return (
     <PlanContext.Provider value={api}>
       {children}
-      {open && !auth ? (
-        <PartGuard name="Plan work">
-          <PlanHost key={gen} draft={draft} onClose={() => close(true)} onLaunchElsewhere={elsewhere} from={from} close={close} inspect={inspect} />
-        </PartGuard>
-      ) : null}
+      <Exits>
+        {open && !auth ? (
+          <PartGuard key={gen} name="Plan work">
+            <PlanHost draft={draft} onClose={() => close(true)} onLaunchElsewhere={elsewhere} from={from} close={close} inspect={inspect} />
+          </PartGuard>
+        ) : null}
+      </Exits>
     </PlanContext.Provider>
   );
 }

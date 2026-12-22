@@ -16,6 +16,7 @@ import { useTriageFocus } from "../layout/triageFocus";
 import { cardInstance, cardKey, type CardMessage } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import type { DraftMode } from "../store/store";
@@ -196,6 +197,7 @@ function FullMessage({
   const flowData = useBoard((s) => s.flow.data);
   const flowOn = useBoard((s) => !!s.flow.data?.enabled);
   const dialog = useRef<HTMLDialogElement>(null);
+  const exit = useExit(dialog);
   const heading = useRef<HTMLHeadingElement>(null);
   const hid = useId();
   const [msg, setMsg] = useState<Loaded>({ state: "loading" });
@@ -212,21 +214,7 @@ function FullMessage({
   const draft = store.draft(key);
   const name = cardName(card);
 
-  useEffect(() => {
-    const d = dialog.current;
-    if (!d) return;
-    if (!d.open) {
-      if (typeof d.showModal === "function") d.showModal();
-      else {
-        d.dataset.fallback = "";
-        d.setAttribute("open", "");
-      }
-    }
-    heading.current?.focus();
-    return () => {
-      if (d.open && typeof d.close === "function") d.close();
-    };
-  }, []);
+  useEffect(() => heading.current?.focus(), []);
 
   const hasPlan = !!card.plan;
   useEffect(() => {
@@ -415,6 +403,7 @@ function FullMessage({
           data-split={isSplit ? "" : undefined}
           data-tone={verdictTone}
           data-ready={facts.verdict.ready ? "" : undefined}
+          data-fallback={canShowModal() ? undefined : ""}
           aria-labelledby={hid}
           onCancel={(e) => {
             e.preventDefault();
@@ -429,6 +418,7 @@ function FullMessage({
           onClick={(e) => {
             if (e.target === dialog.current) close.current();
           }}
+          {...exit}
         >
           <header className="fm-top">
             <div className="fm-top-main">
@@ -825,20 +815,22 @@ export function FullProvider({ children, backRef }: { children: ReactNode; backR
   return (
     <FullContext.Provider value={open}>
       {children}
-      {want && card && ask ? (
-        <FullGuard key={want.gen} onFail={shut}>
-          <FullMessage
-            card={card}
-            ask={ask}
-            tile={tileText(card, ask, tree ? ticketTitle(ticketOf(card, tree)) : "")}
-            blocked={blocked}
-            onClose={shut}
-            onLeave={leave}
-            onAnswer={answer}
-            onWrite={writeOn}
-          />
-        </FullGuard>
-      ) : null}
+      <Exits>
+        {want && card && ask ? (
+          <FullGuard key={want.gen} onFail={shut}>
+            <FullMessage
+              card={card}
+              ask={ask}
+              tile={tileText(card, ask, tree ? ticketTitle(ticketOf(card, tree)) : "")}
+              blocked={blocked}
+              onClose={shut}
+              onLeave={leave}
+              onAnswer={answer}
+              onWrite={writeOn}
+            />
+          </FullGuard>
+        ) : null}
+      </Exits>
     </FullContext.Provider>
   );
 }
