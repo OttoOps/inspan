@@ -1752,6 +1752,287 @@ async fn move_on_limit_auto_reports_a_fork_it_could_not_resume() {
     assert!(actions.iter().any(|a| a.ends_with(&format!("so reported it as {}", cards[0].id))), "{actions:?}");
 }
 
+const BACKGROUND_WORK: &str =
+    "t3_thread_organize: orchestration_error: This thread is still running background agents or commands.";
+
+fn refuse_settle(h: &H) {
+    h.fake.fault(Rule::on("t3_thread_organize").fail(Failure::refused(BACKGROUND_WORK)));
+}
+
+fn limit_stop_again(h: &H, id: &str) {
+    let (first, second) = (format!("run:{id}:1"), format!("run:{id}:2"));
+    h.fake.update(id, json!({"status": "failed", "itemCount": 12, "updatedAt": T0, "latestRunId": second}));
+    h.fake.set_items(id, vec![usage_limit_item(&second, "You've hit your usage limit. Try again later.")]);
+    h.fake
+        .set_runs(id, vec![json!({"runId": second, "status": "failed"}), json!({"runId": first, "status": "failed"})]);
+}
+
+fn report_cards(h: &H) -> Vec<inspan::board::Card> {
+    h.app.wf.cards().unwrap().into_iter().filter(|c| c.offer.is_none() && c.kind == "report").collect()
+}
+
+fn settles(h: &H, id: &str) -> usize {
+    h.fake.organized().iter().filter(|o| o["threadId"] == id && o["action"] == "settle").count()
+}
+
+async fn moved_once(h: &H, n: u64, policy: &str) -> String {
+    let old = launch(h, n).await["thread"].as_str().unwrap().to_string();
+    h.wf(&old, "join", json!({"parent": BOARD, "label": format!("widgets#{n}"), "role": "ticket"})).await;
+    limit_stop_on(h, &old);
+    mark(h).await;
+    if policy == "ask" {
+        h.app.wf.answer(&move_cards(h)[0].id, "move").await.unwrap();
+    }
+    assert_eq!(transfers(h), 1, "{policy}");
+    old
+}
+
+#[tokio::test]
+async fn a_moved_thread_that_hits_the_limit_again_is_neither_forked_nor_offered_again() {
+    for policy in ["auto", "ask"] {
+        for settle_fails in [true, false] {
+            for restart in [true, false] {
+                let case = format!("{policy}, settle_fails={settle_fails}, restart={restart}");
+                let mut h = moving(policy);
+                if settle_fails {
+                    refuse_settle(&h);
+                }
+                let old = moved_once(&h, 61, policy).await;
+                if restart {
+                    h.reopen();
+                }
+
+                limit_stop_again(&h, &old);
+                let actions = mark(&h).await;
+
+                assert_eq!(transfers(&h), 1, "{case}: {actions:?}");
+                assert!(move_cards(&h).is_empty(), "{case}: {actions:?}");
+                assert_eq!(h.app.store.link_get("fork:1").unwrap().unwrap().label, "widgets#61", "{case}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_move_that_moved_no_link_reuses_its_fork_from_the_card() {
+    let h = moving("auto");
+    let old = launch(&h, 71).await["thread"].as_str().unwrap().to_string();
+    h.wf(&old, "join", json!({"parent": BOARD, "label": "widgets#71", "role": "ticket"})).await;
+    limit_stop_on(&h, &old);
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_pick BEFORE UPDATE ON pool_picks BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+    )
+    .unwrap();
+    mark(&h).await;
+    db.execute_batch("DROP TRIGGER no_pick;").unwrap();
+    mark(&h).await;
+    assert_eq!((transfers(&h), settles(&h, &old)), (1, 0));
+    assert_eq!((move_cards(&h).len(), report_cards(&h).len()), (1, 0));
+
+    let out = h.app.wf.answer(&move_cards(&h)[0].id, "move").await.unwrap();
+
+    assert_eq!(out["thread"], "fork:1", "{out}");
+    assert_eq!((transfers(&h), settles(&h, &old)), (1, 1));
+}
+
+#[tokio::test]
+async fn a_moved_thread_stays_moved_after_its_picks_are_pruned() {
+    let h = moving("auto");
+    let old = moved_once(&h, 62, "auto").await;
+    let filler = h.app.store.picks("opus", 1).unwrap().remove(0);
+    let filler = inspan::store::PickRecord { thread: None, moved_from: None, handle: None, ..filler };
+    h.app.store.pick_add_all(&vec![(filler, BTreeMap::new()); 2200]).unwrap();
+    assert!(h.app.store.pick_by_thread("fork:1").unwrap().is_none(), "the move's pick is pruned");
+
+    limit_stop_again(&h, &old);
+    mark(&h).await;
+
+    assert_eq!(transfers(&h), 1);
+    assert!(move_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_move_card_left_open_on_a_moved_thread_is_refused_and_then_closed() {
+    let h = moving("ask");
+    let old = launch(&h, 63).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    let card = move_cards(&h).remove(0);
+    let pick = h.app.store.pick_by_thread(&old).unwrap().unwrap();
+    let pick = inspan::store::PickRecord { thread: None, ..pick };
+    let seq = h.app.store.pick_add(&pick, &BTreeMap::new()).unwrap();
+    h.app
+        .store
+        .rebind(&inspan::store::Rebind {
+            old: &old,
+            new: "mcp:elsewhere",
+            link: None,
+            board: BOARD,
+            card: None,
+            pick: seq,
+            summary: "moved",
+            at: T0,
+        })
+        .unwrap();
+
+    let e = format!("{:#}", h.app.wf.answer(&card.id, "move").await.unwrap_err());
+    assert!(e.contains("was already moved to mcp:elsewhere, so nothing was moved"), "{e}");
+    assert_eq!(transfers(&h), 0);
+
+    mark(&h).await;
+    assert!(move_cards(&h).is_empty());
+    let closed = h.app.wf.cards_with(true).unwrap().into_iter().find(|c| c.id == card.id).unwrap();
+    assert_eq!(closed.resolution.as_deref(), Some("the thread was already moved"));
+}
+
+#[tokio::test]
+async fn a_fork_that_hits_the_limit_itself_can_still_move() {
+    for policy in ["auto", "ask"] {
+        let h = moving(policy);
+        let old = moved_once(&h, 64, policy).await;
+        h.fake.update(&old, json!({"status": "completed"}));
+        let first = h.fake.thread(&old).unwrap()["providerInstanceId"].as_str().unwrap().to_string();
+        h.app.store.limit_clear(&first).unwrap();
+        h.fake.update("fork:1", json!({"latestRunId": "run:fork:1:1"}));
+        limit_stop_on(&h, "fork:1");
+
+        let actions = mark(&h).await;
+        if policy == "ask" {
+            h.app.wf.answer(&move_cards(&h)[0].id, "move").await.unwrap();
+        }
+
+        assert_eq!(transfers(&h), 2, "{policy}: {actions:?}");
+        assert_eq!(h.app.store.link_get("fork:2").unwrap().unwrap().label, "widgets#64", "{policy}");
+    }
+}
+
+#[tokio::test]
+async fn a_thread_t3_refused_to_settle_is_settled_later_and_its_report_card_closes() {
+    let mut h = moving("auto");
+    refuse_settle(&h);
+    let old = moved_once(&h, 65, "auto").await;
+    let card = report_cards(&h).remove(0);
+    assert_eq!(card.ticket.as_deref(), Some("fork:1"));
+    let full = result(&h.exec(&format!("async () => (await wf.show('{}')).body", card.handle.unwrap())).await);
+    assert!(full.as_str().unwrap().contains("still running background agents or commands"), "{full}");
+
+    h.reopen();
+    assert!(mark(&h).await.is_empty());
+    assert_eq!((settles(&h, &old), report_cards(&h).len()), (0, 1), "T3 still refuses");
+
+    h.fake.clear_faults();
+    h.fake.update(&old, json!({"status": "running"}));
+    mark(&h).await;
+    assert_eq!((settles(&h, &old), report_cards(&h).len()), (0, 1), "the old thread runs again");
+
+    h.fake.update(&old, json!({"status": "completed"}));
+    let actions = mark(&h).await;
+    assert_eq!(actions, [format!("finished moving {old} to fork:1: the old thread settled")]);
+    assert_eq!((settles(&h, &old), report_cards(&h).len()), (1, 0));
+
+    mark(&h).await;
+    assert_eq!(settles(&h, &old), 1);
+}
+
+#[tokio::test]
+async fn a_settle_refused_after_answering_a_move_card_is_retried_too() {
+    let h = moving("ask");
+    refuse_settle(&h);
+    let old = moved_once(&h, 66, "ask").await;
+    assert_eq!(settles(&h, &old), 0);
+
+    h.fake.clear_faults();
+    mark(&h).await;
+
+    assert_eq!(settles(&h, &old), 1);
+}
+
+#[tokio::test]
+async fn a_later_settle_leaves_the_card_that_asks_to_resume_the_fork() {
+    let h = moving("auto");
+    refuse_settle(&h);
+    h.fake.fail_tool("t3_thread_send");
+    let old = moved_once(&h, 67, "auto").await;
+    assert_eq!(report_cards(&h).len(), 1);
+
+    h.fake.clear_faults();
+    mark(&h).await;
+
+    assert_eq!(settles(&h, &old), 1);
+    assert_eq!(report_cards(&h).len(), 1, "the fork still needs a message");
+}
+
+#[tokio::test]
+async fn an_old_thread_that_is_gone_or_put_away_ends_the_settle_retry() {
+    for (put_away, why) in [
+        (Some(json!({"settled": true})), "the old thread settled"),
+        (Some(json!({"archived": true})), "the old thread was archived"),
+        (None, "the old thread is gone"),
+    ] {
+        let h = moving("auto");
+        refuse_settle(&h);
+        let old = moved_once(&h, 68, "auto").await;
+        match put_away {
+            Some(patch) => h.fake.update(&old, patch),
+            None => h.fake.remove(&old),
+        }
+
+        let actions = mark(&h).await;
+
+        assert_eq!(actions, [format!("finished moving {old} to fork:1: {why}")]);
+        assert!(report_cards(&h).is_empty(), "{why}");
+        assert!(mark(&h).await.is_empty(), "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_move_cut_off_before_it_resumed_the_fork_is_reported_once() {
+    let mut h = moving("auto");
+    let ticket = launch(&h, 69).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &ticket);
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").gate(&gate));
+    let app = h.app.clone();
+    let pass = tokio::spawn(async move { app.wf.mark_limits().await });
+    gate.arrived().await;
+    pass.abort();
+    assert!(pass.await.unwrap_err().is_cancelled());
+    h.fake.clear_faults();
+    h.reopen();
+
+    let actions = mark(&h).await;
+
+    let cards = report_cards(&h);
+    assert_eq!(cards.len(), 1, "{actions:?}");
+    assert_eq!(cards[0].ticket.as_deref(), Some("fork:1"));
+    assert_eq!(cards[0].link.as_deref(), Some("https://t3/fork:1"));
+    assert!(cards[0].text.contains("may not have been resumed"), "{}", cards[0].text);
+    assert_eq!((transfers(&h), settles(&h, &ticket)), (1, 1));
+    mark(&h).await;
+    assert_eq!(report_cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn a_move_that_keeps_its_thread_neither_settles_nor_retires_it() {
+    let h = moving("auto");
+    let old = launch(&h, 70).await["thread"].as_str().unwrap().to_string();
+    h.app.store.meta_set(&format!("move_fork:{old}:run:{old}:1"), &old).unwrap();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    assert_eq!(h.app.store.pick_by_thread(&old).unwrap().unwrap().moved_from.as_deref(), Some(old.as_str()));
+    assert_eq!(settles(&h, &old), 0);
+
+    for id in ["claude-a", "claude-b"] {
+        h.app.store.limit_clear(id).unwrap();
+    }
+    limit_stop_again(&h, &old);
+    mark(&h).await;
+
+    assert_eq!(transfers(&h), 1);
+    assert!(h.app.store.pick_by_thread("fork:1").unwrap().is_some());
+}
+
 struct Claude {
     h: H,
     api: Arc<inspan::fake::FakeUsageApi>,

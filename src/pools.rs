@@ -1418,11 +1418,12 @@ impl Wf {
     }
 
     pub async fn mark_limits(&self) -> Result<Vec<String>> {
+        let mut actions = self.finish_moves().await;
         let config = self.config();
         let mut members = Self::members(&config);
         members.extend(self.store.picks(crate::panel::UNPOOLED, UNPOOLED_SCAN)?.into_iter().map(|p| p.instance_id));
         if members.is_empty() {
-            return Ok(Vec::new());
+            return Ok(actions);
         }
         let mut want: BTreeMap<String, Limit> = BTreeMap::new();
         let mut keep = |id: String, l: Limit| match want.get(&id) {
@@ -1448,7 +1449,6 @@ impl Wf {
                 keep(id, Limit { until, reason, at: iso(now), thread: None });
             }
         }
-        let mut actions = Vec::new();
         let _g = self.pool_lock.lock().await;
         let stored = self.store.limits()?;
         for (id, l) in &stored {

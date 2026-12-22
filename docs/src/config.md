@@ -1091,7 +1091,8 @@ When a thread that a pool launched stops on a usage limit, the pool's
   the pass puts up the `ask` card instead. The card says the automatic move
   failed, and its full message gives the reason. When the move goes through
   but the fork cannot be resumed or the old thread settled, the pass puts a
-  report card on the fork that says what to finish by hand.
+  report card on the fork that says what is left. A card that only reports
+  the old thread closes on its own once that thread settles.
 - `never` leaves the thread where it is. The member is still marked limited,
   so new picks skip it until the reset.
 
@@ -1110,6 +1111,19 @@ the feed entry and the answer are saved together, so if saving them fails,
 nothing moves and the card stays open. Answering `move` again then reuses the
 same fork. A failed automatic move keeps its fork the same way, and answering
 `move` on its card reuses it.
+
+A thread moves only once. After its move is saved, the fork has replaced it.
+If something wakes the old thread and it stops on a limit again, it gets no
+second fork and no card, with `ask` and `auto` alike and after a service
+restart. A move card still open on it is refused and closes on the next
+watcher pass. The fork is a pool thread of its own, so it can move when it
+hits a limit itself.
+
+T3 refuses to settle a thread that still has background agents or commands
+running. Each watcher pass then tries the old thread again until it settles,
+is archived or is gone, and a restart does not lose track of it. If the
+service stops after a move is saved but before the fork is resumed, the next
+pass puts a report card on the fork that asks you to check it.
 
 Only a thread with a recorded pick is moved or gets a card: a ticket the
 board launched, or a launch reported with [`wf.picked`](globals.md#wf). A

@@ -6,8 +6,8 @@ use crate::board::{BOARD, Card, NewCard};
 use crate::clock::local_clock;
 use crate::harness::{Delivery, HarnessError, Message, ModelSelection, Organize, ReadThread, Thread, to_json};
 use crate::pools::{Avoid, MoveOnLimit};
-use crate::store::Rebind;
-use crate::wf::{WATCHER, Wf};
+use crate::store::{Rebind, UnfinishedMove};
+use crate::wf::{ACTIVE, WATCHER, Wf};
 
 pub const MOVE: &str = "move";
 pub const WAIT: &str = "wait";
@@ -47,6 +47,8 @@ impl Wf {
     }
 
     fn retire_offers(&self, failed: &[Thread]) -> Result<()> {
+        let moved = |o: &Offer| self.store.moved_to(&o.thread).is_ok_and(|to| to.is_some());
+        self.resolve_cards(|c| c.offer.as_ref().is_some_and(moved), "the thread was already moved")?;
         let still = |o: &Offer| failed.iter().any(|t| t.id == o.thread && t.latest_run_id.as_ref() == Some(&o.run));
         self.resolve_cards(|c| c.offer.as_ref().is_some_and(|o| !still(o)), "the thread ran again")?;
         Ok(())
@@ -64,7 +66,7 @@ impl Wf {
             return Ok(None);
         }
         let Some(pick) = self.store.pick_by_thread(thread)? else { return Ok(None) };
-        if self.store.ask_thread(thread)? {
+        if self.store.ask_thread(thread)? || self.store.moved_to(thread)?.is_some() {
             return Ok(None);
         }
         let Some(policy) = self.config().pools.get(&pick.pool).map(|p| p.move_on_limit) else { return Ok(None) };
@@ -99,6 +101,7 @@ impl Wf {
                     let warnings: Vec<&str> =
                         out["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                     if !warnings.is_empty() {
+                        let only_settle = out["settleFailed"] == true && warnings.len() == 1;
                         let fork = out["link"].as_str();
                         let here = fork.map(|u| format!(", here: {u}")).unwrap_or_default();
                         let body = format!(
@@ -107,23 +110,8 @@ impl Wf {
                             warnings.join("\n")
                         );
                         let _g = self.lock.lock().await;
-                        let handle = self.store.msg_new(WATCHER, BOARD, "report", &body, &self.now())?;
-                        let id = self.card_add(NewCard {
-                            kind: "report",
-                            label: Some(&label),
-                            ticket: Some(new),
-                            link: fork,
-                            body: &body,
-                            handle: Some(&handle),
-                            options: None,
-                            pr: None,
-                            approval: None,
-                            offer: None,
-                            worker: None,
-                            blocker: crate::board::Blocker::default(),
-                            escalation: None,
-                            watch: None,
-                        })?;
+                        let settles = only_settle.then_some(offer.thread.as_str());
+                        let id = self.report_move(&label, new, fork, &body, settles)?;
                         action.push_str(&format!("; {}, so reported it as {id}", warnings.join("; ")));
                     }
                     return Ok(Some(action));
@@ -132,7 +120,7 @@ impl Wf {
             }
         }
         let _g = self.lock.lock().await;
-        if self.store.meta_get(&key)?.is_some() {
+        if self.store.meta_get(&key)?.is_some() || self.store.moved_to(thread)?.is_some() {
             return Ok(None);
         }
         let reset =
@@ -174,6 +162,95 @@ impl Wf {
         }))
     }
 
+    fn report_move(
+        &self,
+        label: &str,
+        fork: &str,
+        link: Option<&str>,
+        body: &str,
+        settles: Option<&str>,
+    ) -> Result<String> {
+        let handle = self.store.msg_new(WATCHER, BOARD, "report", body, &self.now())?;
+        if let Some(old) = settles {
+            let left = UnfinishedMove {
+                fork: fork.into(),
+                link: link.map(String::from),
+                resumed: true,
+                report: Some(handle.clone()),
+            };
+            if let Err(e) = self.store.unfinished_move_put(old, &left) {
+                tracing::warn!("the report that {old} did not settle will stay open after it settles: {e:#}");
+            }
+        }
+        self.card_add(NewCard {
+            kind: "report",
+            label: Some(label),
+            ticket: Some(fork),
+            link,
+            body,
+            handle: Some(&handle),
+            options: None,
+            pr: None,
+            approval: None,
+            offer: None,
+            worker: None,
+            blocker: crate::board::Blocker::default(),
+            escalation: None,
+            watch: None,
+        })
+    }
+
+    pub(crate) async fn finish_moves(&self) -> Vec<String> {
+        let mut actions = Vec::new();
+        let _g = self.lock.lock().await;
+        let unfinished = match self.store.unfinished_moves() {
+            Ok(u) => u,
+            Err(e) => {
+                tracing::warn!("unfinished moves not checked: {e:#}");
+                return actions;
+            }
+        };
+        for (old, left) in unfinished {
+            if let Err(e) = self.finish_move(&old, left, &mut actions).await {
+                tracing::warn!("move of {old} not finished: {}", self.t3.redact(format!("{e:#}")));
+            }
+        }
+        actions
+    }
+
+    async fn finish_move(&self, old: &str, mut left: UnfinishedMove, actions: &mut Vec<String>) -> Result<()> {
+        if !left.resumed {
+            let label = self.store.link_get(&left.fork)?.map_or_else(|| left.fork.clone(), |l| l.label);
+            let here = left.link.as_deref().map(|u| format!(", here: {u}")).unwrap_or_default();
+            let body = format!(
+                "**ACTION NEEDED:** check {label}: its move to {} was cut off, so the fork may not have been \
+                 resumed{here}\n\nSend the fork a message if it has not carried on.",
+                left.fork
+            );
+            let id = self.report_move(&label, &left.fork, left.link.as_deref(), &body, None)?;
+            left.resumed = true;
+            self.store.unfinished_move_put(old, &left)?;
+            actions.push(format!("the move of {old} to {} was cut off, so reported it as {id}", left.fork));
+        }
+        let done = match self.harness().read_thread(&ReadThread::latest(old)).await.map(|r| r.thread) {
+            Ok(th) if th.archived == Some(true) => "the old thread was archived",
+            Ok(th) if th.settled == Some(true) => "the old thread settled",
+            Ok(th) if ACTIVE.contains(&th.status.as_str()) || th.status == "waiting" => return Ok(()),
+            Ok(_) => {
+                self.harness().organize(old, Organize::Settle).await?;
+                "the old thread settled"
+            }
+            Err(e) if e.is_not_found() => "the old thread is gone",
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(report) = &left.report {
+            self.resolve_cards(|c| c.handle.as_ref() == Some(report), done)?;
+        }
+        self.store.unfinished_move_drop(old)?;
+        actions.push(format!("finished moving {old} to {}: {done}", left.fork));
+        Ok(())
+    }
+
     pub(crate) async fn answer_offer(&self, card: &Card, offer: &Offer, text: &str) -> Result<Value> {
         let note = match text.to_ascii_lowercase().as_str() {
             WAIT => {
@@ -195,6 +272,9 @@ impl Wf {
             return Err(HarnessError::Unsupported("moving a thread to a new thread").into());
         }
         let old = &o.thread;
+        if let Some(to) = self.store.moved_to(old)? {
+            bail!("{} was already moved to {to}, so nothing was moved", o.title);
+        }
         let read = self.harness().read_thread(&ReadThread::latest(old)).await?;
         let ran = read.recent_runs.iter().find(|r| r.run_id == o.run).and_then(|r| r.model.clone());
         let th = read.thread;
@@ -294,13 +374,28 @@ impl Wf {
         if let Err(e) = self.harness().send(&resume).await {
             warnings.push(format!("resuming the fork failed, so send it a message by hand: {e}"));
         }
-        if let Err(e) = self.harness().organize(old, Organize::Settle).await {
-            warnings.push(format!("settling the old thread failed: {e}"));
+        let mut settle_failed = false;
+        if new != *old {
+            let recorded = match self.harness().organize(old, Organize::Settle).await {
+                Ok(()) => self.store.unfinished_move_drop(old),
+                Err(e) => {
+                    settle_failed = true;
+                    warnings.push(format!("settling the old thread failed, so inspan keeps trying: {e}"));
+                    let left = UnfinishedMove { fork: new.clone(), link: link.clone(), resumed: true, report: None };
+                    self.store.unfinished_move_put(old, &left)
+                }
+            };
+            if let Err(e) = recorded {
+                tracing::warn!("moved {old} to {new}, but recording how far the move got failed: {e:#}");
+            }
         }
         let mut out = json!({"moved": true, "from": old, "thread": new, "link": link, "instanceId": picked.instance_id,
                              "reason": picked.reason, "pick": picked.seq, "summary": summary});
         if !warnings.is_empty() {
             out["warnings"] = json!(warnings);
+        }
+        if settle_failed {
+            out["settleFailed"] = json!(true);
         }
         Ok(out)
     }

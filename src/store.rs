@@ -1009,6 +1009,20 @@ pub struct SelfSettle {
     pub at: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UnfinishedMove {
+    pub fork: String,
+    #[serde(default)]
+    pub link: Option<String>,
+    #[serde(default)]
+    pub resumed: bool,
+    #[serde(default)]
+    pub report: Option<String>,
+}
+
+const UNFINISHED_MOVE: &str = "move_unfinished:";
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LaunchStage {
@@ -5682,6 +5696,15 @@ impl Store {
                 "UPDATE pool_picks SET handle = ?2, data = ?3 WHERE seq = ?1",
                 params![m.pick, handle, serde_json::to_string(&p)?],
             )?;
+            if new != old {
+                let left =
+                    UnfinishedMove { fork: new.into(), link: link.map(String::from), resumed: false, report: None };
+                Self::write_meta_row(
+                    &tx,
+                    &format!("{UNFINISHED_MOVE}{old}"),
+                    Some(Some(serde_json::to_string(&left)?)),
+                )?;
+            }
         }
         self.commit(tx)?;
         if flow_changed {
@@ -8916,6 +8939,34 @@ impl Store {
             .optional()
         })?;
         Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    }
+
+    pub(crate) fn moved_to(&self, thread: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT json_extract(data, '$.thread') FROM pool_picks
+                 WHERE json_extract(data, '$.movedFrom') = ?1 AND json_extract(data, '$.thread') <> ?1
+                 ORDER BY seq DESC LIMIT 1",
+                [thread],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
+    pub(crate) fn unfinished_moves(&self) -> Result<Vec<(String, UnfinishedMove)>> {
+        self.meta_prefixed(UNFINISHED_MOVE)?
+            .into_iter()
+            .map(|(k, v)| Ok((k[UNFINISHED_MOVE.len()..].to_string(), serde_json::from_str(&v)?)))
+            .collect()
+    }
+
+    pub(crate) fn unfinished_move_put(&self, old: &str, left: &UnfinishedMove) -> Result<()> {
+        self.meta_set(&format!("{UNFINISHED_MOVE}{old}"), &serde_json::to_string(left)?)
+    }
+
+    pub(crate) fn unfinished_move_drop(&self, old: &str) -> Result<()> {
+        self.meta_del(&format!("{UNFINISHED_MOVE}{old}")).map(drop)
     }
 
     pub fn picks(&self, pool: &str, limit: usize) -> Result<Vec<PickRecord>> {
