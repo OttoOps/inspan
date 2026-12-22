@@ -22,6 +22,7 @@ interface Return {
   left: number;
   top: number;
   clipped: boolean;
+  sliding: boolean;
 }
 
 interface Watched {
@@ -90,7 +91,7 @@ async function watch(opener: Locator) {
       const shown = document.querySelector<HTMLElement>(":is(.insp, .cmp):not([data-leaving], [hidden])");
       if (!shown || !watched.leaving) return;
       const r = shown.getBoundingClientRect();
-      watched.returns.push({ left: r.left, top: r.top, clipped: getComputedStyle(shown).clipPath !== "none" });
+      watched.returns.push({ left: r.left, top: r.top, clipped: getComputedStyle(shown).clipPath !== "none", sliding: shown.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "translate") });
     };
     const trace = () => {
       const [layer, dimmer] = [going(), clearing()];
@@ -152,6 +153,7 @@ function quiet({ frames, path }: Watched) {
   expect(frames.filter((f) => !f.inert || f.held || !f.back || f.blocked || f.dialogs > 0)).toEqual([]);
   expect(falls(path.map((p) => p.dim))).toBe(true);
   expect(path[0]!.dim).toBe(1);
+  expect(path.some((p) => p.dim > 0.1 && p.dim < 0.9)).toBe(true);
   expect(path.at(-1)!.dim).toBeLessThan(0.1);
 }
 
@@ -256,6 +258,7 @@ test.describe("desktop", () => {
     await settled(page);
     const { returns } = await watched(page);
     expect(returns[0]!.left).toBeGreaterThan(rest);
+    expect(returns[0]!.sliding).toBe(true);
     expect(falls(returns.map((f) => Math.max(f.left, rest)))).toBe(true);
     expect(returns.filter((f) => f.clipped)).toEqual([]);
 
@@ -441,8 +444,10 @@ test.describe("phone", () => {
       await expect(page.getByRole("dialog")).toBeVisible();
       await expect(page.locator("[data-leaving]")).toHaveCount(0);
       await expect.poll(async () => (await panel(page).boundingBox())!.y).toBe(rest);
-      const tops = (await watched(page)).returns.map((f) => f.top);
+      const { returns } = await watched(page);
+      const tops = returns.map((f) => f.top);
       expect(tops[0]!).toBeGreaterThan(rest);
+      expect(returns[0]!.sliding).toBe(true);
       expect(falls(tops.map((y) => Math.max(y, rest)))).toBe(true);
     });
 
