@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, t
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
-import { JumpCounts, Tick, type LeadTone } from "../layout/Lead";
+import { JumpCounts, Tick, type JumpCount, type LeadTone } from "../layout/Lead";
 import { hmAt } from "../shell/time";
 import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { useAskJump } from "./AskLink";
@@ -265,6 +265,38 @@ export function QueueLead() {
     : null;
   const goRuns = lead.runs ? () => land("#pane-runs-title") : null;
   const runWord = lead.openRuns === 1 ? "open run" : "open runs";
+  const manual = lead.kind === "off" || lead.kind === "disabled";
+  const counts: JumpCount[] = [
+    {
+      key: "ready",
+      count: lead.readyShown,
+      icon: "queue",
+      word: "ready",
+      label: `${lead.readyShown} ready, go to the Ready queue`,
+      tone: lead.ready ? "moving" : "waiting",
+      go: lead.ready ? () => land("#fq-ready-h") : null,
+    },
+    {
+      key: "waiting",
+      count: waiting === null ? null : lead.waitingShown,
+      icon: "graph",
+      word: waiting === 1 ? "blocked issue" : "blocked issues",
+      label: `${lead.waitingShown} blocked, waiting on other work, go to Blocked by dependency`,
+      tone: waiting ? "blocked" : "waiting",
+      go: goWaiting,
+    },
+    {
+      key: "runs",
+      count: lead.openRuns,
+      icon: "runs",
+      word: runWord,
+      label: `${lead.openRuns} ${runWord}, go to Flow runs`,
+      tone: lead.openRuns ? "moving" : "waiting",
+      go: goRuns,
+    },
+  ];
+  const links = counts.filter((row) => row.go);
+  const jumps = filter.on || lead.stale || !links.length ? counts : links;
   const [head, gap, tail] = next || loading ? ["", "", ""] : splitLine(lead.line);
   const hold = lead.kind === "blocked" && v && !filter.on ? holdLine(v.blocked) : "";
 
@@ -359,44 +391,11 @@ export function QueueLead() {
           </p>
         ) : null}
       </div>
-      <JumpCounts
-        className="ql-stats"
-        itemClass="ql-stat"
-        label="Queue counts"
-        rows={[
-          {
-            key: "ready",
-            count: lead.readyShown,
-            icon: "queue",
-            word: "ready",
-            label: `${lead.readyShown} ready, go to the Ready queue`,
-            tone: lead.ready ? "moving" : "waiting",
-            go: lead.ready ? () => land("#fq-ready-h") : null,
-          },
-          {
-            key: "waiting",
-            count: waiting === null ? null : lead.waitingShown,
-            icon: "graph",
-            word: waiting === 1 ? "blocked issue" : "blocked issues",
-            label: `${lead.waitingShown} blocked, waiting on other work, go to Blocked by dependency`,
-            tone: waiting ? "blocked" : "waiting",
-            go: goWaiting,
-          },
-          {
-            key: "runs",
-            count: lead.openRuns,
-            icon: "runs",
-            word: runWord,
-            label: `${lead.openRuns} ${runWord}, go to Flow runs`,
-            tone: lead.openRuns ? "moving" : "waiting",
-            go: goRuns,
-          },
-        ]}
-      />
+      {manual ? null : <JumpCounts className="ql-stats" itemClass="ql-stat" label="Queue counts" rows={jumps} />}
       <div className="ql-plan">
         {plan ? (
-          <button type="button" className="ni-btn ql-plan-btn" data-go={acts.length ? undefined : ""} data-quiet={acts.length ? "" : undefined} data-act="plan" aria-label="Plan work: queue or launch issues, or run an epic or lane" onClick={(e) => plan.show(e.currentTarget)}>
-            Plan work
+          <button type="button" className="ni-btn ql-plan-btn" data-go={acts.length ? undefined : ""} data-quiet={acts.length ? "" : undefined} data-act="plan" aria-label={manual ? "Plan a manual launch" : "Plan work: queue or launch issues, or run an epic or lane"} onClick={(e) => plan.show(e.currentTarget)}>
+            {manual ? "Plan a manual launch" : "Plan work"}
           </button>
         ) : null}
         <span className="ql-more">
