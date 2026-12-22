@@ -440,6 +440,7 @@ export function FilterBar({ includeRollups = false, glance = false }: { includeR
   const n = hidden.length;
   const typed = !!(s.draft || s.filter.q);
   const shown = expanded || open !== null;
+  const quiet = !glance && !on && open === null;
 
   const toggle = () => {
     if (shown) {
@@ -466,11 +467,14 @@ export function FilterBar({ includeRollups = false, glance = false }: { includeR
           <SearchIcon />
           {on ? <span className="fb-n num">{names.length}</span> : null}
         </button>
+        {quiet ? <span className="fb-cue" aria-hidden="true"><Icon name="filter" /></span> : null}
+        <span className="fb-pick" data-quiet={quiet ? "" : undefined}>
         <ContextMenu ctl={ctl} known={known} open={open === "ctx"} setOpen={setOpen} />
         <span className="fb-facets">
           {FACETS.map((f) => (
             <Facet key={f.key} ctl={ctl} fkey={f.key} name={f.name} known={known} open={open === f.key} setOpen={setOpen} />
           ))}
+        </span>
         </span>
         {on ? (
           <button

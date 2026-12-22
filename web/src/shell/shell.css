@@ -233,7 +233,7 @@ a.hbtn { text-decoration: none; }
 .cap-h { margin: 0 0 6px; font: 700 12.5px/18px var(--sans); color: var(--fg); }
 
 .t-group > .t-wait,
-.t-group[data-fold~="words"] .t-slots .t-long, .t-group[data-fold~="wait"] > .t-wait, .t-group[data-fold~="facts"] .conn-facts, .t-group[data-fold~="full"] .t-slots .t-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.t-slots .t-long, .t-group[data-fold~="wait"] > .t-wait, .t-group[data-fold~="facts"] .conn-facts, .t-group[data-fold~="full"] .t-slots .t-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .t-group[data-fold~="route"] .route-btn .rm > :is(.route-label, .route-note) { display: none; }
 
 .route { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }
