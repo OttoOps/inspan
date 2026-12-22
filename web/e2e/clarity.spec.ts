@@ -373,6 +373,46 @@ test("keeps the source and Ask first distinct from the answers", async ({ page, 
   expect(writes[0]?.data).toMatchObject({ text: "Show me the findings", token: "tok-c4" });
 });
 
+test("compares both review outcomes in place without changing the answer or undo window", async ({ page, isMobile }) => {
+  await page.clock.install();
+  const c = asksFor(6).find((x) => "id" in x && x.id === "c4")!;
+  const issue = "https://github.com/acme/themes/issues/121";
+  const text = 'Decide each open review finding: reply "fix it" or "ship as is", here: ' + issue;
+  const question = "Correct both messages before opening the PR?";
+  const details = ["use the startup check on both messages and test them before publishing", "publish with misleading advice after a downgrade"];
+  const state = loadBoard([{
+    ...c, kind: "gate", text, options: ["fix it", "ship as is"], link: "https://t3.example.test/threads/p/t",
+    glanceText: `**ACTION NEEDED:** ${text}\n**Decide:** ${question}\n- "fix it": ${details[0]}\n- "ship as is": ${details[1]}\n\n### At a glance\n3 rounds`,
+  }]);
+  const writes: unknown[] = [];
+  await open(page, state, "stacked-dispatch", isMobile ? { width: 320, height: 640 } : { width: 1440, height: 900 });
+  await page.route(/\/api\/cards\/c4\/answer$/, (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { ok: true } });
+  });
+  const tile = page.locator('.nc[data-card="c4"]');
+  const head = tile.locator(".nc-title");
+  await expect(head).toHaveText(question);
+  await expect(tile.getByRole("link", { name: "Open issue acme/themes#121" })).toHaveAttribute("href", issue);
+  const buttons = tile.locator("[data-answer]");
+  await expect(buttons.locator(".nc-meaning")).toHaveText(details);
+  await expect(tile.getByRole("button", { name: /^Ask first/ })).toBeVisible();
+  for (const el of [head, buttons.first(), buttons.last()]) {
+    await expect(el).toBeInViewport({ ratio: 1 });
+    expect(await el.evaluate((e) => e.clientHeight >= e.scrollHeight && e.clientWidth >= e.scrollWidth)).toBe(true);
+  }
+  const choose = async (i: number) => isMobile ? buttons.nth(i).tap() : buttons.nth(i).click();
+  await choose(1);
+  await tile.locator(".nc-undo").click();
+  await page.clock.runFor(5500);
+  expect(writes).toEqual([]);
+  await choose(0);
+  await expect(tile.locator(".nc-undo")).toBeVisible();
+  expect(writes).toEqual([]);
+  await page.clock.runFor(5500);
+  await expect.poll(() => writes).toEqual([expect.objectContaining({ text: "fix it", token: "tok-c4" })]);
+});
+
 test("keeps both effects visible beside their actual replies and sends only the exact answer", async ({ page, isMobile }) => {
   await page.clock.install();
   const c = asksFor(6).find((x) => "id" in x && x.id === "c4")!;

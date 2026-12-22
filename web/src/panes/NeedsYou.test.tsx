@@ -15,7 +15,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { choiceMeanings, decisionNote, decisionSource, parseAsk } from "./needs";
+import { choiceMeanings, decisionNote, decisionSource, parseAsk, reviewChoices } from "./needs";
 import { pr, ticket, worker } from "../test/tickets";
 import { boardLayouts, boardState, card, exceptionCard, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
@@ -200,6 +200,32 @@ describe("decision notes", () => {
     for (const href of [url + "...", url + "…", url + "/edit", url + "0", url.replace("acme", "else"), site.replace("publisher.", "name@publisher.")]) {
       expect(source(href), href).toBeNull();
     }
+  });
+
+  it("uses a complete review question and exact outcomes only on the same issue and action", () => {
+    const text = 'Decide each open review finding: reply "fix it" or "ship as is", here: https://github.com/acme/widgets/issues/12';
+    const q = "Prevent duplicate writes before opening the PR";
+    const glanceText = [
+      `**ACTION NEEDED:** ${text}`, `**Decide:** ${q} for [[issue:acme/widgets#12]]?`,
+      '- "fix it": guard the retry and rerun tests', '- "ship as is": allow duplicate writes', "", "### At a glance", "3 rounds",
+    ].join("\n");
+    const target = "issue acme/widgets#12";
+    const c = card({ text, glanceText, options: ["fix it", "ship as is"] });
+    expect(reviewChoices(c, target)).toMatchObject({ question: q + "?", issue: "acme/widgets#12", meanings: ["guard the retry and rerun tests", "allow duplicate writes"] });
+    for (const line of ['"fix it" or "ship as is"', 'fix it, or ship as is', 'fix it, or ship as is. Reply "fix it" or "ship as is"']) {
+      const t = "decide each open review finding: " + line;
+      expect(reviewChoices({ ...c, text: t, glanceText: glanceText.replace(text, t).replaceAll("\n", "\r\n") })?.question).toBe(q + "?");
+    }
+    expect(reviewChoices(c, "issue other/widgets#12")).toBeNull();
+    expect(reviewChoices(c, null)).toBeNull();
+    const other = text.replace("issues/12", "issues/21");
+    for (const data of [
+      { ask: "A separate question?" }, { kind: "blocker" }, { prUrl: "https://github.com/acme/widgets/pull/22" },
+      { text: other, glanceText: glanceText.replace(text, other) }, { text: text + " only after tests" }, { options: ["ship as is", "fix it"] },
+      { glanceText: glanceText.replace("widgets#12", "widgets#21") }, { glanceText: glanceText.replace("writes\n\n", "writes\n  - only on staging\n\n") },
+      { glanceText: glanceText.replace('ship as is":', 'fix it":') }, { glanceText: glanceText.split("duplicate writes\n")[0] + "dupl..." },
+      { glanceText: glanceText + '\n- "fix it": skip checks' }, { glanceText: glanceText.replace("allow duplicate writes", "allow [[issue:else/tools#7]]") },
+    ]) expect(reviewChoices({ ...c, ...data })).toBeNull();
   });
 
   it("keeps exact consequences with the corresponding answer, even if the question is repeated", () => {
