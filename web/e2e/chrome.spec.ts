@@ -282,6 +282,7 @@ const THEMES = ["dark", "light"] as const;
 for (const theme of THEMES) {
   test(`chrome text meets AA in ${theme}`, async ({ page, isMobile }) => {
     await open(page, { theme });
+    await expect(page.locator(".tele .conn-short")).toHaveText("Live");
     const texts = [
       page.locator(".conn-short"),
       page.locator(".t-slots .num"),

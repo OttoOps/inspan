@@ -58,6 +58,7 @@ test("switches the theme in two keyboard steps and paints from the new pick", as
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
   const dialog = await openPicker(page);
   await noSideScroll(page);
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((x) => x.finished)));
   const box = await dialog.boundingBox();
   const width = page.viewportSize()!.width;
   expect(box!.x).toBeGreaterThanOrEqual(0);
