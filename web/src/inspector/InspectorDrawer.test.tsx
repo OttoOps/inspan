@@ -768,6 +768,21 @@ describe("Inspector drawer", () => {
     expect(announced()).toContain("Card c1 moved to another ticket.");
   });
 
+  it("shows the same specific review and both consequences on the ticket", async () => {
+    const text = "decide each open review finding: fix it, or ship as is";
+    const c = card({ ticket: "th-12", text, options: ["fix it", "ship as is"],
+      glanceText: `**ACTION NEEDED:** ${text}\n**Decide:** Handle the duplicate?\n- "fix it": retry safely\n- "ship as is": risk repeated writes`,
+    });
+    const { user } = await mount({ tree: [ticket(12)], cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    const needs = within(within(drawer()).getByRole("region", { name: /Needs you/ }));
+    expect(needs.getByText("Handle the duplicate?")).toBeVisible();
+    expect(needs.getByText("acme/widgets#12")).toBeVisible();
+    expect(needs.getByText("fix it").nextElementSibling).toHaveTextContent("retry safely");
+    expect(needs.getByText("ship as is").nextElementSibling).toHaveTextContent("risk repeated writes");
+    expect(needs.queryByRole("button", { name: "fix it" })).toBeNull();
+  });
+
   it("keeps the exact consequence of each option and only navigates to the live card", async () => {
     const tree = [ticket(12, { status: "failed" })];
     const c = card({

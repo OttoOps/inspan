@@ -18,7 +18,7 @@ import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/R
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, decisionNote, decisionOf, decisionSource, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, reviewChoices, decisionNote, decisionOf, decisionSource, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -447,6 +447,7 @@ function roomFor(act: HTMLElement): number {
 }
 
 function fitRow(act: HTMLElement): RowFit {
+  if (act.hasAttribute("data-compare")) return ALL_FIT;
   const opts = act.querySelector<HTMLElement>(":scope > .nc-opts");
   const tail = act.querySelector<HTMLElement>(":scope > .nc-tail");
   if (!tail || act.getBoundingClientRect().width <= 0) return ALL_FIT;
@@ -1194,8 +1195,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     ? decisionSource(card.text, review, decision.target) : null;
   const proof = brief && !parked;
   const context = brief && decision.target ? decisionNote(card, ask, decision.target, evidence) : evidence;
-  const pair = proof && options.length === 2 && !waiting ? choiceMeanings(card, context, decision.target) : null;
-  const note = pair?.note ?? context;
+  const reviewPrompt = proof && !request && options.length === 2 ? reviewChoices(card, decision.target) : null;
+  const simple = !reviewPrompt && proof && options.length === 2 && !waiting ? choiceMeanings(card, context, decision.target) : null;
+  const pair = reviewPrompt ?? simple;
+  const note = reviewPrompt ? bare : simple?.note ?? context;
   const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : o;
   const head = context !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
   const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
@@ -1208,7 +1211,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     </RefTab.Provider>
   ) : null;
   const ageText = age(card.at, now) || card.atLocal;
-  const label = `${card.label ?? "No ticket"}, ${untok(request || lead)}`;
+  const label = `${card.label ?? "No ticket"}, ${untok(reviewPrompt?.question || request || lead)}`;
 
   return (
     <RefTime at={card.at}>
@@ -1217,6 +1220,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       tabIndex={-1}
       className={`nc k-${tone}${stale ? " nc-stale" : ""}`}
       data-brief={brief ? "" : undefined}
+      data-review={reviewPrompt ? "" : undefined}
       data-card={stale ? undefined : card.id}
       data-stale={stale ? "" : undefined}
       data-kind={card.kind}
@@ -1225,7 +1229,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       aria-label={label}
     >
       <p className="nc-top nc-open" onClick={openDetails}>
-        {brief ? subject : null}
+        {reviewPrompt ? <span className="nc-title">{reviewPrompt.question}</span> : brief ? subject : null}
         {tkey ? (
           <span className="nc-key" hidden={!!repeats}>
             <span className="nc-num num">{tkey.num}</span>
@@ -1322,7 +1326,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           <UndoBar until={send.until} ms={send.ms} counting={send.phase === "waiting"} />
         </div>
       ) : (
-        <div className="nc-act" data-fit-keep="" ref={actBox}>
+        <div className="nc-act" data-compare={reviewPrompt ? "" : undefined} data-fit-keep="" ref={actBox}>
           {card.exception ? (
             <span className="nc-opts">
               <button type="button" className="nc-btn nc-answer" disabled={stale} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>

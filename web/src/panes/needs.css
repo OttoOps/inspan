@@ -604,6 +604,33 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 }
 .nc-meaning { font-size: 12.5px; line-height: 16px; font-weight: 450; overflow-wrap: anywhere; }
 
+.nc[data-review] { position: relative; }
+.nc[data-review] .nc-top { flex-wrap: wrap; min-block-size: 24px; padding-inline-end: 88px; }
+.nc[data-review] .nc-title { flex-basis: 100%; display: block; max-block-size: none; text-wrap: balance; }
+.nc[data-review] .nc-q { display: inline; margin-inline-start: 8px; font-size: 13px; text-wrap: pretty; }
+@container (max-width: 310px) {
+  .nc[data-review] .nc-q { display: block; margin: 0; max-block-size: none; }
+}
+.nc[data-review] .nc-tail { position: absolute; inset-inline-end: 10px; top: 8px; }
+.nc[data-review] .nc-age { max-width: 8ch; overflow: hidden; text-overflow: ellipsis; }
+.nc[data-review] .nc-age::after { display: none; }
+.nc-act[data-compare] .nc-opts { display: grid; width: 100%; gap: 6px; }
+.nc-act[data-compare] .nc-btn[data-meaning] {
+  display: grid; grid-template-columns: min(8.5ch, 36%) minmax(0, 1fr); align-items: center; column-gap: 10px;
+  max-width: none; white-space: normal;
+}
+.nc-act[data-compare] .nc-opt-text::first-letter { text-transform: uppercase; }
+.nc-act[data-compare] .nc-meaning { font-size: 13px; line-height: 17px; text-wrap: pretty; }
+@media (pointer: coarse) {
+  .nc[data-review] .nc-top { padding-inline-end: 104px; min-block-size: 36px; }
+  .nc[data-review] .nc-tail { top: 2px; }
+}
+@container (max-width: 260px) {
+  .nc[data-review] .nc-top { padding-inline-end: 0; }
+  .nc[data-review] .nc-tail { position: static; }
+  .nc-act[data-compare] .nc-btn[data-meaning] { display: flex; align-items: flex-start; }
+}
+
 @container (min-width: 248px) {
   .nc-quick[data-short] { gap: 4px; }
   .nc-quick[data-short] .nc-btn {

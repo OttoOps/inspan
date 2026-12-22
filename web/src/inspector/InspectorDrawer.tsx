@@ -20,7 +20,7 @@ import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
-import { age, choiceMeanings, FlowIndex, safeUrl, shortRef } from "../panes/needs";
+import { age, choiceMeanings, reviewChoices, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { ProgressMeter } from "../panes/ProgressMeter";
 import { ProjectStatus } from "../panes/ProjectStatus";
@@ -308,13 +308,14 @@ function choiceWord(word: string) {
 function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; env: Env }) {
   const k = cardView(c);
   const pair = !c.escalation && !c.exception && !c.loosePr ? choiceMeanings(c, k.ask.detail, null) : null;
-  const choices = pair && pair.note !== k.ask.detail ? pair : null;
-  const why = choices?.note ?? k.ask.detail;
+  const review = reviewChoices(c);
+  const choices = review ?? (pair && pair.note !== k.ask.detail ? pair : null);
+  const why = review?.issue ?? pair?.note ?? k.ask.detail;
   const jump = choices ? "Review choices for card" : "Go to card";
   return (
     <li className="insp-card insp-request" data-inspected={inspected ? "true" : undefined} data-tone={k.mark}>
       {choices && c.kind === "blocker" ? <span className="sr">{k.word}</span> : <Mark state={k.mark} word={k.word} pill />}
-      <span className="insp-dq">{k.ask.ask}</span>
+      <span className="insp-dq">{review?.question ?? k.ask.ask}</span>
       {why ? <span className="insp-meta">{why}</span> : null}
       {choices ? (
         <dl className="insp-choices">

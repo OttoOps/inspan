@@ -862,18 +862,47 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
   return /[.?!…:]$/.test(s) ? s : s + ".";
 }
 
+function optionPair(lines: string[], options: string[], limit: number) {
+  if (lines.length !== 2 || options.length !== 2) return null;
+  const meanings: string[] = [];
+  for (const [i, line] of lines.entries()) {
+    const part = /^- "([^"]{1,16})": (\S.*)$/.exec(line);
+    if (!part?.[2] || part[1] !== options[i] || part[2].length > limit || /[\[\]*`<>]|https?:|(?:\.\.\.|…)$/.test(part[2])) return null;
+    meanings.push(part[2]);
+  }
+  return meanings;
+}
+
+const REVIEW_PROMPT = /^decide each open review finding: (?:(?:reply )?"fix it" or "ship as is"|fix it, or ship as is(?:\. Reply "fix it" or "ship as is")?)(?:, here: (https:\/\/\S+))?$/i;
+
+export function reviewChoices(card: PlacedCard, target?: string | null) {
+  if (!card.glanceText || card.kind !== "gate" || card.ask || card.prUrl || card.exception || card.loosePr || card.escalation || card.run || card.flow) return null;
+  const { text, options, glanceText } = card;
+  if (options[0] !== "fix it" || options[1] !== "ship as is" || glanceText.length > ACT_MAX + 3) return null;
+  const action = REVIEW_PROMPT.exec(text);
+  const issue = issueTarget(card, []);
+  if (!action || !issue || (target !== undefined && target !== `issue ${issue}`)) return null;
+  if (action[1] && !decisionSource(text, { href: action[1], text: "" }, `issue ${issue}`)?.issue) return null;
+  const [head, ask, yes, no, ...rest] = glanceText.split(/\r?\n/);
+  if (head !== `**ACTION NEEDED:** ${text}` || !ask || !yes || !no || rest[0]?.trim()) return null;
+  if (rest.some((s) => /^\s*(?:\*\*Decide:|[-*] "(?:fix it|ship as is)")/i.test(s))) return null;
+  const raw = /^\*\*Decide:\*\* (\S.{1,159}\?)$/.exec(ask)?.[1];
+  if (!raw) return null;
+  const suffix = ` for [[issue:${issue}]]?`;
+  const question = raw.endsWith(suffix) ? raw.slice(0, -suffix.length) + "?" : raw;
+  if (question === "?" || /[\[\]*`<>#]|https?:/.test(question)) return null;
+  const meanings = optionPair([yes, no], options, 116);
+  return meanings ? { question, issue, meanings, labels: meanings } : null;
+}
+
 export function choiceMeanings(card: Pick<PlacedCard, "text" | "options">, note: string, target: string | null) {
   const { text, options } = card;
   if (options.length !== 2 || options[0] === options[1] || text.length > ACT_MAX || clippedPreview(text)) return null;
   const lines = text.trim().split(/\r?\n/);
   const pair = lines.slice(-2);
   if (lines.length < 3 || lines.slice(0, -2).some((l) => /^\s*[-*]\s/.test(l))) return null;
-  const meanings: string[] = [];
-  for (const [i, line] of pair.entries()) {
-    const part = /^- "([^"]{1,16})": (\S.{0,47})$/.exec(line);
-    if (!part?.[2] || part[1] !== options[i] || /[\[\]*`<>]|https?:|(?:\.\.\.|…)$/.test(part[2])) return null;
-    meanings.push(part[2]);
-  }
+  const meanings = optionPair(pair, options, 48);
+  if (!meanings) return null;
   const tail = " " + pair.join(" ");
   const labels = meanings.map((meaning, i) => {
     const to = /^lands PR #(\d+) on ([\w/.-]+)$/.exec(meaning);
