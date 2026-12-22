@@ -14,7 +14,7 @@ let reduced = false;
 
 function Layer({ open, plays }: { open: boolean; plays?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
-  const leaving = useLeaving(open, el, plays);
+  const leaving = useLeaving(open, el, { plays });
   seen.push(leaving);
   if (!open && !leaving) return null;
   return (

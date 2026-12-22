@@ -26,5 +26,5 @@ ol, ul { list-style: none; }
 .ttl::first-letter { text-transform: uppercase; }
 .num { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; }
+  *, *::before, *::after, *::backdrop { transition: none !important; animation: none !important; }
 }
