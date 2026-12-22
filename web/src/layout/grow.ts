@@ -21,7 +21,7 @@ export function growInset(row: Band, box: Band): string {
 
 export function growFrom(el: HTMLElement, row: Band): void {
   if (still() || typeof el.animate !== "function") return;
-  el.style.animation = "none";
+  for (const entrance of el.getAnimations?.() ?? []) entrance.cancel();
   el.animate([{ clipPath: growInset(row, el.getBoundingClientRect()), opacity: 0.2 }, { opacity: 1, offset: 0.25 }, { clipPath: "inset(0px 0px 0px 0px round 0px)", opacity: 1 }], timing("slow"));
 }
 

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { RefTime } from "../panes/RefChip";
 import type { LaunchItem, LaunchModel, LaunchResult, ModelOverrides } from "../api/board";
 import { askRefAt, asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
 import { Icon } from "../layout/icons";
 import { useGlide } from "../layout/glide";
-import { LEAVING, useLeaving } from "../layout/leaving";
+import { LEAVING, Leaving, useLeaving } from "../layout/leaving";
 import { Glyph, Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
@@ -568,11 +568,16 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   useEffect(() => {
     if (owed.current) owed.current.edited = true;
   }, [draft, c.picks]);
-  useEffect(() => {
-    if (c.open) return;
+  const leaving = useContext(Leaving);
+  const heldAtClose = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!c.open) heldAtClose.current ??= held;
+    const said = heldAtClose.current;
+    if (said === null || (leaving && !c.open)) return;
+    heldAtClose.current = null;
     setEditing(false);
-    setHeld("");
-  }, [c.open]);
+    setHeld((h) => (h === said ? "" : h));
+  }, [c.open, leaving]);
 
   const { picks: stored, replacePicks } = c;
   useEffect(() => {
@@ -1477,8 +1482,10 @@ export function Composer(): ReactNode {
             <Icon name="dismiss" />
           </button>
         </div>
-        <LaunchForm hidden={c.mode !== "launch"} />
-        <AskForm hidden={c.mode !== "ask"} />
+        <Leaving.Provider value={leaving}>
+          <LaunchForm hidden={c.mode !== "launch"} />
+          <AskForm hidden={c.mode !== "ask"} />
+        </Leaving.Provider>
       </div>
     </>
   );
