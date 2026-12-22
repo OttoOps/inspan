@@ -113,6 +113,7 @@ function InvCells({ x, on, inspect, trace, project }: {
   const ask = row?.asks[0];
   const cause = row?.why ?? "";
   const detail = cause.startsWith(x.reason + " · ") ? cause.slice(x.reason.length + 3) : cause;
+  const hint = row?.silent != null ? detail.replace(/^No progress in [^.]+\. /, "") : detail;
   const glance = useContext(GlanceContext);
   const impact = !glance && x.impact === "Nothing waits on it" ? "Blocks 0 issues" : x.impact;
   const dur = x.mins !== null ? minsText(x.mins) : "";
@@ -121,7 +122,7 @@ function InvCells({ x, on, inspect, trace, project }: {
   return (
     <>
       <span className={`ini-inv-why num ${INV_SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
-        <Mark state={INV_SHAPE[x.kind]} word={why} />
+        {row ? <ProjectStatus x={row} /> : <Mark state={INV_SHAPE[x.kind]} word={why} />}
       </span>
       {row && invTarget(x).kind !== "init" ? (
         <button type="button" className="ini-inv-name ini-project" aria-label={`View project ${row.name}`} aria-haspopup="dialog" onClick={e => inspect({ kind: "init", key: row.id, includeRollup: true }, e.currentTarget)}>
@@ -129,7 +130,12 @@ function InvCells({ x, on, inspect, trace, project }: {
         </button>
       ) : <span className="ini-inv-name">{x.name}</span>}
       <span className="ini-inv-work">
-        {detail && x.kind !== "silent" ? <span className="ini-inv-sub">{detail}</span> : null}
+        {row ? (
+          <span className="ini-inv-sub" title={cause || undefined}>
+            {x.kind !== "silent" ? <b>{why}</b> : null}
+            {hint ? `${x.kind !== "silent" ? " · " : ""}${hint}` : null}
+          </span>
+        ) : null}
         <span className="ini-inv-ref">{x.work}</span>
         {impact ? <span className="ini-inv-imp"><span> · </span>{impact}</span> : null}
       </span>
@@ -204,10 +210,23 @@ function Investigate({
                 </li>
               );
             }
+            const project = projects.get(x.init);
+            const row = project?.combined ? project.row : null;
             const on = isInspected(current, invTarget(x));
+            const selected = on || (row && isInspected(current, { kind: "init", key: row.id }));
             return (
-              <li key={key} className="ini-inv-row" data-fit-row="" data-key={key} data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
-                <InvCells x={x} project={projects.get(x.init)} on={on} inspect={inspect} trace={trace} />
+              <li
+                key={key}
+                className="ini-inv-row"
+                data-fit-row=""
+                data-key={key}
+                data-inv={x.key}
+                data-init={row?.id}
+                data-kind={x.kind}
+                data-inspected={selected ? "true" : undefined}
+                aria-description={row?.why || undefined}
+              >
+                <InvCells x={x} project={project} on={on} inspect={inspect} trace={trace} />
               </li>
             );
           })}
@@ -510,6 +529,7 @@ const invKey = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key)
 
 interface Frame {
   inv: string[];
+  combined: ReadonlySet<string>;
   body: string[];
   rest: string[];
   foot: string[];
@@ -621,7 +641,7 @@ export function Initiatives() {
     const to = land.current;
     if (to === null) return;
     land.current = null;
-    const go = [...root.querySelectorAll<HTMLElement>("[data-inv], tr[data-init]")].find((el) => el.dataset.key === to)?.querySelector<HTMLElement>(".ini-inv-go, .ini-go");
+    const go = [...root.querySelectorAll<HTMLElement>("[data-inv], tr[data-init]")].find((el) => el.dataset.key === to || el.dataset.init === to)?.querySelector<HTMLElement>(".ini-project, .ini-inv-go, .ini-go");
     if (go) focusStop(go);
   });
   useTightBody(pane, !!shown);
@@ -668,7 +688,11 @@ export function Initiatives() {
   const rest = new Set(was?.rest ?? idle);
   const restSlots = bodySlots.filter((k) => rest.has(k.key));
   const restBlocked = restSlots.filter(({ x, gone }) => !gone && x.mark === "fail").length;
-  frame.current = { inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), rest: [...rest], foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
+  const combined = was?.combined ?? new Set(
+    bodySlots.flatMap(({ x }) => tabbed && !glance && x.sigs === 1 && !rest.has(x.id) && x.asks.length <= 1 &&
+      (x.mark === "fail" || x.mark === "pause") && !x.tag && !x.delay && !x.launch && !x.dependency && !x.stale ? [x.id] : []),
+  );
+  frame.current = { inv: invSlots.map((x) => x.key), combined, body: bodySlots.map((x) => x.key), rest: [...rest], foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
   if (!was) {
     lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
     lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
@@ -768,9 +792,7 @@ export function Initiatives() {
     const flagged = new Set(invSlots.map(item => item.x.init));
     for (const { x } of bodySlots) {
       if (!flagged.has(x.id)) continue;
-      const combined = tabbed && x.sigs === 1 && !rest.has(x.id) && x.asks.length <= 1 &&
-        !x.tag && !x.delay && !x.launch && !x.dependency && !x.stale;
-      links.set(x.id, { row: x, combined, jump });
+      links.set(x.id, { row: x, combined: combined.has(x.id), jump });
     }
   }
   const content = (
