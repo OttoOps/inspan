@@ -396,7 +396,9 @@ export function askModelLine(st: ModelState): ModelPart[] {
   const a = d.ask ?? {};
   const out: ModelPart[] = a.error
     ? [{ t: "err", s: `Ask model error (${sourceLabel(a.source)}): ${a.error}` }]
-    : [{ t: "text", s: "Ask: " }, { t: "val", s: formatModelChoice(a, d) }, { t: "text", s: ` (${sourceLabel(a.source)})` }, ...warn(a)];
+    : d.ask
+      ? [{ t: "text", s: "Ask: " }, { t: "val", s: formatModelChoice(a, d) }, { t: "text", s: ` (${sourceLabel(a.source)})` }, ...warn(a)]
+      : [{ t: "text", s: "No Ask model set" }];
   if (st.error) out.push({ t: "err", s: ` · ${st.error}` });
   return out;
 }

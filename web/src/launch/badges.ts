@@ -107,7 +107,7 @@ export function launchBadge(role: LaunchRole, refs: readonly string[], picks: Re
       : { ...head, summary: "loading...", tip: [r.title, "Loading models..."], override: false, status: null };
   }
   const ovrs = projectOverrides(d, role);
-  if (!d[role] && !ovrs.length && !st.error) return { ...head, summary: "unset", tip: [r.title, "Not set"], override: false, status: null };
+  if (!d[role] && !ovrs.length && !st.error) return { ...head, summary: "not set", tip: [r.title, "Not set"], override: false, status: null };
   const base = d[role] ?? {};
   const { matched, uses, rest, pending } = matchOverrides(refs, picks, d, ovrs);
   const groups: Group[] = [...matched.map((o, i) => ({ who: label(o), m: o as ModelChoice, repos: uses[i] ?? 1 })), ...(rest.length && matched.length ? [{ who: rest.join(", "), m: base, repos: rest.length }] : [])].sort(

@@ -2,17 +2,24 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { RefTime } from "../panes/RefChip";
 import type { LaunchItem, LaunchModel, LaunchResult, ModelOverrides } from "../api/board";
 import { askRefAt, asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
-import { Mark, type MarkState } from "../panes/Mark";
+import { Icon } from "../layout/icons";
+import { useGlide } from "../layout/glide";
+import { Glyph, Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
-import { plain, safeUrl } from "../panes/needs";
+import { AGE_TICK_MS, useNow } from "../panes/hooks";
+import { age, plain, safeUrl } from "../panes/needs";
 import { ThreadLink } from "../panes/NeedsYou";
 import { asModelsData, BLANK_FORM, configForm, effortChoice, launchLists, launchProblems, launchProviderChoice, modelChoice, modelOf, pick, poolChoice, poolInfo, settle, settleLaunch, type Choice, type ModelsData, type PickerForm } from "../settings/models";
 import { useOptionalSettings } from "../settings/SettingsProvider";
+import { useSense } from "../panes/sense";
 import { useBoard, useBoardStore } from "../store/react";
 import { DictBox, MicButton, useDictation, useDictSlot } from "../voice/Voice";
 import { hasNonGithub, launchPayload, launchSaid, SLOTS, useComposer, type ComposerMode, type OutRow } from "./ComposerProvider";
 import { INHERIT, LAUNCH_ROLES, launchBadges, onceLine, onceProblem, onceRefusal, onceRoles, onceWire, type Badge, type LaunchRole, type OncePair } from "./badges";
+import { AskReads, AskStart } from "./AskStart";
+import { addEntry, dropEntry, inlineLines, offersOf, planOf, type Line, type Offer } from "./manifest";
+import { ManifestList, NextUp, PlanLead, Seats } from "./Manifest";
 import { askModelLine, instanceName, launchEntries, launchRef, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
 import "./composer.css";
 
@@ -69,7 +76,7 @@ function placeTip(el: HTMLElement) {
   el.style.left = "";
   el.removeAttribute("data-place");
   const line = el.closest(".model-line")?.getBoundingClientRect();
-  const port = el.closest(".cmp-body")?.getBoundingClientRect();
+  const port = el.closest(".cmp")?.getBoundingClientRect();
   const r = el.getBoundingClientRect();
   if (line && r.right > line.right) el.style.left = `${-Math.min(r.right - line.right, r.left - line.left)}px`;
   if (!port || r.bottom <= port.bottom) return;
@@ -382,6 +389,15 @@ function useField(value: string, set: (v: string) => void): FieldHandle {
   };
 }
 
+function useFit(field: FieldHandle, text: string, shown: boolean, most: number) {
+  useLayoutEffect(() => {
+    const f = field.el.current;
+    if (!f || !shown || typeof f.scrollHeight !== "number") return;
+    f.style.height = "auto";
+    f.style.height = `${Math.min(f.scrollHeight + 2, most)}px`;
+  }, [field.el, text, shown, most]);
+}
+
 function useSlot(id: string, label: string, field: FieldHandle, box: React.RefObject<HTMLElement | null>, submit: () => void, later: string, words: () => string[] = () => []) {
   useDictSlot(id, {
     label,
@@ -509,6 +525,14 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   const [err, setErr] = useState("");
   const draft = c.drafts.launch;
   const field = useField(draft, (v) => c.setDraft("launch", v));
+  const inline = inlineLines(draft);
+  useFit(field, draft, c.open && !hidden && inline === null, 168);
+  useLayoutEffect(() => {
+    if (inline === null) return;
+    const f = field.el.current;
+    f?.style.removeProperty("height");
+    f?.style.setProperty("--lines", `${inline}`);
+  }, [inline, field.el]);
   const go = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLDivElement>(null);
@@ -653,6 +677,39 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     }
   };
 
+  const board = useBoard((s) => s.board);
+  const flow = useBoard((s) => s.flow.data);
+  const live = useBoard((s) => s.connection === "live");
+  const kinds = useSense()?.reports;
+  const plan = useMemo(() => planOf({ text: draft, board, flow, models: models.data, picks }), [draft, board, flow, models.data, picks]);
+  const offers = useMemo(() => offersOf(plan, board, flow, kinds), [plan, board, flow, kinds]);
+  const rowsKey = [...plan.lines, ...offers.ready, ...offers.reports].map((r) => r.key).join("\n");
+  const list = useRef<HTMLDivElement>(null);
+  useGlide({ root: list, rows: "[data-key]", signature: rowsKey, push: rowsKey, paused: hidden });
+  const after = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (after.current === null) return;
+    const next = after.current ? list.current?.querySelector<HTMLElement>(after.current) : null;
+    after.current = null;
+    (next ?? go.current)?.focus();
+  }, [draft]);
+  const edit = (text: string, focus: string, said: string) => {
+    after.current = focus;
+    c.setDraft("launch", text);
+    setHeld("");
+    dict.typed(SLOTS.launch);
+    c.announce(said);
+  };
+  const add = (o: Offer) => {
+    const all = [...offers.ready, ...offers.reports];
+    const next = all[all.indexOf(o) + 1] ?? all[all.indexOf(o) - 1];
+    edit(addEntry(draft, o.ref), next ? `[data-offer="${CSS.escape(next.ref)}"]` : "", `Added ${o.label}. Nothing starts until you press Launch.`);
+  };
+  const drop = (l: Line) => {
+    const next = plan.lines[l.at + 1] ? l.at + 1 : l.at;
+    edit(dropEntry(draft, l.at), next ? `.mf-row:nth-child(${next}) .mf-x` : "", `Took ${l.raw} off this launch.`);
+  };
+
   const badges = launchBadges(refs, picks, models, c.once);
   const scope = scopeText(c.once, refs.length);
   const refusal = refused === c.once ? onceRefusal(c.once, asModelsData(models.data)) : null;
@@ -664,86 +721,105 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     }
   };
 
+  const word = busy === "loading" ? "Loading projects..." : busy === "checking" ? "Checking models..." : busy === "launching" ? "Launching..." : plan.starts > 1 ? `Launch ${plan.starts}` : "Launch";
+
   return (
-    <form ref={form} className="cmp-form" id="launch" aria-labelledby="h-launch" hidden={hidden} onSubmit={(e) => void submit(e)}>
-      <h3 className="sr" id="h-launch">
-        Launch tickets
-      </h3>
-      <label className="sr" htmlFor="issues">
-        Issues to launch, one per line
-      </label>
-      <div className="cmp-row">
-        <textarea
-          ref={field.el}
-          id="issues"
-          data-reload-safe=""
-          placeholder="One per line: owner/repo#41, PROJ-123, an issue URL, or project issue 41"
-          aria-describedby="launch-hint"
-          value={draft}
-          onChange={(e) => {
-            c.setDraft("launch", e.target.value);
-            setHeld("");
-            dict.typed(SLOTS.launch);
-          }}
-          onKeyDown={keys}
-        />
-        <div className="cmp-acts">
-          <MicButton slot={SLOTS.launch} label="Dictate issues to launch" />
-          <button ref={go} type="submit" className="cmp-go" id="launch-btn" disabled={!!busy} aria-describedby={scope ? "launch-once-scope" : undefined}>
-            {busy === "loading" ? "Loading projects..." : busy === "checking" ? "Checking models..." : busy === "launching" ? "Launching..." : "Launch"}
-          </button>
+    <div className="cmp-pane" hidden={hidden}>
+      <div className="cmp-body" ref={list}>
+        <form ref={form} className="cmp-form" id="launch" aria-labelledby="h-launch" onSubmit={(e) => void submit(e)}>
+          <h3 className="sr" id="h-launch">
+            Launch tickets
+          </h3>
+          <label className="sr" htmlFor="issues">
+            Issues to launch, one per line
+          </label>
+          <div className="cmp-field" data-inline={inline !== null || undefined} data-noted={plan.lines.some((l) => l.title && l.notes.length) || undefined}>
+            <textarea
+              ref={field.el}
+              id="issues"
+              wrap={inline === null ? "soft" : "off"}
+              data-reload-safe=""
+              rows={1}
+              placeholder="owner/repo#41, PROJ-123, a URL or plain words"
+              aria-describedby="launch-hint"
+              value={draft}
+              onChange={(e) => {
+                c.setDraft("launch", e.target.value);
+                setHeld("");
+                dict.typed(SLOTS.launch);
+              }}
+              onKeyDown={keys}
+            />
+            <MicButton slot={SLOTS.launch} label="Dictate issues to launch" />
+            {inline !== null ? <ManifestList plan={plan} inline onDrop={drop} /> : null}
+          </div>
+          <div ref={box}>
+            <DictBox slot={SLOTS.launch} onFocusField={() => field.el.current?.focus()} />
+          </div>
+          {inline === null ? <ManifestList plan={plan} inline={false} onDrop={drop} /> : null}
+          <div ref={picker}>
+            <ProjectPicker refs={refs} models={models} err={err} />
+          </div>
+        </form>
+        <Results />
+        <NextUp offers={offers} onAdd={add} />
+      </div>
+      <div className="cmp-dock">
+        <div className="dock-top">
+          <PlanLead plan={plan} />
+          <span className="dock-go">
+            <button ref={go} type="submit" form="launch" className="cmp-go" id="launch-btn" disabled={!!busy} data-idle={plan.lines.length ? undefined : ""} aria-describedby={scope ? "launch-once-scope" : undefined}>
+              {word}
+            </button>
+            <kbd className="cmp-hint" id="launch-hint">
+              <span className="sr">One per line. </span>Ctrl+Enter<span className="sr"> launches.</span>
+            </kbd>
+          </span>
         </div>
-      </div>
-      <p className="cmp-hint" id="launch-hint">
-        Ctrl+Enter launches.
-      </p>
-      <div ref={box}>
-        <DictBox slot={SLOTS.launch} onFocusField={() => field.el.current?.focus()} />
-      </div>
-      {held ? (
-        <p className="lp-msg" id="launch-held">
-          {held}
-        </p>
-      ) : null}
-      <div ref={picker}>
-        <ProjectPicker refs={refs} models={models} err={err} />
-      </div>
-      <LaunchModels
-        badges={badges}
-        active={!hidden}
-        once={{
-          editing,
-          toggler,
-          toggle: () => {
-            if (!editing) void store.refreshModels();
-            setEditing(!editing);
-          },
-        }}
-      />
-      {scope ? (
-        <p className="lo-scope" id="launch-once-scope">
-          <span className="mb-dot" data-mark="temp" aria-hidden="true" />
-          {scope}
-        </p>
-      ) : null}
-      {refusal ? (
-        <p className="lp-msg bad" id="launch-once-err">
-          {refusalText(refusal)}
-        </p>
-      ) : null}
-      {editing ? (
-        <OnceEditor
+        <Seats plan={plan} />
+        {live ? null : <p className="lp-msg">The board is offline, so this is what it last knew.</p>}
+        {held ? (
+          <p className="lp-msg" id="launch-held">
+            {held}
+          </p>
+        ) : null}
+        {refusal ? (
+          <p className="lp-msg bad" id="launch-once-err">
+            {refusalText(refusal)}
+          </p>
+        ) : null}
+        <LaunchModels
           badges={badges}
-          models={models}
-          role={onceRole}
-          setRole={setOnceRole}
-          onDone={() => {
-            setEditing(false);
-            toggler.current?.focus();
+          active={!hidden}
+          once={{
+            editing,
+            toggler,
+            toggle: () => {
+              if (!editing) void store.refreshModels();
+              setEditing(!editing);
+            },
           }}
         />
-      ) : null}
-    </form>
+        {scope ? (
+          <p className="lo-scope" id="launch-once-scope">
+            <span className="mb-dot" data-mark="temp" aria-hidden="true" />
+            {scope}
+          </p>
+        ) : null}
+        {editing ? (
+          <OnceEditor
+            badges={badges}
+            models={models}
+            role={onceRole}
+            setRole={setOnceRole}
+            onDone={() => {
+              setEditing(false);
+              toggler.current?.focus();
+            }}
+          />
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -762,12 +838,7 @@ function AskForm({ hidden }: { hidden: boolean }) {
   const lock = useLock(capture, (v: string) => ask(v));
   useSlot(SLOTS.ask, "Dictate your question", field, box, lock.submit, "Asks once the text is in.");
 
-  useLayoutEffect(() => {
-    const f = field.el.current;
-    if (!f || typeof f.scrollHeight !== "number") return;
-    f.style.height = "auto";
-    f.style.height = `${Math.min(f.scrollHeight + 2, 200)}px`;
-  }, [draft]);
+  useFit(field, draft, c.open && !hidden, 200);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -797,48 +868,68 @@ function AskForm({ hidden }: { hidden: boolean }) {
     form.current?.requestSubmit();
   };
 
+  const start = (text: string) => {
+    c.setDraft("ask", text);
+    dict.typed(SLOTS.ask);
+    field.write(text, text.length);
+    field.el.current?.focus();
+  };
+
   return (
-    <form ref={form} className="cmp-form" id="ask" aria-labelledby="h-ask" hidden={hidden} onSubmit={(e) => void submit(e)}>
-      <h3 className="sr" id="h-ask">
-        Ask your agent
-      </h3>
-      <div className="cmp-row">
-        <textarea
-          ref={field.el}
-          id="question"
-          data-reload-safe=""
-          rows={1}
-          placeholder="Ask about the board, or ask for work: cut a release of inspan"
-          aria-label="Question about the board, or work to launch in a project"
-          aria-describedby="ask-hint"
-          autoComplete="off"
-          value={draft}
-          onChange={(e) => {
-            c.setDraft("ask", e.target.value);
-            dict.typed(SLOTS.ask);
-          }}
-          onKeyDown={keys}
-        />
-        <div className="cmp-acts">
-          <MicButton slot={SLOTS.ask} label="Dictate your question" />
-          <button type="submit" className="cmp-go" id="ask-btn" disabled={busy}>
-            Ask
-          </button>
+    <div className="cmp-pane" hidden={hidden}>
+      <div className="cmp-body">
+        <form ref={form} className="cmp-form" id="ask" aria-labelledby="h-ask" onSubmit={(e) => void submit(e)}>
+          <h3 className="sr" id="h-ask">
+            Ask your agent
+          </h3>
+          <div className="cmp-field">
+            <textarea
+              ref={field.el}
+              id="question"
+              data-reload-safe=""
+              rows={1}
+              placeholder="Ask about the board, or ask for work"
+              aria-label="Question about the board, or work to launch in a project"
+              aria-describedby="ask-hint"
+              autoComplete="off"
+              value={draft}
+              onChange={(e) => {
+                c.setDraft("ask", e.target.value);
+                dict.typed(SLOTS.ask);
+              }}
+              onKeyDown={keys}
+            />
+            <MicButton slot={SLOTS.ask} label="Dictate your question" />
+          </div>
+          {err ? (
+            <p className="cmp-err" id="ask-err">
+              {err}
+            </p>
+          ) : null}
+          <div ref={box}>
+            <DictBox slot={SLOTS.ask} onFocusField={() => field.el.current?.focus()} />
+          </div>
+        </form>
+        <Answers />
+        <AskStart onPick={start} />
+      </div>
+      <div className="cmp-dock">
+        <div className="dock-top">
+          <div className="dock-say">
+            <AskReads />
+            <AskModelLine parts={askModelLine(models)} />
+          </div>
+          <span className="dock-go">
+            <button type="submit" form="ask" className="cmp-go" id="ask-btn" disabled={busy} data-idle={draft.trim() ? undefined : ""}>
+              Ask
+            </button>
+            <kbd className="cmp-hint" id="ask-hint">
+              Enter<span className="sr"> asks. Shift+Enter adds a line.</span>
+            </kbd>
+          </span>
         </div>
       </div>
-      <p className="cmp-hint" id="ask-hint">
-        Enter asks. Shift+Enter adds a line.
-      </p>
-      {err ? (
-        <p className="cmp-err" id="ask-err">
-          {err}
-        </p>
-      ) : null}
-      <div ref={box}>
-        <DictBox slot={SLOTS.ask} onFocusField={() => field.el.current?.focus()} />
-      </div>
-      <AskModelLine parts={askModelLine(models)} />
-    </form>
+    </div>
   );
 }
 
@@ -853,6 +944,9 @@ function LaunchedRow({ r }: { r: LaunchResult }) {
   const unread = r.epicRun?.unread?.trim();
   return (
     <li className="good">
+      <span className="out-g s-launch">
+        <Glyph state="launch" />
+      </span>
       <span>{`Launched ${label}${r.resolved ? ` from ${r.issue}` : ""}${tail}`}</span>
       {link ? (
         <>
@@ -1026,7 +1120,7 @@ interface LiveAsk extends Ask {
 
 const ASK_ROLE: Record<string, [MarkState, string]> = { answered: ["done", "answered"], running: ["run", "running"], waiting: ["wait", "waiting"] };
 
-function AskItem({ a }: { a: LiveAsk }) {
+function AskItem({ a, lead, now }: { a: LiveAsk; lead: boolean; now: number }) {
   const store = useBoardStore();
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1035,16 +1129,19 @@ function AskItem({ a }: { a: LiveAsk }) {
   const [role, word] = ASK_ROLE[a.status ?? ""] ?? ["fail", a.status || "failed"];
   const answer = a.answer ?? "";
   const said = plain(answer);
+  const when = age(a.answeredAt ?? a.at ?? "", now);
   const link = safeUrl(a.link);
   const quoted = `"${a.question}"`;
   const sent = a.dispatched && typeof a.dispatched === "object" ? a.dispatched : null;
   const sentLink = sent ? safeUrl(sent.link) : null;
   const box = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
+  const [measured, setMeasured] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     const check = () => {
+      setMeasured(el.clientHeight > 0);
       if (!el.closest("[data-open]")) setOver(el.scrollHeight > el.clientHeight + 1);
     };
     check();
@@ -1052,14 +1149,15 @@ function AskItem({ a }: { a: LiveAsk }) {
     ro?.observe(el);
     return () => ro?.disconnect();
   }, [answer]);
-  const long = !!answer && (all || over || longAnswer(said) || said.length > 120);
+  const long = !!answer && (all || over || (!measured && (longAnswer(said) || said.length > 120)));
   return (
-    <li className="ask" data-ask={a.id} data-open={all ? "" : undefined}>
+    <li className="ask" data-ask={a.id} data-lead={lead || undefined} data-open={all ? "" : undefined}>
       <span className="aq" title={a.question}>
         {a.question}
       </span>
       <div className="ah">
         <Mark state={role} word={word} />
+        {when ? <span className="meta num">{when === "now" ? "just now" : `${when} ago`}</span> : null}
         {link ? (
           <ThreadLink href={link} label={`Open thread for the question ${quoted}`}>
             thread
@@ -1227,30 +1325,34 @@ function GoneAsk({ a, height }: { a: LiveAsk; height: number | undefined }) {
   );
 }
 
-function Out() {
+function Results() {
   const c = useComposer();
+  if (!c.rows.length) return null;
+  return (
+    <div className="cmp-out">
+      <ul id="launch-out" aria-label="Launch results">
+        {c.rows.map((r) => (
+          <Row key={r.id} row={r} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Answers() {
   const asks = asksOf(useBoard((s) => s.board?.asks)) as LiveAsk[];
   const { rows, on, height } = useAskRows(asks);
-  if (!c.rows.length && !rows.length) return null;
+  const now = useNow(AGE_TICK_MS);
+  if (!rows.length) return null;
+  const lead = rows.find((r) => !r.gone && !!r.a.answer)?.a.id;
   return (
-    <div className="cmp-out" aria-label="Launch results and answers" {...on}>
-      {c.rows.length ? (
-        <ul id="launch-out" aria-label="Launch results">
-          {c.rows.map((r) => (
-            <Row key={r.id} row={r} />
-          ))}
-        </ul>
-      ) : null}
-      {rows.length ? (
-        <>
-          <p className="oh" id="asks-h">
-            Answers
-          </p>
-          <ul id="asks" aria-labelledby="asks-h">
-            {rows.map((r) => (r.gone ? <GoneAsk key={r.a.id} a={r.a} height={height(r.a.id)} /> : <AskItem key={r.a.id} a={r.a} />))}
-          </ul>
-        </>
-      ) : null}
+    <div className="cmp-out" {...on}>
+      <p className="oh" id="asks-h">
+        Answers
+      </p>
+      <ul id="asks" aria-labelledby="asks-h">
+        {rows.map((r) => (r.gone ? <GoneAsk key={r.a.id} a={r.a} height={height(r.a.id)} /> : <AskItem key={r.a.id} a={r.a} lead={r.a.id === lead} now={now} />))}
+      </ul>
     </div>
   );
 }
@@ -1343,23 +1445,20 @@ export function Composer(): ReactNode {
           <h2 id={titleId} ref={title} tabIndex={-1}>
             {HEAD[c.mode]}
           </h2>
-          <button type="button" className="cmp-btn" aria-label="Close Launch and Ask" title="Close (Esc)" onClick={() => c.close(true)}>
-            Close
-          </button>
-        </div>
-        <div className="cmp-body">
           <div className="cmp-mode" role="group" aria-label="Launch or Ask">
-            <button type="button" className="cmp-btn" id="mode-launch" aria-pressed={c.mode === "launch"} onClick={() => c.setMode("launch")}>
+            <button type="button" className="cmp-tab" id="mode-launch" aria-pressed={c.mode === "launch"} onClick={() => c.setMode("launch")}>
               Launch
             </button>
-            <button type="button" className="cmp-btn" id="mode-ask" aria-pressed={c.mode === "ask"} onClick={() => c.setMode("ask")}>
+            <button type="button" className="cmp-tab" id="mode-ask" aria-pressed={c.mode === "ask"} onClick={() => c.setMode("ask")}>
               Ask
             </button>
           </div>
-          <LaunchForm hidden={c.mode !== "launch"} />
-          <AskForm hidden={c.mode !== "ask"} />
-          <Out />
+          <button type="button" className="cmp-x" aria-label="Close Launch and Ask" title="Close (Esc)" onClick={() => c.close(true)}>
+            <Icon name="dismiss" />
+          </button>
         </div>
+        <LaunchForm hidden={c.mode !== "launch"} />
+        <AskForm hidden={c.mode !== "ask"} />
       </div>
     </>
   );
