@@ -434,11 +434,13 @@ function roomFor(act: HTMLElement): number {
   if (!body?.dataset.room || !content || !first || !item) return Number.POSITIVE_INFINITY;
   const s = getComputedStyle(body);
   const above = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
-  const asked = item.querySelector<HTMLElement>(".nc-asked");
-  const before = asked?.previousElementSibling ?? null;
-  const thread = asked
-    ? asked.getBoundingClientRect().bottom - (before ? before.getBoundingClientRect().bottom : (asked.parentElement ?? asked).getBoundingClientRect().top)
-    : 0;
+  const thread = Math.max(0, ...itemsOf(item.parentElement).flatMap(peer => {
+    if (peer.offsetTop !== item.offsetTop) return [];
+    const asked = peer.querySelector<HTMLElement>(".nc-asked");
+    if (!asked) return [];
+    const before = asked.previousElementSibling;
+    return [asked.getBoundingClientRect().bottom - (before ? before.getBoundingClientRect().bottom : (asked.parentElement ?? asked).getBoundingClientRect().top)];
+  }));
   const rest = item.getBoundingClientRect().height - act.getBoundingClientRect().height - thread;
   return Number(body.dataset.room) - (parseFloat(s.paddingTop) || 0) - (parseFloat(s.paddingBottom) || 0) - above - rest - 1;
 }
@@ -1186,6 +1188,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const brief = !glance && !!heading && decision.sure && !card.exception && !card.loosePr && !card.escalation;
   const note = brief && decision.target ? decisionNote(card, ask, decision.target, evidence) : evidence;
   const proof = brief && !parked;
+  const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : o;
   const head = note !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
   const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
   const subject = !request || heading ? (
@@ -1321,14 +1324,14 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   data-opt={optNo(card, o)}
                   data-answer={o}
                   className={answerClass(i)}
-                  aria-label={`${o}, reply to ${name}`}
+                  aria-label={`${optionLabel(o)}, reply to ${name}`}
                   aria-disabled={blocked ? "true" : undefined}
                   {...detail.handlers(o)}
                   onClick={(e) => {
                     if (blocked || !detail.click(e, o)) start("answer", o);
                   }}
                 >
-                  <span className="nc-opt-text">{brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : o}</span>
+                  <span className="nc-opt-text">{optionLabel(o)}</span>
                 </button>
                 ),
               )}

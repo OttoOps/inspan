@@ -188,6 +188,10 @@ describe("decision notes", () => {
     const ask = parseAsk(c);
     const target = "PR acme/widgets#81";
     expect(decisionNote(c, ask, target, text)).toBe("Head d4db97c");
+    const qualified = text.replace("#81", "acme/widgets#81");
+    expect(decisionNote(c, ask, target, qualified)).toBe("Head d4db97c");
+    expect(decisionNote(c, ask, "PR other/widgets#81", qualified)).toBe(qualified);
+    expect(decisionNote(c, ask, target, "Merge PR #81 at d4db97c? Wait for CI.")).toBe("Head d4db97c · Wait for CI.");
     expect(decisionNote(c, ask, "PR acme/widgets#181", text)).toBe(text);
     expect(decisionNote({ ...c, options: ["wait"] }, ask, target, text)).toBe(text);
     expect(decisionNote(c, ask, target, text + " after CI")).toBe(text + " after CI");

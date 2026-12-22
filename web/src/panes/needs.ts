@@ -863,9 +863,12 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
 }
 
 export function decisionNote(card: PlacedCard, ask: Ask, target: string, text: string): string {
-  const merge = /^Merge PR #(\d+) at head ([0-9a-f]{7,40}): reply ["“]merge["”]\.?$/i.exec(text);
-  if (merge && isMergeGate(card) && target.startsWith("PR ") && target.endsWith(`#${merge[1]}`) && card.options.includes("merge")) {
-    return `Head ${merge[2]}`;
+  const merge = /^Merge PR ((?:[^\s#]+\/[^\s#]+)?#\d+) at (?:head )?([0-9a-f]{7,40})(?:: reply ["“]merge["”]\.?|\?(?: (.+))?)$/i.exec(text);
+  if (merge && isMergeGate(card) && target.startsWith("PR ") && card.options.includes("merge")) {
+    const [, pr, sha, after] = merge;
+    if (pr?.startsWith("#") ? target.endsWith(pr) : target === `PR ${pr}`) {
+      return after ? `Head ${sha} · ${after}` : `Head ${sha}`;
+    }
   }
   if (isFail(card) && /^Retry,? or drop the ticket\?$/i.test(text) && card.options.includes("retry") && card.options.includes("drop")) {
     const why = card.cause || ask.detail.split(/ - ["“]retry["”]:/i)[0]?.trim();
