@@ -312,7 +312,16 @@ function RunRow({
           ? RUN_BAR.filter((k) => p[k]).map((k) => <span key={k} className={`b-${k}`} style={{ width: `${((p[k] / p.total) * 100).toFixed(1)}%` }} />)
           : null}
       </div>
-      <p className="meta num">{runCounts(p)}</p>
+      <p className="meta num">
+        {runCounts(p)
+          .split(" · ")
+          .map((part, k) => (
+            <span key={k} className={k && part.startsWith("0 ") ? "sr" : undefined}>
+              {k ? " · " : null}
+              {part}
+            </span>
+          ))}
+      </p>
       <Watchers r={r} said={said} cards={cards} jump={jump} />
       {open ? (
         <p className="run-next" data-part="next">

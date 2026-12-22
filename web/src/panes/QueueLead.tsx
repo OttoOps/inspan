@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, t
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
+import { Strands, Tick, type LeadTone } from "../layout/Lead";
 import { hmAt } from "../shell/time";
 import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { useAskJump } from "./AskLink";
@@ -14,7 +15,7 @@ import { safeUrl } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
 import { usePlan } from "./PlanWork";
 import { issueId, nodeOf } from "./queue";
-import { lastRead, leadOf, type LeadKind } from "./queueLead";
+import { holdLine, lastRead, leadOf, splitLine, type LeadKind } from "./queueLead";
 import { CardGo } from "./RefChip";
 import { useSteady } from "./steady";
 import { useRevealRouting } from "./routingReveal";
@@ -46,36 +47,14 @@ function land(selector: string): void {
   });
 }
 
-function Stat({ n, word, label, go }: { n: number | string | null; word: string; label: string; go: (() => void) | null }) {
-  const body =
-    n === null ? (
-      <>
-        <span className="ql-n num" aria-hidden="true">
-          –
-        </span>
-        <span className="ql-w" aria-hidden="true">
-          {word}
-        </span>
-        <span className="sr">{`${word}: unknown`}</span>
-      </>
-    ) : (
-      <>
-        <span className="ql-n num">{n}</span>
-        <span className="ql-w">{` ${word}`}</span>
-      </>
-    );
-  return (
-    <li className="ql-stat">
-      {go ? (
-        <button type="button" className="ql-go" aria-label={label} onClick={go}>
-          {body}
-        </button>
-      ) : (
-        <span className="ql-go">{body}</span>
-      )}
-    </li>
-  );
-}
+const TONE: Readonly<Partial<Record<LeadKind, LeadTone>>> = {
+  error: "blocked",
+  next: "moving",
+  paused: "stalled",
+  held: "stalled",
+  blocked: "blocked",
+  runs: "moving",
+};
 
 const PRESS_ONLY = { press: true } as const;
 const NO_CARDS: readonly PlacedCard[] = [];
@@ -186,9 +165,10 @@ export function QueueLead() {
   }
   if (lead.kind === "blocked" && lead.bottleneck) {
     const b = lead.bottleneck;
+    const says = lead.holds ? `${b.label} holds up ${lead.holds}` : "";
     acts.push(
-      <button key={`neck:${b.id}`} type="button" className="ni-btn" data-quiet="" data-act="bottleneck" aria-label={`Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
-        {`Top bottleneck ${b.label}`}
+      <button key={`neck:${b.id}`} type="button" className="ni-btn" data-quiet="" data-act="bottleneck" aria-label={`${says ? `${says}. ` : ""}Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
+        {says || `Top bottleneck ${b.label}`}
       </button>,
     );
   }
@@ -226,6 +206,8 @@ export function QueueLead() {
     : null;
   const goRuns = lead.runs ? () => land("#pane-runs-title") : null;
   const runWord = lead.openRuns === 1 ? "open run" : "open runs";
+  const [head, gap, tail] = next || loading ? ["", "", ""] : splitLine(lead.line);
+  const hold = lead.kind === "blocked" && v && !filter.on ? holdLine(v.blocked) : "";
 
   return (
     <section
@@ -243,10 +225,12 @@ export function QueueLead() {
       onFocus={onFocus}
       onBlur={onBlur}
     >
-      <div className="ql-main">
-        <h2 className="ql-h" id="ql-h">
+      <div className="ql-main" data-state={TONE[lead.kind]}>
+        <h2 className={`ql-h${next ? "" : " sr"}`} id="ql-h">
           <span className="ql-k">Up next</span>
-          <Mark state={mark} word={word} pill />
+          <span className="sr">
+            <Mark state={mark} word={word} pill />
+          </span>
         </h2>
         {next ? (
           <p key={issueId(next)} className="ql-item" data-key={issueId(next)}>
@@ -260,11 +244,11 @@ export function QueueLead() {
               )}
             </span>
             {node ? (
-              <button type="button" className="ql-t" title={next.title} aria-label={`Inspect ${next.label}: ${next.title}`} onClick={(e) => inspect(targetOf(node), e.currentTarget)}>
+              <button type="button" className="ql-t lead-h" title={next.title} aria-label={`Inspect ${next.label}: ${next.title}`} onClick={(e) => inspect(targetOf(node), e.currentTarget)}>
                 {next.title}
               </button>
             ) : (
-              <span className="ql-t" title={next.title}>
+              <span className="ql-t lead-h" title={next.title}>
                 {next.title}
               </span>
             )}
@@ -272,12 +256,31 @@ export function QueueLead() {
         ) : loading ? (
           <p className="ql-item ql-ph" aria-hidden="true">
             <span className="ql-ph-l" />
-            <span className="ql-ph-t" />
+            <span className="ql-ph-t lead-h" />
           </p>
         ) : null}
-        <p className="ql-line" id="ql-line" data-part="outcome">
-          {lead.line}
-        </p>
+        {head ? (
+          <p className="ql-line ql-say" id="ql-line" data-part="outcome">
+            <strong className="lead-h">
+              <Tick n={head} />
+            </strong>
+            {tail ? (
+              <>
+                <span className="sr">{gap}</span>
+                <span className={lead.kind === "blocked" ? "sr" : "ql-tail"}>{tail}</span>
+              </>
+            ) : null}
+          </p>
+        ) : (
+          <p className="ql-line" id="ql-line" data-part="outcome">
+            {lead.line}
+          </p>
+        )}
+        {hold ? (
+          <p className="ql-hold" data-part="hold">
+            {hold}
+          </p>
+        ) : null}
         {lead.stale ? (
           <p className="ql-meta meta" data-part="stale">
             {lead.stale}
@@ -291,20 +294,37 @@ export function QueueLead() {
           </p>
         ) : null}
         {lead.fresh ? (
-          <p className="ql-meta meta" data-part="fresh">
+          <p className="ql-meta meta sr" data-part="fresh">
             {lead.fresh}
-          </p>
-        ) : loading && flowOn ? (
-          <p className="ql-meta meta ql-ph" aria-hidden="true">
-            <span className="ql-ph-m" />
           </p>
         ) : null}
         {acts.length ? <div className="ql-acts">{acts}</div> : null}
       </div>
-      <ul className="ql-stats" aria-label="Queue counts">
-        <Stat n={waiting === null ? null : lead.waitingShown} word="waiting" label={`${lead.waitingShown} waiting on other work, go to Blocked by dependency`} go={goWaiting} />
-        <Stat n={lead.openRuns} word={runWord} label={`${lead.openRuns} ${runWord}, go to Flow runs`} go={goRuns} />
-      </ul>
+      <Strands
+        className="ql-stats"
+        itemClass="ql-stat"
+        label="Queue counts"
+        rows={[
+          {
+            key: "waiting",
+            count: waiting === null ? null : lead.waitingShown,
+            weight: waiting ?? 0,
+            word: "waiting",
+            label: `${lead.waitingShown} waiting on other work, go to Blocked by dependency`,
+            tone: "waiting",
+            go: goWaiting,
+          },
+          {
+            key: "runs",
+            count: lead.openRuns,
+            weight: lead.openRuns ?? 0,
+            word: runWord,
+            label: `${lead.openRuns} ${runWord}, go to Flow runs`,
+            tone: lead.openRuns ? "moving" : "waiting",
+            go: goRuns,
+          },
+        ]}
+      />
       <div className="ql-plan">
         {plan ? (
           <button type="button" className="ni-btn ql-plan-btn" data-go="" data-act="plan" aria-label="Plan work: queue or launch issues, or run an epic or lane" onClick={(e) => plan.show(e.currentTarget)}>

@@ -21,7 +21,7 @@ export function SummaryView({ summary: given, folded = false, quietCount = false
   return (
     <p className="pane-summary">
       {summary.count !== null ? (
-        <span className="pane-count num" data-urgency={countUrgency(summary, quietCount)}>
+        <span className="pane-count num" data-urgency={countUrgency(summary, quietCount)} data-share={String(summary.count).includes("/") ? "" : undefined}>
           {summary.count}
         </span>
       ) : null}
