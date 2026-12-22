@@ -512,9 +512,9 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     if (progress) {
       return (
         <>
-          <p>
-            {progress.automatic ? "Inspan is updating itself" : "Updating Inspan"} to {to}.
-          </p>
+          <h2>
+            {progress.automatic ? "Inspan is updating itself" : "Updating Inspan"} to {to}
+          </h2>
           <Steps stage={progress.stage} automatic={progress.automatic} />
           <p className="upd-now" data-focus="" tabIndex={-1}>
             {line}
@@ -561,17 +561,24 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     }
     return (
       <>
-        <p>
-          Inspan {o.latest} is out; you run {o.current}.
-        </p>
+        <h2>Inspan {o.latest} is out</h2>
+        <p className="upd-note">You run {o.current}</p>
         {automaticLine(o) ? <p>{automaticLine(o)}</p> : null}
         {calls ? <p>{calls}</p> : null}
         <div className="pop-row upd-acts">
           <button type="button" className="pbtn upd-go" data-focus="" onClick={() => setPhase({ kind: "confirm" })}>
             Update now
           </button>
+          {notes}
         </div>
-        {fallback("Or run this in a terminal. The board reconnects by itself once the service restarts.")}
+        <details className="upd-term">
+          <summary>Update from a terminal</summary>
+          <p>The board reconnects by itself once the service restarts.</p>
+          <code ref={code}>{o.command}</code>
+          <div className="pop-row">
+            <CopyButton text={o.command} label="Copy command" source={code} />
+          </div>
+        </details>
         {installsItself(o) ? null : (
           <button type="button" className="pbtn quiet" onClick={hide}>
             Hide until the next release
@@ -727,6 +734,7 @@ export function DriftButton() {
       ) : null}
       {shown && drift ? (
         <div className="pop upd-pop drift-pop" id={id} ref={pop} role="group" aria-label="Inspan workflow skills" onKeyDown={escapeCloses(() => close(true))}>
+          <h2>{drift.label}</h2>
           {drift.lines.map((line) => (
             <p key={line}>{line}</p>
           ))}

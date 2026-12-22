@@ -6,8 +6,8 @@
   pointer-events: none;
 }
 .done-dock[data-full] { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
-.done-dock > .nc-alert.nc-toast { max-width: none; animation: done-in 180ms ease-out; }
-@keyframes done-in { from { opacity: 0; transform: translateY(-8px); } }
+.done-dock > .nc-alert.nc-toast { max-width: none; animation: done-in var(--spring-move); }
+@keyframes done-in { from { opacity: 0; transform: translateY(-14px); } }
 @media (max-width: 720px) {
   .done-dock { left: 16px; width: auto; }
 }
@@ -24,3 +24,10 @@
 .nc-toast-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .nc-toast-link { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .nc-toast-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.done-dock > .nc-toast.is-done { padding: 8px 6px 8px 12px; border-color: var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--lift), var(--shadow-pop); }
+.nc-toast.is-done > .nc-toast-main > .ico {
+  box-sizing: border-box; width: 20px; height: 20px; margin: -1px 0 0; padding: 4px; border-radius: 50%;
+  background: var(--emerald); color: var(--emerald-ink); stroke-width: 2.4;
+}
+.nc-toast.is-done .nc-alert-text { font-weight: var(--w-ui); }
+.nc-toast.is-done .nc-toast-said { color: var(--fg-2); font-weight: var(--w-text); }
