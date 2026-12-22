@@ -172,6 +172,7 @@
   background: color-mix(in srgb, var(--red-bg) 35%, transparent);
 }
 .qm-cells {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   display: grid;
@@ -499,7 +500,9 @@ button.qp-node:hover { background: var(--surface-hover); }
   .qm-cell-t { display: none; }
   .qm-cell .mark { font-size: 10.5px; }
   .qm-label { font-size: 11px; line-height: 14px; }
-  .qm-opens, .qm-rack:not(:has(.qm-cells)) { display: none; }
+  .qm-rack { flex-wrap: wrap; }
+  .qm-cells, .qm-opens { flex: 1 1 100%; }
+  .qm-open { flex: 1; min-width: 0; padding: 1px 6px; }
   .qm-focus-bar {
     flex-direction: column;
     align-items: stretch;
