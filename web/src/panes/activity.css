@@ -144,9 +144,8 @@
 .af-gap[data-tier="short"] { min-height: 18px; }
 .af-gap[data-tier="medium"] { min-height: 26px; }
 .af-gap[data-tier="long"] { min-height: 34px; }
-.af-gap-line { grid-column: 1 / 3; height: 0; border-top: 1px dashed var(--border); }
+.af-gap-line { grid-column: 1 / 3; height: 0; border-top: 1px dotted var(--border-strong); opacity: .65; }
 .af-gap-line-r { grid-column: 4; }
-.af-gap[data-silent] .af-gap-line { border-top-style: dotted; border-color: var(--border-strong); opacity: 0.65; }
 .af-gap-label { grid-column: 3; justify-self: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-receded); border: 1px dashed var(--border); color: var(--fg-2); }
 
 .af-row {

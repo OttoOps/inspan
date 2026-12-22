@@ -60,23 +60,20 @@ describe("story model", () => {
     expect(trackX(NOW - 30 * 60_000, start, NOW)).toBeCloseTo((AXIS_START + AXIS_END) / 2, 4);
   });
 
-  it("distinguishes true silence from gaps that contain folded updates", () => {
+  it("marks a break only when nothing happened on the board during it", () => {
     const entries = [
       ev("a2", "widgets#12", "th-12", "All checks passed", 5),
       ev("b1", "widgets#9", "th-9", "Launched worker", 35),
       ev("a1", "widgets#12", "th-12", "Queued", 20),
     ];
     const story = build({ entries });
-    const second = story.rows.get("b1")!;
-    expect(second.gapBefore?.silent).toBe(false);
-    expect(second.gapBefore?.label).toBe("30m gap");
+    expect(story.rows.get("b1")!.gapBefore).toBeNull();
 
     const quietEntries = [
       ev("a2", "widgets#12", "th-12", "All checks passed", 5),
       ev("b1", "widgets#9", "th-9", "Launched worker", 42),
     ];
     const quietStory = build({ entries: quietEntries });
-    expect(quietStory.rows.get("b1")?.gapBefore?.silent).toBe(true);
     expect(quietStory.rows.get("b1")?.gapBefore?.label).toBe("37m quiet");
   });
 
@@ -128,6 +125,6 @@ describe("story model", () => {
     const dense = build({ entries: many });
     expect(dense.dots.length).toBe(40);
     expect(dense.dots.every((d) => Number.isFinite(d.x) && d.x >= AXIS_START && d.x <= AXIS_END)).toBe(true);
-    expect(formatGap(10 * 60_000, true)).toBeNull();
+    expect(formatGap(10 * 60_000)).toBeNull();
   });
 });

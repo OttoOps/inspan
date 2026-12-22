@@ -95,7 +95,7 @@ function Entries({ rows, tickets, now, label }: { rows: readonly FeedEntry[]; ti
 
 function GapRow({ gap, id }: { gap: GapNote; id: string }) {
   return (
-    <li className="af-gap" data-key={id} data-tier={gap.tier} data-silent={gap.silent ? "" : undefined}>
+    <li className="af-gap" data-key={id} data-tier={gap.tier}>
       <span className="af-gap-line" aria-hidden="true" />
       <span className="af-gap-label num">{gap.label}</span>
       <span className="af-gap-line af-gap-line-r" aria-hidden="true" />
