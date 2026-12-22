@@ -1036,13 +1036,13 @@ test("a report waiting behind a hold on an empty list never covers the controls"
     await expect(more, `${width}px`).toBeVisible();
     const pill = (await more.boundingBox())!;
     expect(pill.x + pill.width, `${width}px`).toBeLessThanOrEqual(width);
-    const controls = await p.locator(".ni-seg-btn, .lead-h, .ni-empty button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+    const controls = await p.locator(".ni-seg-btn, .ni-flip, .lead-h, .ni-empty, .ni-empty button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
     expect(controls.filter((c) => c.left < pill.x + pill.width && c.right > pill.x && c.top < pill.y + pill.height && c.bottom > pill.y), `${width}px`).toEqual([]);
   }
 });
 
 const missedTaps = (p: Locator) =>
-  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .nf-btn, .nf-icon, .nf-mini, .ni-empty button").evaluateAll((els) =>
+  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .ni-more:not([data-off]), .nf-btn, .nf-icon, .nf-mini, .ni-empty button").evaluateAll((els) =>
     els
       .filter((el) => el.getClientRects().length > 0)
       .flatMap((el) => {
@@ -1051,7 +1051,7 @@ const missedTaps = (p: Locator) =>
         const top = r.top + parseFloat(s.borderTopWidth) + 1;
         const bottom = r.bottom - parseFloat(s.borderBottomWidth) - 1;
         const x = r.left + r.width / 2;
-        const tall = (el.closest("label") ?? el).getBoundingClientRect().height;
+        const tall = Math.max((el.closest("label") ?? el).getBoundingClientRect().height, parseFloat(getComputedStyle(el, "::after").height) || 0);
         const small = tall < 44 ? [`${el.textContent || el.className} is ${tall}px tall`] : [];
         const hit = [top, bottom].filter((y) => y < innerHeight).map((y) => [y, document.elementFromPoint(x, y)] as const);
         return [...small, ...hit.filter(([, by]) => !el.contains(by)).map(([y, by]) => `${el.textContent || el.className} at ${Math.round(y)} gives ${by?.className}`)];
@@ -1079,7 +1079,16 @@ test("a report waiting behind a touch on an empty list takes no tap from its nei
   await emit(bare);
   await p.getByRole("button", { name: /^To triage/ }).tap();
   await emit(counted({ ...bare, newIssues: [issue("n9", "acme/widgets", 99, { title: "Brand new live report", at: new Date().toISOString() })] }));
-  await expect(p.getByRole("button", { name: "Show 1 live arrival in Triage" })).toBeVisible();
+  const more = p.getByRole("button", { name: "Show 1 live arrival in Triage" });
+  await expect(more).toBeVisible();
+  expect(await missedTaps(p)).toEqual([]);
+
+  const open = counted({ ...state(), newIssues: state().newIssues.filter((i) => i.disposition === "triage") });
+  await emit(open);
+  await p.getByRole("button", { name: /^Closed/ }).tap();
+  await expect(p.locator(".ni-empty").getByRole("button", { name: /^To triage/ })).toBeVisible();
+  await emit(counted({ ...open, newIssues: [...open.newIssues, issue("n10", "acme/widgets", 100, { title: "Closed while you look", at: new Date().toISOString(), disposition: "closed", reason: "closed" })] }));
+  await expect(more).toBeVisible();
   expect(await missedTaps(p)).toEqual([]);
 });
 

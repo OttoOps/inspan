@@ -1055,7 +1055,11 @@ export function NewIssues() {
   const shared = useMemo(() => sharedStarts(heldRows), [heldRows]);
   const allShown = shown.flatMap((g) => g.rows);
   const visibleShown = allShown.filter((r) => !r.gone);
-  const wordFor = (r: ShownRow) => doneWord.current.get(r.i.id) ?? r.now ?? (dismissed ? "restored" : "gone");
+  const stepFor = (id: string) => {
+    const step = doneStep.current.get(id);
+    return dismissed === (step === "restore") ? step : undefined;
+  };
+  const wordFor = (r: ShownRow) => (stepFor(r.i.id) ? doneWord.current.get(r.i.id) : undefined) ?? r.now ?? (dismissed ? "restored" : "gone");
   const goneWords = new Map(allShown.filter((r) => r.gone).map((r) => [r.i.id, wordFor(r)]));
   const visibleRows = visibleShown.map((r) => r.i);
   const visibleIndexById = useMemo(() => new Map(visibleRows.map((r, idx) => [r.id, idx] as const)), [visibleRows]);
@@ -1766,7 +1770,7 @@ export function NewIssues() {
               className="ni-seg-btn"
               aria-label={NEW_BY_LABEL[b]}
               aria-pressed={by === b}
-              title={b === "kind" && sense ? `Sorted by ${sense.by} from each title. It never changes a report's status.` : undefined}
+              title={b === "kind" && J.by ? `Sorted by ${J.by} from each title. It never changes a report's status.` : undefined}
               onClick={() => setBy(b)}
             >
               {b === "repo" ? "Repo" : b === "thread" ? "Thread" : NEW_BY_LABEL[b]}
@@ -1970,7 +1974,7 @@ export function NewIssues() {
                 const before = prevRow;
                 prevRow = r.i;
                 if (r.gone) {
-                  const step = doneStep.current.get(r.i.id);
+                  const step = stepFor(r.i.id);
                   const outcome = step === "launch" ? "launched" : step === "dismiss" ? "dismissed" : step === "restore" ? "restored" : "gone";
                   const wordDone = wordFor(r);
                   return (

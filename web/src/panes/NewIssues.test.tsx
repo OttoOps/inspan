@@ -1562,6 +1562,23 @@ describe("Triage pane", () => {
       expect(api.newIssue).not.toHaveBeenCalled();
     });
 
+    it("forgets an earlier Undo when the same report closes elsewhere", async () => {
+      const base = issues();
+      const { user, emit } = await mount(base, async () => ({ ok: true }));
+      const title = within(row("n1")).getByRole("button", { name: /^Inspect widgets#21/ });
+      vi.spyOn(title, "matches").mockReturnValue(false);
+      act(() => title.focus());
+      await user.keyboard("e");
+      await settle();
+      await user.keyboard("u");
+      await settle();
+      const [n1, ...rest] = base.newIssues;
+      await emit(issues({ newIssues: [{ ...n1!, disposition: "closed", reason: "closed" }, ...rest] }));
+      expect(row("n1")).toHaveAttribute("data-gone", "");
+      expect(row("n1")).toHaveAttribute("data-outcome", "gone");
+      expect(row("n1")).toHaveTextContent("widgets#21 closed");
+    });
+
     it("holds the list for five seconds after a touch lifts", async () => {
       const a1 = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", reason: "open", github: ghOpen("acme/atlas", 552) });
       const a2 = newIssue("a2", "acme/jobs", 551, { title: "Document the retry queue", reason: "open", github: ghOpen("acme/jobs", 551) });
