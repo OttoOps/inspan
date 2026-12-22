@@ -453,7 +453,7 @@ describe("Flow runs pane", () => {
     expect(r2).toHaveTextContent("Epic widgets#5 Issue 5");
     expect(within(r2).getByRole("img")).toHaveAccessibleName("1 of 4 done · 1 running · 1 ready · 1 waiting");
     expect(r2).toHaveTextContent("r2 · 2 slots");
-    expect(r2.querySelector('[data-part="next"]')).toHaveTextContent("Next The ticket for widgets#4 finishes.");
+    expect(r2.querySelector('[data-part="next"]')).toHaveTextContent("Next widgets#4 finishes.");
     expect(r2.querySelector('[data-part="need"]')).toBeNull();
     expect(screen.queryByRole("list", { name: "Finished flow runs" })).toBeNull();
     const fold = screen.getByRole("button", { name: /History/ });
@@ -478,11 +478,11 @@ describe("Flow runs pane", () => {
     await mountPane(<FlowRuns />, flowState(), { flow });
     await settle();
     const p = document.querySelector<HTMLElement>('[data-run="p"]')!;
-    expect(p.querySelector('[data-part="next"]')).toHaveTextContent("Launches nothing until you resume it.");
-    expect(p.querySelector('[data-part="need"]')).toHaveTextContent("Paused: resume it to launch more.");
+    expect(p.querySelector('[data-part="next"]')).toBeNull();
+    expect(p.querySelector('[data-part="need"]')).toHaveTextContent("Resume to launch more.");
     expect(within(p).getByRole("button", { name: "Resume flow run p for lane a" })).toBeInTheDocument();
     const b = document.querySelector<HTMLElement>('[data-run="b"]')!;
-    expect(b.querySelector('[data-part="need"]')).toHaveTextContent("1 running ticket waits on an answer in Needs you. 1 issue stalled: the ticket closed while the issue is still open.");
+    expect(b.querySelector('[data-part="need"]')).toHaveTextContent("Answer for widgets#2. Ticket closed. widgets#3 still open. Relaunch or close.");
   });
 
   it("tells apart two epics with the same short name in different repositories", async () => {
@@ -646,8 +646,8 @@ describe("Flow runs pane", () => {
     expect(watcher).toHaveTextContent("Watcher PROJ-1 waiting waits on you: View decision g1");
     expect(within(watcher).getByRole("link", { name: "Open the ticket for PROJ-1" })).toHaveAttribute("href", "https://t3.example/thread/th-PROJ-1");
     expect(within(watcher).getByRole("button", { name: "View the decision for PROJ-1 in Needs you" })).toHaveAttribute("data-ask", "g1");
-    expect(row.querySelector('[data-part="next"]')).toHaveTextContent("Next The next pick launches PROJ-4.");
-    expect(row.querySelector('[data-part="need"]')).toHaveTextContent("1 running ticket waits on an answer in Needs you.");
+    expect(row.querySelector('[data-part="next"]')).toHaveTextContent("Next PROJ-4 launches.");
+    expect(row.querySelector('[data-part="need"]')).toHaveTextContent("Answer for 1 ticket.");
 
     await user.click(within(row).getByRole("button", { name: "Show the children of flow run run-7 for Jira map PROJ-1" }));
     const list = screen.getByRole("list", { name: "Children of flow run run-7 for Jira map PROJ-1" });
@@ -688,7 +688,7 @@ describe("Flow runs pane", () => {
     await settle();
     const row = document.querySelector<HTMLElement>('[data-run="run-7"]')!;
     expect(row.querySelector('[data-part="watcher"]')).toBeNull();
-    expect(row.querySelector('[data-part="next"]')).toHaveTextContent("Launches nothing until you resume it.");
+    expect(row.querySelector('[data-part="need"]')).toHaveTextContent("Resume to launch more.");
     await user.click(within(row).getByRole("button", { name: "Show the children of flow run run-7 for Jira map PROJ-1" }));
     const ready = row.querySelector<HTMLElement>('[data-issue="jira.acme.example/PROJ-4"]')!;
     expect(ready).toHaveAttribute("data-wait", "paused");
@@ -853,12 +853,12 @@ describe("Flow runs pane", () => {
     const flow = vi.fn(async () => view([]));
     const { store } = await mountPane(<FlowRuns />, state, { api: { flow } });
     await settle();
-    expect(next("c")).toHaveTextContent("The next pick launches widgets#3.");
+    expect(next("c")).toHaveTextContent("widgets#3 launches.");
     flow.mockResolvedValue(view([edge]));
     vi.advanceTimersByTime(1000);
     await act(() => store.refreshFlow({ force: true }));
     await settle();
-    for (const id of ["a", "b", "c"]) expect(next(id)).toHaveTextContent("The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.");
+    for (const id of ["a", "b", "c"]) expect(next(id)).toHaveTextContent("Queue order as slots free up. File conflicts may delay launches.");
   });
 
   it("restores the selected control after a remount under StrictMode", async () => {

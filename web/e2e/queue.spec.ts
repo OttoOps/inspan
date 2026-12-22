@@ -329,7 +329,7 @@ test.describe("Flow runs", () => {
     expect(await rowIds(openRuns(page))).toEqual(["e1", "e2"]);
     await expect(first.locator(".run-t")).toHaveText("Epic acme/widgets#5 Search rework");
     await expect(openRuns(page).locator('[data-run="e2"] .run-t')).toHaveText("Epic beta/widgets#5 Search rework");
-    await expect(first.locator('[data-part="next"]')).toHaveText("Next The ticket for widgets#4 finishes.");
+    await expect(first.locator('[data-part="next"]')).toHaveText("Next widgets#4 finishes.");
     await expect(first.getByRole("button", { name: "Pause flow run e1 for epic acme/widgets#5" })).toBeVisible();
     await expect(openRuns(page).getByRole("button", { name: "Pause flow run e2 for epic beta/widgets#5" })).toBeVisible();
     const fold = runsPane(page).getByRole("button", { name: /^History/ });
@@ -530,6 +530,32 @@ test.describe("Flow run member waits", () => {
       { ...base, id: "o3", kind: "report", label: "widgets#7", ticket: null, openIssue: { issue: "acme/widgets#7", ticket: "th-7" }, text: "acme/widgets#7 is still open", options: ["closed it", "launch again"] },
     ];
   };
+
+  test("opens the exact reply from a run and returns to it without pausing or answering", async ({ page, isMobile }) => {
+    const one = {
+      ...runs[0],
+      members: [m(4, "running")],
+      progress: { ...PROGRESS, running: 0, waiting: 0, blocked: 1, done: 0, total: 1 },
+    };
+    const writes: string[] = [];
+    page.on("request", r => { if (r.method() !== "GET") writes.push(new URL(r.url()).pathname); });
+    await serveQueue(page, flow({ runs: [one], running: [tk(4, "th-4")] }), cards());
+    await page.goto("#queue");
+    const row = openRuns(page).locator('[data-run="e1"]');
+    const link = row.getByRole("button", { name: "View the decision for widgets#4 in Needs you" });
+    await expect(link).toHaveAttribute("data-ask", "b7");
+    await expect(row.locator('[data-part="need"]')).toContainText("Reply due");
+    expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(isMobile ? 44 : 24);
+    if (isMobile) await link.tap();
+    else await link.click();
+    await expect(pane(page, "needs").locator('article.nc[data-card="b7"]')).toBeFocused();
+    await page.goBack();
+    await expect(link).toBeFocused();
+    await row.locator('[data-act="members"]').click();
+    await expect(row.locator(".run-need .ask-link")).toHaveCount(0);
+    await expect(row.locator('.run-mem [data-ask="b7"]')).toBeVisible();
+    expect(writes).toEqual([]);
+  });
 
   test("names why each member waits and links the existing decision, issue, ticket or Resume", async ({ page }) => {
     const posts: string[] = [];
