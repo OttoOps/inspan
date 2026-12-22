@@ -7,7 +7,7 @@ use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, Card, Claimed, LaunchArgs, Prelaunch, card_text, chip};
+use crate::board::{BOARD, Card, Claimed, LaunchArgs, Own, Prelaunch, card_text, chip};
 use crate::config::{Config, FlowConfig, Launch, OptIn};
 use crate::flow_body::{self, BodyRef, Candidate, ParsedBody, RefRole, ResolveOutcome};
 use crate::flow_git::{
@@ -362,6 +362,7 @@ pub enum Uncounted {
     WatchesRun,
     NotInFlow,
     Paused,
+    Idle,
 }
 
 /// A sub-issue the flow holds back while its parent's ticket is open: the parent's key, and the
@@ -2336,6 +2337,7 @@ struct PlanInputs<'a> {
     unheld: &'a HashSet<String>,
     watchers: &'a HashSet<String>,
     members: &'a RunMembers,
+    idle: &'a HashSet<String>,
 }
 
 fn plan_flow(
@@ -2358,6 +2360,7 @@ fn plan_flow(
         unheld,
         watchers,
         members,
+        idle,
     } = inputs;
     let tickets = placed_by_node(tickets, r.reads.iter().map(|r| &r.issue));
     let max_tickets = cfg.max_tickets.unwrap_or(0);
@@ -2392,6 +2395,7 @@ fn plan_flow(
     let known: HashMap<String, &Read> =
         r.reads.iter().chain(&r.ticketed.issues).map(|x| (node_key(&x.issue.repo, x.issue.number), x)).collect();
     let watches = |t: &Ticket| t.thread.as_ref().is_some_and(|thread| watchers.contains(thread));
+    let is_idle = |t: &Ticket| t.thread.as_ref().is_some_and(|thread| idle.contains(thread));
     let outside = |t: &Ticket, key: &str| {
         known.get(key).is_some_and(|x| {
             !elsewhere(t, x.issue.node.as_deref())
@@ -2406,8 +2410,10 @@ fn plan_flow(
             Some(Uncounted::WatchesRun)
         } else if outside(t, key) {
             Some(Uncounted::NotInFlow)
+        } else if t.paused {
+            Some(Uncounted::Paused)
         } else {
-            t.paused.then_some(Uncounted::Paused)
+            is_idle(t).then_some(Uncounted::Idle)
         }
     };
     for t in tickets {
@@ -2419,6 +2425,7 @@ fn plan_flow(
                     .is_some_and(|(name, num)| num.parse::<u64>().is_ok() && capacity_repos.is_ambiguous_short(name));
             let unplaced_under_unavailable = r.has_unavailable_discovery && t.project.is_none();
             if !t.paused
+                && !is_idle(&t)
                 && !watches(&t)
                 && t.issue.is_none()
                 && (in_unreadable_project || ambiguous_legacy || unplaced_under_unavailable)
@@ -5775,7 +5782,10 @@ impl Wf {
             board_links.iter().filter(|l| !l.closed && self.watches_run(l, &watch)).map(|l| l.child.clone()).collect();
         let members = RunMembers::of(&self.flow_runs()?);
         let cap = top.max_tickets_total;
-        let cap_free = self.flow_room_in(top, &watch)?;
+        let (open_links, pending) = self.store.open_links_and_pending()?;
+        let idle = self.idle_tickets(top, &open_links, &pending);
+        let slots = self.slot_counts_in(Own::default(), &watch, &open_links, &pending, &idle)?;
+        let cap_free = Self::room_left(top, &slots);
         let owned_prs = self.collect_owned_ticket_prs(&tickets, &r.capacity_repos(), &r.aliases)?;
         let plan = plan_flow(
             cfg,
@@ -5794,6 +5804,7 @@ impl Wf {
                 unheld: &unheld,
                 watchers: &watchers,
                 members: &members,
+                idle: &idle,
             },
             |k| self.store.meta_get(k),
         )?;
@@ -6952,6 +6963,7 @@ mod prop_tests {
         closed: HashSet<String>,
         stored_skips: BTreeMap<String, String>,
         unheld_done: BTreeMap<String, Vec<String>>,
+        idle: HashSet<String>,
     }
 
     fn gen_flow_scenario(u: &mut Unstructured<'_>, allow_zero_cap: bool) -> arbitrary::Result<FlowScenario> {
@@ -6975,6 +6987,7 @@ mod prop_tests {
             exclude_repos: Vec::new(),
             opt_in,
             max_tickets: Some(max_tickets),
+            idle_release_minutes: None,
             launch,
             serialize_file_conflicts: false,
         };
@@ -7161,7 +7174,14 @@ mod prop_tests {
             tickets.push(t);
         }
 
-        Ok(FlowScenario { cfg, covered, reads, tickets, closed, stored_skips, unheld_done })
+        let mut idle = HashSet::new();
+        for thread in tickets.iter().filter_map(|t| t.thread.as_ref()) {
+            if u.arbitrary::<bool>()? {
+                idle.insert(thread.clone());
+            }
+        }
+
+        Ok(FlowScenario { cfg, covered, reads, tickets, closed, stored_skips, unheld_done, idle })
     }
 
     #[test]
@@ -7199,6 +7219,7 @@ mod prop_tests {
                     unheld: &HashSet::new(),
                     watchers: &HashSet::new(),
                     members: &RunMembers::default(),
+                    idle: &sc.idle,
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -7239,6 +7260,7 @@ mod prop_tests {
                     unheld: &HashSet::new(),
                     watchers: &HashSet::new(),
                     members: &RunMembers::default(),
+                    idle: &sc.idle,
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -7368,6 +7390,7 @@ mod prop_tests {
                     unheld: &HashSet::new(),
                     watchers: &HashSet::new(),
                     members: &RunMembers::default(),
+                    idle: &sc.idle,
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -7375,7 +7398,8 @@ mod prop_tests {
             let view = &plan.view;
 
             // Independently derive expected running tickets from inputs (covered and not closed).
-            let expected_running: Vec<(String, u64)> = sc
+            let is_idle = |t: &Ticket| t.thread.as_ref().is_some_and(|thread| sc.idle.contains(thread));
+            let (expected_running, expected_idle): (Vec<(String, u64)>, Vec<bool>) = sc
                 .tickets
                 .iter()
                 .filter_map(|t| {
@@ -7383,14 +7407,15 @@ mod prop_tests {
                     if !sc.covered.contains(&repo) || sc.closed.contains(&node_key(&repo, number)) {
                         return None;
                     }
-                    Some((repo, number))
+                    Some(((repo, number), is_idle(t)))
                 })
-                .collect();
+                .unzip();
             let expected_ambiguous = sc
                 .tickets
                 .iter()
                 .filter(|t| {
                     ticket_repo(&sc.covered, t).is_none()
+                        && !is_idle(t)
                         && t.issue.is_none()
                         && t.repo.is_none()
                         && t.label.rsplit_once('#').is_some_and(|(name, num)| {
@@ -7416,7 +7441,11 @@ mod prop_tests {
             };
             let expected_uncounted: Vec<Option<Uncounted>> = expected_running
                 .iter()
-                .map(|(repo, number)| (!in_flow(repo, *number)).then_some(Uncounted::NotInFlow))
+                .zip(&expected_idle)
+                .map(|((repo, number), idle)| match (in_flow(repo, *number), idle) {
+                    (false, _) => Some(Uncounted::NotInFlow),
+                    (true, idle) => idle.then_some(Uncounted::Idle),
+                })
                 .collect();
             let actual_uncounted: Vec<Option<Uncounted>> = view.running.iter().map(|rt| rt.uncounted).collect();
             assert_eq!(actual_uncounted, expected_uncounted);

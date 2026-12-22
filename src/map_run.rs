@@ -1646,8 +1646,10 @@ impl Wf {
     ) -> Result<usize> {
         let mut watch = self.run_watch()?;
         watch.maps.insert(map.clone());
-        let counts = self.slot_counts_in(own, &watch, open_links, pending)?;
-        let mut cap_free = Self::room_left(&self.config(), &counts);
+        let cfg = self.config();
+        let idle = self.idle_tickets(&cfg, open_links, pending);
+        let counts = self.slot_counts_in(own, &watch, open_links, pending, &idle)?;
+        let mut cap_free = Self::room_left(&cfg, &counts);
         if runs.iter().any(|r| r.state == RunState::Active && r.map().is_none()) {
             let view = self.flow_view_on(open_links, pending).await?;
             let mut chosen = HashSet::new();

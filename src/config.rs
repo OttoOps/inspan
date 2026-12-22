@@ -856,6 +856,8 @@ impl TrackersConfig {
     }
 }
 
+const IDLE_RELEASE_MINUTES: u64 = 120;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FlowConfig {
@@ -869,6 +871,8 @@ pub struct FlowConfig {
     pub opt_in: Option<OptIn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tickets: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_release_minutes: Option<u64>,
     #[serde(default)]
     pub launch: Launch,
     #[serde(default)]
@@ -930,6 +934,10 @@ pub(crate) fn check_repo_list(field: &str, repos: &[String], forbid_shared_short
 impl FlowConfig {
     pub fn queue_enabled(&self) -> bool {
         self.max_tickets.is_some()
+    }
+
+    pub fn idle_release(&self) -> u64 {
+        self.idle_release_minutes.unwrap_or(IDLE_RELEASE_MINUTES)
     }
 
     fn validate(&self) -> Result<()> {
@@ -1333,6 +1341,10 @@ impl Config {
 
     pub fn active_work_cap(&self) -> usize {
         self.max_active_work.unwrap_or(self.max_tickets_total)
+    }
+
+    pub fn idle_release_minutes(&self) -> u64 {
+        self.flow.as_ref().map_or(IDLE_RELEASE_MINUTES, FlowConfig::idle_release)
     }
 
     pub fn check_role(&self, role: &str) -> Result<()> {

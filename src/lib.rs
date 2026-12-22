@@ -54,6 +54,7 @@ pub mod github_host;
 pub mod gitlab;
 pub mod gitlab_host;
 pub mod harness;
+mod idle;
 pub mod issues;
 pub mod jira;
 pub mod jira_connector;

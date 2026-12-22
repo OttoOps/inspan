@@ -15307,3 +15307,393 @@ h2. Children
         assert_eq!(unreadable(&down), ["PROJ-2 could not be read in full: Jira's answer left description cut short"]);
     }
 }
+
+mod idle_slots {
+    use super::*;
+
+    const LIMIT: i64 = 60;
+
+    fn releasing(limit: Option<i64>) -> H {
+        let mut cfg = json!({
+            "maxTicketsTotal": 4,
+            "maxActiveWork": 2,
+            "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+        });
+        if let Some(limit) = limit {
+            cfg["flow"]["idleReleaseMinutes"] = json!(limit);
+        }
+        let h = H::build(Vec::new(), Config::from_value(cfg).unwrap());
+        h.github.add_repo(REPO);
+        h.github.add_repo(TOOLS);
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        for n in 1..=3 {
+            issue(&h, REPO, n, &[FLOW], n as u32);
+        }
+        h
+    }
+
+    async fn two_tickets(limit: Option<i64>) -> H {
+        let h = releasing(limit);
+        ticket(&h, "mcp:t1", "widgets#1").await;
+        ticket(&h, "mcp:t2", "widgets#2").await;
+        h
+    }
+
+    fn stop(h: &H, thread: &str, minutes: i64) {
+        h.fake.update(thread, json!({"status": "idle", "updatedAt": at(minutes)}));
+    }
+
+    async fn assert_slots(h: &H, flow_used: u64, active: u64, why: &str) -> Value {
+        let f = assert_flow_used(h, flow_used, why).await;
+        assert_eq!(f["capacity"]["execution"]["used"], active, "{why}: {f}");
+        assert_eq!(active_used(h), active, "{why}: {}", capacity(h));
+        f
+    }
+
+    fn slots_of(h: &H, label: &str) -> Value {
+        let tree = h.app.wf.snapshot().unwrap()["tree"].clone();
+        tree.as_array().unwrap().iter().find(|t| t["label"] == label).unwrap()["activeSlots"].clone()
+    }
+
+    #[tokio::test]
+    async fn an_idle_ticket_frees_both_slots_by_the_next_check_and_takes_them_back_when_it_runs() {
+        let h = two_tickets(Some(LIMIT)).await;
+        stop(&h, "mcp:t1", 0);
+
+        h.tick(LIMIT - 1).await;
+        reconcile(&h).await;
+        assert_slots(&h, 2, 2, "one minute short of the limit").await;
+        assert!(flow_cards(&h).is_empty());
+
+        h.tick(LIMIT).await;
+        reconcile(&h).await;
+        assert_eq!(labels(&json!(flow_cards(&h))), ["widgets#3"], "the check offers the freed slot");
+        let f = assert_slots(&h, 1, 1, "the limit has passed").await;
+        assert_eq!(uncounted(&f), [left_out("widgets#1", "idle"), counts("widgets#2")]);
+        assert_eq!((slots_of(&h, "widgets#1"), slots_of(&h, "widgets#2")), (json!(0), json!(1)));
+        assert_eq!(f["capacity"]["tickets"]["used"], 2, "an idle ticket is still open: {f}");
+        assert_eq!(labels(&f["queue"]), ["widgets#3"], "its issue stays out of the queue: {f}");
+
+        h.fake.update("mcp:t1", json!({"status": "running", "updatedAt": at(LIMIT + 1)}));
+        h.tick(LIMIT + 1).await;
+        let f = assert_slots(&h, 2, 2, "it runs again").await;
+        assert_eq!(uncounted(&f), [counts("widgets#1"), counts("widgets#2")]);
+        assert_eq!(f["free"], 0);
+    }
+
+    #[tokio::test]
+    async fn a_ticket_that_comes_back_past_the_limits_keeps_running() {
+        let h = two_tickets(Some(LIMIT)).await;
+        stop(&h, "mcp:t1", 0);
+        h.tick(LIMIT).await;
+        reconcile(&h).await;
+        let card = flow_cards(&h)[0]["id"].as_str().unwrap().to_string();
+        h.app.wf.answer(&card, "launch").await.unwrap();
+
+        h.fake.update("mcp:t1", json!({"status": "running", "updatedAt": at(LIMIT + 1)}));
+        h.tick(LIMIT + 1).await;
+
+        let f = assert_slots(&h, 3, 3, "all three hold slots").await;
+        assert_eq!(f["free"], 0, "{f}");
+        assert_eq!(h.fake.thread("mcp:t1").unwrap()["status"], "running");
+    }
+
+    #[tokio::test]
+    async fn a_ticket_waiting_on_a_person_frees_its_slots_after_the_same_limit() {
+        for waiting in [
+            json!({"status": "idle", "updatedAt": at(0)}),
+            json!({"status": "waiting", "pendingRequestCount": 1, "updatedAt": at(0)}),
+        ] {
+            let h = two_tickets(Some(LIMIT)).await;
+            let ask = json!({"kind": "gate", "gate": "merge", "body": "**ACTION NEEDED:** reply \"merge\""});
+            h.wf("mcp:t1", "send", ask).await;
+            h.fake.update("mcp:t1", waiting.clone());
+
+            h.tick(LIMIT - 1).await;
+            assert_slots(&h, 2, 2, &format!("{waiting} is short of the limit")).await;
+            h.tick(LIMIT).await;
+
+            let f = assert_slots(&h, 1, 1, &format!("{waiting} has waited long enough")).await;
+            assert_eq!(uncounted(&f)[0], left_out("widgets#1", "idle"));
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_never_releases_and_unset_means_two_hours() {
+        for (limit, last, released) in [(Some(0), 600, false), (None, 119, false), (None, 120, true)] {
+            let h = two_tickets(limit).await;
+            stop(&h, "mcp:t1", 0);
+            stop(&h, "mcp:t2", 0);
+
+            h.tick(last).await;
+
+            let used = if released { 0 } else { 2 };
+            assert_slots(&h, used, used, &format!("{limit:?} at {last} minutes")).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_idle_tickets_open_workers_must_be_idle_too() {
+        let h = two_tickets(Some(LIMIT)).await;
+        worker(&h, "mcp:t1", "mcp:w1").await;
+        worker(&h, "mcp:t1", "mcp:w2").await;
+        worker(&h, "mcp:w2", "mcp:w3").await;
+        for thread in ["mcp:t1", "mcp:w1", "mcp:w2"] {
+            stop(&h, thread, 0);
+        }
+
+        h.tick(LIMIT).await;
+        assert_slots(&h, 2, 3, "a thread two links down still runs").await;
+
+        stop(&h, "mcp:w3", LIMIT);
+        h.tick(2 * LIMIT - 1).await;
+        assert_slots(&h, 2, 3, "it stopped less than an hour ago").await;
+
+        h.tick(2 * LIMIT).await;
+        let f = assert_slots(&h, 1, 1, "all four threads have been idle for an hour").await;
+        assert_eq!(uncounted(&f)[0], left_out("widgets#1", "idle"));
+
+        h.fake.update("mcp:w1", json!({"status": "running", "updatedAt": at(2 * LIMIT + 1)}));
+        h.tick(2 * LIMIT + 1).await;
+        assert_slots(&h, 2, 3, "one worker running takes the ticket's slots back").await;
+    }
+
+    #[tokio::test]
+    async fn a_closed_worker_does_not_hold_its_tickets_slots() {
+        let h = two_tickets(Some(LIMIT)).await;
+        worker(&h, "mcp:t1", "mcp:w1").await;
+        h.wf("mcp:w1", "send", json!({"kind": "handoff", "body": "merged"})).await;
+        stop(&h, "mcp:t1", 0);
+
+        h.tick(LIMIT).await;
+
+        assert_slots(&h, 1, 1, "the worker's link has closed").await;
+    }
+
+    #[tokio::test]
+    async fn a_worker_still_launching_keeps_its_tickets_slots() {
+        let h = two_tickets(Some(LIMIT)).await;
+        stop(&h, "mcp:t1", 0);
+        let opened = h.wf("mcp:t1", "openChild", json!({"role": "worker", "label": "widgets#1 PR 1"})).await;
+        assert!(opened["brief"].is_string(), "{opened}");
+
+        h.tick(LIMIT).await;
+
+        assert_slots(&h, 2, 2, "the worker has not joined").await;
+    }
+
+    #[tokio::test]
+    async fn a_thread_wait_or_a_background_task_keeps_the_slots_and_starts_the_limit_again() {
+        for (waits, done) in [
+            (json!({"blockedOnThreadWait": true}), json!({"blockedOnThreadWait": false})),
+            (json!({"pendingBackgroundTasks": [{"id": "b1"}]}), json!({"pendingBackgroundTasks": []})),
+        ] {
+            let h = two_tickets(Some(LIMIT)).await;
+            stop(&h, "mcp:t1", 0);
+            h.fake.update("mcp:t1", waits.clone());
+            h.tick(3 * LIMIT).await;
+            assert_slots(&h, 2, 2, &format!("{waits}")).await;
+
+            h.fake.update("mcp:t1", done);
+            h.tick(3 * LIMIT + 1).await;
+            assert_slots(&h, 2, 2, &format!("{waits} has just ended")).await;
+            h.tick(4 * LIMIT).await;
+            assert_slots(&h, 2, 2, &format!("{waits} ended less than an hour ago")).await;
+            h.tick(4 * LIMIT + 1).await;
+            assert_slots(&h, 1, 1, &format!("{waits} ended an hour ago")).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stale_read_keeps_the_slots_until_a_read_succeeds() {
+        let h = two_tickets(Some(LIMIT)).await;
+        stop(&h, "mcp:t1", 0);
+        h.tick(LIMIT).await;
+        assert_slots(&h, 1, 1, "the read says idle").await;
+
+        h.fake.fault(Rule::on("t3_thread_read").target("mcp:t1").fail(Failure::down("T3 is restarting")));
+        h.tick(LIMIT + 1).await;
+        assert_slots(&h, 2, 2, "the last read failed").await;
+
+        h.fake.clear_faults();
+        h.tick(LIMIT + 2).await;
+        assert_slots(&h, 1, 1, "a read says idle again").await;
+    }
+
+    #[tokio::test]
+    async fn a_read_the_watcher_has_not_refreshed_keeps_the_slots() {
+        let h = two_tickets(Some(LIMIT)).await;
+        stop(&h, "mcp:t1", 0);
+        h.tick(LIMIT).await;
+        h.clock.set(&at(LIMIT + 3));
+        assert_slots(&h, 1, 1, "three passes is a normal gap").await;
+
+        h.clock.set(&at(LIMIT + 4));
+
+        assert_slots(&h, 2, 2, "the watcher has stopped").await;
+    }
+
+    #[tokio::test]
+    async fn an_unread_thread_keeps_its_slots_after_a_restart() {
+        let mut h = two_tickets(Some(LIMIT)).await;
+        stop(&h, "mcp:t1", 0);
+        h.tick(LIMIT).await;
+        assert_slots(&h, 1, 1, "the read says idle").await;
+
+        h.reopen();
+
+        assert_slots(&h, 2, 2, "nothing has been read since the restart").await;
+        h.tick(LIMIT + 1).await;
+        assert_slots(&h, 1, 1, "the first pass reads it").await;
+    }
+
+    #[tokio::test]
+    async fn the_end_of_the_last_run_counts_not_a_later_change_to_the_thread() {
+        let h = two_tickets(Some(LIMIT)).await;
+        let ended = |run: u64, at: String| json!({"runId": format!("run:mcp:t1:{run}"), "completedAt": at});
+        stop(&h, "mcp:t1", LIMIT - 1);
+        h.fake.set_runs("mcp:t1", vec![ended(1, at(0))]);
+        h.tick(LIMIT).await;
+        assert_slots(&h, 1, 1, "its last run ended an hour ago").await;
+
+        h.fake.update("mcp:t1", json!({"latestRunId": "run:mcp:t1:2"}));
+        h.tick(LIMIT + 1).await;
+        assert_slots(&h, 2, 2, "the run it names is not listed, so updatedAt counts").await;
+
+        h.fake.set_runs("mcp:t1", vec![ended(2, at(LIMIT)), ended(1, at(0))]);
+        h.tick(2 * LIMIT - 1).await;
+        assert_slots(&h, 2, 2, "the second run ended less than an hour ago").await;
+        h.tick(2 * LIMIT).await;
+        assert_slots(&h, 1, 1, "and now an hour ago").await;
+    }
+
+    #[tokio::test]
+    async fn a_thread_with_no_time_to_go_by_keeps_its_slots() {
+        for unknown in [json!({"updatedAt": null}), json!({"updatedAt": "yesterday"})] {
+            let h = two_tickets(Some(LIMIT)).await;
+            stop(&h, "mcp:t1", 0);
+            h.fake.update("mcp:t1", unknown.clone());
+
+            h.tick(600).await;
+
+            assert_slots(&h, 2, 2, &format!("{unknown}")).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_paused_ticket_reads_paused_and_one_outside_the_flow_frees_only_its_execution_slot() {
+        let h = two_tickets(Some(LIMIT)).await;
+        ticket(&h, "mcp:t8", "gadgets#8").await;
+        for thread in ["mcp:t1", "mcp:t8"] {
+            stop(&h, thread, 0);
+        }
+        h.wf("mcp:t1", "pause", json!({})).await;
+        h.tick(LIMIT - 1).await;
+        assert_slots(&h, 1, 2, "widgets#1 is paused").await;
+
+        h.tick(LIMIT).await;
+
+        let f = assert_slots(&h, 1, 1, "gadgets#8 is idle").await;
+        assert_eq!(uncounted(&f)[0], left_out("widgets#1", "paused"));
+    }
+
+    #[tokio::test]
+    async fn an_idle_ticket_the_flow_cannot_place_takes_no_flow_slot() {
+        let cfg = json!({"flow": {"maxTickets": 1, "launch": "auto", "idleReleaseMinutes": LIMIT}});
+        let h = H::build(Vec::new(), Config::from_value(cfg).unwrap());
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+        issue(&h, TOOLS, 2, &[], 1);
+        let mut th = inspan::fake::thread("mcp:u1", "running", T0);
+        th["projectId"] = json!("p-widgets");
+        h.fake.put(th);
+        h.wf("mcp:u1", "join", json!({"parent": BOARD, "label": "cleanup", "role": "ticket"})).await;
+        assert_slots(&h, 1, 1, "its project's repo cannot be read").await;
+        stop(&h, "mcp:u1", 0);
+
+        h.tick(LIMIT).await;
+
+        assert_slots(&h, 0, 0, "idle").await;
+    }
+
+    #[tokio::test]
+    async fn the_open_ticket_cap_still_counts_idle_tickets() {
+        let cfg = json!({"maxTicketsTotal": 2, "flow": {
+            "repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "auto", "idleReleaseMinutes": LIMIT,
+        }});
+        let h = H::build(Vec::new(), Config::from_value(cfg).unwrap());
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        for n in 1..=3 {
+            issue(&h, REPO, n, &[FLOW], n as u32);
+        }
+        for n in 1..=2 {
+            ticket(&h, &format!("mcp:t{n}"), &format!("widgets#{n}")).await;
+            stop(&h, &format!("mcp:t{n}"), 0);
+        }
+
+        h.tick(LIMIT).await;
+        reconcile(&h).await;
+
+        let f = assert_slots(&h, 0, 0, "both are idle").await;
+        assert_eq!((&f["free"], &f["capacity"]["heldBy"]), (&json!(0), &json!("tickets")), "{f}");
+        assert!(h.fake.launched().is_empty());
+        let refused = err_text(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#3' })").await).to_string();
+        assert!(refused.contains("maxTicketsTotal"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_flow_runs_own_slots_still_count_an_idle_member() {
+        let cfg = json!({"maxTicketsTotal": 8, "flow": {
+            "repos": [REPO], "maxTickets": 4, "launch": "ask", "idleReleaseMinutes": LIMIT,
+        }});
+        let h = H::build(Vec::new(), Config::from_value(cfg).unwrap());
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        issue(&h, REPO, 10, &[], 1);
+        for n in [11, 12] {
+            issue(&h, REPO, n, &[], n as u32);
+            h.github.set_parent(REPO, n, (REPO, 10));
+        }
+        let started = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10', slots: 1 })").await);
+        let member = join_launched(&h, 11).await;
+        stop(&h, &member, 0);
+
+        h.tick(LIMIT).await;
+        reconcile(&h).await;
+
+        let f = assert_slots(&h, 0, 0, "the member is idle").await;
+        assert_eq!(uncounted(&f), [left_out("widgets#11", "idle")]);
+        assert_eq!(h.fake.launched().len(), 1, "the run's one slot is taken: {started}");
+        assert_eq!(f["runs"][0]["members"][1]["why"], "Waits for a free run slot", "{f}");
+    }
+
+    #[tokio::test]
+    async fn waits_name_the_idle_limit_as_a_way_to_free_a_slot() {
+        let full = |h: H| async move { flow(&h).await["queue"][0]["wait"]["next"].as_str().unwrap().to_string() };
+
+        assert_eq!(
+            full(two_tickets(Some(LIMIT)).await).await,
+            "a flow ticket finishes, is paused or stays idle for 60 minutes: 2 of 2 flow slots are in use"
+        );
+        assert_eq!(
+            full(two_tickets(Some(1)).await).await,
+            "a flow ticket finishes, is paused or stays idle for 1 minute: 2 of 2 flow slots are in use"
+        );
+        assert_eq!(
+            full(two_tickets(Some(0)).await).await,
+            "a flow ticket finishes or is paused: 2 of 2 flow slots are in use"
+        );
+
+        let h = releasing(Some(LIMIT));
+        ticket(&h, "mcp:t8", "gadgets#8").await;
+        ticket(&h, "mcp:t9", "gadgets#9").await;
+        assert_eq!(
+            full(h).await,
+            "a worker or ticket anywhere on the board finishes or is paused, or a ticket stays idle for 60 minutes: \
+             the execution slots (maxActiveWork) are full"
+        );
+    }
+}
