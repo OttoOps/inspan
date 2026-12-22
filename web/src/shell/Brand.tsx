@@ -15,14 +15,14 @@ export function BrandMark() {
   );
 }
 
-function versionLine(version: string | undefined, live: boolean): string {
+function versionLine(version: string | undefined, offline: boolean): string {
   if (!version) return "The running version is not known yet.";
-  return live ? `Running Inspan ${version}` : `Last seen running Inspan ${version}`;
+  return offline ? `Last seen running Inspan ${version}` : `Running Inspan ${version}`;
 }
 
 export function BrandVersion() {
   const version = useBoard((s) => s.board?.service?.version);
-  const live = useBoard((s) => s.connection === "live");
+  const offline = useBoard((s) => s.connection === "offline");
   const [shown, setShown] = useState<"tip" | "pop" | null>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -41,7 +41,7 @@ export function BrandVersion() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setShown(null);
-      if (e.target === btn.current) e.stopPropagation();
+      if (e.target instanceof Node && wrap.current?.contains(e.target)) e.stopPropagation();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -83,7 +83,7 @@ export function BrandVersion() {
     >
       <button ref={btn} type="button" className="ver-btn" aria-label="Inspan version" aria-describedby={id} aria-expanded={pop} aria-controls={id} onClick={toggle} />
       <span id={id} className="pop ver-pop" role="tooltip" data-tip={tip ? "" : undefined} tabIndex={-1} hidden={!shown}>
-        {versionLine(version, live)}
+        {versionLine(version, offline)}
       </span>
     </span>
   );

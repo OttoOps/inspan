@@ -131,6 +131,19 @@ describe("BrandVersion", () => {
     document.removeEventListener("keydown", board);
   });
 
+  it("takes Escape from the board after a click on the hover version", async () => {
+    const { user, button, wait } = await setup();
+    const board = vi.fn();
+    document.addEventListener("keydown", board);
+    await user.hover(button);
+    await wait(VERSION_HOVER_MS + 100);
+    shown()!.focus();
+    await user.keyboard("{Escape}");
+    expect(shown()).toBeNull();
+    expect(board).not.toHaveBeenCalled();
+    document.removeEventListener("keydown", board);
+  });
+
   it("closes on a press outside and when focus moves on", async () => {
     const { user, button } = await setup();
     await user.click(button);
@@ -176,6 +189,13 @@ describe("BrandVersion", () => {
     expect(shown()).toHaveTextContent("The running version is not known yet.");
     await emit({ version: "", update: offer });
     expect(shown()).toHaveTextContent("The running version is not known yet.");
+  });
+
+  it("calls the version running from the first snapshot, before the stream is live", async () => {
+    const state = vi.fn(async () => boardState());
+    renderWithStore(<BrandVersion />, { api: { state } });
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("button", { name: "Inspan version" })).toHaveAccessibleDescription("Running Inspan 0.35.0");
   });
 
   it("calls the version last seen while the board is offline", async () => {

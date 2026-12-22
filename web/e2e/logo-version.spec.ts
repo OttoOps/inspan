@@ -49,6 +49,8 @@ async function onScreen(page: Page, pop: Locator) {
     [b.x + b.width - 3, b.y + 3],
     [b.x + 3, b.y + b.height - 3],
     [b.x + b.width - 3, b.y + b.height - 3],
+    [b.x + b.width / 4, b.y + b.height / 2],
+    [b.x + b.width / 2, b.y + b.height / 2],
   ]) {
     expect(await pop.evaluate((el, [px, py]) => el.contains(document.elementFromPoint(px!, py!)), [x, y])).toBe(true);
   }
@@ -152,6 +154,20 @@ for (const layout of ["dispatch", "workspace"] as const) {
     });
   });
 }
+
+test("in Focus the version sits over the strip's Needs you button, and Escape closes it without leaving Focus", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Focus runs at a desktop width");
+  await open(page);
+  await expect(page.locator(".glance-toggle")).toBeVisible();
+  await page.keyboard.press("f");
+  await expect(page.locator(".app[data-focus]")).toBeVisible();
+  await expect(page.locator(".t-need")).toBeVisible();
+  await logo(page).click();
+  await onScreen(page, shown(page));
+  await page.keyboard.press("Escape");
+  await expect(shown(page)).toHaveCount(0);
+  await expect(page.locator(".app[data-focus]")).toBeVisible();
+});
 
 test("the Workspace rail hides the logo and leaves no version button behind", async ({ page, isMobile }) => {
   test.skip(isMobile, "the sidebar shows above 720 px");
