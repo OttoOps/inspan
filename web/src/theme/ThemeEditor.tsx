@@ -3,6 +3,7 @@ import { isApiError } from "../api/errors";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { ThemeClient } from "../api/themes";
+import { useExit } from "../layout/Exits";
 import { IconButton } from "../layout/IconButton";
 import { BUILTIN_IDS } from "./builtins";
 import { isColor } from "./color";
@@ -153,6 +154,7 @@ export function ThemeEditor({ target, saveEffect, navigation, startMode, takenId
   const nameRef = useRef<HTMLInputElement>(null);
   const issuesRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const exit = useExit(rootRef);
   const keepRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
@@ -186,15 +188,15 @@ export function ThemeEditor({ target, saveEffect, navigation, startMode, takenId
   }, [busy]);
 
   useEffect(() => {
-    onBusy?.(held);
-  }, [held, onBusy]);
+    if (!exit) onBusy?.(held);
+  }, [held, onBusy, exit]);
 
   const writing = busy !== null;
   useEffect(() => {
-    onWriting?.(writing);
-  }, [writing, onWriting]);
-  useEffect(() => () => onWriting?.(false), [onWriting]);
-  useEffect(() => () => onBusy?.(false), [onBusy]);
+    if (!exit) onWriting?.(writing);
+  }, [writing, onWriting, exit]);
+  useEffect(() => (exit ? undefined : () => onWriting?.(false)), [onWriting, exit]);
+  useEffect(() => (exit ? undefined : () => onBusy?.(false)), [onBusy, exit]);
 
   const onBad = useCallback((id: string, label: string, text: string | null) => {
     setBad((was) => {
@@ -207,6 +209,7 @@ export function ThemeEditor({ target, saveEffect, navigation, startMode, takenId
   }, []);
 
   useEffect(() => {
+    if (exit) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
       const other = e.target instanceof Element ? e.target.closest('dialog, [role="dialog"]') : null;
@@ -217,7 +220,7 @@ export function ThemeEditor({ target, saveEffect, navigation, startMode, takenId
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [held, onCancel]);
+  }, [held, onCancel, exit]);
 
   useEffect(() => {
     if (failure) issuesRef.current?.focus();
@@ -342,7 +345,7 @@ export function ThemeEditor({ target, saveEffect, navigation, startMode, takenId
   };
 
   return (
-    <div ref={rootRef} className="pop tp-pop te" role="dialog" aria-labelledby={titleId} onInputCapture={onTouch} onClickCapture={onTouch}>
+    <div ref={rootRef} className="pop tp-pop te" role="dialog" aria-labelledby={titleId} onInputCapture={onTouch} onClickCapture={onTouch} {...exit}>
       <div className="te-head">
         <h2 id={titleId} className="te-title">
           {target.id ? `Edit ${target.baseName}` : `Customize ${target.baseName}`}

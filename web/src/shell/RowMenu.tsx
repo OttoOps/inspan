@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { useBoardStore } from "../store/react";
+import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { firstRow, focusStop, openerOf as rowOpener } from "../layout/rowNav";
 import "./rowMenu.css";
@@ -35,6 +36,7 @@ interface Open {
   from: HTMLElement;
   pane: HTMLElement | null;
   sig: string;
+  n: number;
 }
 
 const EDGE = 8;
@@ -170,12 +172,13 @@ interface Press {
   timer: ReturnType<typeof setTimeout>;
 }
 
-export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec | null): [RowMenuHandlers, ReactNode] {
+export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec | null): [RowMenuHandlers, ReactNode, boolean] {
   const [open, setOpen] = useState<Open | null>(null);
   const latest = useRef(build);
   latest.current = build;
   const current = useRef<Open | null>(null);
   current.current = open;
+  const shows = useRef(0);
   const press = useRef<Press | null>(null);
   const swallow = useRef(false);
   const endPress = useCallback(() => {
@@ -191,7 +194,7 @@ export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec
       if (!row || !box.contains(row)) return false;
       const spec = latest.current(row);
       if (!usable(spec)) return false;
-      setOpen({ row, at: at(row), from: openerOf(target, row), pane: row.closest<HTMLElement>("[data-pane]") ?? box, sig: sigOf(spec) });
+      setOpen({ row, at: at(row), from: openerOf(target, row), pane: row.closest<HTMLElement>("[data-pane]") ?? box, sig: sigOf(spec), n: ++shows.current });
       return true;
     },
     [rowSel],
@@ -257,13 +260,14 @@ export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec
   useLayoutEffect(() => {
     if (lost) close(!document.activeElement || document.activeElement === document.body);
   }, [lost, close]);
-  const menu = open && spec && !lost ? <RowMenu open={open} spec={spec} onClose={close} /> : null;
-  return [handlers, menu];
+  const up = open && spec && !lost ? <RowMenu key={open.n} open={open} spec={spec} onClose={close} /> : null;
+  return [handlers, <Exits>{up}</Exits>, up !== null];
 }
 
 function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose: (back: boolean) => void }) {
   const store = useBoardStore();
   const box = useRef<HTMLDivElement>(null);
+  const exit = useExit(box);
   const [sub, setSub] = useState<{ build: () => MenuSpec | null } | null>(null);
   const nested = sub ? sub.build() : null;
   const shown = sub ? nested : spec;
@@ -278,16 +282,16 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
   }, [open, sub]);
 
   useLayoutEffect(() => {
-    if (gone) onClose(true);
-  }, [gone, onClose]);
+    if (gone && !exit) onClose(true);
+  }, [gone, exit, onClose]);
 
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || document.activeElement !== document.body) return;
+    if (!el || exit || document.activeElement !== document.body) return;
     (el.querySelector<HTMLElement>(`${ITEM}:not([aria-disabled="true"])`) ?? el.querySelector<HTMLElement>(ITEM))?.focus();
   });
 
-  useMenuDismiss(true, (t) => t instanceof Node && !!box.current?.contains(t), onClose);
+  useMenuDismiss(!exit, (t) => t instanceof Node && !!box.current?.contains(t), onClose);
 
   const run = (it: MenuItem) => {
     if (it.disabled) return;
@@ -314,7 +318,7 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
   };
 
   return createPortal(
-    <div ref={box} className="rmenu" role="menu" aria-label={shown?.label ?? spec.label} onKeyDown={key} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className="rmenu" role="menu" aria-label={shown?.label ?? spec.label} onKeyDown={key} onContextMenu={(e) => e.preventDefault()} {...exit}>
       <p className="rmenu-for" aria-hidden="true">
         {shown?.label ?? spec.label}
       </p>

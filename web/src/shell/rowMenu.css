@@ -27,6 +27,8 @@
   .rmenu-item { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .rmenu { transform-origin: var(--from-x, 0) var(--from-y, 0); animation: rmenu-grow var(--spring-move); }
+  .rmenu { transform-origin: var(--from-x, 0) var(--from-y, 0); transition: opacity var(--spring-move), scale var(--spring-move); }
+  .rmenu[data-leaving] { transition: opacity var(--spring-tint), scale var(--spring-tint); }
 }
-@keyframes rmenu-grow { from { opacity: 0; transform: scale(.94); } }
+.rmenu[data-leaving] { z-index: 69; opacity: 0; scale: .94; }
+@starting-style { .rmenu { opacity: 0; scale: .94; } }

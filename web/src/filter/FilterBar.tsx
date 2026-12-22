@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import type { BoardContext } from "../api/generated/BoardContext";
 import { onForge } from "../forge";
 import { Icon } from "../layout/icons";
+import { LEAVING, useLeaving } from "../layout/leaving";
 import { useRevealPane } from "../layout/nav";
 import { feedOf, settledItems } from "../panes/activity";
 import { isFail } from "../panes/needs";
@@ -63,6 +64,8 @@ function Facet({ ctl, fkey, name, known, open, setOpen }: FacetProps) {
   const set = useFilterState().filter[fkey];
   const [find, setFind] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const leaving = useLeaving(open, pop);
   const popId = useId();
   const values = useMemo(() => valuesOf(fkey, known, set), [fkey, known, set]);
   const q = find.trim().toLowerCase();
@@ -101,7 +104,7 @@ function Facet({ ctl, fkey, name, known, open, setOpen }: FacetProps) {
         </span>
         <Icon name="chevron" small />
       </button>
-      <div className="fb-pop" id={popId} role="group" aria-label={`${name} filter`} hidden={!open} onKeyDown={closeOnEscape(() => setOpen(null, true))}>
+      <div ref={pop} className="fb-pop" id={popId} role="group" aria-label={`${name} filter`} hidden={!open && !leaving} onKeyDown={closeOnEscape(() => setOpen(null, true))} {...(leaving ? LEAVING : null)}>
         <input
           ref={input}
           type="text"
@@ -154,6 +157,7 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
   const [armed, setArmed] = useState(false);
   const [err, setErr] = useState("");
   const pop = useRef<HTMLDivElement>(null);
+  const leaving = useLeaving(open, pop);
   const field = useRef<HTMLInputElement>(null);
   const forms = useRef(0);
   const popId = useId();
@@ -255,7 +259,7 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
         {c && edited ? <span className="fb-edited">{" (edited)"}</span> : null}
         <Icon name="chevron" small />
       </button>
-      <div ref={pop} className="fb-pop" id={popId} role="group" aria-label="Contexts" hidden={!open} onKeyDown={escape}>
+      <div ref={pop} className="fb-pop" id={popId} role="group" aria-label="Contexts" hidden={!open && !leaving} onKeyDown={escape} {...(leaving ? LEAVING : null)}>
         <div className="fb-ctxopts">
           {items.map((it) => (
             <button

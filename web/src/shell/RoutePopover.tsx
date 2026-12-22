@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
+import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useRevealRouting } from "../panes/routingReveal";
 import { useOutside, useStripExclusive } from "./popover";
@@ -46,10 +47,11 @@ export function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
 
 export function RoutePopover({ routing, id, onGo }: { routing: Routing; id: string; onGo?: () => void }) {
   const pop = useRef<HTMLDivElement>(null);
+  const exit = useExit(pop);
   const revealRouting = useRevealRouting();
   useKeepInView(pop);
   return (
-    <div className="pop route-pop" id={id} ref={pop} role="group" aria-label="Launch routing">
+    <div className="pop route-pop" id={id} ref={pop} role="group" aria-label="Launch routing" {...exit}>
       <p>{routeHead(routing)}</p>
       {routing.members.map((m) => {
         const { line, why } = memberFacts(routing, m);
@@ -170,7 +172,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
         )}
         <Icon name="chevron" small />
       </button>
-      {open ? <RoutePopover routing={routing} id={id} onGo={() => close(false)} /> : null}
+      <Exits>{open ? <RoutePopover key="route" routing={routing} id={id} onGo={() => close(false)} /> : null}</Exits>
     </span>
   );
 }

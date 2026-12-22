@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { LEAVING, useLeaving } from "../layout/leaving";
 import { useBoard } from "../store/react";
 import { escapeCloses, useOutside, useStripExclusive } from "./popover";
 
@@ -36,6 +37,10 @@ export function BrandVersion() {
   const tip = shown === "tip";
   const pop = shown === "pop";
   const close = () => setShown(null);
+  const box = useRef<HTMLSpanElement>(null);
+  const leaving = useLeaving(!!shown, box);
+  const [kind, setKind] = useState(shown);
+  if (shown && shown !== kind) setKind(shown);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
   useOutside(pop, wrap, close);
@@ -87,7 +92,7 @@ export function BrandVersion() {
       }
     >
       <button ref={btn} type="button" className="ver-btn" aria-label="Inspan version" aria-describedby={id} aria-expanded={pop} aria-controls={id} onClick={toggle} />
-      <span id={id} className="pop ver-pop" role="tooltip" data-tip={tip ? "" : undefined} tabIndex={-1} hidden={!shown}>
+      <span ref={box} id={id} className="pop ver-pop" role="tooltip" data-tip={kind === "tip" ? "" : undefined} tabIndex={-1} hidden={!shown && !leaving} {...(leaving ? LEAVING : null)}>
         {line}
       </span>
     </span>

@@ -2173,7 +2173,7 @@ export function NeedsYou() {
       ],
     };
   };
-  const [menuOn, menu] = useRowMenu("article.nc", build);
+  const [menuOn, menu, menuUp] = useRowMenu("article.nc", build);
   const [cardMenus, setCardMenus] = useState(0);
   const [whole, setWhole] = useState(false);
   useLayoutEffect(() => {
@@ -2185,7 +2185,7 @@ export function NeedsYou() {
   const listedKeys = useRef(new Set<string>());
   const allOn = useRef(false);
   const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
-  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
+  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menuUp || cardMenus > 0;
   const pane = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<HTMLElement | null>(null);
   const [folded, setFolded] = useState(false);
