@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { pinFonts, blurWindow, boardState, gateCards, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
+import { pinFonts, blurWindow, boardState, gateCards, liveStream, pane, phoneSection, serveBoard, showEveryDecision, slot, watchCsp } from "./board";
 import { ASKS_BY_COUNT, BLOCKER, evidenceBoard } from "./evidence";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -30,11 +30,13 @@ test("holds new cards while the pointer rests on Needs you and keeps a line for 
   await serveBoard(page, first);
   await page.goto("./");
   const needs = pane(page, "needs");
+  await expect(needs.locator("article.nc").first()).toBeVisible();
+  await showEveryDecision(page);
   await expect(needs.locator("article.nc")).toHaveCount(2);
   await needs.locator('article[data-card="c0"] .nc-top').hover();
   const blocker = { ...(c2 as object), kind: "blocker", text: "CI is red" };
   await emit({ ...first, rev: 2, cards: [c0, blocker] });
-  if (isMobile) await expect(page.getByRole("tab", { name: /^Needs you, 2, 1 new - 1 blocker waiting/ })).toBeVisible();
+  if (isMobile) await expect(page.getByRole("tab", { name: /^Dispatch, Needs you, choose section, 1 new - 1 blocker waiting/ })).toBeVisible();
   else await expect(needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
   await expect(needs.locator('article[data-card="c2"]')).toHaveCount(0);
   await expect(needs.locator(".nc-gone")).toHaveText("c1 resolved");
@@ -57,7 +59,7 @@ test("shows a card that arrives after the last card was answered, with no refres
   await page.clock.runFor(5000);
   await expect(needs.getByText("Sent “merge” to widgets#10. Waiting for the ticket.")).toBeVisible({ timeout: 8000 });
   await emit({ ...first, rev: 2, cards: [] });
-  await expect(needs.locator(".nc-gone")).toHaveText("c0 resolved");
+  await expect(needs.locator(".nc-gone")).toHaveText("Merge sent widgets#10");
   await page.mouse.move(0, 0);
   await page.clock.runFor(1500);
   await expect(needs.locator(".all-clear")).toBeVisible({ timeout: 9000 });
@@ -204,7 +206,7 @@ test.describe("PRs in progress holds while in use", () => {
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
-    await page.getByRole("tab", { name: /^PRs/ }).click();
+    await phoneSection(page, /^PRs/);
     const prs = pane(page, "prs");
     const row = prs.locator(`.pr-row[data-key="${key(11)}"]`);
     await row.locator(".pr-age").hover();
@@ -250,13 +252,17 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(box.locator(row).first()).toBeVisible();
   };
   const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
+  const unfold = async (row: ReturnType<typeof pane>) => {
+    await row.locator(".ix-open").click();
+    await row.locator(".story").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  };
   const boxes = (loc: ReturnType<typeof pane>) => loc.evaluateAll((els) => els.map((el) => {
     const r = el.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   }));
 
   test("a merge gate arriving with a PR leaves the focused filter in its title bar", async ({ page }) => {
-    await page.setViewportSize({ width: 975, height: 900 });
+    await page.setViewportSize({ width: 940, height: 900 });
     const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
@@ -305,7 +311,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
   }
 
   test("Show N new keeps focus as the pending count grows and shrinks", async ({ page }) => {
-    await page.setViewportSize({ width: 954, height: 480 });
+    await page.setViewportSize({ width: 938, height: 480 });
     const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
@@ -315,6 +321,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     const update = (rev: number, n: number) => emit({ ...first, rev, tree: [...first.tree, ...range(30, n).map(withPr)] });
     const top = box.locator(".pane-slot .pr-new");
     await update(2, 1);
+    await expect(top).toBeVisible();
     await top.focus();
     await update(3, 10);
     await expect(box.locator(".pr-pane > .pr-new")).toHaveText("10 new");
@@ -361,7 +368,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       const emit = await liveStream(page, first);
       await serveBoard(page, first);
       await page.goto("./");
-      await page.getByRole("tab", { name: p.tab }).click();
+      await phoneSection(page, p.tab);
       const box = pane(page, p.id);
       await ready(page, box, p.row);
       await box.locator(p.row).first().hover();
@@ -380,7 +387,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       const emit = await liveStream(page, first);
       await serveBoard(page, first);
       await page.goto("./");
-      await page.getByRole("tab", { name: p.tab }).click();
+      await phoneSection(page, p.tab);
       const box = pane(page, p.id);
       await ready(page, box, p.row);
       const rows = box.locator(p.line);
@@ -404,14 +411,14 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     });
   }
 
-  test("a held Issues in progress row still grows when its own workers button is used", async ({ page }) => {
+  test("a held Issues in progress row still grows when its own story button is used", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const workers = Array.from({ length: 8 }, (_, n) => ({ thread: `w-${n}`, label: `widgets#10 PR ${n + 1}/8`, link: null, status: "running", done: false, upAt: ago(5) }));
     const first = { ...boardState(), tree: [{ ...ticket(10), workers }, ticket(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
-    await page.getByRole("tab", { name: /^Issues/ }).click();
+    await phoneSection(page, /^Issues/);
     const box = pane(page, "issues");
     await ready(page, box, ".ix-row");
     const row = box.locator('.ix-row[data-key="th-10"]');
@@ -420,8 +427,9 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await emit({ ...first, rev: 2, tree: [{ ...ticket(10), workers, title: "A retitled ticket" }, ticket(11), ticket(12)] });
     await expect(box.getByRole("button", { name: "Show 1 new in Issues in progress" })).toBeVisible();
     await expect(row).toHaveAttribute("data-pinned", "");
-    await row.getByRole("button", { name: "Show all 8 workers for widgets#10" }).click();
-    await expect(row.getByRole("button", { name: "Show fewer workers for widgets#10" })).toBeVisible();
+    await unfold(row);
+    await expect(row.locator(".ix-w:visible")).toHaveCount(8);
+    await expect(row.getByRole("button", { name: "Fold widgets#10" })).toBeVisible();
     await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThan(was + 10);
     await frames(page);
     const grown = await boxes(box.locator(".ix-row"));
@@ -433,14 +441,14 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(box.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
   });
 
-  test("a held Issues in progress row keeps the height its own workers button gave it against an update in the same moment", async ({ page }) => {
+  test("a held Issues in progress row keeps the height its own story button gave it against an update in the same moment", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const workers = Array.from({ length: 8 }, (_, n) => ({ thread: `w-${n}`, label: `widgets#10 PR ${n + 1}/8`, link: null, status: "running", done: false, upAt: ago(5) }));
     const first = { ...boardState(), tree: [{ ...ticket(10), workers }, ticket(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
-    await page.getByRole("tab", { name: /^Issues/ }).click();
+    await phoneSection(page, /^Issues/);
     const box = pane(page, "issues");
     await ready(page, box, ".ix-row");
     const row = box.locator('.ix-row[data-key="th-10"]');
@@ -450,8 +458,9 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(box.getByRole("button", { name: "Show 1 new in Issues in progress" })).toBeVisible();
     const long = "A much longer title that a live update gives this row so that it wraps onto a second line";
     const next = JSON.stringify({ ...first, rev: 3, tree: [{ ...ticket(10), workers, title: long }, ticket(11), ticket(12)] });
+    await page.emulateMedia({ reducedMotion: "reduce" });
     const grown = await page.evaluate(async (data) => {
-      document.querySelector<HTMLElement>('[data-pane="issues"] .ix-row[data-key="th-10"] .ix-more')!.click();
+      document.querySelector<HTMLElement>('[data-pane="issues"] .ix-row[data-key="th-10"] .ix-open')!.click();
       await new Promise<void>((done) => queueMicrotask(done));
       const shown = [...document.querySelectorAll('[data-pane="issues"] .ix-row')].map((el) => {
         const r = el.getBoundingClientRect();
@@ -474,25 +483,26 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
-    await page.getByRole("tab", { name: /^Issues/ }).click();
+    await phoneSection(page, /^Issues/);
     const box = pane(page, "issues");
     await ready(page, box, ".ix-row");
     const row = box.locator('.ix-row[data-key="th-10"]');
+    await unfold(row);
     await box.locator('.ix-row[data-key="th-11"] .ix-age').hover();
     await emit({ ...first, rev: 2, tree: [{ ...ticket(10), workers: workers(8) }, ticket(11), ticket(12)] });
     await expect(box.getByRole("button", { name: "Show 1 new in Issues in progress" })).toBeVisible();
-    const more = row.getByRole("button", { name: "Show all 8 workers for widgets#10" });
-    await expect(more).toHaveCount(1);
+    const control = row.locator('[data-worker="w-7"] .ix-wi');
+    await expect(control).toHaveCount(1);
     await frames(page);
     const held = (await row.boundingBox())!;
-    const cut = (await more.boundingBox())!;
+    const cut = (await control.boundingBox())!;
     expect(cut.y + cut.height).toBeGreaterThan(held.y + held.height);
-    await more.focus();
+    await control.focus();
     await frames(page);
     const open = (await row.boundingBox())!;
-    const ctl = (await more.boundingBox())!;
+    const ctl = (await control.boundingBox())!;
     expect(ctl.y + ctl.height).toBeLessThanOrEqual(open.y + open.height);
-    await expect(more).toBeFocused();
+    await expect(control).toBeFocused();
     await expect(box.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
   });
 
@@ -503,13 +513,14 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
-    await page.getByRole("tab", { name: /^Issues/ }).click();
+    await phoneSection(page, /^Issues/);
     const box = pane(page, "issues");
     await ready(page, box, ".ix-row");
     const row = box.locator('.ix-row[data-key="th-10"]');
-    const more = row.getByRole("button", { name: "Show all 8 workers for widgets#10" });
+    await unfold(row);
+    const control = row.locator(".ix-inspect");
     await page.mouse.move(0, 0);
-    await more.focus();
+    await control.focus();
     await emit({ ...first, rev: 2, tree: [{ ...ticket(10), workers }, ticket(11), ticket(12)] });
     await expect(box.getByRole("button", { name: "Show 1 new in Issues in progress" })).toBeVisible();
     await frames(page);
@@ -518,9 +529,9 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(row.locator(".ix-ws")).toContainText("much longer worker label");
     await frames(page);
     const shown = (await row.boundingBox())!;
-    const ctl = (await more.boundingBox())!;
+    const ctl = (await control.boundingBox())!;
     expect(ctl.y + ctl.height).toBeLessThanOrEqual(shown.y + shown.height);
-    await expect(more).toBeFocused();
+    await expect(control).toBeFocused();
     await expect(box.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
   });
 
@@ -532,15 +543,16 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
     await page.goto("./");
-    await page.getByRole("tab", { name: /^Issues/ }).click();
+    await phoneSection(page, /^Issues/);
     const box = pane(page, "issues");
     await ready(page, box, ".ix-row");
     const row = box.locator('.ix-row[data-key="th-15"]');
-    const more = row.getByRole("button", { name: "Show all 8 workers for widgets#15" });
+    await unfold(row);
+    const control = row.locator(".ix-inspect");
     await page.mouse.move(0, 0);
-    await more.focus();
+    await control.focus();
     const list = box.locator(".ix-list");
-    await more.evaluate((b) => {
+    await control.evaluate((b) => {
       const l = b.closest<HTMLElement>(".ix-list")!;
       l.scrollTop += b.getBoundingClientRect().bottom - l.getBoundingClientRect().bottom + 3;
     });
@@ -550,10 +562,10 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await emit({ ...first, rev: 3, tree: [...tree.map((t, i) => (i === 5 ? { ...t, workers: failed } : t)), ticket(50)] });
     await expect(row.locator(".ix-ws")).toContainText("much longer worker label");
     await frames(page);
-    const ctl = (await more.boundingBox())!;
+    const ctl = (await control.boundingBox())!;
     const edge = (await list.boundingBox())!;
     expect(ctl.y + ctl.height).toBeLessThanOrEqual(edge.y + edge.height);
-    await expect(more).toBeFocused();
+    await expect(control).toBeFocused();
     await expect(box.locator('.ix-row[data-key="th-50"]')).toHaveCount(0);
   });
 });
