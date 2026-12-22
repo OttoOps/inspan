@@ -2964,6 +2964,17 @@ so you don't apply someone else's changes by mistake.
 
 ## Updates
 
+To see which version of Inspan is running, hold the pointer over the Inspan
+logo or name at the top left for two seconds, or click or tap it. From the
+keyboard, move focus to the logo and press Enter or Space. The version comes
+from the service, so it changes after an update without a reload, and a
+release you have not installed never shows there. While the board is offline
+it reads **Last seen running**, and before the service has reported a version
+it says the version is not known yet. Escape, a click elsewhere or a second
+click closes it. In the Workspace layout on Dispatch the logo is at the top of
+the sidebar, so expand the sidebar if it is folded to icons. On a phone, the
+logo shows in every section except Glance.
+
 When a newer Inspan release is out, the header shows **Update to vX.Y.Z**. It
 opens a panel with an **Update now** button, the `inspan update` command, a
 button that copies it, and a link to the release notes. Opening the offer

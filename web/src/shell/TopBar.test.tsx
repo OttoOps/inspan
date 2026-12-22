@@ -41,7 +41,7 @@ interface Spies {
 const pending = () => new Promise<never>(() => {});
 const THEMES: ThemeClient = { list: pending, save: pending, remove: pending, pick: pending, describe: pending };
 
-function Bar({ spies, canEdit: startEdit = true, settings = true, themes = false }: { spies: Spies; canEdit?: boolean; settings?: boolean; themes?: boolean }) {
+function Bar({ spies, canEdit: startEdit = true, settings = true, themes = false, sidebar }: { spies: Spies; canEdit?: boolean; settings?: boolean; themes?: boolean; sidebar?: boolean }) {
   const [prefs, set] = useState(DARK);
   const [canEdit, setCanEdit] = useState(startEdit);
   spies.setCanEdit = setCanEdit;
@@ -59,6 +59,7 @@ function Bar({ spies, canEdit: startEdit = true, settings = true, themes = false
         spies.onEditingChange(next);
         setEditing(next);
       }}
+      sidebar={sidebar}
       storage={null}
       onShortcuts={spies.onShortcuts}
       onSettings={settings ? spies.onSettings : undefined}
@@ -70,7 +71,7 @@ function Bar({ spies, canEdit: startEdit = true, settings = true, themes = false
 
 const items = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
 
-function setup(opts: { canEdit?: boolean; settings?: boolean; themes?: boolean } = {}) {
+function setup(opts: { canEdit?: boolean; settings?: boolean; themes?: boolean; sidebar?: boolean } = {}) {
   const user = userEvent.setup();
   const spies: Spies = { onShortcuts: vi.fn(), onSettings: vi.fn(), onEditingChange: vi.fn(), onThemesOpen: vi.fn(), patches: [] };
   renderWithStore(<Bar spies={spies} {...opts} />);
@@ -78,6 +79,20 @@ function setup(opts: { canEdit?: boolean; settings?: boolean; themes?: boolean }
   const menu = () => screen.getByRole("menu", { name: "Menu" });
   return { user, spies, button, menu };
 }
+
+describe("TopBar logo", () => {
+  it("carries the version button beside the page heading", () => {
+    setup();
+    expect(screen.getByRole("button", { name: "Inspan version" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Inspan" })).toBeInTheDocument();
+  });
+
+  it("keeps only the heading while the sidebar shows the logo", () => {
+    setup({ sidebar: true });
+    expect(screen.queryByRole("button", { name: "Inspan version" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Inspan" })).toBeInTheDocument();
+  });
+});
 
 describe("TopBar menu", () => {
   it("keeps every secondary control in one menu, each with its name, role and shortcut", async () => {

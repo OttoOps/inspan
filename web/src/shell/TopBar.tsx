@@ -8,7 +8,7 @@ import type { ThemeClient } from "../api/themes";
 import type { ThemeLibrary } from "../theme/library";
 import type { PrefStorage, Prefs, PrefsPatch, ThemePref } from "../theme/prefs";
 import { ThemePicker, type ThemePickerProps } from "../theme/ThemePicker";
-import { BrandMark } from "./Brand";
+import { BrandMark, BrandVersion } from "./Brand";
 import { HeaderMenu, type HeaderEntry } from "./HeaderMenu";
 import { useNotifications } from "./Notify";
 import { DriftButton, UpdateButton } from "./ServicePops";
@@ -23,6 +23,7 @@ export interface TopBarProps {
   canEdit: boolean;
   editing: boolean;
   onEditingChange: (editing: boolean) => void;
+  sidebar?: boolean;
   storage: PrefStorage | null;
   onShortcuts: () => void;
   onSettings?: (from: HTMLElement) => void;
@@ -34,7 +35,7 @@ export interface TopBarProps {
   children?: ReactNode;
 }
 
-export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, themes, themeLibrary, themesOpen = false, onThemesOpen, onThemesImport, children }: TopBarProps) {
+export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sidebar = false, storage, onShortcuts, onSettings, themes, themeLibrary, themesOpen = false, onThemesOpen, onThemesImport, children }: TopBarProps) {
   const theme = THEME_WORD[prefs.theme];
   const composer = useOptionalComposer();
   const askOpen = !!composer?.open && composer.mode === "ask";
@@ -76,6 +77,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
       <span className="brand">
         <BrandMark />
         <h1>Inspan</h1>
+        {sidebar ? null : <BrandVersion />}
       </span>
       {children}
       <span className="sr" role="status" aria-atomic="true">

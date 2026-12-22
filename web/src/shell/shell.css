@@ -11,7 +11,7 @@
   border-bottom: 1px solid var(--header-border);
   position: sticky; top: 0; z-index: 40;
 }
-.brand { display: flex; align-items: center; gap: 10px; flex: none; }
+.brand { position: relative; display: flex; align-items: center; gap: 10px; flex: none; }
 .brand-mark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 26px; height: 26px; border-radius: var(--r-md);
@@ -136,6 +136,17 @@ a.hbtn { text-decoration: none; }
   background: var(--surface-2); color: var(--fg); font: 12.5px/18px var(--mono); user-select: all;
 }
 .pop-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-sm); }
+.ver { position: absolute; inset: calc(50% - 17px) 0; }
+.ver-btn { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.ver-pop { width: max-content; letter-spacing: normal; overflow-wrap: anywhere; }
+.ver-pop:focus { outline: none; }
+.ver-pop[data-tip] { padding: 3px 8px; border-radius: var(--r-sm); font: 600 12px/16px var(--sans); }
+.ver-pop[data-tip]::before { content: ""; position: absolute; inset: -9px 0 auto; height: 9px; }
+@media (pointer: coarse) {
+  .ver { inset-block: calc(50% - 22px); }
+  .brand > .ver { inset-inline: -9px; }
+  .brand .ver-pop { left: 9px; }
+}
 .pbtn {
   display: inline-flex; align-items: center; justify-content: center;
   height: 30px; padding: 0 10px; border-radius: var(--r-md);

@@ -341,8 +341,10 @@ describe("Workbench", () => {
     renderWorkbench({ sidebar: true });
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     expect(nav).not.toHaveAttribute("data-rail");
+    expect(within(nav).getByRole("button", { name: "Inspan version" })).toBeInTheDocument();
     await user.keyboard("[[");
     expect(nav).toHaveAttribute("data-rail");
+    expect(within(nav).queryByRole("button", { name: "Inspan version" })).toBeNull();
     expect(within(nav).getByRole("button", { name: "Expand sidebar" })).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByRole("textbox", { name: "Search" }));
     await user.keyboard("[[");

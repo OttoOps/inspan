@@ -1,3 +1,9 @@
+import { useEffect, useId, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { useBoard } from "../store/react";
+import { escapeCloses, useOutside, useStripExclusive } from "./popover";
+
+export const VERSION_HOVER_MS = 2000;
+
 export function BrandMark() {
   return (
     <span className="brand-mark" aria-hidden="true">
@@ -5,6 +11,80 @@ export function BrandMark() {
         <path d="M2 5h12M2 11h12M5 2v12" />
         <path className="brand-sig" d="M11 5v6" />
       </svg>
+    </span>
+  );
+}
+
+function versionLine(version: string | undefined, live: boolean): string {
+  if (!version) return "The running version is not known yet.";
+  return live ? `Running Inspan ${version}` : `Last seen running Inspan ${version}`;
+}
+
+export function BrandVersion() {
+  const version = useBoard((s) => s.board?.service?.version);
+  const live = useBoard((s) => s.connection === "live");
+  const [shown, setShown] = useState<"tip" | "pop" | null>(null);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const id = useId();
+  const tip = shown === "tip";
+  const pop = shown === "pop";
+  const close = () => setShown(null);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useOutside(pop, wrap, close);
+  useStripExclusive(pop, close);
+
+  useEffect(() => {
+    if (!tip) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setShown(null);
+      if (e.target === btn.current) e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [tip]);
+
+  const enter = (e: PointerEvent) => {
+    if (e.pointerType === "touch") return;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setShown((was) => was ?? "tip"), VERSION_HOVER_MS);
+  };
+  const leave = () => {
+    window.clearTimeout(timer.current);
+    setShown((was) => (was === "tip" ? null : was));
+  };
+  const toggle = () => {
+    window.clearTimeout(timer.current);
+    setShown(pop ? null : "pop");
+    btn.current?.focus();
+  };
+  const blur = (e: FocusEvent) => {
+    if (pop && e.relatedTarget instanceof Node && !wrap.current?.contains(e.relatedTarget)) close();
+  };
+
+  return (
+    <span
+      className="ver"
+      ref={wrap}
+      onPointerEnter={enter}
+      onPointerLeave={leave}
+      onBlur={blur}
+      onKeyDown={
+        pop
+          ? escapeCloses(() => {
+              close();
+              btn.current?.focus();
+            })
+          : undefined
+      }
+    >
+      <button ref={btn} type="button" className="ver-btn" aria-label="Inspan version" aria-describedby={id} aria-expanded={pop} aria-controls={id} onClick={toggle} />
+      <span id={id} className="pop ver-pop" role="tooltip" data-tip={tip ? "" : undefined} tabIndex={-1} hidden={!shown}>
+        {versionLine(version, live)}
+      </span>
     </span>
   );
 }
