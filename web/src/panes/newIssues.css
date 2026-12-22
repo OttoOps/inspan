@@ -352,7 +352,8 @@
 }
 .ni-row[data-tier="3"] .ni-t { font-weight: 640; color: var(--fg); }
 .ni-row[data-tier="2"] .ni-t { font-weight: 560; color: var(--fg); }
-.ni-row[data-tier="0"] .ni-t,
+.ni-row[data-tier="0"] .ni-t { font-weight: 450; color: color-mix(in srgb, var(--fg) 80%, var(--fg-2)); }
+.ni-row .ni-t .ttl:not(.ttl-shared) { font-weight: inherit; }
 .ni-row:is([data-disposition="routed"], [data-disposition="closed"], [data-covered]) .ni-t { color: var(--fg-2); font-weight: 450; }
 .ni-row[data-active="true"] .ni-t { color: var(--fg); }
 .ni-t .ttl-shared { color: var(--fg-2); font-weight: 450; }
@@ -897,6 +898,7 @@ a.nf-thread:hover { color: var(--accent); }
 
 @media (pointer: coarse) {
   .ni-btn, .ni-seg-btn, .ni-flip, .nf-btn, .nf-icon, .nf-detail-btn { min-height: 44px; }
+  .ni-seg-btn { border-block: 7px solid transparent; background-clip: padding-box; padding-inline: 10px; }
   .nf-icon { min-width: 44px; }
   .ni-pick { min-width: 36px; min-height: 36px; }
   .ni-chk { width: 18px; height: 18px; }

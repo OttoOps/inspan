@@ -228,6 +228,20 @@ export function HourLoom({
           <div className="af-verdict-line">
             {hasInteractiveHeadline ? (
               <h3 className="af-verdict-h">
+                {verdict.broken > 0 ? (
+                  <button
+                    type="button"
+                    className="af-hero-btn"
+                    data-tone="fail"
+                    aria-pressed={toneFilter === "fail"}
+                    onClick={() => onToneFilter(toneFilter === "fail" ? null : "fail")}
+                  >
+                    <Icon name="blocker" small />
+                    <span className="num">{verdict.broken}</span>
+                    <span> broken</span>
+                  </button>
+                ) : null}
+                {verdict.merged > 0 && verdict.broken > 0 ? <span className="af-hero-sep" aria-hidden="true">·</span> : null}
                 {verdict.merged > 0 ? (
                   mergesInMoves > 0 ? (
                     <button
@@ -246,20 +260,6 @@ export function HourLoom({
                       <span className="num">{verdict.merged}</span> merged
                     </span>
                   )
-                ) : null}
-                {verdict.merged > 0 && verdict.broken > 0 ? <span className="af-hero-sep" aria-hidden="true">·</span> : null}
-                {verdict.broken > 0 ? (
-                  <button
-                    type="button"
-                    className="af-hero-btn"
-                    data-tone="fail"
-                    aria-pressed={toneFilter === "fail"}
-                    onClick={() => onToneFilter(toneFilter === "fail" ? null : "fail")}
-                  >
-                    <Icon name="blocker" small />
-                    <span className="num">{verdict.broken}</span>
-                    <span> broken</span>
-                  </button>
                 ) : null}
                 <span className="af-period">{sinceText(since, now)}</span>
               </h3>
@@ -382,7 +382,7 @@ export function HourLoom({
 
         {lifeAge ? (
           <div className="af-life" data-tone={verdict.lastLifeTone} title={lifeClock ? `Last activity at ${lifeClock}` : undefined}>
-            <span className="af-life-k">{verdict.silentMs >= 30 * 60_000 ? "Silent" : "Last life"}</span>
+            <span className="af-life-k">{verdict.silentMs >= 30 * 60_000 ? "Silent" : "Latest"}</span>
             <span className="af-life-v num">
               <span className="af-life-dot" aria-hidden="true" />
               {lifeAge}
