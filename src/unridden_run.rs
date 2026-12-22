@@ -1106,6 +1106,11 @@ impl Manager {
         gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Asked {
         let Some(spec) = self.launch_spec_for(cfg.effective_server()) else {
+            if let (Phase::Ready, Some(p)) = self.runtime().snapshot()
+                && !matches!(usage, WorkerUse::Test(_))
+            {
+                tokio::spawn(self.clone().stop_if_uninstalled(p.launch_id, cfg.clone()));
+            }
             return Asked::refused(DecideError::unavailable(not_installed()));
         };
         let (phase, current) = self.runtime().snapshot();
@@ -1131,8 +1136,9 @@ impl Manager {
         if !runs(&spec, &p) {
             if matches!(usage, WorkerUse::Test(_)) {
                 return Asked::refused(DecideError::unavailable(format!(
-                    "the running worker is not on the active model, {}; start it again to switch",
-                    spec.installed.model
+                    "the running worker is not on the active model and server, {} on {}; start it again to switch",
+                    spec.installed.model,
+                    spec.server.as_str()
                 )));
             }
             tokio::spawn(self.clone().restart_if(p.launch_id, cfg.clone()));
@@ -1270,6 +1276,14 @@ impl Manager {
             tokio::time::sleep(SERVE_LAST_EVERY).await;
         }
         None
+    }
+
+    async fn stop_if_uninstalled(self: Arc<Self>, launch_id: u64, cfg: UnriddenRunConfig) {
+        let _ops = self.runtime().ops.lock().await;
+        if self.runtime().current_launch() == Some(launch_id) && self.launch_spec_for(cfg.effective_server()).is_none()
+        {
+            self.runtime().stop_current(Phase::Idle).await;
+        }
     }
 
     async fn fail_if(self: Arc<Self>, launch_id: u64, why: String) {
