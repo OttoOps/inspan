@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p "${1:-assets}"
+cd "${1:-assets}"
+fetch_asset() {
+  if [[ ! -f $1 ]]; then
+    curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 --max-time 900 -o "$1.part" "$2"
+    mv "$1.part" "$1"
+  fi
+}
+
+for version in 0.116.0 0.117.0; do
+  fetch_asset "$version.tar.gz" "https://github.com/OttoOps/inspan/releases/download/v$version/inspan-$version-x86_64-unknown-linux-gnu.tar.gz"
+done
+fetch_asset drawbar.tar.gz https://github.com/OttoOps/drawbar/releases/download/v0.36.2/drawbar-0.36.2-x86_64-unknown-linux-musl.tar.gz
+fetch_asset cpu.tar.gz https://github.com/OttoOps/sidepull/releases/download/v0.5.0/unridden-worker-0.5.0-linux-x64-cpu.tar.gz
+fetch_asset uv.tar.gz https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz
+fetch_asset gemma.gguf https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-UD-Q4_K_XL.gguf
+if [[ ! -f src05.tar.gz ]]; then
+  repo=$(mktemp -d)
+  trap 'rm -rf "$repo"' EXIT
+  revision=ecfe1a4234a0e82640fcda2254dd74ebbf1223a3
+  git clone -q --no-checkout --depth=1 -b v0.5.0 https://github.com/OttoOps/sidepull.git "$repo"
+  git -C "$repo" archive --prefix="unridden-$revision/" "$revision" | gzip -n > src05.tar.gz.part
+  mv src05.tar.gz.part src05.tar.gz
+fi
