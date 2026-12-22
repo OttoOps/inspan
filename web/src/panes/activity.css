@@ -66,7 +66,10 @@ button.af-who::after { content: ""; position: absolute; inset: -4px 0; }
 .af-row[data-quiet]:not([data-open]) .af-peek .af-msg:not(:has(+ .af-expand[aria-expanded="true"])) { max-width: none; font-size: 13px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .af-peek :is(.af-expand, .af-history) { flex: none; height: 20px; min-height: 20px; margin-block: 0; }
 .af-verb { flex: none; color: var(--fg); font: 550 12.5px/20px var(--sans); }
-@media (hover: none) { .af-row[data-quiet] { min-height: 48px; } }
+@media (hover: none) {
+  .af-row[data-quiet] { min-height: 48px; }
+  :root:not([data-labels="on"]) .af-peek > .af-update:not([data-rest]) > .af-msg:has(+ .af-expand[aria-expanded="false"]) { display: none; }
+}
 .af-1, .af-2 { display: flex; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .af-2 { flex-wrap: wrap; font-size: 12.5px; line-height: 18px; }
 .af-name { min-width: 0; color: var(--fg); font-size: 14px; font-weight: 650; line-height: 20px; overflow-wrap: anywhere; }

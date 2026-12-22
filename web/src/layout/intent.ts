@@ -13,7 +13,7 @@ export function watchPeeks(): () => void {
     if (row && !open) timer = window.setTimeout(() => root.setAttribute("data-peek", ""), DWELL_MS);
     else if (!row && open) timer = window.setTimeout(() => root.removeAttribute("data-peek"), COOL_MS);
   };
-  const onOver = (e: Event) => enter(e.target instanceof Element ? e.target.closest(".peeks") : null);
+  const onOver = (e: PointerEvent) => e.pointerType !== "touch" && enter(e.target instanceof Element ? e.target.closest(".peeks") : null);
   const onLeave = () => enter(null);
   document.addEventListener("pointerover", onOver);
   root.addEventListener("pointerleave", onLeave);

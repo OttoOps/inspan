@@ -3,7 +3,6 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { Ctx } from "../inspector/model";
 import { projectCue } from "../panes/projects";
 import { useGlide } from "../layout/glide";
-import "../layout/peek.css";
 import { Tick } from "../layout/Lead";
 import { STATES, STATUS_LABEL } from "../panes/glance";
 import { usePaneMemory } from "../panes/memory";
@@ -146,7 +145,7 @@ export function GraphZoom({
     const low = quiet.has(grp);
     const project = m.projects.get(grp.id);
     const why = project ? projectCue(project) : t.why;
-    const cls = ["gzn peeks", t.adhoc ? "adhoc" : "", on ? "on" : "", out ? "out" : "", low ? "low" : ""].filter(Boolean).join(" ");
+    const cls = ["gzn", t.adhoc ? "adhoc" : "", on ? "on" : "", out ? "out" : "", low ? "low" : ""].filter(Boolean).join(" ");
     const edge = grp.in.length || grp.out.length ? t.note : "";
     const named = (ids: readonly string[]) => [...new Set(ids)].map((id) => m.projects.get(id)?.short ?? id).join(" and ");
     const holds = grp.out.length ? `Holds up ${named(grp.out.map((e) => e.toG))}` : !t.why && grp.in.length ? `Waiting on ${named(grp.in.map((e) => e.fromG))}` : "";

@@ -11,4 +11,4 @@
 .cue { display: inline-flex; align-items: center; gap: 6px; }
 .cue > .ico { display: none; }
 @media (hover: hover) { .cue:not([data-rest]) > .ico { display: block; } }
-@media (hover: none) { :root:not([data-labels="on"]) :is(.peek[data-touch="off"], .peek-line > :not([data-rest])) { display: none; } }
+@media (hover: none) { :root:not([data-labels="on"]) :is(.peek[data-touch="off"], .peek-line > :not([data-rest], [data-touch="on"])) { display: none; } }

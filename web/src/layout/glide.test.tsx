@@ -24,7 +24,7 @@ describe("which rows glide", () => {
   });
 });
 
-function List({ rows, push }: { rows: readonly [string, string][]; push?: unknown }) {
+function List({ rows, push, paused }: { rows: readonly [string, string][]; push?: unknown; paused?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   return (
     <div ref={root}>
@@ -33,7 +33,7 @@ function List({ rows, push }: { rows: readonly [string, string][]; push?: unknow
           <b>{word}</b>
         </p>
       ))}
-      <Glide root={root} rows="p" cue="b" signature={rows.join()} push={push} />
+      <Glide root={root} rows="p" cue="b" signature={rows.join()} push={push} paused={paused} />
     </div>
   );
 }
@@ -58,6 +58,25 @@ describe("Glide", () => {
     expect(moved).toEqual([]);
     rerender(<List rows={[["c", "Blocked"], ["a", "Waiting"], ["b", "Waiting"]]} />);
     expect(moved).toEqual(["P:c", "B:c", "P:c"]);
+  });
+
+  it("keeps a held list and a focused row still when their state changes", () => {
+    const moved: string[] = [];
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value(this: Element) {
+        moved.push(`${this.tagName}:${this.closest("p")?.dataset.key}`);
+      },
+    });
+    const { container, rerender } = render(<List rows={[["a", "Waiting"], ["b", "Waiting"]]} paused />);
+    rerender(<List rows={[["a", "Blocked"], ["b", "Waiting"]]} paused />);
+    expect(moved).toEqual([]);
+    const focused = container.querySelector<HTMLElement>('[data-key="a"]')!;
+    focused.tabIndex = 0;
+    focused.focus();
+    rerender(<List rows={[["a", "Running"], ["b", "Blocked"]]} />);
+    expect(moved).toEqual(["B:b", "P:b"]);
   });
 
   it("slides the rows a fold pushed, and only then", () => {

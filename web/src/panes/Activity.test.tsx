@@ -83,6 +83,15 @@ describe("Activity pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("3 Latest first");
   });
 
+  it("keeps earlier updates and a cut message reachable on a quiet row", async () => {
+    const long = `PR 1/2: ${"checked every path in the importer and ".repeat(6)}found nothing`;
+    await mount(feed(ev("q1", "widgets#9", "th-9", "waiting on review", 1), ev("q2", "widgets#12 PR 1/2", "th-12", long, 2), ev("q3", "widgets#12 PR 1/2", "th-12", "review started", 5)));
+    const quiet = rows()[1]!;
+    expect(quiet).toHaveAttribute("data-quiet");
+    expect(quiet.querySelector(".af-history")).toHaveAttribute("data-rest");
+    expect(quiet.querySelector(".af-peek > .af-update")).toHaveAttribute("data-touch", "on");
+  });
+
   it("draws the line's board references as live chips", async () => {
     await mount(feed(ev("m5", "widgets#9", "th-9", "waiting on [[ticket:widgets#12]]", 1)));
     const msg = rows()[0]!.querySelector(".af-msg")!;

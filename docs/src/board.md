@@ -1541,7 +1541,7 @@ selecting the tab opens the notices. The "Order updates when you move away"
 note is left out. In a
 narrow pane, a ticket row moves its status and buttons to a line under its
 title. On a touch screen, a long press opens a row's
-[menu](#context-menus), which also has Pause and Close.
+[menu](#context-menus), which has Pause and Close.
 
 **Settings** in the top bar's Menu opens [Settings](#settings). What it shows
 depends on who opened the board.

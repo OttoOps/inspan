@@ -35,6 +35,13 @@ describe("watchPeeks", () => {
     expect(open()).toBe(true);
   });
 
+  it("ignores a touch, which has no resting pointer", () => {
+    const touch = Object.assign(new Event("pointerover", { bubbles: true }), { pointerType: "touch" });
+    document.getElementById("a")!.dispatchEvent(touch);
+    vi.advanceTimersByTime(DWELL_MS);
+    expect(open()).toBe(false);
+  });
+
   it("closes after the pointer has been away for a while", () => {
     over("a");
     vi.advanceTimersByTime(DWELL_MS);
