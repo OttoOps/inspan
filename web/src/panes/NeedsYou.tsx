@@ -34,7 +34,7 @@ import { TaskTitle } from "../layout/TaskTitle";
 import { BehindLine, Checks, FateGlyph, sentWord, Trail, VerdictMark, type Sent } from "./Decision";
 import { behindOf, factsOf, fateOf, treePr, type Behind } from "./decisionFacts";
 import "./needs.css";
-import { CardLink, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
+import { CardLink, DISCUSS_EVENT, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { refIndex, tokPrs } from "./refs";
 import { ctlItem } from "./rowItems";
 import { GUARD_MS, HOLD_FREE, MOVE_MS, hovered, usePaneHold } from "./liveEdge";
@@ -1076,6 +1076,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const openReplyNow = useRef(openReply);
   openReplyNow.current = openReply;
+  const openDiscussNow = useRef(openDiscuss);
+  openDiscussNow.current = openDiscuss;
   const openOver = (from: HTMLElement, key?: string) => {
     setChipOpen(true);
     openMore.current?.(from, key);
@@ -1126,11 +1128,14 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     const el = root.current;
     if (!el) return;
     const on = () => openReplyNow.current();
+    const ask = () => openDiscussNow.current();
     const opt = (e: Event) => pickOptNow.current(String((e as CustomEvent<unknown>).detail));
     el.addEventListener(REPLY_EVENT, on);
+    el.addEventListener(DISCUSS_EVENT, ask);
     el.addEventListener(OPT_EVENT, opt);
     return () => {
       el.removeEventListener(REPLY_EVENT, on);
+      el.removeEventListener(DISCUSS_EVENT, ask);
       el.removeEventListener(OPT_EVENT, opt);
     };
   }, []);
