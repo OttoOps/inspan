@@ -22,6 +22,7 @@ import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
 import { age, choiceMeanings, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
+import { ProgressMeter } from "../panes/ProgressMeter";
 import { ProjectStatus } from "../panes/ProjectStatus";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
@@ -1123,7 +1124,6 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const tix = useHeld(g.id, zoomTickets(g, ctx), (it) => (it.sub ? `sub:${it.sub.ref}` : it.r.key));
   const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => `${r.key}>${r.t.thread ?? r.t.label ?? ""}@${r.w ? (r.w.thread ?? r.w.label ?? "") : ""}`);
   if (!x) return null;
-  const p = x.progress;
   const chains = blockerChains(g, ctx);
   const blog = backlogOf(g, ctx);
   const name = refNamer([
@@ -1169,17 +1169,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
       ) : null}
       <Sec uid={env.uid} name="zprog" title={g.init?.runId ? "Run progress" : "Progress"}>
         <div className="insp-zprog">
-          {p.sum && p.segs.length ? (
-            <span className="insp-bar" aria-hidden="true">
-              {p.segs.map(([cls, n]) => (
-                <span key={cls} className={cls} style={{ flexGrow: n }} />
-              ))}
-            </span>
-          ) : null}
-          <span className="num">
-            <b>{p.lead}</b>
-            {p.rest ? ` · ${p.rest}` : ""}
-          </span>
+          <ProgressMeter x={x} expanded />
         </div>
       </Sec>
       {asks.length ? (

@@ -239,17 +239,9 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 
 .insp-zwhy { margin: 0; color: var(--fg); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .insp-zhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--fg-2); font-size: 13px; line-height: 18px; }
-.insp-zprog { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--fg-2); font-size: 13px; line-height: 18px; }
-.insp-zprog b { color: var(--fg); font-weight: 600; }
-.insp-bar { flex: none; display: flex; width: 96px; height: 7px; border-radius: 3px; overflow: hidden; background: var(--code-bg); }
-.insp-bar > span { display: block; height: 100%; flex-basis: 0; }
-.insp-bar .g-done { background: var(--emerald); }
-.insp-bar .g-run { background: var(--blue); }
-.insp-bar .g-blk { background: var(--red); }
-.insp-bar .g-need { background: var(--ochre); }
-.insp-bar .g-stall { background: var(--violet); }
-.insp-bar .g-wait { background: var(--border-strong); }
-.insp-bar .g-skip { background: var(--fg-3); }
+.insp-zprog { min-width: 0; font-size: 13px; line-height: 18px; }
+.insp-zprog .ini-bar { width: 96px; }
+.insp-zprog .ini-txt { white-space: normal; overflow-wrap: anywhere; }
 
 .insp-chains { display: grid; gap: 8px; }
 .insp-chain { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--fail); border-radius: var(--r-md); font-size: 13px; line-height: 18px; }

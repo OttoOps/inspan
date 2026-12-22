@@ -115,6 +115,18 @@ test("draws the actual completed fraction, including zero, and no bar for unknow
   }
 });
 
+test("the drawer draws the same fraction as the project and lists the actual work", async ({ page, isMobile }) => {
+  test.skip(isMobile, "all projects at once");
+  await open(page, loadBoard(asksFor(6)), "stacked-dispatch", { width: 1440, height: 2400 });
+  const row = page.locator("[data-pane=initiatives] tr[data-init]").filter({ hasText: "1/6 done" }).first();
+  await row.locator(".ini-go").click();
+  const meter = page.getByRole("dialog").getByRole("region", { name: "Run progress" });
+  await expect(meter).toContainText("1/6 done");
+  await expect(meter.getByText(/1 running/)).toBeVisible();
+  const portion = await meter.locator(".ini-bar").evaluate(el => el.firstElementChild!.getBoundingClientRect().width / el.getBoundingClientRect().width);
+  expect(portion).toBeCloseTo(1 / 6, 2);
+});
+
 test("gives each project one status in every view", async ({ page, isMobile }) => {
   test.skip(isMobile, "reads the desktop views side by side");
   const board = loadBoard(asksFor(6));
