@@ -786,7 +786,7 @@ export function unread(t: Ticket): boolean {
   return blind(t) || (t.workers ?? []).some((w) => !w.done && blind(w));
 }
 
-const minsSince = (iso: string | null | undefined, now: number) => {
+export const minsSince = (iso: string | null | undefined, now: number) => {
   const at = Date.parse(iso ?? "");
   return at ? Math.max(0, Math.floor((now - at) / 60000)) : null;
 };

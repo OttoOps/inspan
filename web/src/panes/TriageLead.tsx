@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import { Icon } from "../layout/icons";
-import { still } from "../layout/glide";
+import { still } from "../layout/spring";
 import { Lead, JumpCounts, type LeadTone, type JumpCount } from "../layout/Lead";
 import { age } from "./needs";
 import { taskTitle } from "./glanceBrief";
@@ -85,7 +85,8 @@ export function TriageLead({
   if (!n) return null;
   const times = rows.map(filedAt).filter(Number.isFinite);
   const today = times.filter((t) => now - t < DAY).length;
-  const last = by === "newest" || n < 2 ? null : rows.reduce((a, b) => (filedAt(b) > filedAt(a) ? b : a));
+  const newest = by === "newest" || n < 2 ? null : rows.reduce((a, b) => (filedAt(b) > filedAt(a) ? b : a));
+  const last = newest && newest.id !== rows[0]?.id ? newest : null;
   const lastAge = last ? age((last.dismissed ? last.dismissedAt : last.at) ?? "", now) : "";
   const oldest = times.length ? age(new Date(Math.min(...times)).toISOString(), now) : "";
   const lanes = lanesOf(groups, by, now);
@@ -135,7 +136,7 @@ export function TriageLead({
               {" "}{last.label}{lastAge ? ` · ${lastAge.replace(/ \d+m$/, "")}` : ""}
             </span>
             <Icon name="chevron" small />
-            {last.id !== rows[0]?.id ? <b>{taskTitle(last.title ?? last.label)}</b> : null}
+            <b>{taskTitle(last.title ?? last.label)}</b>
           </button>
         ) : null}
       </Lead>
