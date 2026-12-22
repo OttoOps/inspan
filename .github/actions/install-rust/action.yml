@@ -1,0 +1,20 @@
+name: Install Rust
+description: Install stable Rust, and try again when the download fails
+
+inputs:
+  targets:
+    description: Comma-separated targets to add
+    default: ""
+  components:
+    description: Comma-separated components to add
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install stable Rust
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+        COMPONENTS: ${{ inputs.components }}
+      run: '"$GITHUB_ACTION_PATH/install.sh"'

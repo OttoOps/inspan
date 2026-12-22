@@ -60,7 +60,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/install-rust
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -88,7 +88,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/install-rust
       - name: Install mold
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
         with:
@@ -122,7 +122,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/install-rust
         with:
           targets: aarch64-apple-darwin
           components: clippy
@@ -148,7 +148,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/install-rust
         with:
           targets: aarch64-apple-darwin
       - uses: ./.github/actions/macos-cross
@@ -212,7 +212,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/install-rust
       - name: Install mold
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
         with:

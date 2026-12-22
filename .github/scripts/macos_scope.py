@@ -16,6 +16,8 @@ MACOS_PATHS = {
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
     ".github/workflows/release-build.yml",
+    ".github/actions/install-rust/action.yml",
+    ".github/actions/install-rust/install.sh",
     ".github/scripts/built_tests.py",
     ".github/scripts/check_macho.py",
     ".github/scripts/ci_scope.py",

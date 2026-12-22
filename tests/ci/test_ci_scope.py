@@ -105,6 +105,7 @@ class TestScope(RepoCase):
             "build.rs",
             ".github/scripts/ci_scope.py",
             ".github/actions/macos-cross/requirements.txt",
+            ".github/actions/install-rust/install.sh",
             ".github/workflows/ci.yml",
         ]:
             with self.subTest(path=path):
