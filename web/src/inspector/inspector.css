@@ -252,8 +252,10 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-relaunch-stopped { border-color: var(--ochre-bd); background: var(--ochre-bg); }
 .insp-btn.insp-primary { border-color: var(--blue-bd); background: var(--surface); font-weight: 700; }
 .insp-btn.insp-primary:hover { border-color: var(--blue); }
+.insp-ask-slot { display: grid; grid-template-rows: 1fr auto; gap: 16px; min-width: 0; }
+.insp-ask-slot > :only-child { grid-row: 1 / -1; }
 .insp-gone {
-  margin: 0; padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: var(--r-md);
+  display: grid; align-content: center; margin: 0; padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: var(--r-md);
   color: var(--fg-2); font-size: 13px; line-height: 18px;
 }
 
