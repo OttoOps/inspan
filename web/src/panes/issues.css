@@ -44,7 +44,7 @@
 .ix-runs > div { max-height: min(28dvh, 220px); overflow: auto; }
 .ix-runs .ix-running { width: fit-content; color: var(--fg-2); }
 .ix-running[aria-expanded="false"] > svg { transform: rotate(-90deg); }
-.ix-runs .mark { color: color-mix(in srgb, var(--done) 78%, var(--accent)); font-size: 14px; }
+.ix-runs .mark { color: var(--blue-text); font-size: 14px; }
 .ix-runs button {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0;
   border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: 550 15px/20px var(--sans); text-align: left; cursor: pointer;
@@ -137,7 +137,6 @@
 .ix-row[data-rel="nested"]::before { left: 58px; }
 
 .ix-mk { grid-area: 1 / 1; align-self: start; display: inline-flex; align-items: center; height: 20px; }
-@media (hover: none) { :root:not([data-labels="on"]) .ix-mk { align-self: center; } }
 .ix-mk .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ix-1 { grid-area: 1 / 2; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ix-state, .ix-asks { flex: none; display: inline-flex; align-items: center; gap: 4px 10px; min-width: 0; margin-block: -3px; margin-inline-start: auto; }
@@ -221,6 +220,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ix-w > .mark:first-child .mark-w, .ix-wi .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ix-wi { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: inherit; cursor: pointer; }
 .ix-w[data-single] .ix-wi { font: 550 12px/18px var(--sans); color: var(--fg-2); }
+.ix-wi:has(> .ix-wi-t) { padding: 0 6px; }
 .ix-wi:hover { background: var(--surface-hover); }
 .ix-more { color: var(--fg-2); font-weight: 500; }
 .ix-wdone .mark { color: var(--fg-2); }
@@ -228,6 +228,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 @media (pointer: coarse) {
   .ix-act.icon-btn, .ix-wi { min-width: 44px; min-height: 44px; }
   .phone-pane :is(.ix-seg-btn, .ix-fold, .ix-hd, .ix-quiet > button), .ix-needs, .ix-more { min-height: 44px; }
+  .ix-row .ix-asks { margin-block: -12px; }
 }
 
 .ix-offer, .ix-progress { display: none; }
@@ -280,13 +281,14 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 .pane-slot > .ix-ctl { flex-wrap: nowrap; }
 
-@container pane (min-width: 630px) {
-  .ix-row { padding-inline-end: max(8px, 100% - 598px); }
+@container pane (min-width: 800px) {
+  .ix-row { padding-inline-end: max(8px, 100% - 768px); }
 }
 
 @media (hover: none) {
-  :root:not([data-labels="on"]) .ix-hd-m, :root:not([data-labels="on"]) .ix-2 { display: none; }
-  .ix-row, .ix-hd { grid-template-rows: minmax(44px, auto); }
+  :root:not([data-labels="on"]) .ix-hd-m { display: none; }
+  .ix-hd { grid-template-rows: minmax(44px, auto); }
+  .ix-row { grid-template-rows: minmax(22px, auto) 18px; }
   .ix-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 }
 @container pane (max-width: 560px) {

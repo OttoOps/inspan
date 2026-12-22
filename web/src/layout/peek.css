@@ -1,14 +1,14 @@
 .peeks { transition: background-color var(--spring-tint); }
-.peek { transition: opacity 90ms ease-out; }
+:is(.peek, .peek-line > :not([data-rest])) { transition: opacity 90ms ease-out; }
 
 @media (hover: hover) {
-  .peeks:is(:hover, :focus-visible, [data-inspected], :has(:focus-visible)) .peek { transition: opacity var(--spring-tint); }
-  :root:not([data-labels="on"]) .peeks:not(:focus-visible, [data-inspected], [data-open], :has(:focus-visible, .peek [aria-expanded="true"]), :root[data-peek] :hover) .peek {
+  .peeks:is(:hover, :focus-visible, [data-inspected], :has(:focus-visible)) :is(.peek, .peek-line > :not([data-rest])) { transition: opacity var(--spring-tint); }
+  :root:not([data-labels="on"]) .peeks:not(:focus-visible, [data-inspected], [data-open], :has(:focus-visible, :is(.peek, .peek-line) [aria-expanded="true"]), :root[data-peek] :hover) :is(.peek, .peek-line > :not([data-rest])) {
     opacity: 0;
     & :is(a, button) { pointer-events: none; }
   }
 }
 .cue { display: inline-flex; align-items: center; gap: 6px; }
 .cue > .ico { display: none; }
-@media (hover: hover) { .cue > .ico { display: block; } }
-@media (hover: none) { :root:not([data-labels="on"]) .peek[data-touch="off"] { display: none; } }
+@media (hover: hover) { .cue:not([data-rest]) > .ico { display: block; } }
+@media (hover: none) { :root:not([data-labels="on"]) :is(.peek[data-touch="off"], .peek-line > :not([data-rest])) { display: none; } }
