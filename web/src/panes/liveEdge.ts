@@ -190,6 +190,17 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
     if (focus && !node.current?.contains(document.activeElement)) setFocus(false);
   });
 
+  useEffect(() => {
+    if (atTop || !node.current || node.current.scrollTop > EDGE) return;
+    const settle = window.setTimeout(() => {
+      const el = node.current;
+      if (!el || el.scrollTop > EDGE) return;
+      setPast(clipped(el));
+      setAtTop(true);
+    }, MOVE_MS);
+    return () => window.clearTimeout(settle);
+  });
+
   const ref = useCallback((el: T | null) => {
     node.current = el;
     if (el) {

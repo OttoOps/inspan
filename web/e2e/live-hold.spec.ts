@@ -970,7 +970,7 @@ test.describe("Initiatives holds still while it is in use", () => {
     await frames(page);
     const themes = ini.locator('tr[data-init="repo:acme/themes"]');
     const short = (await themes.boundingBox())!.height;
-    await page.evaluate(() => document.styleSheets[0]!.insertRule('tr[data-init="repo:acme/themes"] > td { padding-bottom: 60px }'));
+    await page.evaluate(() => document.styleSheets[0]!.insertRule('tr[data-init="repo:acme/themes"] { padding-bottom: 63px !important }'));
     await expect.poll(async () => (await themes.boundingBox())!.height).toBeGreaterThan(short + 50);
     const tall = (await themes.boundingBox())!.height;
     const sel = 'tr[data-init="repo:acme/atlas"] .ini-go';
