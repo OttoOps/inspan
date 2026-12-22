@@ -1120,6 +1120,13 @@ impl Manager {
         usage: WorkerUse,
         gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Asked {
+        let _accepted = match &self.drain {
+            Some(drain) => match drain.admit() {
+                Some(call) => Some(call),
+                None => return Asked::refused(DecideError::unavailable("Inspan is updating. Retry shortly.")),
+            },
+            None => None,
+        };
         let Some(spec) = self.launch_spec_for(self.configured_server(cfg)) else {
             if let (Phase::Ready, Some(p)) = self.runtime().snapshot()
                 && !matches!(usage, WorkerUse::Test(_))

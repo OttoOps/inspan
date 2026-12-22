@@ -17,6 +17,8 @@ enum Phase {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pair {
+    id: String,
+    binary: String,
     target: String,
     previous: Option<String>,
     previous_hash: Option<String>,
@@ -149,6 +151,8 @@ impl Manager {
         self.check_install(&plan, &original, &cfg.device, cfg.effective_server()).await.map_err(anyhow::Error::msg)?;
         ensure!(self.load_record()? == original, "Local changed while preparing the update");
         let pair = Pair {
+            id: crate::board::random_id(),
+            binary: hash(&std::env::current_exe()?).await?,
             target: env!("CARGO_PKG_VERSION").into(),
             previous,
             previous_hash,
@@ -163,6 +167,7 @@ impl Manager {
 
     async fn activate_pair(&self, pair: &mut Pair) -> Result<()> {
         let _idle = self.take_worker_lease().await?.context("the previous worker is still running")?;
+        ensure!(hash(&std::env::current_exe()?).await? == pair.binary, "the staged host changed");
         let cfg = self.worker_config();
         ensure!(pair.settings == settings(&cfg)?, "Local settings changed after staging");
         let now = self.load_record()?;
@@ -263,4 +268,93 @@ pub async fn prepare(
     let cfg = Config::load(config)?;
     let manager = Manager::new(state.join(FOLDER)).bound(watch::channel(Arc::new(cfg)).1);
     manager.prepare_pair(active, previous, previous_hash).await
+}
+
+pub(crate) fn installed(state: &Path) -> Result<bool> {
+    let manager = Manager::new(state.join(FOLDER));
+    Ok(manager.load_record()?.active.is_some())
+}
+
+pub(crate) async fn stage(state: &Path, old: &Path, new: &Path, version: &str) -> Result<String> {
+    let dir = state.join(FOLDER);
+    if let Some(pair) = Pair::read(&dir)? {
+        ensure!(
+            !matches!(pair.phase, Phase::Deferred | Phase::Testing),
+            "start Local and complete its pending health check before installing another release"
+        );
+    }
+    let previous_hash = hash(old).await?;
+    let run = tokio::process::Command::new(new)
+        .args(["component-worker", "prepare", "--state-dir"])
+        .arg(state)
+        .arg("--config")
+        .arg(crate::config::default_path())
+        .args(["--previous", env!("CARGO_PKG_VERSION"), "--previous-hash", &previous_hash])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let status = tokio::time::timeout(Duration::from_secs(1800), run).await.context("Sidepull staging timed out")??;
+    ensure!(status.success(), "the target Inspan could not prepare Local. The current pair is unchanged");
+    let pair = Pair::read(&dir)?.context("target Inspan did not stage a worker")?;
+    ensure!(
+        pair.target == version
+            && pair.previous_hash.as_ref() == Some(&previous_hash)
+            && pair.phase == Phase::Prepared
+            && pair.binary == hash(new).await?,
+        "wrong Sidepull handoff"
+    );
+    Ok(pair.id)
+}
+
+impl crate::wf::Wf {
+    pub(crate) async fn arm_pair(&self, id: &str) -> Result<crate::auto_update::MayRestart> {
+        use crate::auto_update::MayRestart;
+        let updater = self.updater().context("no updater")?;
+        ensure!(crate::upgrade::update_lock_held(&updater.state_dir)?, "no running update");
+        let m = self.unridden().context("no Local provider")?;
+        let Some(_held) = m.try_lock().await? else { return Ok(MayRestart::Wait) };
+        let mut pair = Pair::read(&m.root)?.context("no pending pair")?;
+        ensure!(
+            pair.id == id
+                && pair.phase == Phase::Prepared
+                && pair.previous.as_deref() == Some(env!("CARGO_PKG_VERSION")),
+            "no matching handoff"
+        );
+        ensure!(
+            pair.original == m.load_record()? && pair.settings == settings(&m.worker_config())?,
+            "Local changed during staging"
+        );
+        if m.busy() || m.worker().state == WorkerState::Starting || !self.drain.hold_if_quiet() {
+            return Ok(MayRestart::Wait);
+        }
+        self.watch_update();
+        pair.active = m.owns_ready_worker();
+        pair.save(&m.root)?;
+        Ok(MayRestart::Go)
+    }
+}
+
+pub(crate) async fn wait_for_health(state: &Path, handoff: &str) -> Result<bool> {
+    let root = state.join(FOLDER);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        let pair = Pair::read(&root)?.context("missing Sidepull health result")?;
+        ensure!(pair.id == handoff, "the Sidepull handoff changed");
+        match pair.phase {
+            Phase::Healthy => return Ok(true),
+            Phase::Deferred if !pair.active => return Ok(false),
+            Phase::Failed => bail!("the new Local worker failed its decision check"),
+            _ => {}
+        }
+        ensure!(tokio::time::Instant::now() < deadline, "timed out checking the new Local worker");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+pub(crate) async fn restore(state: &Path, handoff: &str) -> Result<()> {
+    let manager = Manager::new(state.join(FOLDER));
+    let _held = manager.try_lock().await?.context("could not restore the previous worker while Local was busy")?;
+    let Some(mut pair) = Pair::read(&manager.root)? else { return Ok(()) };
+    ensure!(pair.id == handoff, "another update now owns Local");
+    pair.rollback(&manager)
 }

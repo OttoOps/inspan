@@ -305,6 +305,16 @@ struct RestartRequest {
     id: String,
 }
 
+async fn post_pair_ready(State(app): State<Arc<App>>, body: Bytes) -> Response {
+    let Ok(RestartRequest { id }) = serde_json::from_slice(&body) else {
+        return json_response(StatusCode::BAD_REQUEST, json!({"error":"missing handoff id"}));
+    };
+    match app.wf.arm_pair(&id).await {
+        Ok(answer) => json_response(StatusCode::OK, json!({"answer": answer})),
+        Err(_) => json_response(StatusCode::CONFLICT, json!({"error":"Local changed. Check again before updating."})),
+    }
+}
+
 async fn post_update_ready(State(app): State<Arc<App>>, body: Bytes) -> Response {
     let Ok(RestartRequest { id }) = serde_json::from_slice(&body) else {
         return json_response(StatusCode::BAD_REQUEST, json!({"error": "expected {\"id\": \"<update id>\"}"}));
@@ -321,6 +331,7 @@ pub fn router(app: Arc<App>, port: u16) -> Router {
         .route("/healthz", get(healthz))
         .route("/reload", post(post_reload))
         .route("/update/ready", post(post_update_ready))
+        .route("/update/pair", post(post_pair_ready))
         .route("/capabilities", get(get_capabilities))
         .route("/slots", post(post_slots))
         .route_layer(axum::middleware::from_fn(check_loopback))

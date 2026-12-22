@@ -704,6 +704,14 @@ async fn settings_guard(
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
+    let _local = if req.method() != axum::http::Method::GET && req.uri().path().starts_with("/api/settings/unridden") {
+        let Some(call) = web.app.drain.admit() else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "Inspan is updating. Retry shortly.");
+        };
+        Some(call)
+    } else {
+        None
+    };
     if kind == RequestKind::Local {
         return next.run(req).await;
     }
