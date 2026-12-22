@@ -485,11 +485,23 @@ struct RuntimeRecord {
     dir: String,
     #[serde(default = "legacy_runtime")]
     server: UnriddenServer,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, with = "absent_as_empty")]
     source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, with = "absent_as_empty")]
     uv: Option<String>,
     worker: String,
+}
+
+mod absent_as_empty {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(v.as_deref().unwrap_or(""))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+        Ok(Option::<String>::deserialize(d)?.filter(|v| !v.is_empty()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2860,7 +2872,23 @@ mod tests {
         };
         let raw = serde_json::to_value(&linked).unwrap();
         assert_eq!(raw["server"], "linked");
-        assert!(raw.get("source").is_none() && raw.get("uv").is_none());
+        assert_eq!(
+            (&raw["source"], &raw["uv"]),
+            (&serde_json::json!(""), &serde_json::json!("")),
+            "an older inspan still reads the record"
+        );
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct Before {
+            version: String,
+            commit: String,
+            flavor: Flavor,
+            dir: String,
+            source: String,
+            uv: String,
+            worker: String,
+        }
+        assert!(serde_json::from_value::<Before>(raw.clone()).is_ok(), "an older inspan reads a linked record");
         assert_eq!(serde_json::from_value::<RuntimeRecord>(raw).unwrap(), linked);
     }
 
