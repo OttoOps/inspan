@@ -168,6 +168,7 @@ function Investigate({
   current,
   inspect,
   pinned,
+  heading,
 }: {
   items: Kept<Investigation>[];
   projects: ReadonlyMap<string, ProjectLink>;
@@ -177,6 +178,7 @@ function Investigate({
   current: InspectTarget | null;
   inspect: (t: InspectTarget, from: HTMLElement) => void;
   pinned: boolean;
+  heading: HTMLElement | null;
 }) {
   const trace = useTraceOnGraph();
   const head = useId();
@@ -192,7 +194,7 @@ function Investigate({
     <>
       {pinned ? title : null}
       <section className="ini-inv" aria-labelledby={head}>
-        {pinned ? null : title}
+        {pinned ? null : heading ? createPortal(title, heading) : title}
         {asOf ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{asOf}</p> : null}
         {t3 ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{t3}</p> : null}
         <ul className="ini-inv-list">
@@ -836,6 +838,7 @@ export function Initiatives() {
       data-fit=""
       data-glance={glance ? "" : undefined}
       data-pattern={pattern}
+      style={pattern === "split" ? { gridTemplateRows: `repeat(${Math.max(invSlots.length, bodySlots.length)}, auto) auto` } : undefined}
       onFocus={track}
       onBlur={untrack}
     >
@@ -850,7 +853,7 @@ export function Initiatives() {
           {fresh}
         </p>
       ) : null}
-      <Investigate items={invSlots} projects={links} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={!!glance} />
+      <Investigate items={invSlots} projects={links} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={!!glance} heading={pattern === "split" ? slot : null} />
       {scope !== "all" ? (
         <div className="ini-scope">
           <h2 tabIndex={-1}>{SCOPE_LABEL[scope]} · {work ? work.count : selected.count}</h2>
