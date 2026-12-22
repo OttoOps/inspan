@@ -78,16 +78,24 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
   stalled: ["Busy with nothing sent for", ""],
 };
 
-function ProgressMeter({ p }: { p: InitRow["progress"] }) {
+function ProgressBar({ x }: { x: InitRow }) {
+  if (!x.total) return null;
+  const { segs, sum } = x.progress;
+  return (
+    <span className="ini-bar" aria-hidden="true">
+      {segs.map(([cls, n]) => (
+        <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} />
+      ))}
+      {x.total > sum ? <span className="g-rest" data-n={x.total - sum} style={{ flexGrow: x.total - sum }} /> : null}
+    </span>
+  );
+}
+
+function ProgressMeter({ x }: { x: InitRow }) {
+  const p = x.progress;
   return (
     <span className="ini-prog" title={p.rest ? `${p.lead} · ${p.rest}` : undefined}>
-      {p.sum && p.segs.length ? (
-        <span className="ini-bar" aria-hidden="true">
-          {p.segs.map(([cls, n]) => (
-            <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} />
-          ))}
-        </span>
-      ) : null}
+      <ProgressBar x={x} />
       <span className="ini-txt num">
         <b>{p.lead}</b>
         {p.rest ? <span className="ini-rest sr">{` · ${p.rest}`}</span> : null}
@@ -148,7 +156,7 @@ function InvCells({ x, on, inspect, trace, project }: {
         <span className="ini-inv-ref">{x.work}</span>
         {impact ? <span className="ini-inv-imp"><span> · </span>{impact}</span> : null}
       </span>
-      {project ? <span className="ini-inv-progress"><ProgressMeter p={project.row.progress} /></span> : null}
+      {project ? <span className="ini-inv-progress"><ProgressMeter x={project.row} /></span> : null}
       {ask && project ? (
         <AskLink card={ask.card} target={ask.target} text={`${ask.target} ${askWord(ask.card)}`} jump={project.jump} className="ini-inv-ask" />
       ) : null}
@@ -357,7 +365,6 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
   const details = useProjectDetails(x, onInspect, { label: x.name });
   const done = doneOf(x);
   const cap = capacityOf(x);
-  const p = x.progress;
   const sig = x.sig;
   const asks = [...(sig?.ask ? x.asks.filter((a) => a.card.id !== sig.ask) : x.asks), ...x.offers];
   const ask = asks[0];
@@ -387,13 +394,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
         <ProjectStatus x={x} />
       </td>
       <td className="ini-g-done" title={done.label}>
-        {done.bar ? (
-          <span className="ini-bar" aria-hidden="true">
-            {[...p.segs, ["g-rest", Math.max(0, (x.total ?? 0) - p.sum)] as const].map(([cls, n]) =>
-              n > 0 ? <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} /> : null,
-            )}
-          </span>
-        ) : null}
+        {done.bar ? <ProgressBar x={x} /> : null}
         <span className="ini-g-n num" aria-hidden="true">
           <b>{done.n}</b>
           {done.rest}
@@ -482,7 +483,7 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
         <ProjectStatus x={x} />
       </td>
       <td className="ini-c-prog" title={prog}>
-        <ProgressMeter p={p} />
+        <ProgressMeter x={x} />
       </td>
       <td className="ini-c-open" title={x.keys.join(", ") || undefined}>
         {keyParts(x.keys, asks).map((k, i) => (

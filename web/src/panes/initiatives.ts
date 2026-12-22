@@ -290,7 +290,9 @@ export function progressOf(g: TicketGroup, c: Counts, asks = true): Progress {
     ["g-skip", c.skipped],
   ];
   const sum = segs.reduce((a, [, n]) => a + n, 0);
-  const lead = c.total !== null ? (g.queued ? `${c.done}/${Math.max(c.total, sum)}${g.init?.progress.moreSubIssues ? "+" : ""} done` : `${c.done}/${c.total} done`) : route ? `Step ${route.step}/${route.of}` : !g.rows.length ? `${queuedCount(c)} open · ? total` : `${open.length} open`;
+  const lead = c.total !== null
+    ? `${c.done}/${Math.max(c.total, sum)}${g.init?.progress.moreSubIssues ? "+" : ""} done`
+    : route ? `Step ${route.step}/${route.of}` : !g.rows.length ? `${queuedCount(c)} open · ? total` : `${open.length} open`;
   return { lead, rest: rest.join(" · "), segs: segs.filter(([, n]) => n > 0), sum };
 }
 

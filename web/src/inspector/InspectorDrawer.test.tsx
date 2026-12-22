@@ -223,7 +223,7 @@ describe("Inspector drawer", () => {
     expect(announced()).toContain("Initiative opened: Initiative run-1.");
     expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("InitiativesInitiative run-1");
     expect(within(d).getByText("2 slots")).toBeInTheDocument();
-    expect(within(d).getByRole("region", { name: "Run progress" })).toHaveTextContent("2/5 done");
+    expect(within(d).getByRole("region", { name: "Run progress" })).toHaveTextContent("2/6 done · 1 running · 1 idle · 2 ready");
     const tix = within(d).getByRole("region", { name: /Open tickets/ });
     expect(within(tix).getAllByRole("button").map((b) => b.textContent)).toEqual(["widgets#12Ticket 12", "widgets#13Ticket 13"]);
     const prs = within(d).getByRole("region", { name: /PR chain/ });
