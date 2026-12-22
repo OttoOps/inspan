@@ -4,6 +4,7 @@
   font: 600 12px/16px var(--sans); white-space: nowrap;
 }
 .mark-ico { flex: none; width: 12px; height: 12px; }
+.mark-fresh { transition: stroke-dasharray var(--spring-move), stroke-dashoffset var(--spring-move); }
 .mark-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mark-line { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .mark-for { flex: none; color: var(--fg-2); font: 500 12px/16px var(--sans); white-space: pre; }
@@ -17,7 +18,8 @@
 
 .s-need { color: var(--need); }
 .s-fail, .s-alert { color: var(--fail); }
-.s-run, .s-ready { color: var(--fg); }
+.s-run { color: var(--blue-text); }
+.s-ready { color: var(--fg); }
 .s-wait, .s-idle, .s-pr-closed { color: var(--fg-2); font-weight: 500; }
 .s-pr-open, .s-external { color: var(--fg-2); }
 .s-launch, .s-pr-review, .s-pr-queued { color: var(--review); }
