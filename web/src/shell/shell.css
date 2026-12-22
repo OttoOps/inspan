@@ -111,9 +111,11 @@ a.hbtn { text-decoration: none; }
 .hmenu-item { gap: 10px; }
 .hmenu-item .ico { flex: none; color: var(--fg-2); }
 .hmenu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hmenu-check, .hmenu-keys { flex: none; color: var(--fg-2); font: 600 11.5px/16px var(--mono); }
-.hmenu-keys { padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--code-bg); color: var(--code-fg); }
-.hmenu-item[aria-checked="true"] .hmenu-check { color: var(--fg); }
+.hmenu-keys { flex: none; color: var(--fg-2); }
+.hmenu-check { position: relative; flex: none; width: 28px; height: 16px; box-sizing: border-box; border: 1.5px solid var(--border-strong); border-radius: var(--r-pill); }
+.hmenu-check::after { content: ""; position: absolute; top: 2px; left: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--fg-2); }
+.hmenu-item[aria-checked="true"] .hmenu-check { border-color: var(--fg); background: var(--fg); }
+.hmenu-item[aria-checked="true"] .hmenu-check::after { left: 14px; background: var(--surface); }
 
 .upd { position: relative; display: inline-flex; }
 .upd[data-empty] { position: absolute; width: 0; height: 0; overflow: hidden; }
@@ -123,8 +125,8 @@ a.hbtn { text-decoration: none; }
   width: 360px; max-width: calc(100vw - 24px);
   display: grid; gap: var(--sp-sm); padding: var(--sp-md);
   background: var(--surface); color: var(--fg);
-  border: 1px solid var(--border-strong); border-radius: var(--r-md);
-  box-shadow: var(--shadow-pop);
+  border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--lift), var(--shadow-pop);
   font: 400 13px/18px var(--sans); white-space: normal; text-align: left;
 }
 .pop p { margin: 0; }
@@ -268,6 +270,13 @@ a.hbtn { text-decoration: none; }
 .main .bench { isolation: isolate; }
 .main > .notice { margin: 20px var(--sp-xl); }
 
+.kbd {
+  display: inline-block; min-width: 20px; box-sizing: border-box; padding: 0 5px;
+  border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--fg); font: var(--w-ui) 11.5px/17px var(--mono); text-align: center; white-space: nowrap;
+}
+.kbd-chord { white-space: nowrap; word-spacing: -.35ch; }
+.kbd-join { color: var(--fg-2); font: var(--w-text) 11.5px/20px var(--sans); }
 .keys-dlg {
   width: min(480px, calc(100vw - 32px)); max-width: none; padding: var(--sp-lg);
   border: 1px solid var(--border-strong); border-radius: var(--r-md);
@@ -416,10 +425,13 @@ a.hbtn { text-decoration: none; }
   .views::after { transition: left .34s var(--ease-out), right .34s var(--ease-out); }
   .vtab, .hbtn, .t-btn, .fb-btn, .pbtn { transition: background-color .16s ease-out, color .16s ease-out, border-color .16s ease-out; }
   .main > :is(.solo, .stack, .pair) { animation: arrive .28s ease-out; }
-  .pop, .fb-pop { animation: unfold .18s var(--ease-out); }
+  .fb-pop { animation: unfold .18s var(--ease-out); }
+  .pop { transform-origin: 24px 0; animation: grow var(--spring-move); }
+  .upd-pop { transform-origin: calc(100% - 24px) 0; }
   dialog[open] { animation: dlg-in .18s var(--ease-out); }
   dialog[open]::backdrop { animation: unfold .18s var(--ease-out); }
 }
 @keyframes arrive { from { opacity: 0; } }
 @keyframes unfold { from { opacity: 0; } }
+@keyframes grow { from { opacity: 0; transform: scale(.94); } }
 @keyframes dlg-in { from { opacity: 0; translate: 0 8px; } }

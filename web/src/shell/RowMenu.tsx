@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { useBoardStore } from "../store/react";
+import { Icon } from "../layout/icons";
 import { firstRow, focusStop, openerOf as rowOpener } from "../layout/rowNav";
 import "./rowMenu.css";
 
@@ -87,6 +88,8 @@ export function placeMenu(el: HTMLElement, at: At, floor = Infinity) {
   const y = fits(Math.min(floor, vh)) || (!roomAbove && fits(vh)) ? at.y : Math.max(EDGE, at.above - r.height);
   el.style.left = `${x}px`;
   el.style.top = `${y}px`;
+  el.style.setProperty("--from-x", `${Math.round(Math.max(0, Math.min(at.x - x, r.width)))}px`);
+  el.style.setProperty("--from-y", y < at.y ? "100%" : "0%");
 }
 
 export function useMenuDismiss(open: boolean, inside: (t: EventTarget | null) => boolean, onClose: (back: boolean) => void, onMove?: () => void) {
@@ -312,6 +315,9 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
 
   return createPortal(
     <div ref={box} className="rmenu" role="menu" aria-label={shown?.label ?? spec.label} onKeyDown={key} onContextMenu={(e) => e.preventDefault()}>
+      <p className="rmenu-for" aria-hidden="true">
+        {shown?.label ?? spec.label}
+      </p>
       {items.map((it, n) => {
         if (it === "sep") return <div key={`s${n}`} className="rmenu-sep" role="separator" />;
         if (it.href && !it.disabled) {
@@ -331,7 +337,8 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
                 onClose(true);
               }}
             >
-              {it.label}
+              <span className="rmenu-t">{it.label}</span>
+              <Icon name="open" small />
             </a>
           );
         }
@@ -347,7 +354,8 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
             aria-haspopup={it.menu ? "menu" : undefined}
             onClick={() => run(it)}
           >
-            {it.label}
+            <span className="rmenu-t">{it.label}</span>
+            {it.menu ? <Icon name="chevron" small /> : null}
           </button>
         );
       })}
