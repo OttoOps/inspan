@@ -40,7 +40,7 @@ function When({ f, now }: { f: FeedEntry; now: number }) {
   );
 }
 
-function Line({ f, sub, from, lead = false, event }: { f: FeedEntry; sub: string; from?: string; lead?: boolean; event?: string | null }) {
+function Line({ f, sub, from, lead = false, event, rest = false }: { f: FeedEntry; sub: string; from?: string; lead?: boolean; event?: string | null; rest?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const text = feedHead(f.head, sub);
   const preview = event ?? (from ? updatePreview(text, lead) : text);
@@ -52,7 +52,7 @@ function Line({ f, sub, from, lead = false, event }: { f: FeedEntry; sub: string
   const repeats = label && shown.startsWith(label) && !/\w/.test(shown[label.length] ?? "");
   return (
     <RefTime at={f.iso}>
-      <div className="af-update">
+      <div className="af-update" data-rest={rest ? "" : undefined}>
         <p className="af-msg" title={plain(f.head ?? "") || undefined}>
           {label ? (
             <span className="af-act" data-activity={f.activity} title={`Activity at this update: ${phase}`}>{label}</span>
@@ -107,10 +107,11 @@ interface RowProps {
   fresh: boolean;
   latest: boolean;
   request: PlacedCard | undefined;
+  asleep: boolean;
   jump: ReturnType<typeof useAskJump>;
 }
 
-function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, jump }: RowProps) {
+function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, asleep, jump }: RowProps) {
   const { inspect } = useInspector();
   const board = useBoard((s) => s.board);
   const names = useSense()?.names;
@@ -128,13 +129,14 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
   const phase = f.kind === "note" ? activityLabel(f.activity) : null;
   const verb = lead || request || inline ? null : eventVerb(event) ?? (f.activity === "review" && phase ? "In review" : phase);
   const quiet = !!t && !!title && !lead;
-  const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} />;
+  const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} rest={!!request} />;
   const short = names?.[title];
   const at = board && t ? ticketRef(refIndex(board), t) : null;
   const who = t && g.ticket ? (
     <button
       type="button"
       className="af-who"
+      data-rest=""
       data-lone={title ? undefined : ""}
       title={ticket}
       aria-label={`Inspect ${ticket}`}
@@ -172,19 +174,20 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
     >
       <When f={f} now={now} />
       <span className="af-mk" title={at?.word}>
-        {at ? <Mark state={at.mk} word={at.word} /> : <Icon name="activity" small />}
+        {at ? <Mark state={at.mk === "need" && asleep ? "wait" : at.mk} word={at.mk === "need" && asleep ? "snoozed" : at.word} /> : <Icon name="activity" small />}
       </span>
       <div className="af-1">
         {title ? <span className="af-name">{short ? <ShortName full={title} short={short} /> : <TaskTitle text={title} />}</span> : null}
         {quiet ? null : who}
-        {verb ? <span className="af-verb">{verb}</span> : null}
+        {verb && !quiet ? <span className="af-verb">{verb}</span> : null}
         {request ? <AskLink card={request} target={ticket} jump={jump} showChoice /> : null}
         {quiet ? null : earlier}
         {inline ? line : null}
       </div>
       {quiet ? (
-        <div className="af-peek peek">
+        <div className="af-peek peek-line">
           {who}
+          {verb ? <span className="af-verb num" data-rest="">{verb}</span> : null}
           {sub && sub !== ONLY_PR ? <span className="af-sub" title={sub}>{sub}</span> : null}
           {line}
           {earlier}
@@ -220,7 +223,8 @@ export function Activity() {
   const [opened, setOpened] = usePaneMemory<readonly string[]>("activity:open", NO_OPEN);
   const [said, setSaid] = useState("");
   const jump = useAskJump(setSaid);
-  const due = useAttention()?.due;
+  const { due, snoozed } = useAttention() ?? {};
+  const asleep = useMemo(() => new Set((snoozed ?? []).map(cardThread)), [snoozed]);
   const requests = useMemo(() => {
     const byTicket = new Map<string, PlacedCard | undefined>();
     for (const card of due ?? []) {
@@ -316,6 +320,7 @@ export function Activity() {
               <Row
                 g={g}
                 request={g.ticket ? requests.get(g.ticket) : undefined}
+                asleep={!!g.ticket && asleep.has(g.ticket) && !requests.has(g.ticket)}
                 jump={jump}
                 tickets={tickets}
                 now={now}
