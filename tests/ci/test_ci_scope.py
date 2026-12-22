@@ -14,8 +14,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SCOPE = ROOT / ".github" / "scripts" / "ci_scope.py"
 RELEASE_SCOPE = ROOT / ".github" / "scripts" / "release_scope.py"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
-LINUX = ["ubuntu-latest", "ubuntu-24.04-arm"]
-EVERY = [*LINUX, "macos-15"]
 
 
 class RepoCase(unittest.TestCase):
@@ -63,7 +61,7 @@ class RepoCase(unittest.TestCase):
 
 
 class TestScope(RepoCase):
-    def run_scope(self, event: str, base: str, head: str) -> tuple[bool, bool, list[str]]:
+    def run_scope(self, event: str, base: str, head: str) -> tuple[bool, bool, bool]:
         text = subprocess.check_output(
             [sys.executable, SCOPE, base],
             cwd=self.repo,
@@ -72,7 +70,9 @@ class TestScope(RepoCase):
             stderr=subprocess.PIPE,
         )
         out = dict(line.split("=", 1) for line in text.splitlines())
-        return json.loads(out["code"]), json.loads(out["web"]), json.loads(out["os"])
+        macos = json.loads(out["macos"])
+        self.assertEqual(json.loads(out["macos_build"]), macos or event == "push")
+        return json.loads(out["code"]), json.loads(out["web"]), macos
 
     def test_backend_pr_keeps_native_checks_and_queue_checks_the_board(self) -> None:
         self.version("1.1.0")
@@ -87,11 +87,11 @@ class TestScope(RepoCase):
         ]:
             self.write(path)
         self.commit()
-        self.assertEqual(self.scope(), (True, False, LINUX))
-        self.assertEqual(self.scope("merge_group"), (True, True, LINUX))
+        self.assertEqual(self.scope(), (True, False, False))
+        self.assertEqual(self.scope("merge_group"), (True, True, False))
         self.write("src/port.rs", '#[cfg(target_os = "macos")]\n')
         self.commit()
-        self.assertEqual(self.scope(), (True, False, EVERY))
+        self.assertEqual(self.scope(), (True, False, True))
 
     def test_every_board_input_and_unknown_paths_require_both(self) -> None:
         for path in [
@@ -104,6 +104,7 @@ class TestScope(RepoCase):
             "new/input.md",
             "build.rs",
             ".github/scripts/ci_scope.py",
+            ".github/actions/macos-cross/requirements.txt",
             ".github/workflows/ci.yml",
         ]:
             with self.subTest(path=path):
@@ -111,26 +112,26 @@ class TestScope(RepoCase):
                 self.write("src/lib.rs", path)
                 self.commit()
                 mac = path == "build.rs" or path.startswith(".github/")
-                self.assertEqual(self.scope(), (True, True, EVERY if mac else LINUX))
+                self.assertEqual(self.scope(), (True, True, mac))
                 self.base = self.git("rev-parse", "HEAD")
 
     def test_native_inputs_outside_the_rust_tree(self) -> None:
-        for path, runners in [
-            ("deploy/inspan.service", LINUX),
-            ("deploy/com.ottoops.inspan.plist", EVERY),
-            ("deploy/install.sh", EVERY),
-            ("docs/evals/t3-routing/variants/W.json", LINUX),
+        for path, mac in [
+            ("deploy/inspan.service", False),
+            ("deploy/com.ottoops.inspan.plist", True),
+            ("deploy/install.sh", True),
+            ("docs/evals/t3-routing/variants/W.json", False),
         ]:
             with self.subTest(path=path):
                 self.write(path)
                 self.commit()
-                self.assertEqual(self.scope(), (True, False, runners))
+                self.assertEqual(self.scope(), (True, False, mac))
                 self.base = self.git("rev-parse", "HEAD")
 
     def test_moving_a_board_file_out_still_runs_the_board(self) -> None:
         self.git("mv", "web/board.ts", "README.md")
         self.commit()
-        self.assertEqual(self.scope(), (True, True, LINUX))
+        self.assertEqual(self.scope(), (True, True, False))
 
     def test_docs_and_release_only(self) -> None:
         for path in [
@@ -146,15 +147,15 @@ class TestScope(RepoCase):
         ]:
             self.write(path)
         self.commit()
-        self.assertEqual(self.scope(), (False, False, LINUX))
+        self.assertEqual(self.scope(), (False, False, False))
         self.base = self.git("rev-parse", "HEAD")
         self.version("1.1.0")
         self.write("CHANGELOG.md")
         self.commit()
-        self.assertEqual(self.scope(), (False, False, LINUX))
+        self.assertEqual(self.scope(), (False, False, False))
         self.write("web/index.html")
         self.commit()
-        self.assertEqual(self.scope(), (True, True, LINUX))
+        self.assertEqual(self.scope(), (True, True, False))
 
     def test_only_the_local_release_version_may_drift_in_the_fuzz_lock(self) -> None:
         def check(local: str, dep: str) -> int:
@@ -183,7 +184,7 @@ class TestScope(RepoCase):
         self.base = self.git("rev-parse", "HEAD")
         self.write("src/store.rs")
         self.commit()
-        self.assertEqual(self.scope(base=old), (True, False, LINUX))
+        self.assertEqual(self.scope(base=old), (True, False, False))
 
     def test_release_and_ci_require_the_same_merge_parents(self) -> None:
         self.write("src/port\nname.rs", '#[cfg(target_os = "macos")]\n')
@@ -191,7 +192,7 @@ class TestScope(RepoCase):
         head = self.git("rev-parse", "HEAD")
         self.git("checkout", "--detach", "-q", self.base)
         self.git("merge", "--no-gpg-sign", "--no-ff", "--no-edit", "-q", head)
-        self.assertEqual(self.run_scope("pull_request", "", head), (True, False, EVERY))
+        self.assertEqual(self.run_scope("pull_request", "", head), (True, False, True))
         base = subprocess.check_output(
             [sys.executable, SCOPE, "--pr-base"], cwd=self.repo, env={**os.environ, "PR_HEAD": head}, text=True
         )
@@ -202,10 +203,10 @@ class TestScope(RepoCase):
     def test_push_missing_base_empty_diff_and_bad_diff(self) -> None:
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_scope("pull_request", self.base, self.base)
-        self.assertEqual(self.scope("merge_group"), (True, True, EVERY))
+        self.assertEqual(self.scope("merge_group"), (True, True, True))
         self.base = ""
-        self.assertEqual(self.scope("push"), (True, True, LINUX))
-        self.assertEqual(self.scope("merge_group"), (True, True, EVERY))
+        self.assertEqual(self.scope("push"), (True, True, False))
+        self.assertEqual(self.scope("merge_group"), (True, True, True))
         self.base = "missing"
         with self.assertRaises(subprocess.CalledProcessError):
             self.scope("merge_group")
@@ -249,7 +250,7 @@ class TestReleaseScope(RepoCase):
             ("Cargo.lock", '[[package]]\nname = "inspan"\nversion = "1.0.0"\n\n[[package]]\nname = "a"\n', False),
             ("build.rs", "fn main() {}\n", True),
             (".github/workflows/release.yml", "name: release\n", True),
-            (".github/scripts/release_scope.py", "changed\n", False),
+            (".github/scripts/release_scope.py", "changed\n", True),
             ("src/arch.rs", '#[cfg(target_arch = "aarch64")]\n', False),
             ("src/env.rs", '#[cfg(target_env = "musl")]\n', False),
             ("src/feature.rs", '#[cfg(target_feature = "crt-static")]\n', False),
@@ -302,26 +303,35 @@ class TestRequiredCheck(unittest.TestCase):
                 == 0
             )
 
-        for native, board in [(False, False), (True, False), (True, True)]:
+        def selected(native: bool, board: bool, compiled: bool, mac: bool) -> dict[str, str]:
             env = {"CHANGES": "success", "CODE": json.dumps(native), "WEB_CHANGED": json.dumps(board)}
-            for name in ("BUNDLE", "LINT", "PLATFORM", "SENTINEL"):
-                env[name] = "success" if native else "skipped"
-            for name in ("WEB", "E2E"):
-                env[name] = "success" if board else "skipped"
+            env |= {"MACOS_BUILD_NEEDED": json.dumps(compiled), "MACOS_NEEDED": json.dumps(mac)}
+            for needed, names in [
+                (native, ("BUNDLE", "LINT", "PLATFORM", "SENTINEL")),
+                (board, ("WEB", "E2E")),
+                (compiled, ("MACOS_LINT", "MACOS_BUILD")),
+                (mac, ("MACOS",)),
+            ]:
+                env |= dict.fromkeys(names, "success" if needed else "skipped")
+            return env
+
+        for selection in [
+            (False, False, False, False),
+            (True, False, False, False),
+            (True, True, False, False),
+            (True, True, True, False),
+            (True, False, True, True),
+            (True, True, True, True),
+        ]:
+            env = selected(*selection)
             self.assertTrue(passes(**env), env)
             for key, value in env.items():
                 for wrong in {"", "cancelled", "failure", "skipped", "success"} - {value}:
                     self.assertFalse(passes(**{**env, key: wrong}), (env, key, wrong))
-        self.assertFalse(
-            passes(
-                CHANGES="success",
-                CODE="false",
-                WEB_CHANGED="true",
-                BUNDLE="skipped",
-                LINT="skipped",
-                PLATFORM="skipped",
-                SENTINEL="skipped",
-                WEB="success",
-                E2E="success",
-            )
-        )
+        for impossible in [
+            (False, True, False, False),
+            (True, True, False, True),
+            (False, False, True, False),
+            (False, False, True, True),
+        ]:
+            self.assertFalse(passes(**selected(*impossible)), impossible)
