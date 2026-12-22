@@ -32,7 +32,7 @@ function models(over: Partial<ModelsData> = {}): ModelsData {
       { name: "mix", mixed: true, strategy: "least-used", members: [{ instanceId: "claude-1", model: "opus", effort: "high" }, { instanceId: "codex-1", model: "gpt" }] },
     ],
     ticket: { mode: "model", instanceId: "claude-1", model: "opus", effort: "high", source: "default" },
-    worker: { mode: "pool", pool: "fast", source: "user" },
+    worker: { mode: "pool", pool: "fast", source: "user", members: [{ instanceId: "claude-1", model: "opus", effort: "high", status: "ready" }, { instanceId: "claude-1", model: "opus", effort: "high", status: "ready" }] },
     ask: { mode: "model", instanceId: "codex-1", model: "gpt", source: "board" },
     repoOverrides: [{ projectId: "p1", title: "widgets", repo: "acme/widgets", mode: "model", instanceId: "codex-1", model: "gpt", source: "repo" }],
     workerRepoOverrides: [],
@@ -126,6 +126,25 @@ describe("ModelPickers", () => {
     await user.click(within(diff).getByRole("button", { name: "Discard" }));
     expect(within(sec("Ticket launches")).queryByRole("region", { name: "Unsaved change" })).toBeNull();
     expect(sel("Ticket launches", "Instance").value).toBe("claude-1");
+    expect(btn("Ticket launches", "Done")).toHaveFocus();
+  });
+
+  it("keeps keyboard focus in the row after a save, and Done puts a failed save away", async () => {
+    const user = userEvent.setup();
+    const putModel = vi.fn(async () => json(models({ modelsRev: 2 })));
+    await setup({}, { putModel });
+    await openPicker(user, "Ticket launches");
+    await user.selectOptions(sel("Ticket launches", "Effort"), "low");
+    act(() => btn("Ticket launches", "Save ticket model").focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(btn("Ticket launches", "Done")).toHaveFocus());
+
+    putModel.mockRejectedValueOnce(new Error("refused"));
+    await user.click(btn("Ticket launches", "Save ticket model"));
+    expect(await within(sec("Ticket launches")).findByText("refused")).toBeVisible();
+    await user.click(btn("Ticket launches", "Done"));
+    expect(btn("Ticket launches", "Change")).toHaveAttribute("aria-expanded", "false");
+    expect(within(sec("Ticket launches")).queryByText("refused")).toBeNull();
   });
 
   it("cascades the instance to its models and the model to its efforts", async () => {

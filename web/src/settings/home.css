@@ -67,6 +67,15 @@
 .conf-personal-v { margin-left: auto; color: var(--fg); font-weight: 600; font-size: 13px; }
 .conf-personal-tile > .ico { flex: none; align-self: center; transform: rotate(-90deg); color: var(--fg-2); }
 
+@container (max-width: 539px) {
+  .conf-launch-list { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .conf-launch-row { gap: 2px 12px; }
+  .conf-launch-model { grid-area: 2 / 1 / auto / -1; }
+  .conf-personal-tile { flex-direction: column; align-items: start; position: relative; gap: 2px; }
+  .conf-personal-tile > .conf-personal-v { margin-left: 0; }
+  .conf-personal-tile > .ico { position: absolute; right: 10px; top: 50%; translate: 0 -50%; }
+}
+
 @media (hover: hover) {
   .conf-destination:hover { background: var(--surface-hover); }
   .conf-personal-tile:hover { background: var(--surface-hover); }

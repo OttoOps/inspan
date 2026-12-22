@@ -167,7 +167,7 @@
 .md-pill[data-kind="unset"] .mark-ico { color: var(--need-mark); }
 .md-pill:is([data-kind="limited"], [data-kind="broken"]) { color: var(--fail); background: var(--red-bg); border: 1px solid var(--red-bd); }
 .md-pill:is([data-kind="limited"], [data-kind="broken"]) .mark-ico { color: var(--fail-mark); }
-.md-pill:is([data-kind="unknown"], [data-kind="loading"]) { color: var(--fg-2); background: var(--code-bg); }
+.md-pill:is([data-kind="unknown"], [data-kind="unchecked"], [data-kind="loading"]) { color: var(--fg-2); background: var(--code-bg); }
 
 .md-meter { flex: none; width: 48px; height: 8px; display: block; overflow: visible; }
 .md-meter-track { fill: var(--track-line); }
@@ -210,7 +210,6 @@
 .md-diff-now { color: var(--fg); font-weight: 650; overflow-wrap: anywhere; }
 
 @container (min-width: 540px) {
-  #settings-pickers .conf-jumps { display: none; }
   .md-drawer .md-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--sp-md); }
   .md-drawer .md-grid { gap: var(--sp-md); }
   .md-drawer .md-fields > .meta { align-self: end; padding-block: 6px; }

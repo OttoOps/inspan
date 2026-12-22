@@ -279,7 +279,7 @@ test("finds a nested reviewer, preserves edits and clears search before closing 
 test("can compare all saved launch choices and jump to the worker without dropping a draft", async ({ page, isMobile }) => {
   const sent = await serve(page);
   const pool = { name: "primary", model: "gpt-5", effort: "high", driver: "codex", members: [{ instanceId: "codex-a" }] };
-  const workerModel = { mode: "pool", pool: pool.name, model: pool.model, effort: pool.effort, source: "user" };
+  const workerModel = { mode: "pool", pool: pool.name, model: pool.model, effort: pool.effort, source: "user", members: [{ instanceId: "codex-a", status: "ready" }] };
   await page.route(/\/api\/models$/, (r) => r.fulfill({ json: { ...MODELS, pools: [pool], worker: workerModel } }));
   await page.goto("./");
   await fromMenu(page, "Settings");

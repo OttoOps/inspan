@@ -1,8 +1,6 @@
 import { Icon } from "../layout/icons";
 import { formatModelChoice } from "../launch/refs";
 import { Glyph } from "../panes/Mark";
-import { routingOf } from "../shell/routing";
-import { useBoard } from "../store/react";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { SKIN_WORD } from "../theme/prefs";
 import { CONF_GROUPS, errorWords, getAt, isObj, type Section } from "./conf";
@@ -35,18 +33,16 @@ function queueLabel(m: ConfModel) {
 
 function gauges(r: SlotReadiness) {
   const all = r.isPool ? r.poolPips : [{ id: r.slot, name: "", usageLeft: r.usageLeft, reserve: r.reserve, kind: r.kind }];
-  return all.flatMap((g) => (g.usageLeft === null ? [] : [{ ...g, usageLeft: g.usageLeft }])).slice(0, 3);
+  return all.flatMap((g) => (g.usageLeft === null ? [] : [{ ...g, usageLeft: g.usageLeft }]));
 }
 
 export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }: Props) {
   const prefs = useOptionalPrefs()?.prefs;
-  const rawRouting = useBoard((s) => s.board?.routing);
   const mode = prefs ? { dark: "Dark", light: "Light", system: "System" }[prefs.theme] : "";
   const layout = prefs ? SKIN_WORD[prefs.skin] : "";
   const queue = queueLabel(m);
   const models = asModelsData(m.models);
-  const routing = routingOf(rawRouting, models?.instanceLabels);
-  const slots = SLOTS.map((slot) => slotReadiness(models, slot, routing));
+  const slots = SLOTS.map((slot) => slotReadiness(models, slot));
   const lead = launchLead(slots, models);
   const launchHint = m.modelsError
     ? "Unavailable"
@@ -151,9 +147,10 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
           {SLOTS.map((slot, i) => {
             const item = SHORTCUTS[slot];
             const r = slots[i]!;
+            const meters = m.modelsError ? [] : gauges(r);
             const value = m.modelsError
               ? "Unavailable"
-              : models?.[slot]?.error
+              : models?.[slot]?.error && r.kind === "broken"
                 ? "Check model"
                 : models
                   ? r.kind === "unset" ? r.detail : formatModelChoice(models[slot], models)
@@ -163,7 +160,7 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
                 <span className="conf-launch-name">{item.label}</span>{" "}
                 <span className="conf-destination-hint conf-launch-model"><bdi>{value}</bdi></span>
                 <span className="conf-launch-meter">
-                  {gauges(r).map((g) => (
+                  {meters.slice(0, 3).map((g) => (
                     <span key={g.id} data-kind={g.kind} title={g.name || undefined}>
                       <UsageGauge usageLeft={g.usageLeft} reserve={g.reserve} kind={g.kind} />
                       {g.name && <span className="sr">{`${g.name} `}</span>}
@@ -171,10 +168,15 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
                       <span className="sr"> left </span>
                     </span>
                   ))}
+                  {meters.length > 3 && <span>{`+${meters.length - 3} more`}</span>}
                 </span>
-                <span className="md-pill conf-launch-pill" data-kind={r.kind}>
-                  <Glyph state={r.mark} />
-                  <span>{r.badge}</span>
+                <span className="conf-launch-pill">
+                  {!m.modelsError && (
+                    <span className="md-pill" data-kind={r.kind}>
+                      <Glyph state={r.mark} />
+                      <span>{r.badge}</span>
+                    </span>
+                  )}
                 </span>
                 <Icon name="chevron" />
               </button>
