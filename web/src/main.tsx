@@ -6,6 +6,7 @@ import { isLoopbackHost, readCsrfToken } from "./api/csrf";
 import { createHttpClient } from "./api/http";
 import { createLayoutClient } from "./api/layouts";
 import { createOpenVsxClient, createThemeClient, createThemeSessionClient } from "./api/themes";
+import { watchPeeks } from "./layout/intent";
 import { App, InspectorDrawer, Workbench } from "./shell/App";
 import { initialView } from "./shell/views";
 import { browserEventSource } from "./store/eventSource";
@@ -51,6 +52,7 @@ window.addEventListener(
   },
   { once: true },
 );
+watchPeeks();
 createRoot(root).render(
   <StrictMode>
     <BoardStoreProvider store={store}>
