@@ -313,6 +313,16 @@ describe("Full message from the drawer", () => {
     expect(call).toHaveTextContent("Run the migrations right after.");
   });
 
+  it("shows the body's own merge target when it is not the card's", async () => {
+    for (const ask of ["Merge PR #99 at bbbbbbb?", "Merge acme/other#81 at bbbbbbb?", "Merge main at bbbbbbb?"]) {
+      const dialog = await openMessage([card()], `Ran the suite.\n\n**ACTION NEEDED:** ${ask}`);
+      expect(within(dialog).getByRole("region", { name: "Your call" })).toHaveTextContent(ask);
+      cleanup();
+    }
+    const same = await openMessage([card()], "Ran the suite.\n\n**ACTION NEEDED:** Merge [[pr:acme/widgets#81]] at bbbbbbb?");
+    expect(within(same).getByRole("region", { name: "Your call" })).toHaveTextContent(/Merge PR acme\/widgets#81\?\s*Head bbbbbbb/);
+  });
+
   it("keeps a claim of green checks unless GitHub agrees", async () => {
     const at = (checks: string) => [ticket(12, { pr: pr(81, { verdict: "ready", readiness: { checks, mergeStateStatus: "CLEAN" } }) })];
     const gate = card({ ticket: "th-12", text: "Merge PR #81 at d4db97c? Checks are green." });
