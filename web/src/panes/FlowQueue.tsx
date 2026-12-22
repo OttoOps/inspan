@@ -1,5 +1,6 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { BlockedIssue } from "../api/generated/BlockedIssue";
+import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
@@ -581,6 +582,8 @@ function Placeholder({ failed }: { failed: boolean }) {
   );
 }
 
+const otherCap = (c: FlowCapacity) => c.heldBy === "execution" || c.heldBy === "tickets";
+
 function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
   const open = (v.runs ?? []).filter(runOpen).length;
@@ -596,7 +599,7 @@ function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
         <p className="fq-cap-line num">{live ? "" : "Last read · "}{slotsLine(v)}</p>
         <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
         <p>{LAUNCH_SAYS[v.launch || "ask"]}</p>
-        {cap.heldBy !== "execution" && cap.heldBy !== "tickets" ? <p>{heldSays(cap)}</p> : null}
+        {live && otherCap(cap) ? null : <p>{heldSays(cap)}</p>}
         <p>Tickets for issues in the flow, and flow launches, use flow slots. Paused tickets free theirs. Workers also need execution slots.</p>
         {v.running.length ? (
           <ul aria-label="Flow tickets, including paused">
@@ -669,6 +672,7 @@ export function FlowQueue() {
     return { ready, blocked, skipped };
   }, [v, waitOf]);
   const live = useSteady(read.live, PRESS_ONLY);
+  const launch = useSteady(fresh?.launch, PRESS_ONLY);
   const slotsNow = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live]);
   const slots = useSteady(slotsNow, PRESS_ONLY);
   const canSet = !!settings && settings.access !== "models";
@@ -819,7 +823,7 @@ export function FlowQueue() {
   const toggle = (k: "blocked" | "skipped") => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const cap = capacityOf(v);
   const waits = readyRows.map((r) => r.wait);
-  const upNext = nextUp(v.queue);
+  const upNext = nextUp(v);
   const readyShare = sharedWait(waits);
   const unknown = waits.length >= SHARE_MIN && waits.every(w => !w);
   const setting = sharedSetting(waits);
@@ -867,7 +871,7 @@ export function FlowQueue() {
       <div className="fq-cap" data-part="capacity">
         {ctl}
         <SlotDetails v={v} live={live} />
-        {cap.heldBy === "execution" || cap.heldBy === "tickets" ? <p className="meta">{heldSays(cap)}</p> : null}
+        {live && otherCap(cap) ? <p className="meta">{heldSays(cap)}</p> : null}
         <p className={`meta${filter.on ? "" : " sr"}`} data-part="scope">
           {scopeLine(v, filter.on, readyRows.length)}
         </p>
@@ -882,7 +886,7 @@ export function FlowQueue() {
           <div className="fq-ready-head">
             <h3 className="fq-h" id="fq-ready-h">
               <Mark state="pr-green" word="Ready" />
-              <span className="fq-why meta">{unknown && !filter.on ? `${waits.length} · Wait reasons unknown` : readyWhy(v.queue)}</span>
+              <span className="fq-why meta">{unknown && !filter.on ? `${waits.length} · Wait reasons unknown` : readyWhy(rows.ready)}</span>
               {filter.on ? <span className="fq-hn num">{filter.count(readyRows.length, v.queue.length)}</span> : null}
             </h3>
             {unknown && filter.on ? (
@@ -899,7 +903,7 @@ export function FlowQueue() {
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (
-                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} first={r.i !== upNext ? undefined : live ? "live" : "stale"} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
+                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} first={r.i !== upNext ? undefined : live && launch !== "off" ? "live" : "stale"} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} sharedAction={!!setting} said={unknown || (!!readyShare && waitKey(r.wait) === readyShare.key)} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
           ) : filter.on && v.queue.length ? (

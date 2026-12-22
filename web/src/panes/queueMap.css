@@ -415,8 +415,8 @@ button.qp-node:hover { background: var(--surface-hover); }
 .qp-reset { min-height: 24px; padding-inline: 8px; }
 
 @media (min-width: 1024px) {
-  .stack .ql[data-map] .ql-answer[data-echo="short"] [data-jump-count="waiting"] { display: none; }
-  .stack .ql[data-map] .ql-answer[data-echo]:not(:has([data-jump-count="runs"], [data-act="routing"])):is([data-echo="short"], :not(:has([data-jump-count="waiting"]))) {
+  .stack .ql[data-map] .ql-answer[data-echo="short"] [data-jump-count="waiting"]:not(:focus-within) { display: none; }
+  .stack .ql[data-map] .ql-answer[data-echo]:not(:focus-within, :has([data-jump-count="runs"], [data-act="routing"])):is([data-echo="short"], :not(:has([data-jump-count="waiting"]))) {
     position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%);
     > :not(.ql-main) { display: none; }
   }
