@@ -90,13 +90,13 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
   &[data-dragging]:not([data-leaving]) { transition: none; }
 }
 .app:has(.phone-bar) :is(.cmp, .insp) { overflow: hidden; }
-.app:has(.phone-bar) :is(.cmp, .insp)[data-leaving] { translate: 0 100%; }
+.app:has(.phone-bar) :is(.phone-sheet, .cmp, .insp)[data-leaving] { opacity: 1; translate: 0 100%; transition: translate var(--spring-move); }
 .app:has(.phone-bar) .insp { height: min(80dvh, 740px); }
 .app:has(.phone-bar) .cmp { max-height: min(80dvh, var(--phone-height, 100dvh) - env(safe-area-inset-top, 0px) - 8px); }
 .app:has(.phone-bar) .cmp-body { flex: 0 1 auto; }
 .app:has(.phone-bar) :is(.cmp button, .insp-top button, .insp-btn) { min-height: 44px; min-width: 44px; }
 .app:has(.phone-bar) :is(.cmp, .insp) :is(input, select, textarea) { font-size: 16px; }
-.phone-sheet::backdrop { background: rgb(6 9 14 / 0.55); }
+.phone-sheet::backdrop { background: rgb(6 9 14 / 0.55); transition: opacity var(--spring-move); }
 .phone-grip, .app:has(.phone-bar) :is(.cmp-top, .insp-top) {
   position: relative; padding-top: 12px; touch-action: none; cursor: grab;
   &::before {
@@ -136,6 +136,7 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
   & .fb-pop { position: static; width: 100%; box-shadow: none; max-height: min(40dvh, var(--phone-height, 100dvh) * .55); }
   & .fb-facets { min-width: 0; max-width: 100%; gap: 6px; }
   & .fb-facet:has(.fb-pop:not([hidden])) { flex-basis: 100%; }
+  &:has(.fb-pop:not([hidden], [data-leaving])) .fb-pop[data-leaving] { display: none; }
 }
 @media (max-height: 640px) {
   .phone-readings { padding-block: 1px; }

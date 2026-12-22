@@ -32,22 +32,25 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
       drag.sheet.toggleAttribute("data-dragging", true);
       drag.sheet.style.setProperty("--drag", `${Math.max(0, e.clientY - drag.y)}px`);
     };
+    const letGo = () => {
+      drag?.sheet.toggleAttribute("data-dragging", false);
+      drag?.sheet.style.removeProperty("--drag");
+      drag = null;
+    };
     const end = (e: PointerEvent) => {
       if (!drag || drag.id !== e.pointerId) return;
       const { sheet, y } = drag;
-      drag = null;
       const dy = Math.max(0, e.clientY - y);
       const far = e.type === "pointerup" && dy > Math.min(sheet.clientHeight / 3, 96);
-      sheet.toggleAttribute("data-dragging", false);
-      sheet.style.removeProperty("--drag");
+      letGo();
       if (!far) return;
-      if (sheet instanceof HTMLDialogElement) sheet.close();
-      else sheet.querySelector<HTMLButtonElement>(".cmp-top .cmp-x, .insp-top [aria-label='Close details']")?.click();
+      sheet.querySelector<HTMLButtonElement>(".phone-grip button, .cmp-top .cmp-x, .insp-top [aria-label='Close details']")?.click();
     };
     app.addEventListener("pointerdown", down);
     app.addEventListener("pointermove", track);
     app.addEventListener("pointerup", end);
     app.addEventListener("pointercancel", end);
+    app.addEventListener("keydown", letGo, true);
     return () => {
       watch?.disconnect();
       vv?.removeEventListener("resize", measure);
@@ -56,6 +59,7 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
       app.removeEventListener("pointermove", track);
       app.removeEventListener("pointerup", end);
       app.removeEventListener("pointercancel", end);
+      app.removeEventListener("keydown", letGo, true);
       for (const key of ["--phone-height", "--phone-bottom", "--phone-bar-height"]) app.style.removeProperty(key);
     };
   }, [bar]);
