@@ -348,10 +348,14 @@ impl UpdateJob {
         if automatic || crate::github_app::token_in_env() {
             args.push("--strict-provenance".to_string());
         }
-        let env = PASSED_ENV
+        let mut env: Vec<(String, String)> = PASSED_ENV
             .iter()
             .filter_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()).map(|v| (k.to_string(), v)))
             .collect();
+        if automatic {
+            // Empty values hide a token that systemd or launchd itself would hand to the job.
+            env.extend(crate::github_app::TOKENS.map(|k| (k.to_string(), String::new())));
+        }
         UpdateJob { exe, args, env, state_dir, cwd: std::env::current_dir().ok(), automatic }
     }
 

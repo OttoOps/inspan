@@ -38,6 +38,12 @@ pub enum MayRestart {
     Cancel,
 }
 
+enum Next {
+    Look,
+    WaitForLookup,
+    Follow(Version),
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     found: watch::Sender<Option<Version>>,
@@ -187,35 +193,38 @@ impl Wf {
     pub(crate) async fn install_releases(&self) {
         let mut config = self.config_changes();
         let mut found = self.auto.found.subscribe();
-        let mut look = true;
+        let mut next = Next::Look;
         loop {
             if config.wait_for(|c| c.installs_releases()).await.is_err() {
                 return;
             }
-            let next = tokio::select! {
+            let install = tokio::select! {
                 biased;
                 off = config.wait_for(|c| !c.installs_releases()) => match off {
                     Ok(_) => None,
                     Err(_) => return,
                 },
-                v = self.next_install(&mut found, look) => Some(v),
+                v = self.next_install(&mut found, next) => Some(v),
             };
-            look = match next {
-                Some(v) => self.install(&v).await,
+            next = match install {
+                Some(v) => self.install(v).await,
                 None => {
                     if matches!(*locked(&self.auto.shown), Some((_, AutoUpdate::Waiting))) {
                         tracing::info!("the waiting automatic update was cancelled: automatic updates are off");
                     }
                     self.show_automatic(None);
-                    true
+                    Next::Look
                 }
             };
         }
     }
 
-    async fn next_install(&self, found: &mut watch::Receiver<Option<Version>>, look: bool) -> Version {
-        if !look {
-            next_lookup(found).await;
+    async fn next_install(&self, found: &mut watch::Receiver<Option<Version>>, next: Next) -> Version {
+        let mut started = None;
+        match next {
+            Next::Look => {}
+            Next::WaitForLookup => next_lookup(found).await,
+            Next::Follow(v) => started = Some(v),
         }
         loop {
             let latest = found.borrow_and_update().clone().filter(|v| *v > Version::current());
@@ -224,7 +233,8 @@ impl Wf {
                 next_lookup(found).await;
                 continue;
             };
-            if let Some(why) = self.no_automatic_install(&v).await {
+            let follow = started.take().filter(|s| *s == v).map(|_| AutoUpdate::Tried);
+            if let Some(why) = self.no_automatic_install(&v).await.or(follow) {
                 let tried = why == AutoUpdate::Tried;
                 self.show_automatic(Some((v.clone(), why)));
                 let recheck = async {
@@ -297,20 +307,20 @@ impl Wf {
         }
     }
 
-    async fn install(&self, v: &Version) -> bool {
-        match self.start(Some(v)).await.map_err(|e| *e) {
+    async fn install(&self, v: Version) -> Next {
+        match self.start(Some(&v)).await.map_err(|e| *e) {
             Ok(_) => {
                 tracing::info!(version = %v, "started an automatic update (autoUpdate)");
-                true
+                Next::Follow(v)
             }
             Err(StartRefused::Busy(_)) => {
                 tokio::time::sleep(RETRY).await;
-                true
+                Next::Look
             }
-            Err(StartRefused::Unavailable) => false,
+            Err(StartRefused::Unavailable) => Next::WaitForLookup,
             Err(StartRefused::Failed(why, _)) => {
                 tracing::warn!(version = %v, "the automatic update did not start: {why}");
-                false
+                Next::WaitForLookup
             }
         }
     }
@@ -338,11 +348,15 @@ mod tests {
         jobs: Mutex<Vec<UpdateJob>>,
         unavailable: Option<&'static str>,
         cannot_verify: Mutex<Option<&'static str>>,
+        calls_off: Option<&'static str>,
     }
 
     impl Launcher for Fakes {
         fn launch<'a>(&'a self, job: &'a UpdateJob) -> BoxFuture<'a, Result<()>> {
             locked(&self.jobs).push(job.clone());
+            if let Some(why) = self.calls_off {
+                called_off(&job.state_dir, "99.0.0", why);
+            }
             Box::pin(async { Ok(()) })
         }
 
@@ -353,6 +367,13 @@ mod tests {
         fn cannot_verify(&self) -> BoxFuture<'_, Option<String>> {
             Box::pin(async { locked(&self.cannot_verify).map(String::from) })
         }
+    }
+
+    fn called_off(dir: &Path, found: &str, why: &str) {
+        forget(dir, &v(found)).unwrap();
+        let mut p = read_progress(dir).unwrap();
+        (p.to, p.note, p.stage) = (Some(found.into()), Some(why.into()), UpdateStage::Cancelled);
+        write_progress(dir, &p).unwrap();
     }
 
     struct Source {
@@ -467,6 +488,9 @@ mod tests {
         s.until("installed", |s| s.jobs() == 1).await;
         assert!(locked(&s.launcher.jobs)[0].automatic);
         assert!(locked(&s.launcher.jobs)[0].args.contains(&"--strict-provenance".to_string()));
+        for token in crate::github_app::TOKENS {
+            assert!(locked(&s.launcher.jobs)[0].env.contains(&(token.to_string(), String::new())));
+        }
         let p = read_progress(dir.path()).unwrap();
         assert_eq!((p.stage, p.to.as_deref(), p.automatic), (UpdateStage::Started, Some("99.0.0"), true));
         assert!(was_tried(dir.path(), &v("99.0.0")).unwrap());
@@ -594,10 +618,7 @@ mod tests {
             let s = Service::start(&source, dir.path(), settings(true, true), Fakes::default());
             s.until("installed", |s| s.jobs() == 1).await;
             settle_attempt(dir.path(), Some(&v("99.0.0")), &v(found), &Version::current()).unwrap();
-            forget(dir.path(), &v(found)).unwrap();
-            let mut p = read_progress(dir.path()).unwrap();
-            (p.to, p.note, p.stage) = (Some(found.into()), Some("gh lost its login".into()), UpdateStage::Cancelled);
-            write_progress(dir.path(), &p).unwrap();
+            called_off(dir.path(), found, "gh lost its login");
             s.until("unavailable", |s| s.automatic()["state"] == "unavailable").await;
             assert_eq!(s.automatic()["reason"], "gh lost its login");
             s.until("started again without another lookup", |s| s.jobs() == 2).await;
@@ -605,6 +626,15 @@ mod tests {
             s.stays_at(2).await;
             forget(dir.path(), &v("99.0.0")).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn an_update_called_off_before_the_service_looks_at_it_is_not_started_again_at_once() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        let launcher = Fakes { calls_off: Some("gh lost its login"), ..Fakes::default() };
+        let s = Service::start(&source, dir.path(), settings(true, true), launcher);
+        s.until("unavailable", |s| s.automatic()["state"] == "unavailable").await;
+        assert_eq!(s.automatic()["reason"], "gh lost its login");
     }
 
     #[tokio::test]
@@ -628,6 +658,7 @@ mod tests {
         s.until("unavailable", |s| s.automatic()["state"] == "unavailable").await;
         assert!(!s.wf.start_update().await.unwrap().automatic);
         assert_eq!(s.jobs(), 1);
+        assert!(!locked(&s.launcher.jobs)[0].env.iter().any(|(k, _)| crate::github_app::TOKENS.contains(&k.as_str())));
     }
 
     #[tokio::test]
