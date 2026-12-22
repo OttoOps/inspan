@@ -40,7 +40,7 @@ export function Checks({ checks }: { checks: readonly Check[] }) {
 
 const CELLS = 16;
 
-export function BehindLine({ behind }: { behind: Behind }) {
+export function BehindLine({ behind, broken }: { behind: Behind; broken: boolean }) {
   const { name, done, total, open, holds, heldHere } = behind;
   const left = total === null ? 0 : Math.max(0, total - done);
   const cells = total !== null && total <= CELLS ? Array.from({ length: total }, (_, i) => (i < done ? "done" : i === done ? "here" : i <= done + heldHere ? "held" : "left")) : [];
@@ -49,7 +49,7 @@ export function BehindLine({ behind }: { behind: Behind }) {
       {holds ? <b className="dc-holds num">Holds up {holds}</b> : null}
       {name ? <span className="dc-line">{name}</span> : null}
       {cells.length ? (
-        <span className="dc-cells" aria-hidden="true">
+        <span className="dc-cells" data-tone={broken ? "fail" : undefined} aria-hidden="true">
           {cells.map((c, i) => <i key={i} data-cell={c} />)}
         </span>
       ) : null}

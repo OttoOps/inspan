@@ -1591,7 +1591,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ) : null}
         {group ? <CauseLine group={group} /> : null}
         <span className="nc-quick" data-short={shortTools ? "" : undefined}>
-          {behind && brief ? <BehindLine behind={behind} /> : null}
+          {behind && brief ? <BehindLine behind={behind} broken={isFail(card)} /> : null}
           <IconButton icon="message" label={phoneTools ? "Read" : "Full message"} name={phoneTools ? "Read full message" : "Open full message"} className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {link ? (
             <IconTip<HTMLAnchorElement> icon="open" label={shortTools ? "Thread" : threadText} name={threadName} tip={threadText} className="nc-btn nc-quiet nc-thr" render={({ "aria-label": aria, ...t }) => <ThreadLink {...t} href={link} label={aria} />} />
