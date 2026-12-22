@@ -66,7 +66,9 @@ the remote board after a restart. The board's
 `/api/settings/pools`, `/api/settings/workflow` and `/api/settings/unridden`,
 therefore answer only two
 kinds of request, for reads and writes alike. `POST /api/update`, which
-installs a new release and restarts the service, answers the same two:
+installs a new release and restarts the service, and
+`POST /api/update/offer/dismiss`, which ends the board's offer of automatic
+updates for every browser, answer the same two:
 
 - a direct loopback request;
 - a remote request in `board.remote.mode: "tailscale"` that passed the
@@ -218,7 +220,9 @@ scratch-thread read-only guard as `/mcp`.
     when the host's Tailscale login cannot be read, as that section explains.
   - `POST /api/update` answers a remote request only from the Tailscale
     owner, as the settings routes do, so a remote viewer cannot update or
-    restart the service.
+    restart the service. `POST /api/update/offer/dismiss` follows the same
+    rule, so a remote viewer cannot answer the automatic updates offer for
+    the owner.
   - `POST /api/open` is strictly loopback-only: authenticated remote requests
     receive 403, while unauthenticated or disallowed remote requests receive
     the usual 401/403 guard refusal, so remote clients cannot trigger desktop

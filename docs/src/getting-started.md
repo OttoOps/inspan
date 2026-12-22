@@ -351,7 +351,8 @@ Setting `CI` also disables them.
 
 To install new releases without being asked, set `autoUpdate` to `true`, or
 turn on **Install new releases automatically** in the board's Runtime
-settings. The service then runs the same update by itself once no tool calls
+settings. A board that can update itself also
+[offers this once](board.md#the-one-time-offer). The service then runs the same update by itself once no tool calls
 are running, and restarts. It needs an install that `inspan update` can
 restart, and `gh` 2.49 or later, signed in with `gh auth login` or through the
 [GitHub App](github-app.md), so it can check each release's build provenance.
