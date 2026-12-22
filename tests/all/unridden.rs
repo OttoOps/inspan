@@ -16,6 +16,7 @@ use inspan::unridden_pins::{
     Artifact, Flavor, GEMMA_API_MODEL, GIB, HardwareRequirement, LINUX_X64, MACOS_ARM64, MACOS_X64, Manifest, Model,
     NVFP4, Quant, Runtime, Shard, UD_Q4_K_XL, Worker,
 };
+use inspan::unridden_run::UnriddenServer;
 use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -461,6 +462,15 @@ impl Fixture {
         self.release.seen().into_iter().map(|(path, _)| path).collect()
     }
 
+    pub(crate) fn with_python_config(mut config: Config) -> Config {
+        config.decisions.unridden.server = Some(UnriddenServer::Python);
+        config
+    }
+
+    pub(crate) fn worker_bytes(&self, path: &str) -> Vec<u8> {
+        self.release.files.lock().unwrap()[path].0.clone()
+    }
+
     pub(crate) fn on_a_mac(&self, memory: u64) {
         self.host.set(|p| {
             p.platform = MACOS_ARM64.into();
@@ -476,14 +486,20 @@ impl Fixture {
 #[tokio::test]
 async fn an_install_verifies_and_activates_then_a_repeat_downloads_nothing() {
     let f = Fixture::new().await;
+    let linked = UnriddenServer::linked_available();
     let before = f.manager.status().await;
     assert!(before.supported && before.runtime.is_none() && before.active.is_none() && !before.removable);
     assert!(before.builds_runtime);
+    assert_eq!(before.server, if linked { UnriddenServer::Linked } else { UnriddenServer::Python });
     assert_eq!(before.machine, "acme-desktop");
     let small = before.models.iter().find(|m| m.id == "small").unwrap();
     assert!(small.required > small.size, "the first install needs room for the runtime too");
     let fetches: Vec<&str> = small.downloads.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(fetches, ["source", "uv", "worker-cpu", "model-small"], "{:?}", small.downloads);
+    if linked {
+        assert_eq!(fetches, ["worker-cpu", "model-small"], "{:?}", small.downloads);
+    } else {
+        assert_eq!(fetches, ["source", "uv", "worker-cpu", "model-small"], "{:?}", small.downloads);
+    }
     assert!(small.downloads.iter().all(|d| d.url.starts_with("http") && d.size > 0 && !d.license.is_empty()));
     assert!(f.h.app.wf.unridden_installed().is_none());
 
@@ -498,16 +514,26 @@ async fn an_install_verifies_and_activates_then_a_repeat_downloads_nothing() {
     assert_eq!(std::fs::read(f.small_file()).unwrap(), f.small);
     let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
     assert!(runtime.join("worker/build/unridden-worker").is_file());
-    let args = std::fs::read_to_string(runtime.join("venv/args")).unwrap();
-    for flag in ["sync", "--frozen", "--no-dev", "--no-install-project", "--no-build", "3.12"] {
-        assert!(args.lines().any(|l| l == flag), "uv got {args}");
+    assert!(runtime.join("worker/build.json").is_file());
+    if linked {
+        let seen = f.fetched();
+        assert_eq!(seen, ["/worker-cpu.tar.gz", "/small.gguf"], "linked installs never fetch source or uv");
+        assert!(!runtime.join("source").exists() && !runtime.join("uv").exists() && !runtime.join("venv").exists());
+        let rec = f.record();
+        assert_eq!(rec["runtime"]["server"], "linked");
+        assert!(rec["runtime"].get("source").is_none() && rec["runtime"].get("uv").is_none());
+    } else {
+        let args = std::fs::read_to_string(runtime.join("venv/args")).unwrap();
+        for flag in ["sync", "--frozen", "--no-dev", "--no-install-project", "--no-build", "3.12"] {
+            assert!(args.lines().any(|l| l == flag), "uv got {args}");
+        }
+        let env = std::fs::read_to_string(runtime.join("venv/env")).unwrap();
+        assert!(env.lines().any(|l| l == "UV_NO_CONFIG=1"), "{env}");
+        assert!(env.lines().any(|l| l == "UV_PYTHON_PREFERENCE=only-managed"), "{env}");
+        assert!(!env.contains("INSPAN") && !env.contains("TYPESAFE"), "uv sees only the variables it needs: {env}");
+        let home = env.lines().find_map(|l| l.strip_prefix("HOME=")).unwrap();
+        assert!(Path::new(home).starts_with(f.root().join("staging")), "uv gets a home of its own: {home}");
     }
-    let env = std::fs::read_to_string(runtime.join("venv/env")).unwrap();
-    assert!(env.lines().any(|l| l == "UV_NO_CONFIG=1"), "{env}");
-    assert!(env.lines().any(|l| l == "UV_PYTHON_PREFERENCE=only-managed"), "{env}");
-    assert!(!env.contains("INSPAN") && !env.contains("TYPESAFE"), "uv sees only the variables it needs: {env}");
-    let home = env.lines().find_map(|l| l.strip_prefix("HOME=")).unwrap();
-    assert!(Path::new(home).starts_with(f.root().join("staging")), "uv gets a home of its own: {home}");
     let left: Vec<_> = std::fs::read_dir(f.root().join("downloads")).unwrap().flatten().collect();
     assert!(left.is_empty(), "consumed downloads are removed: {left:?}");
     assert!(!f.root().join("staging").read_dir().is_ok_and(|mut d| d.next().is_some()));
@@ -518,6 +544,36 @@ async fn an_install_verifies_and_activates_then_a_repeat_downloads_nothing() {
     assert_eq!(again.note.as_deref(), Some("Small is already installed"));
     assert_eq!(f.downloads(), fetched, "a repeated install fetches nothing");
     assert_eq!(f.runtimes().len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_legacy_python_install_fetches_source_uv_and_provisions_venv() {
+    let f = Fixture::with(Fixture::with_python_config(Config::default())).await;
+    let before = f.manager.status().await;
+    assert_eq!(before.server, UnriddenServer::Python);
+    assert!(before.builds_runtime);
+    let small = before.models.iter().find(|m| m.id == "small").unwrap();
+    let fetches: Vec<&str> = small.downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(fetches, ["source", "uv", "worker-cpu", "model-small"], "{:?}", small.downloads);
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Done, "{job:?}");
+    let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+    assert!(runtime.join("worker/build/unridden-worker").is_file());
+    assert!(runtime.join("venv/bin/python").is_file());
+    let args = std::fs::read_to_string(runtime.join("venv/args")).unwrap();
+    for flag in ["sync", "--frozen", "--no-dev", "--no-install-project", "--no-build", "3.12"] {
+        assert!(args.lines().any(|l| l == flag), "uv got {args}");
+    }
+    let env = std::fs::read_to_string(runtime.join("venv/env")).unwrap();
+    assert!(env.lines().any(|l| l == "UV_NO_CONFIG=1"), "{env}");
+    assert!(env.lines().any(|l| l == "UV_PYTHON_PREFERENCE=only-managed"), "{env}");
+    assert!(!env.contains("INSPAN") && !env.contains("TYPESAFE"), "uv sees only the variables it needs: {env}");
+    let home = env.lines().find_map(|l| l.strip_prefix("HOME=")).unwrap();
+    assert!(Path::new(home).starts_with(f.root().join("staging")), "uv gets a home of its own: {home}");
+    let rec = f.record();
+    assert_eq!(rec["runtime"]["server"], "python");
+    assert!(rec["runtime"]["source"].is_string() && rec["runtime"]["uv"].is_string());
 }
 
 #[cfg(unix)]
@@ -781,7 +837,11 @@ async fn the_local_provider_tells_installed_from_not_installed() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     };
     let reason = view.reason.unwrap();
-    assert!(reason.contains("could not run"), "{reason}");
+    if UnriddenServer::linked_available() {
+        assert!(reason.contains("exited") || reason.contains("could not run"), "{reason}");
+    } else {
+        assert!(reason.contains("could not run"), "{reason}");
+    }
 }
 
 pub(crate) struct Board {
@@ -888,7 +948,7 @@ async fn a_damaged_record_stops_installs_and_keeps_the_runtime() {
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     let runtime = f.runtimes();
     let twice = br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1,"stamp":null},"small":{"file":"c","sha256":"d","size":1,"stamp":null}},"active":null}"#;
-    for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"backup","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1}},"active":null}"#] {
+    for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"backup","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"0.4.0-cpu-0123456789abcdef01234567","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1}},"active":null}"#] {
         std::fs::write(f.root().join("install.json"), damaged).unwrap();
         let refused = f.manager.install("large", None).await.unwrap_err();
         assert!(refused.to_string().contains("is damaged"), "{refused}");
@@ -990,7 +1050,7 @@ async fn a_second_service_on_the_same_folder_waits_for_the_install() {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_apple_silicon_mac_installs_the_metal_worker_with_the_arm64_uv() {
-    let f = Fixture::new().await;
+    let f = Fixture::with(Fixture::with_python_config(Config::default())).await;
     f.on_a_mac(48 * GIB);
     let status = f.manager.status().await;
     assert!(status.supported && status.refused.is_none(), "{:?}", status.refused);
@@ -1010,6 +1070,18 @@ async fn an_apple_silicon_mac_installs_the_metal_worker_with_the_arm64_uv() {
     let status = f.manager.status().await;
     assert_eq!(status.runtime.unwrap().flavor, Flavor::Metal);
     assert!(status.models[0].installed && status.models[0].active);
+
+    if UnriddenServer::linked_available() {
+        let f = Fixture::new().await;
+        f.on_a_mac(48 * GIB);
+        let status = f.manager.status().await;
+        let ids: Vec<&str> = status.models[0].downloads.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["worker-metal", "model-small"]);
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.fetched(), ["/worker-metal.tar.gz", "/small.gguf"]);
+        let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+        assert!(runtime.join("worker/build/unridden-worker").is_file() && !runtime.join("uv").exists());
+    }
 }
 
 #[tokio::test]
@@ -1276,9 +1348,9 @@ async fn a_link_that_reuses_the_recorded_inode_is_still_not_inspans() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_runtime_missing_a_part_is_rebuilt_and_the_old_one_retired() {
-    let f = Fixture::new().await;
+    let f = Fixture::with(Fixture::with_python_config(Config::default())).await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
-    for part in ["worker/build/unridden-worker", "venv/bin/python"] {
+    for part in ["worker/build/unridden-worker", "venv/bin/python", "source/uv.lock", "uv/uv"] {
         let old = f.runtimes();
         std::fs::remove_file(f.root().join("runtime").join(&old[0]).join(part)).unwrap();
         assert!(f.h.app.wf.unridden_installed().is_none(), "a runtime without {part} is not installed");
@@ -1293,12 +1365,30 @@ async fn a_runtime_missing_a_part_is_rebuilt_and_the_old_one_retired() {
         assert_eq!(f.runtimes().len(), 1);
         assert_ne!(f.runtimes(), old);
     }
+
+    if UnriddenServer::linked_available() {
+        let f = Fixture::new().await;
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        for part in ["worker/build/unridden-worker", "worker/build.json"] {
+            let old = f.runtimes();
+            std::fs::remove_file(f.root().join("runtime").join(&old[0]).join(part)).unwrap();
+            assert!(f.h.app.wf.unridden_installed().is_none(), "linked runtime without {part} is not installed");
+            let status = f.manager.status().await;
+            assert!(status.runtime.is_none() && status.builds_runtime, "{part}");
+            let fetched = f.downloads();
+            assert_eq!(f.install("small").await.stage, JobStage::Done);
+            assert_eq!(f.fetched()[fetched..], ["/worker-cpu.tar.gz"]);
+            assert!(f.h.app.wf.unridden_installed().is_some());
+            assert_eq!(f.runtimes().len(), 1);
+            assert_ne!(f.runtimes(), old);
+        }
+    }
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn a_runtime_whose_python_never_appeared_fails_the_install() {
-    let f = Fixture::new().await;
+    let f = Fixture::with(Fixture::with_python_config(Config::default())).await;
     std::fs::create_dir_all(f.root()).unwrap();
     std::fs::write(f.root().join("no-python"), b"").unwrap();
     let job = f.install("small").await;
@@ -1343,7 +1433,11 @@ async fn a_sharded_model_installs_every_file_and_settings_counts_them_all() {
     assert_eq!(pair.size, (f.pair.len() + f.engram.len()) as u64, "the download is the primary and its shard");
     assert_eq!(pair.shards, [ENGRAM]);
     let ids: Vec<&str> = pair.downloads.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(ids, ["source", "uv", "worker-cpu", "model-pair", "model-pair-engram"]);
+    if UnriddenServer::linked_available() {
+        assert_eq!(ids, ["worker-cpu", "model-pair", "model-pair-engram"]);
+    } else {
+        assert_eq!(ids, ["source", "uv", "worker-cpu", "model-pair", "model-pair-engram"]);
+    }
     assert!(pair.required > pair.size, "the disk check counts both files and the runtime");
 
     let job = f.install("pair").await;
@@ -2361,8 +2455,19 @@ async fn a_device_change_during_a_swap_keeps_the_working_quant() {
 }
 
 pub(crate) async fn set_device(f: &Fixture, device: &str) {
+    let mut decisions = f.h.app.wf.config().decisions.clone();
+    decisions.unridden.device = device.into();
     let file = f.h.dir.path().join("inspan-config.json");
-    std::fs::write(&file, json!({ "decisions": { "unridden": { "device": device } } }).to_string()).unwrap();
+    std::fs::write(&file, json!({ "decisions": decisions }).to_string()).unwrap();
+    f.h.app.wf.set_config_path(file);
+    f.h.app.wf.reload_config().await.unwrap();
+}
+
+pub(crate) async fn set_server(f: &Fixture, server: UnriddenServer) {
+    let mut decisions = f.h.app.wf.config().decisions.clone();
+    decisions.unridden.server = Some(server);
+    let file = f.h.dir.path().join("inspan-config.json");
+    std::fs::write(&file, json!({ "decisions": decisions }).to_string()).unwrap();
     f.h.app.wf.set_config_path(file);
     f.h.app.wf.reload_config().await.unwrap();
 }
@@ -2454,4 +2559,172 @@ async fn the_install_route_takes_an_optional_quant() {
     assert_eq!(status, 202, "{started}");
     assert_eq!(started["job"]["quant"], UD_Q4_K_XL);
     assert_eq!(b.f.manager.wait().await.unwrap().stage, JobStage::Done);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pre_change_venv_install_record_is_ready_on_both_paths_without_reinstall() {
+    let f = Fixture::with(Fixture::with_python_config(Config::default())).await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let mut rec = f.record();
+    rec["runtime"].as_object_mut().unwrap().remove("server");
+    std::fs::write(f.root().join("install.json"), serde_json::to_vec_pretty(&rec).unwrap()).unwrap();
+
+    let fetched = f.downloads();
+    let py = f.manager.status().await;
+    assert_eq!(py.server, UnriddenServer::Python);
+    assert!(py.runtime.is_some() && !py.builds_runtime);
+    assert!(f.h.app.wf.unridden_installed().is_some());
+    assert_eq!(f.install("small").await.note.as_deref(), Some("Small is already installed"));
+    assert_eq!(f.downloads(), fetched);
+
+    if UnriddenServer::linked_available() {
+        set_server(&f, UnriddenServer::Linked).await;
+        let linked = f.manager.status().await;
+        assert_eq!(linked.server, UnriddenServer::Linked);
+        assert!(linked.runtime.is_some() && !linked.builds_runtime);
+        assert!(f.h.app.wf.unridden_installed().is_some());
+        assert_eq!(f.install("small").await.note.as_deref(), Some("Small is already installed"));
+        assert_eq!(f.downloads(), fetched);
+    }
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
+async fn switching_to_python_on_a_python_free_runtime_needs_repair_then_provisions_it() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let old = f.runtimes();
+    let old_dir = f.root().join("runtime").join(&old[0]);
+    assert!(!old_dir.join("venv").exists() && !old_dir.join("source").exists() && !old_dir.join("uv").exists());
+    assert!(f.h.app.wf.unridden_installed().is_some());
+
+    set_server(&f, UnriddenServer::Python).await;
+    let status = f.manager.status().await;
+    assert_eq!(status.server, UnriddenServer::Python);
+    assert!(status.runtime.is_none() && status.builds_runtime);
+    assert!(f.h.app.wf.unridden_installed().is_none());
+    let small = status.models.iter().find(|m| m.id == "small").unwrap();
+    assert!(small.installed);
+    let ids: Vec<&str> = small.downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["source", "uv", "worker-cpu"]);
+
+    let fetched = f.downloads();
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.fetched()[fetched..], ["/source.tar.gz", "/uv.tar.gz", "/worker-cpu.tar.gz"]);
+    let repaired = f.runtimes();
+    assert_eq!(repaired.len(), 1);
+    assert_ne!(repaired, old);
+    assert!(f.root().join("runtime").join(&repaired[0]).join("venv/bin/python").is_file());
+    assert!(f.manager.status().await.runtime.is_some() && !f.manager.status().await.builds_runtime);
+    assert!(f.h.app.wf.unridden_installed().is_some());
+
+    set_server(&f, UnriddenServer::Linked).await;
+    let back = f.manager.status().await;
+    assert!(back.runtime.is_some() && !back.builds_runtime);
+    assert!(f.h.app.wf.unridden_installed().is_some());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_offline_repair_is_served_entirely_from_the_download_cache() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let old = f.runtimes();
+    let worker_bytes = f.worker_bytes("/worker-cpu.tar.gz");
+    std::fs::create_dir_all(f.root().join("downloads")).unwrap();
+    std::fs::write(f.cached(&worker_bytes), &worker_bytes).unwrap();
+    if !UnriddenServer::linked_available() {
+        for path in ["/source.tar.gz", "/uv.tar.gz"] {
+            let bytes = f.worker_bytes(path);
+            std::fs::write(f.cached(&bytes), &bytes).unwrap();
+        }
+    }
+    std::fs::remove_file(f.root().join("runtime").join(&old[0]).join("worker/build/unridden-worker")).unwrap();
+    let status = f.manager.status().await;
+    assert!(status.runtime.is_none() && status.builds_runtime);
+    assert!(status.models.iter().find(|m| m.id == "small").unwrap().downloads.is_empty());
+    let before = f.downloads();
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Done, "{job:?}");
+    assert_eq!(f.downloads(), before, "offline repair made zero network requests");
+    assert!(f.h.app.wf.unridden_installed().is_some());
+    assert_ne!(f.runtimes(), old);
+
+    let fp = Fixture::with(Fixture::with_python_config(Config::default())).await;
+    assert_eq!(fp.install("small").await.stage, JobStage::Done);
+    let old_py = fp.runtimes();
+    std::fs::create_dir_all(fp.root().join("downloads")).unwrap();
+    for path in ["/source.tar.gz", "/uv.tar.gz", "/worker-cpu.tar.gz"] {
+        let bytes = fp.worker_bytes(path);
+        std::fs::write(fp.cached(&bytes), &bytes).unwrap();
+    }
+    std::fs::remove_file(fp.root().join("runtime").join(&old_py[0]).join("venv/bin/python")).unwrap();
+    let before = fp.downloads();
+    let job = fp.install("small").await;
+    assert_eq!(job.stage, JobStage::Done, "{job:?}");
+    assert_eq!(fp.downloads(), before, "offline python repair made zero network requests");
+    assert!(fp.h.app.wf.unridden_installed().is_some());
+    assert_ne!(fp.runtimes(), old_py);
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
+async fn a_failed_python_repair_keeps_the_previous_linked_runtime_ready() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let old = f.runtimes();
+    let old_record = f.record();
+
+    set_server(&f, UnriddenServer::Python).await;
+    std::fs::write(f.root().join("no-python"), b"").unwrap();
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert_eq!(f.runtimes(), old, "failed repair removes only its own staged runtime");
+    assert_eq!(f.record(), old_record);
+
+    set_server(&f, UnriddenServer::Linked).await;
+    assert!(f.h.app.wf.unridden_installed().is_some(), "previous verified linked runtime stayed ready");
+    assert!(f.manager.status().await.runtime.is_some());
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
+async fn removing_a_python_free_runtime_clears_it_and_keeps_user_files() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let rt = f.root().join("runtime").join(&f.runtimes()[0]);
+    assert!(!rt.join("source").exists() && !rt.join("uv").exists() && !rt.join("venv").exists());
+    let note = f.root().join("user-note.txt");
+    std::fs::write(&note, b"keep").unwrap();
+    let extra = f.root().join("runtime/keep.txt");
+    std::fs::write(&extra, b"keep").unwrap();
+
+    let status = f.manager.remove_all().await.unwrap();
+    assert!(status.runtime.is_none() && !status.removable);
+    assert!(!rt.exists() && !f.small_file().exists() && !f.root().join("install.json").exists());
+    assert_eq!(std::fs::read(&note).unwrap(), b"keep");
+    assert_eq!(std::fs::read(&extra).unwrap(), b"keep");
+}
+
+#[cfg(not(feature = "unridden"))]
+#[tokio::test]
+async fn a_non_linked_build_uses_python_even_when_linked_is_configured() {
+    let config = Config {
+        decisions: DecisionsConfig {
+            unridden: inspan::unridden_run::UnriddenRunConfig {
+                server: Some(UnriddenServer::Linked),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let f = Fixture::with(config).await;
+    let status = f.manager.status().await;
+    assert_eq!(status.server, UnriddenServer::Python);
+    let fetches: Vec<&str> = status.models[0].downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(fetches, ["source", "uv", "worker-cpu", "model-small"]);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert!(f.root().join("runtime").join(&f.runtimes()[0]).join("venv/bin/python").is_file());
 }

@@ -19,18 +19,36 @@ pub fn run(args: &[String]) {
     let control = || -> Value {
         std::fs::read(dir.join("control.json")).ok().map(|b| serde_json::from_slice(&b).unwrap()).unwrap_or(json!({}))
     };
-    assert!(args.iter().any(|a| a == "--prepared-rubric"));
+    let prepared_flag = args.iter().any(|a| a == "--prepared-rubric");
     assert!(!args.iter().any(|a| a == "--gpu"));
     assert_eq!(std::env::var("CUDA_VISIBLE_DEVICES").unwrap(), "");
+    let c = control();
+    let model_id = c["modelId"].as_str().unwrap_or("local-muse-glimmer-unridden-v1");
+    let shard = args.windows(2).find(|a| a[0] == "--shard").map(|a| a[1].as_str());
+    let python_env: Vec<String> = std::env::vars().filter(|(k, _)| k.starts_with("PYTHON")).map(|(k, _)| k).collect();
+    let mut launches = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("launches.jsonl")).unwrap();
+    writeln!(
+        launches,
+        "{}",
+        json!({
+            "argv": args,
+            "cwd": std::env::current_dir().ok().map(|p| p.display().to_string()),
+            "path": std::env::var("PATH").ok(),
+            "pythonEnv": python_env,
+            "shard": shard,
+            "preparedFlag": prepared_flag
+        })
+    )
+    .unwrap();
     let mut hello = json!({
-        "type":"hello", "protocol_version":3, "model_id":"local-muse-glimmer-unridden-v1",
+        "type":"hello", "protocol_version":3, "model_id":model_id,
         "model_name":"synthetic", "model_sha256":sha, "runtime_sha256":runtime,
         "labels":["A","B","C","D","E","F"], "label_token_ids":ids, "context_size":number("--context"),
         "batch_size":number("--batch"), "ubatch_size":number("--ubatch"), "threads":number("--threads"),
         "max_questions":number("--max-questions"), "batched_mode":false, "batched_context":0,
         "generated_tokens":0, "callbacks_enabled":false, "execution_mode":"full"
     });
-    if control()["omitCapability"] != true {
+    if prepared_flag && model_id == "local-muse-glimmer-unridden-v1" && c["omitCapability"] != true {
         hello["prepared_capability"] = json!("rubric-prefix-v1");
     }
     println!("{hello}");

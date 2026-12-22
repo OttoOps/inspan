@@ -32,10 +32,39 @@ const DEFAULT_STARTUP_SECS: u64 = 600;
 const WORKER_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR"];
 const PRIMITIVES: [&str; 3] = ["choice", "score", "noul"];
 
+/// How inspan starts the Sidepull HTTP server over the native worker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum UnriddenServer {
+    #[default]
+    Linked,
+    Python,
+}
+
+impl UnriddenServer {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            UnriddenServer::Linked => "linked",
+            UnriddenServer::Python => "python",
+        }
+    }
+
+    pub const fn linked_available() -> bool {
+        cfg!(all(unix, feature = "unridden"))
+    }
+
+    pub const fn effective(self) -> Self {
+        if Self::linked_available() { self } else { UnriddenServer::Python }
+    }
+}
+
 /// How inspan starts the Unridden worker. Every field applies at the worker's next start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnriddenRunConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "server")]
+    pub server: Option<UnriddenServer>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prepared_activity: bool,
     #[serde(default = "auto", deserialize_with = "device")]
@@ -55,6 +84,7 @@ pub struct UnriddenRunConfig {
 impl Default for UnriddenRunConfig {
     fn default() -> Self {
         UnriddenRunConfig {
+            server: None,
             prepared_activity: false,
             device: auto(),
             launcher: Vec::new(),
@@ -69,6 +99,26 @@ impl Default for UnriddenRunConfig {
 impl UnriddenRunConfig {
     pub fn is_default(&self) -> bool {
         *self == UnriddenRunConfig::default()
+    }
+
+    pub fn effective_server(&self) -> UnriddenServer {
+        self.server.unwrap_or_default().effective()
+    }
+
+    pub(crate) fn warn_if_linked_unavailable(&self) {
+        if !UnriddenServer::linked_available() && self.server == Some(UnriddenServer::Linked) {
+            tracing::warn!(
+                "decisions.unridden.server is \"linked\", but this inspan build omits the linked Sidepull provider; using \"python\""
+            );
+        }
+    }
+}
+
+fn server<'de, D: Deserializer<'de>>(d: D) -> Result<Option<UnriddenServer>, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "linked" => Ok(Some(UnriddenServer::Linked)),
+        "python" => Ok(Some(UnriddenServer::Python)),
+        _ => Err(serde::de::Error::custom("must be \"linked\" or \"python\"")),
     }
 }
 
@@ -185,7 +235,7 @@ pub(crate) struct LaunchSpec {
     pub runtime: PathBuf,
     pub model_path: PathBuf,
     pub shard_paths: Vec<PathBuf>,
-    pub uv: String,
+    pub uv: Option<String>,
     pub worker: String,
 }
 
@@ -220,7 +270,7 @@ impl PreparedActivity {
 impl LaunchSpec {
     pub(crate) fn prepared(&self, cfg: &UnriddenRunConfig) -> Option<PreparedActivity> {
         #[cfg(all(unix, feature = "unridden"))]
-        if cfg.prepared_activity {
+        if cfg.prepared_activity && cfg.effective_server() == UnriddenServer::Linked {
             use sha2::{Digest, Sha256};
             let native = crate::unridden_prepared::native_identity(self)?;
             let route = crate::unridden_prepared::route();
@@ -438,6 +488,11 @@ pub(crate) fn worker_memory_refusal(limit: u64, held: u64, cpu: bool, context_to
     })
 }
 
+pub(crate) enum LaunchCommand<'a> {
+    Linked { exe: &'a Path, prepared: bool },
+    Python,
+}
+
 /// The worker's command line and environment. The environment is cleared, so the worker never sees the TypeSafe
 /// key or any other secret inspan holds.
 pub(crate) fn command_line(
@@ -445,15 +500,16 @@ pub(crate) fn command_line(
     device: &Device,
     cfg: &UnriddenRunConfig,
     socket: &Path,
-    linked: Option<&Path>,
+    command: LaunchCommand<'_>,
 ) -> (Vec<String>, Vec<(String, String)>) {
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let worker = spec.runtime.join("worker");
     let mut argv = cfg.launcher.clone();
-    if let Some(exe) = linked {
-        argv.extend([path(exe), "unridden-worker".into()]);
-    } else {
-        argv.extend([path(&spec.python()), "-m".into(), "unridden.api.cli".into(), "serve".into()]);
+    match command {
+        LaunchCommand::Linked { exe, .. } => argv.extend([path(exe), "unridden-worker".into()]),
+        LaunchCommand::Python => {
+            argv.extend([path(&spec.python()), "-m".into(), "unridden.api.cli".into(), "serve".into()]);
+        }
     }
     argv.extend(["--uds".into(), path(socket)]);
     argv.extend(["--worker".into(), path(&worker.join("build").join("unridden-worker"))]);
@@ -474,12 +530,14 @@ pub(crate) fn command_line(
     }
     argv.extend(["--request-timeout".into(), cfg.timeout_secs.to_string()]);
     argv.extend(["--startup-timeout".into(), cfg.startup_timeout_secs.to_string()]);
-    if linked.is_none() {
-        argv.extend(["--log-level".into(), "warning".into()]);
+    match command {
+        LaunchCommand::Linked { prepared: true, .. } => argv.push("--prepared-activity".into()),
+        LaunchCommand::Linked { prepared: false, .. } => {}
+        LaunchCommand::Python => argv.extend(["--log-level".into(), "warning".into()]),
     }
     let mut env: Vec<(String, String)> =
         WORKER_ENV.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v))).collect();
-    if linked.is_none() {
+    if matches!(command, LaunchCommand::Python) {
         env.extend([
             ("PYTHONPATH".into(), path(&spec.runtime.join("source"))),
             ("PYTHONNOUSERSITE".into(), "1".into()),
@@ -737,8 +795,10 @@ impl Manager {
         let (m, cfg) = (self.clone(), cfg.clone());
         detach(async move {
             let _ops = m.runtime().ops.lock().await;
-            let stale =
-                |p: &Process| m.launch_spec().is_some_and(|spec| !runs(&spec, p) || p.prepared != spec.prepared(&cfg));
+            let stale = |p: &Process| {
+                m.launch_spec_for(cfg.effective_server())
+                    .is_none_or(|spec| !runs(&spec, p) || p.prepared != spec.prepared(&cfg))
+            };
             match m.runtime().snapshot() {
                 (_, None) => m.launch(&cfg).await,
                 (_, Some(p)) if stale(&p) => {
@@ -764,7 +824,7 @@ impl Manager {
         match self.runtime().snapshot() {
             (Phase::Idle | Phase::Contended, _) => detach(self.clone().start_if_idle(cfg.clone())).await,
             (Phase::Ready | Phase::Starting, Some(p))
-                if self.launch_spec().is_some_and(|s| s.prepared(cfg) != p.prepared) =>
+                if self.launch_spec_for(cfg.effective_server()).is_some_and(|s| s.prepared(cfg) != p.prepared) =>
             {
                 detach(self.clone().restart_if(p.launch_id, cfg.clone())).await;
             }
@@ -831,7 +891,7 @@ impl Manager {
             let running = m.runtime().snapshot().1;
             let status = m.activate(&model).await?;
             if let Some(p) = running
-                && m.launch_spec().is_none_or(|s| !runs(&s, &p))
+                && m.launch_spec_for(cfg.effective_server()).is_none_or(|s| !runs(&s, &p))
             {
                 m.runtime().stop_current(Phase::Idle).await;
                 let cfg = m.live_config().map_or(cfg, |c| c.decisions.unridden.clone());
@@ -856,13 +916,15 @@ impl Manager {
                 self.runtime().set(|s| s.phase = Phase::Stopped);
                 return;
             }
-            let Some(spec) = self.launch_spec() else { break Spawned::Missing };
+            let server = cfg.effective_server();
+            let Some(spec) = self.launch_spec_for(server) else { break Spawned::Missing };
             let result = self.spawn_worker(&cfg, &spec).await;
             let conflict = match &result {
                 Spawned::Changed => true,
                 Spawned::Refused(_) => {
-                    self.live_config().is_some_and(|c| c.decisions.unridden.device != cfg.device)
-                        || self.launch_spec().as_ref() != Some(&spec)
+                    self.live_config().is_some_and(|c| {
+                        c.decisions.unridden.device != cfg.device || c.decisions.unridden.effective_server() != server
+                    }) || self.launch_spec_for(server).as_ref() != Some(&spec)
                 }
                 _ => false,
             };
@@ -895,12 +957,14 @@ impl Manager {
     }
 
     async fn spawn_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig, spec: &LaunchSpec) -> Spawned {
-        if !spec.python().is_file() {
+        cfg.warn_if_linked_unavailable();
+        let server = cfg.effective_server();
+        if server == UnriddenServer::Python && !spec.python().is_file() {
             return Spawned::Refused(
                 "the Sidepull runtime has no Python environment; reinstall Sidepull from Settings".into(),
             );
         }
-        let probe = match self.launch_probe(spec).await {
+        let probe = match self.launch_probe(spec, server).await {
             Ok(probe) => probe,
             Err(why) => return Spawned::Refused(why),
         };
@@ -922,16 +986,19 @@ impl Manager {
             return Spawned::Refused(why);
         }
         let prepared = spec.prepared(cfg);
-        let linked = match prepared.as_ref().map(|_| std::env::current_exe()).transpose() {
-            Ok(path) => path,
-            Err(_) => return Spawned::Refused("could not locate inspan for the local decision worker".into()),
+        let linked = match server {
+            UnriddenServer::Linked => match std::env::current_exe() {
+                Ok(path) => Some(path),
+                Err(_) => return Spawned::Refused("could not locate inspan for the local decision worker".into()),
+            },
+            UnriddenServer::Python => None,
         };
         let lease = match self.take_worker_lease().await {
             Ok(Some(lease)) => lease,
             Ok(None) => return Spawned::Contended,
             Err(e) => return Spawned::Refused(format!("could not lock the Sidepull worker: {e:#}")),
         };
-        if self.launch_spec().as_ref() != Some(spec) {
+        if self.launch_spec_for(server).as_ref() != Some(spec) {
             return Spawned::Changed;
         }
         let launch_id = self.runtime().launches.fetch_add(1, Ordering::Relaxed) + 1;
@@ -942,17 +1009,25 @@ impl Manager {
         };
         *self.runtime().last_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
         let socket = dir.path.join(SOCKET);
-        let (argv, env) = command_line(spec, &device, cfg, &socket, linked.as_deref());
+        let command = match linked.as_deref() {
+            Some(exe) => LaunchCommand::Linked { exe, prepared: prepared.is_some() },
+            None => LaunchCommand::Python,
+        };
+        let (argv, env) = command_line(spec, &device, cfg, &socket, command);
+        let cwd = match server {
+            UnriddenServer::Linked => spec.runtime.join("worker"),
+            UnriddenServer::Python => spec.runtime.join("source"),
+        };
         let log = dir.path.join(LOG);
         let spawned = {
             let live = self.live_config();
-            if live.as_ref().is_some_and(|c| c.decisions.unridden.device != cfg.device) {
+            if live.as_ref().is_some_and(|c| {
+                c.decisions.unridden.device != cfg.device || c.decisions.unridden.effective_server() != server
+            }) {
                 dir.clear();
                 return Spawned::Changed;
             }
-            dir.open_log().and_then(|out| {
-                spawn(&argv, &env, &spec.runtime.join("source"), out, &lease, &spec.installed.api_model)
-            })
+            dir.open_log().and_then(|out| spawn(&argv, &env, &cwd, out, &lease, &spec.installed.api_model))
         };
         let child = match spawned {
             Ok(c) => c,
@@ -1026,7 +1101,9 @@ impl Manager {
         usage: WorkerUse,
         gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Asked {
-        let Some(spec) = self.launch_spec() else { return Asked::refused(DecideError::unavailable(not_installed())) };
+        let Some(spec) = self.launch_spec_for(cfg.effective_server()) else {
+            return Asked::refused(DecideError::unavailable(not_installed()));
+        };
         let (phase, current) = self.runtime().snapshot();
         let p = match (phase, current) {
             (Phase::Ready, Some(p)) => p,
@@ -1154,7 +1231,7 @@ impl Manager {
         let latency = began.elapsed();
         let moved = prepared.as_ref().is_some_and(|(_, day)| self.render_day() != *day)
             || self.runtime().current_launch() != Some(p.launch_id)
-            || self.launch_spec().is_none_or(|spec| !runs(&spec, &p));
+            || self.launch_spec_for(cfg.effective_server()).is_none_or(|spec| !runs(&spec, &p));
         let answered = match answered {
             _ if moved => Err(DecideError::Stale),
             Err(DecideError::Unavailable { reason }) if reason == WRONG_WEIGHTS || reason == BACKEND_DOWN => {
@@ -2629,7 +2706,7 @@ mod tests {
             runtime: PathBuf::from("/srv/u/runtime/r1"),
             model_path,
             shard_paths,
-            uv: "cd".repeat(32),
+            uv: Some("cd".repeat(32)),
             worker: "ef".repeat(32),
         }
     }
@@ -2687,6 +2764,10 @@ mod tests {
         assert!(launch.prepared(&cfg).is_none());
         write("rubric-prefix-v1", "12");
         assert!(launch.prepared(&UnriddenRunConfig::default()).is_none());
+        assert!(
+            launch.prepared(&UnriddenRunConfig { server: Some(UnriddenServer::Python), ..cfg.clone() }).is_none(),
+            "the legacy Python server never uses prepared activity"
+        );
         let scope = launch.prepared(&cfg).unwrap().scope;
         write("rubric-prefix-v1", "34");
         assert_ne!(scope, launch.prepared(&cfg).unwrap().scope);
@@ -2707,29 +2788,129 @@ mod tests {
             ..UnriddenRunConfig::default()
         };
         let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) };
-        let (argv, env) = command_line(&spec, &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"), None);
+        let (argv, env) = command_line(&spec, &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"), LaunchCommand::Python);
         assert_eq!(&argv[..4], ["lane", "--", "/srv/u/runtime/r1/venv/bin/python", "-m"]);
         let at = |flag: &str| argv.iter().position(|a| a == flag).map(|i| argv[i + 1].as_str());
         assert_eq!(at("--model-sha256"), Some("ab".repeat(32).as_str()));
         assert_eq!(at("--uds"), Some("/srv/u/run/x/api.sock"));
         assert_eq!(at("--context"), Some("4096"));
         assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/unridden-worker"));
+        assert_eq!(at("--log-level"), Some("warning"));
+        assert!(!argv.contains(&"--prepared-activity".to_string()));
         assert!(argv.contains(&"--gpu".to_string()));
         assert!(!argv.iter().any(|a| a.contains("snapshot")), "never the experimental snapshot gateway");
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("CUDA_VISIBLE_DEVICES"), Some("1"));
         assert_eq!(get("CUDA_DEVICE_ORDER"), Some("PCI_BUS_ID"));
+        assert_eq!(get("PYTHONPATH"), Some("/srv/u/runtime/r1/source"));
+        assert_eq!(get("PYTHONNOUSERSITE"), Some("1"));
+        assert_eq!(get("PYTHONDONTWRITEBYTECODE"), Some("1"));
         assert!(env.iter().all(|(k, _)| !k.contains("TYPESAFE") && !k.contains("INSPAN")));
         let (cpu_argv, cpu_env) =
-            command_line(&spec, &Device::Cpu, &UnriddenRunConfig::default(), Path::new("/s"), None);
+            command_line(&spec, &Device::Cpu, &UnriddenRunConfig::default(), Path::new("/s"), LaunchCommand::Python);
         assert!(!cpu_argv.contains(&"--gpu".to_string()));
         assert_eq!(cpu_env.iter().find(|(k, _)| k == "CUDA_VISIBLE_DEVICES").unwrap().1, "");
         let metal = LaunchSpec { installed: Installed { flavor: Flavor::Metal, ..spec.installed.clone() }, ..spec };
         let (metal_argv, metal_env) =
-            command_line(&metal, &Device::Metal, &UnriddenRunConfig::default(), Path::new("/s"), None);
+            command_line(&metal, &Device::Metal, &UnriddenRunConfig::default(), Path::new("/s"), LaunchCommand::Python);
         assert!(metal_argv.contains(&"--gpu".to_string()), "the Metal bundle runs on the CPU without --gpu");
         assert!(metal_env.iter().all(|(k, _)| !k.starts_with("CUDA_")));
         assert!(!metal_argv.iter().any(|a| a == "--shard"), "a single-file model passes no shard");
+    }
+
+    #[test]
+    fn the_linked_command_line_uses_inspan_omits_python_env_and_gates_prepared_activity() {
+        let shards = vec![PathBuf::from("/srv/u/models/cd-engram.gguf_file")];
+        let spec = LaunchSpec { uv: None, ..spec(PathBuf::from("/srv/u/models/ab-small.gguf"), shards) };
+        let cfg = UnriddenRunConfig {
+            launcher: vec!["lane".into(), "--".into()],
+            context_tokens: Some(4096),
+            threads: Some(4),
+            ..UnriddenRunConfig::default()
+        };
+        let gpu = Device::Gpu { visible: "GPU-1".into(), label: "GPU 1".into(), compute: (8, 9) };
+        let exe = Path::new("/usr/local/bin/inspan");
+        for prepared in [false, true] {
+            let (argv, env) = command_line(
+                &spec,
+                &gpu,
+                &cfg,
+                Path::new("/srv/u/run/x/api.sock"),
+                LaunchCommand::Linked { exe, prepared },
+            );
+            assert_eq!(&argv[..4], ["lane", "--", "/usr/local/bin/inspan", "unridden-worker"]);
+            let at = |flag: &str| argv.iter().position(|a| a == flag).map(|i| argv[i + 1].as_str());
+            assert_eq!(at("--uds"), Some("/srv/u/run/x/api.sock"));
+            assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/unridden-worker"));
+            assert_eq!(at("--manifest"), Some("/srv/u/runtime/r1/worker/build.json"));
+            assert_eq!(at("--model-path"), Some("/srv/u/models/ab-small.gguf"));
+            assert_eq!(at("--model-sha256"), Some("ab".repeat(32).as_str()));
+            assert_eq!(at("--shard"), Some("/srv/u/models/cd-engram.gguf_file"));
+            assert_eq!(at("--context"), Some("4096"));
+            assert_eq!(at("--threads"), Some("4"));
+            assert!(argv.contains(&"--gpu".to_string()));
+            assert!(!argv.contains(&"--log-level".to_string()));
+            assert_eq!(argv.contains(&"--prepared-activity".to_string()), prepared);
+            assert!(env.iter().all(|(k, _)| !k.starts_with("PYTHON")), "{env:?}");
+            assert!(env.iter().all(|(k, _)| !k.contains("TYPESAFE") && !k.contains("INSPAN")));
+            let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+            assert_eq!(get("CUDA_VISIBLE_DEVICES"), Some("GPU-1"));
+            assert_eq!(get("CUDA_DEVICE_ORDER"), Some("PCI_BUS_ID"));
+        }
+        let (cpu_argv, cpu_env) = command_line(
+            &spec,
+            &Device::Cpu,
+            &UnriddenRunConfig::default(),
+            Path::new("/s"),
+            LaunchCommand::Linked { exe, prepared: false },
+        );
+        assert!(!cpu_argv.contains(&"--gpu".to_string()));
+        assert_eq!(cpu_env.iter().find(|(k, _)| k == "CUDA_VISIBLE_DEVICES").unwrap().1, "");
+        assert!(cpu_env.iter().all(|(k, _)| !k.starts_with("PYTHON")));
+    }
+
+    #[tokio::test]
+    async fn only_the_python_start_path_refuses_a_missing_python_environment() {
+        struct StaticHost(crate::unridden::Probe);
+        impl crate::unridden::Host for StaticHost {
+            fn probe<'a>(&'a self, _: &'a Path) -> crate::t3::BoxFut<'a, crate::unridden::Probe> {
+                let p = self.0.clone();
+                Box::pin(async move { p })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(Manager::with(
+            dir.path().to_path_buf(),
+            crate::unridden_pins::Manifest::pinned(),
+            Arc::new(StaticHost(crate::unridden::Probe { platform: "windows-x64".into(), ..Default::default() })),
+        ));
+        let launch = LaunchSpec {
+            installed: Installed { flavor: Flavor::Cpu, ..spec(dir.path().join("m.gguf"), Vec::new()).installed },
+            runtime: dir.path().join("runtime/r1"),
+            uv: None,
+            ..spec(dir.path().join("m.gguf"), Vec::new())
+        };
+        let python_cfg = UnriddenRunConfig { server: Some(UnriddenServer::Python), ..Default::default() };
+        match manager.spawn_worker(&python_cfg, &launch).await {
+            Spawned::Refused(why) => {
+                assert_eq!(why, "the Sidepull runtime has no Python environment; reinstall Sidepull from Settings");
+            }
+            _ => panic!("expected refusal for missing Python environment"),
+        }
+        #[cfg(all(unix, feature = "unridden"))]
+        {
+            let linked_cfg = UnriddenRunConfig { server: Some(UnriddenServer::Linked), ..Default::default() };
+            match manager.spawn_worker(&linked_cfg, &launch).await {
+                Spawned::Refused(why) => {
+                    assert!(
+                        !why.contains("Python environment"),
+                        "linked path must skip the Python gate and proceed to launch_probe: {why}"
+                    );
+                    assert!(why.contains("publishes no worker bundle for windows-x64"), "{why}");
+                }
+                _ => panic!("expected platform refusal after passing start gate"),
+            }
+        }
     }
 
     #[test]
@@ -2739,7 +2920,8 @@ mod tests {
         for device in
             [Device::Cpu, Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) }, Device::Metal]
         {
-            let (argv, _) = command_line(&spec, &device, &UnriddenRunConfig::default(), Path::new("/s"), None);
+            let (argv, _) =
+                command_line(&spec, &device, &UnriddenRunConfig::default(), Path::new("/s"), LaunchCommand::Python);
             let shards: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--shard").map(|w| w[1].as_str()).collect();
             assert_eq!(shards, ["/srv/u/models/cd-engram.gguf_file", "/srv/u/models/ef-x.gguf"], "{device:?}");
             let at = |flag: &str| argv.iter().position(|a| a == flag);
@@ -3171,10 +3353,23 @@ mod tests {
     fn the_run_config_checks_each_field() {
         let parse = |v: Value| serde_json::from_value::<UnriddenRunConfig>(v);
         assert!(parse(json!({})).unwrap().is_default());
+        assert_eq!(
+            parse(json!({})).unwrap().effective_server(),
+            if UnriddenServer::linked_available() { UnriddenServer::Linked } else { UnriddenServer::Python }
+        );
+        assert_eq!(parse(json!({ "server": "python" })).unwrap().effective_server(), UnriddenServer::Python);
+        assert_eq!(
+            parse(json!({ "server": "linked" })).unwrap().effective_server(),
+            if UnriddenServer::linked_available() { UnriddenServer::Linked } else { UnriddenServer::Python }
+        );
         for ok in ["auto", "cpu", "0", "12", "GPU-1a2b-3c"] {
             assert_eq!(parse(json!({ "device": ok })).unwrap().device, ok);
         }
         for bad in [
+            json!({ "server": "native" }),
+            json!({ "server": "" }),
+            json!({ "server": null }),
+            json!({ "server": true }),
             json!({ "device": "cuda:0" }),
             json!({ "device": "" }),
             json!({ "device": "MIG-9f" }),

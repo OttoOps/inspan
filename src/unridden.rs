@@ -17,8 +17,8 @@ use crate::unridden_pins::{
     Artifact, Flavor, GIB, HardwareCapabilities, LINUX_X64, MACOS_ARM64, Manifest, Model, Quant, host_platform,
 };
 use crate::unridden_run::{
-    DEFAULT_CONTEXT, Gpu, LaunchSpec, Runtime, UnriddenRunConfig, clear_far_launch_dirs, clear_launch_dir, detach,
-    launch_dir_pid, pick_device, worker_memory_refusal,
+    DEFAULT_CONTEXT, Gpu, LaunchSpec, Runtime, UnriddenRunConfig, UnriddenServer, clear_far_launch_dirs,
+    clear_launch_dir, detach, launch_dir_pid, pick_device, worker_memory_refusal,
 };
 
 pub const LOCK_TRIES: u32 = 20;
@@ -385,6 +385,7 @@ pub struct UnriddenStatus {
     pub job: Option<UnriddenJob>,
     pub removable: bool,
     pub builds_runtime: bool,
+    pub server: UnriddenServer,
 }
 
 #[derive(Debug, Deserialize)]
@@ -471,6 +472,10 @@ impl Record {
     }
 }
 
+fn legacy_runtime() -> UnriddenServer {
+    UnriddenServer::Python
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RuntimeRecord {
@@ -478,8 +483,12 @@ struct RuntimeRecord {
     commit: String,
     flavor: Flavor,
     dir: String,
-    source: String,
-    uv: String,
+    #[serde(default = "legacy_runtime")]
+    server: UnriddenServer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uv: Option<String>,
     worker: String,
 }
 
@@ -593,17 +602,33 @@ enum Destination {
 }
 
 #[derive(Clone)]
+enum RuntimeArtifacts {
+    Linked { worker: Artifact },
+    Python(Box<(Artifact, Artifact, Artifact)>),
+}
+
+impl RuntimeArtifacts {
+    fn artifacts(&self) -> Vec<Artifact> {
+        match self {
+            RuntimeArtifacts::Linked { worker } => vec![worker.clone()],
+            RuntimeArtifacts::Python(all) => vec![all.0.clone(), all.1.clone(), all.2.clone()],
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Plan {
     model: Model,
     quant: Quant,
-    runtime: Option<(Flavor, [Artifact; 3])>,
+    server: UnriddenServer,
+    runtime: Option<(Flavor, RuntimeArtifacts)>,
     fetch_model: bool,
     fetch: Vec<Fetch>,
 }
 
 impl Plan {
     fn downloads(&self) -> Vec<Artifact> {
-        let mut all: Vec<Artifact> = self.runtime.iter().flat_map(|(_, a)| a.iter().cloned()).collect();
+        let mut all: Vec<Artifact> = self.runtime.iter().flat_map(|(_, a)| a.artifacts()).collect();
         all.extend(self.fetch.iter().map(|f| f.artifact.clone()));
         all
     }
@@ -712,10 +737,6 @@ impl Manager {
         self.config.as_ref().map(|c| c.borrow())
     }
 
-    fn device(&self) -> String {
-        self.live_config().map_or_else(|| "auto".into(), |c| c.decisions.unridden.device.clone())
-    }
-
     pub(crate) fn render_day(&self) -> jiff::civil::Date {
         crate::unridden_run::render_day(|| self.launch_spec().map(|spec| spec.runtime.join("worker")))
     }
@@ -734,6 +755,10 @@ impl Manager {
 
     pub(crate) fn worker_config(&self) -> UnriddenRunConfig {
         self.live_config().map(|c| c.decisions.unridden.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn effective_server(&self) -> UnriddenServer {
+        self.worker_config().effective_server()
     }
 
     pub(crate) async fn gpus(&self) -> Option<Vec<Gpu>> {
@@ -770,7 +795,11 @@ impl Manager {
         if !["runtime", "models", "active"].iter().all(|k| value.get(k).is_some()) {
             return Err(anyhow!(damaged()));
         }
-        if rec.runtime.as_ref().is_some_and(|r| !plain(&r.dir) || !runtime_name(&r.dir)) {
+        if rec.runtime.as_ref().is_some_and(|r| {
+            !plain(&r.dir)
+                || !runtime_name(&r.dir)
+                || (r.server == UnriddenServer::Python && (r.source.is_none() || r.uv.is_none()))
+        }) {
             return Err(anyhow!(damaged()));
         }
         Ok(sanitized(rec))
@@ -886,8 +915,13 @@ impl Manager {
         }
     }
 
-    async fn live_capabilities(&self, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
-        let installed = self.runtime_ready(rec).map(|rt| rt.flavor);
+    async fn live_capabilities(
+        &self,
+        rec: &Record,
+        device: &str,
+        server: UnriddenServer,
+    ) -> Result<HardwareCapabilities, String> {
+        let installed = self.runtime_ready_for(rec, server).map(|rt| rt.flavor);
         if let Some(flavor) = installed
             && (device == "cpu" || !matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13))
         {
@@ -906,7 +940,7 @@ impl Manager {
     }
 
     /// Hold the live configuration across the rename so a reload cannot invalidate the checks before publication.
-    fn write_record_on(&self, rec: &Record, checked: Option<&UnriddenRunConfig>) -> Result<bool> {
+    fn write_record_on(&self, rec: &Record, checked: Option<&UnriddenRunConfig>) -> Result<Option<&'static str>> {
         std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
         let staged = self.root.join(format!("{RECORD}.{}", std::process::id()));
         let bytes = serde_json::to_vec_pretty(rec)?;
@@ -914,15 +948,19 @@ impl Manager {
             .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes).and_then(|()| f.sync_all()))
             .and_then(|()| {
                 let config = self.live_config();
-                if let (Some(before), Some(current)) = (checked, &config)
-                    && (before.device != current.decisions.unridden.device
-                        || before.context_tokens != current.decisions.unridden.context_tokens)
-                {
-                    return Ok(false);
+                if let (Some(before), Some(current)) = (checked, &config) {
+                    if before.device != current.decisions.unridden.device
+                        || before.context_tokens != current.decisions.unridden.context_tokens
+                    {
+                        return Ok(Some("decisions.unridden.device changed or the context size changed"));
+                    }
+                    if before.effective_server() != current.decisions.unridden.effective_server() {
+                        return Ok(Some("decisions.unridden.server changed"));
+                    }
                 }
-                std::fs::rename(&staged, self.record_path()).map(|()| true)
+                std::fs::rename(&staged, self.record_path()).map(|()| None)
             });
-        if !matches!(written, Ok(true)) {
+        if !matches!(written, Ok(None)) {
             let _ = std::fs::remove_file(&staged);
         }
         written.with_context(|| format!("writing {}", self.record_path().display()))
@@ -936,13 +974,31 @@ impl Manager {
         self.root.join(MODELS).join(file)
     }
 
-    fn runtime_ready(&self, rec: &Record) -> Option<RuntimeRecord> {
+    fn runtime_ready_for(&self, rec: &Record, server: UnriddenServer) -> Option<RuntimeRecord> {
         let rt = rec.runtime.clone()?;
         let pins = &self.manifest.runtime;
-        let current = rt.version == pins.version && rt.commit == pins.commit && rt.source == pins.source.sha256;
         let dir = self.runtime_dir(&rt.dir);
-        let whole = RUNTIME_FILES.iter().all(|f| dir.join(f).is_file()) && dir.join("venv/bin/python").is_file();
-        (current && whole).then_some(rt)
+        let current = rt.version == pins.version && rt.commit == pins.commit;
+        let worker_ok = WORKER_FILES.iter().all(|f| dir.join(f).is_file());
+        let ready = match server {
+            UnriddenServer::Linked => current && worker_ok,
+            UnriddenServer::Python => {
+                current
+                    && rt.server == UnriddenServer::Python
+                    && rt.source.as_deref() == Some(pins.source.sha256.as_str())
+                    && worker_ok
+                    && PYTHON_FILES.iter().all(|f| dir.join(f).is_file())
+            }
+        };
+        ready.then_some(rt)
+    }
+
+    fn publishes(&self, platform: &str, server: UnriddenServer) -> bool {
+        let pins = &self.manifest.runtime;
+        match server {
+            UnriddenServer::Linked => pins.workers.iter().any(|w| w.platform == platform),
+            UnriddenServer::Python => pins.publishes(platform),
+        }
     }
 
     fn file_ready(&self, f: &FileRecord) -> bool {
@@ -982,8 +1038,12 @@ impl Manager {
     }
 
     pub(crate) fn launch_spec(&self) -> Option<LaunchSpec> {
+        self.launch_spec_for(self.effective_server())
+    }
+
+    pub(crate) fn launch_spec_for(&self, server: UnriddenServer) -> Option<LaunchSpec> {
         let rec = self.read_record();
-        let rt = self.runtime_ready(&rec)?;
+        let rt = self.runtime_ready_for(&rec, server)?;
         let active = rec.active.as_deref()?;
         let model = self.manifest.model(active)?;
         let quant = self.ready_quant(&rec, model)?;
@@ -1006,14 +1066,14 @@ impl Manager {
         })
     }
 
-    pub(crate) async fn launch_probe(&self, spec: &LaunchSpec) -> Result<Probe, String> {
+    pub(crate) async fn launch_probe(&self, spec: &LaunchSpec, server: UnriddenServer) -> Result<Probe, String> {
         let probe = self.host.probe(&self.root).await;
         let platform = probe.platform.as_str();
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == platform) {
             return Err(why.clone());
         }
         let pins = &self.manifest.runtime;
-        if !pins.publishes(platform) {
+        if !self.publishes(platform, server) {
             return Err(format!(
                 "Sidepull {} publishes no worker bundle for {platform}, so the installed runtime can't run on this \
                  machine, and no hosted model is used in its place",
@@ -1021,9 +1081,14 @@ impl Manager {
             ));
         }
         let flavors = [Flavor::Cpu, Flavor::Cuda12, Flavor::Cuda13, Flavor::Metal];
-        let built_here = pins.uv(platform).is_some_and(|uv| uv.sha256 == spec.uv)
-            && flavors.iter().any(|f| pins.worker(platform, *f).is_some_and(|w| w.sha256 == spec.worker));
-        if !built_here {
+        let worker_matches = flavors.iter().any(|f| pins.worker(platform, *f).is_some_and(|w| w.sha256 == spec.worker));
+        let uv_matches = match server {
+            UnriddenServer::Linked => true,
+            UnriddenServer::Python => {
+                pins.uv(platform).is_some_and(|uv| spec.uv.as_deref() == Some(uv.sha256.as_str()))
+            }
+        };
+        if !(uv_matches && worker_matches) {
             return Err(format!(
                 "the installed Sidepull runtime was not built for {platform}; use Repair runtime in Settings to \
                  rebuild it for this machine"
@@ -1032,12 +1097,12 @@ impl Manager {
         Ok(probe)
     }
 
-    fn refusal(&self, probe: &Probe) -> Option<String> {
+    fn refusal(&self, probe: &Probe, server: UnriddenServer) -> Option<String> {
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == probe.platform) {
             return Some(why.clone());
         }
         let pins = &self.manifest.runtime;
-        if !pins.publishes(&probe.platform) {
+        if !self.publishes(&probe.platform, server) {
             return Some(format!(
                 "Sidepull {} publishes no worker bundle for {}, so inspan cannot install local board decisions on \
                  this machine. Nothing was downloaded, and no hosted model is used in its place.",
@@ -1166,22 +1231,41 @@ impl Manager {
 
     /// The runtime an install must build first: none while the recorded one is current and pinned for this
     /// machine's worker flavor.
-    fn runtime_plan(&self, rec: &Record, probe: &Probe) -> Option<(Flavor, [Artifact; 3])> {
+    fn runtime_plan(&self, rec: &Record, probe: &Probe, server: UnriddenServer) -> Option<(Flavor, RuntimeArtifacts)> {
         let flavor = self.flavor(probe);
         let pins = &self.manifest.runtime;
-        match (self.runtime_ready(rec), pins.uv(&probe.platform), pins.worker(&probe.platform, flavor)) {
-            (Some(rt), Some(uv), Some(worker))
-                if rt.flavor == flavor && rt.uv == uv.sha256 && rt.worker == worker.sha256 =>
+        match server {
+            UnriddenServer::Linked => match (self.runtime_ready_for(rec, server), pins.worker(&probe.platform, flavor))
             {
-                None
+                (Some(rt), Some(worker)) if rt.flavor == flavor && rt.worker == worker.sha256 => None,
+                (_, Some(worker)) => Some((flavor, RuntimeArtifacts::Linked { worker: worker.clone() })),
+                _ => None,
+            },
+            UnriddenServer::Python => {
+                match (
+                    self.runtime_ready_for(rec, server),
+                    pins.uv(&probe.platform),
+                    pins.worker(&probe.platform, flavor),
+                ) {
+                    (Some(rt), Some(uv), Some(worker))
+                        if rt.flavor == flavor
+                            && rt.uv.as_deref() == Some(uv.sha256.as_str())
+                            && rt.worker == worker.sha256 =>
+                    {
+                        None
+                    }
+                    (_, Some(uv), Some(worker)) => Some((
+                        flavor,
+                        RuntimeArtifacts::Python(Box::new((pins.source.clone(), uv.clone(), worker.clone()))),
+                    )),
+                    _ => None,
+                }
             }
-            (_, Some(uv), Some(worker)) => Some((flavor, [pins.source.clone(), uv.clone(), worker.clone()])),
-            _ => None,
         }
     }
 
-    fn plan(&self, rec: &Record, model: &Model, quant: &Quant, probe: &Probe) -> Plan {
-        let runtime = self.runtime_plan(rec, probe);
+    fn plan(&self, rec: &Record, model: &Model, quant: &Quant, probe: &Probe, server: UnriddenServer) -> Plan {
+        let runtime = self.runtime_plan(rec, probe, server);
         let fetch_model = self.ready_quant(rec, model).is_none_or(|q| q.id != quant.id);
         let fetch = if fetch_model {
             quant
@@ -1199,7 +1283,7 @@ impl Manager {
         } else {
             Vec::new()
         };
-        Plan { model: model.clone(), quant: quant.clone(), runtime, fetch_model, fetch }
+        Plan { model: model.clone(), quant: quant.clone(), server, runtime, fetch_model, fetch }
     }
 
     fn cached(&self, a: &Artifact) -> bool {
@@ -1217,28 +1301,33 @@ impl Manager {
         let runtime: u64 = plan
             .runtime
             .iter()
-            .flat_map(|(_, all)| all.iter())
-            .map(|a| a.size.saturating_mul(ARCHIVE_ROOM).saturating_sub(have(a)))
+            .flat_map(|(_, all)| all.artifacts())
+            .map(|a| a.size.saturating_mul(ARCHIVE_ROOM).saturating_sub(have(&a)))
             .sum();
-        let runtime = if plan.runtime.is_some() { runtime + PYTHON_ROOM } else { 0 };
+        let python = match &plan.runtime {
+            Some((_, RuntimeArtifacts::Python(_))) => PYTHON_ROOM,
+            _ => 0,
+        };
         let model: u64 = plan
             .fetch
             .iter()
             .filter(|f| f.leftover.is_none())
             .map(|f| f.artifact.size.saturating_sub(have(&f.artifact)))
             .sum();
-        runtime + model
+        runtime + python + model
     }
 
     pub async fn status(&self) -> UnriddenStatus {
         let mut probe = self.host.probe(&self.root).await;
         let rec = self.read_record();
-        let device = self.device();
-        let runtime = self.runtime_ready(&rec);
+        let cfg = self.worker_config();
+        let device = cfg.device.clone();
+        let server = cfg.effective_server();
+        let runtime = self.runtime_ready_for(&rec, server);
         let installed = runtime.as_ref().map(|rt| rt.flavor);
         let selected = self.install_capabilities(&mut probe, &device, installed).await;
         let flavor = self.flavor(&probe);
-        let refused = self.refusal(&probe).or_else(|| selected.as_ref().err().cloned());
+        let refused = self.refusal(&probe, server).or_else(|| selected.as_ref().err().cloned());
         let caps = selected.ok();
         let live = match (caps, installed) {
             (Some(c), Some(Flavor::Cuda12 | Flavor::Cuda13)) if c.cuda_compute.is_some() => Some(c),
@@ -1252,7 +1341,7 @@ impl Manager {
             let too_big = caps
                 .filter(|_| refused.is_none())
                 .and_then(|c| Self::hardware_refusal(m, q, c).or_else(|| self.memory_refusal(m, q, &probe, c)));
-            let plan = (refused.is_none() && too_big.is_none()).then(|| self.plan(&rec, m, q, &probe));
+            let plan = (refused.is_none() && too_big.is_none()).then(|| self.plan(&rec, m, q, &probe, server));
             UnriddenQuant {
                 id: q.id.clone(),
                 name: q.name.clone(),
@@ -1312,7 +1401,7 @@ impl Manager {
                 })
             })
             .collect();
-        let builds_runtime = refused.is_none() && self.runtime_plan(&rec, &probe).is_some();
+        let builds_runtime = refused.is_none() && self.runtime_plan(&rec, &probe, server).is_some();
         UnriddenStatus {
             machine: probe.machine.clone(),
             platform: probe.platform.clone(),
@@ -1320,7 +1409,7 @@ impl Manager {
             refused,
             folder: self.root.to_string_lossy().into_owned(),
             version: self.manifest.runtime.version.clone(),
-            flavor: self.manifest.runtime.publishes(&probe.platform).then_some(flavor),
+            flavor: self.publishes(&probe.platform, server).then_some(flavor),
             free: probe.free,
             memory: probe.memory,
             runtime: runtime.map(|rt| UnriddenRuntime { version: rt.version, flavor: rt.flavor }),
@@ -1329,6 +1418,7 @@ impl Manager {
             job: self.current().map(|j| j.view()),
             removable: self.removable(),
             builds_runtime,
+            server,
         }
     }
 
@@ -1360,8 +1450,9 @@ impl Manager {
         if self.busy() {
             return Err(Refused::Busy);
         }
+        let server = self.effective_server();
         let probe = self.host.probe(&self.root).await;
-        if let Some(why) = self.refusal(&probe) {
+        if let Some(why) = self.refusal(&probe, server) {
             return Err(Refused::Unsupported(why));
         }
         let Some(free) = probe.free else {
@@ -1374,7 +1465,12 @@ impl Manager {
         let Some(folder) = self.try_lock().await? else {
             return Err(Refused::Busy);
         };
+        let cfg = self.worker_config();
+        let server = cfg.effective_server();
         let mut probe = self.host.probe(&self.root).await;
+        if let Some(why) = self.refusal(&probe, server) {
+            return Err(Refused::Unsupported(why));
+        }
         let Some(free) = probe.free.map(|now| now.min(free)) else {
             return Err(Refused::NoSpace(format!(
                 "inspan could not read the free disk space in {}, so it downloaded nothing",
@@ -1383,7 +1479,7 @@ impl Manager {
         };
         let rec = self.load_record()?;
         let caps = self
-            .install_capabilities(&mut probe, &self.device(), self.runtime_ready(&rec).map(|rt| rt.flavor))
+            .install_capabilities(&mut probe, &cfg.device, self.runtime_ready_for(&rec, server).map(|rt| rt.flavor))
             .await
             .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
         let quant = match asked {
@@ -1424,7 +1520,7 @@ impl Manager {
                 )));
             }
         }
-        let plan = self.plan(&rec, &pin, &quant, &probe);
+        let plan = self.plan(&rec, &pin, &quant, &probe, server);
         let need = self.room(&plan);
         if need > free {
             return Err(Refused::NoSpace(format!(
@@ -1739,7 +1835,7 @@ impl Manager {
         &self,
         job: &Job,
         flavor: Flavor,
-        archives: &[Artifact; 3],
+        archives: &RuntimeArtifacts,
         files: &BTreeMap<String, PathBuf>,
     ) -> Result<(String, RuntimeRecord), Stop> {
         let pins = &self.manifest.runtime;
@@ -1751,7 +1847,13 @@ impl Manager {
             let _ = tokio::fs::remove_dir_all(&dir).await;
         }
         built?;
-        let [source, uv, worker] = archives;
+        let (server, source, uv, worker) = match archives {
+            RuntimeArtifacts::Linked { worker } => (UnriddenServer::Linked, None, None, worker.sha256.clone()),
+            RuntimeArtifacts::Python(all) => {
+                let (source, uv, worker) = all.as_ref();
+                (UnriddenServer::Python, Some(source.sha256.clone()), Some(uv.sha256.clone()), worker.sha256.clone())
+            }
+        };
         Ok((
             name.clone(),
             RuntimeRecord {
@@ -1759,9 +1861,10 @@ impl Manager {
                 commit: pins.commit.clone(),
                 flavor,
                 dir: name,
-                source: source.sha256.clone(),
-                uv: uv.sha256.clone(),
-                worker: worker.sha256.clone(),
+                server,
+                source,
+                uv,
+                worker,
             },
         ))
     }
@@ -1770,34 +1873,54 @@ impl Manager {
         &self,
         job: &Job,
         dir: &Path,
-        archives: &[Artifact; 3],
+        archives: &RuntimeArtifacts,
         files: &BTreeMap<String, PathBuf>,
     ) -> Result<(), Stop> {
         job.update(|v| {
             v.stage = JobStage::Unpacking;
             v.artifact = None;
         });
-        let [source, uv, worker] = archives;
-        for (a, into, strip) in [(source, "source", 1), (uv, "uv", 1), (worker, "worker", 0)] {
-            if job.cancelled() {
-                return Err(Stop::Cancelled);
+        match archives {
+            RuntimeArtifacts::Linked { worker } => {
+                if job.cancelled() {
+                    return Err(Stop::Cancelled);
+                }
+                let file = files.get(&worker.sha256).ok_or_else(|| anyhow!("{} was not downloaded", worker.id))?;
+                untar(job, file, &dir.join("worker"), 0).await?;
+                for (want, what) in WORKER_FILES
+                    .into_iter()
+                    .zip(["the worker bundle has no build.json", "the worker bundle has no unridden-worker executable"])
+                {
+                    if !dir.join(want).is_file() {
+                        return Err(anyhow!("{what}, so nothing was installed").into());
+                    }
+                }
+                Ok(())
             }
-            let file = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
-            untar(job, file, &dir.join(into), strip).await?;
-        }
-        for (want, what) in RUNTIME_FILES.into_iter().zip([
-            "the Sidepull source has no uv.lock",
-            "the uv archive has no uv executable",
-            "the worker bundle has no build.json",
-            "the worker bundle has no unridden-worker executable",
-        ]) {
-            if !dir.join(want).is_file() {
-                return Err(anyhow!("{what}, so nothing was installed").into());
+            RuntimeArtifacts::Python(all) => {
+                let (source, uv, worker) = all.as_ref();
+                for (a, into, strip) in [(source, "source", 1), (uv, "uv", 1), (worker, "worker", 0)] {
+                    if job.cancelled() {
+                        return Err(Stop::Cancelled);
+                    }
+                    let file = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
+                    untar(job, file, &dir.join(into), strip).await?;
+                }
+                for (want, what) in RUNTIME_FILES.into_iter().zip([
+                    "the Sidepull source has no uv.lock",
+                    "the uv archive has no uv executable",
+                    "the worker bundle has no build.json",
+                    "the worker bundle has no unridden-worker executable",
+                ]) {
+                    if !dir.join(want).is_file() {
+                        return Err(anyhow!("{what}, so nothing was installed").into());
+                    }
+                }
+                job.update(|v| v.stage = JobStage::Installing);
+                let staging = self.root.join(STAGING).join(job.view().id);
+                self.provision(job, dir, &staging).await
             }
         }
-        job.update(|v| v.stage = JobStage::Installing);
-        let staging = self.root.join(STAGING).join(job.view().id);
-        self.provision(job, dir, &staging).await
     }
 
     /// Installs Python and the runtime's dependencies with the pinned uv, from the hashes in Unridden's own
@@ -1910,7 +2033,14 @@ impl Manager {
             }
         }
         let cfg = self.worker_config();
-        let checked = self.check_install(plan, &rec, &cfg.device).await;
+        if built.is_some() && cfg.effective_server() != plan.server {
+            undo(&moved);
+            return Err(Stop::Failed(anyhow!(
+                "decisions.unridden.server changed during the install. Nothing was replaced. Retry the install to \
+                 reuse the downloaded files with the new settings."
+            )));
+        }
+        let checked = self.check_install(plan, &rec, &cfg.device, cfg.effective_server()).await;
         if job.cancelled() {
             undo(&moved);
             return Err(Stop::Cancelled);
@@ -1948,12 +2078,12 @@ impl Manager {
         let deferred = rec.retired.len();
         rec.retired.extend(replaced);
         match self.write_record_on(&rec, Some(&cfg)) {
-            Ok(true) => {}
-            Ok(false) => {
+            Ok(None) => {}
+            Ok(Some(why)) => {
                 undo(&moved);
                 return Err(Stop::Failed(anyhow!(
-                    "decisions.unridden.device changed or the context size changed during the install. Nothing was \
-                     replaced. Retry the install to reuse the downloaded files with the new settings."
+                    "{why} during the install. Nothing was replaced. Retry the install to reuse the downloaded files \
+                     with the new settings."
                 )));
             }
             Err(e) => {
@@ -1964,7 +2094,7 @@ impl Manager {
         if (built.is_some()
             || old_active != rec.active
             || plan.fetch_model && rec.active.as_ref() == Some(&plan.model.id))
-            && let Some(spec) = self.launch_spec()
+            && let Some(spec) = self.launch_spec_for(cfg.effective_server())
         {
             self.runtime.reconcile_install(&spec).await;
         }
@@ -2036,7 +2166,13 @@ impl Manager {
         Ok(ModelRecord { quant: Some(plan.quant.id.clone()), ..ModelRecord::of(placed) })
     }
 
-    async fn check_install(&self, plan: &Plan, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
+    async fn check_install(
+        &self,
+        plan: &Plan,
+        rec: &Record,
+        device: &str,
+        server: UnriddenServer,
+    ) -> Result<HardwareCapabilities, String> {
         let caps = match &plan.runtime {
             Some((Flavor::Cpu, _))
                 if device == "auto"
@@ -2051,7 +2187,7 @@ impl Manager {
                 caps
             }
             Some((flavor, _)) => self.capabilities(*flavor, device).await?,
-            None => self.live_capabilities(rec, device).await?,
+            None => self.live_capabilities(rec, device, server).await?,
         };
         match Self::hardware_refusal(&plan.model, &plan.quant, caps) {
             Some(why) => Err(why),
@@ -2088,14 +2224,17 @@ impl Manager {
                 return Err(Refused::NotInstalled(model.into()));
             };
             let cfg = self.worker_config();
-            let caps = self.live_capabilities(&rec, &cfg.device).await.map_err(Refused::Unsupported)?;
+            let caps = self
+                .live_capabilities(&rec, &cfg.device, cfg.effective_server())
+                .await
+                .map_err(Refused::Unsupported)?;
             if let Some(why) = Self::hardware_refusal(pin, quant, caps) {
                 return Err(Refused::Unsupported(format!("{why} {} was not made active.", pin.name)));
             }
             rec.active = Some(pin.id.clone());
-            if !self.write_record_on(&rec, Some(&cfg))? {
+            if let Some(why) = self.write_record_on(&rec, Some(&cfg))? {
                 return Err(Refused::Unsupported(format!(
-                    "decisions.unridden.device changed or the context size changed during activation. {} was not made active.",
+                    "{why} during activation. {} was not made active.",
                     pin.name
                 )));
             }
@@ -2308,6 +2447,8 @@ fn hexish(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+const WORKER_FILES: [&str; 2] = ["worker/build.json", "worker/build/unridden-worker"];
+const PYTHON_FILES: [&str; 3] = ["source/uv.lock", "uv/uv", "venv/bin/python"];
 const RUNTIME_FILES: [&str; 4] = ["source/uv.lock", "uv/uv", "worker/build.json", "worker/build/unridden-worker"];
 
 fn job_id(name: &str) -> bool {
@@ -2653,8 +2794,9 @@ mod tests {
                 commit: "c".into(),
                 flavor: Flavor::Cpu,
                 dir: "../../home".into(),
-                source: String::new(),
-                uv: String::new(),
+                server: UnriddenServer::Python,
+                source: Some(String::new()),
+                uv: Some(String::new()),
                 worker: String::new(),
             }),
             models: BTreeMap::from([(
@@ -2695,6 +2837,31 @@ mod tests {
         let no_stamp =
             r#"{"file":"a.gguf","sha256":"s","size":1,"stamp":null,"shards":[{"file":"b","sha256":"t","size":2}]}"#;
         assert!(serde_json::from_str::<ModelRecord>(no_stamp).is_err());
+    }
+
+    #[test]
+    fn runtime_records_from_before_linked_installs_deserialize_as_python_complete() {
+        let old = r#"{"version":"0.6.1","commit":"c","flavor":"cpu","dir":"0.6.1-cpu-0123456789abcdef01234567","source":"s","uv":"u","worker":"w"}"#;
+        let rt: RuntimeRecord = serde_json::from_str(old).unwrap();
+        assert_eq!(rt.server, UnriddenServer::Python);
+        assert_eq!(rt.source.as_deref(), Some("s"));
+        assert_eq!(rt.uv.as_deref(), Some("u"));
+        assert_eq!(rt.worker, "w");
+
+        let linked = RuntimeRecord {
+            version: "0.6.1".into(),
+            commit: "c".into(),
+            flavor: Flavor::Cpu,
+            dir: "0.6.1-cpu-0123456789abcdef01234567".into(),
+            server: UnriddenServer::Linked,
+            source: None,
+            uv: None,
+            worker: "w".into(),
+        };
+        let raw = serde_json::to_value(&linked).unwrap();
+        assert_eq!(raw["server"], "linked");
+        assert!(raw.get("source").is_none() && raw.get("uv").is_none());
+        assert_eq!(serde_json::from_value::<RuntimeRecord>(raw).unwrap(), linked);
     }
 
     #[test]

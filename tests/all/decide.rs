@@ -72,13 +72,28 @@ fn the_config_file_round_trips_every_provider() {
     let older = json!({ "decisions": { "provider": "typesafe", "activity": true, "launch": true } });
     let older = Config::from_value(older).unwrap().decisions;
     assert!(older.activity && older.launch && !older.glance, "a config from before the setting still loads");
-    let run = json!({ "device": "GPU-1a2b", "launcher": ["lane", "--"], "timeoutSecs": 5 });
+    let run = json!({ "server": "python", "device": "GPU-1a2b", "launcher": ["lane", "--"], "timeoutSecs": 5 });
     let config = Config::from_value(json!({ "decisions": { "provider": "unridden", "unridden": run } })).unwrap();
+    assert_eq!(config.decisions.unridden.server, Some(inspan::unridden_run::UnriddenServer::Python));
+    assert_eq!(config.decisions.unridden.effective_server(), inspan::unridden_run::UnriddenServer::Python);
     assert_eq!(config.decisions.unridden.device, "GPU-1a2b");
     assert_eq!(config.decisions.unridden.startup_timeout_secs, 600, "an unset field keeps its default");
     let shown = serde_json::to_value(&config).unwrap();
+    assert_eq!(shown["decisions"]["unridden"]["server"], json!("python"));
     assert_eq!(shown["decisions"]["unridden"]["launcher"], json!(["lane", "--"]));
     assert_eq!(Config::from_value(shown).unwrap().decisions, config.decisions);
+    let linked =
+        Config::from_value(json!({ "decisions": { "provider": "unridden", "unridden": { "server": "linked" } } }))
+            .unwrap();
+    assert_eq!(linked.decisions.unridden.server, Some(inspan::unridden_run::UnriddenServer::Linked));
+    assert_eq!(
+        linked.decisions.unridden.effective_server(),
+        if inspan::unridden_run::UnriddenServer::linked_available() {
+            inspan::unridden_run::UnriddenServer::Linked
+        } else {
+            inspan::unridden_run::UnriddenServer::Python
+        }
+    );
 }
 
 #[test]
@@ -91,6 +106,8 @@ fn an_unknown_provider_or_key_is_refused_at_its_field() {
         (json!({ "decisions": { "glance": "on" } }), "decisions.glance"),
         (json!({ "decisions": "off" }), "decisions"),
         (json!({ "decisions": ["unridden"] }), "decisions"),
+        (json!({ "decisions": { "unridden": { "server": "native" } } }), "decisions.unridden.server"),
+        (json!({ "decisions": { "unridden": { "server": null } } }), "decisions.unridden.server"),
         (json!({ "decisions": { "unridden": { "device": "cuda:0" } } }), "decisions.unridden.device"),
         (json!({ "decisions": { "unridden": { "launcher": [""] } } }), "decisions.unridden.launcher"),
         (json!({ "decisions": { "unridden": { "timeoutSecs": 0 } } }), "decisions.unridden.timeoutSecs"),
