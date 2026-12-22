@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as Reac
 import { flushSync } from "react-dom";
 import type { BoardContext } from "../api/generated/BoardContext";
 import { onForge } from "../forge";
+import { Icon } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import { feedOf, settledItems } from "../panes/activity";
 import { isFail } from "../panes/needs";
@@ -98,6 +99,7 @@ function Facet({ ctl, fkey, name, known, open, setOpen }: FacetProps) {
           {name}
           {set.size ? `: ${one ?? set.size}` : ""}
         </span>
+        <Icon name="chevron" small />
       </button>
       <div className="fb-pop" id={popId} role="group" aria-label={`${name} filter`} hidden={!open} onKeyDown={closeOnEscape(() => setOpen(null, true))}>
         <input
@@ -251,6 +253,7 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
       >
         <span className="fb-lbl">Context: {label}</span>
         {c && edited ? <span className="fb-edited">{" (edited)"}</span> : null}
+        <Icon name="chevron" small />
       </button>
       <div ref={pop} className="fb-pop" id={popId} role="group" aria-label="Contexts" hidden={!open} onKeyDown={escape}>
         <div className="fb-ctxopts">
@@ -449,7 +452,7 @@ export function FilterBar({ includeRollups = false, glance = false }: { includeR
   };
 
   return (
-    <div ref={root} className="fbar" role="search" aria-label="Filter the board" data-open={shown ? "" : undefined} data-typed={typed ? "" : undefined}>
+    <div ref={root} className="fbar" role="search" aria-label="Filter the board" data-glance={glance ? "" : undefined} data-open={shown ? "" : undefined} data-typed={typed ? "" : undefined}>
       <div className="fb-ctls">
         <button
           ref={toggler}
