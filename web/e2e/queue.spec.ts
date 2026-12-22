@@ -1276,6 +1276,8 @@ test.describe("Wait rows", () => {
     const btn = page.getByRole("button", { name: /^Capacity:/ });
     await press(btn, isMobile);
     const pop = page.getByRole("group", { name: "Capacity details" });
+    const every = page.getByText("Every count, explained");
+    await press(every, isMobile);
     await expect(pop.getByRole("heading", { name: "Flow queue" })).toBeVisible();
     const start = pop.locator('[data-cap="free"]');
     await expect(start.locator("dt")).toHaveText("Free flow slots");
@@ -1290,6 +1292,8 @@ test.describe("Wait rows", () => {
     await press(page.getByRole("button", { name: /^Capacity:/ }), isMobile);
     const off = page.getByRole("group", { name: "Capacity details" });
     await expect(off).toBeVisible();
+    await press(every, isMobile);
+    await expect(off.locator("dt", { hasText: "Execution slots" })).toBeVisible();
     await expect(off.getByRole("heading", { name: "Flow queue" })).toHaveCount(0);
     await expect(off.locator('[data-cap="free"]')).toHaveCount(0);
   });

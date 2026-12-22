@@ -3483,7 +3483,7 @@ for (const held of [true, false]) {
     if (held) await summary.focus();
     await push({ ...state, rev: 2, cards: [{ ...cards[0], asked: [done, { ...waiting, answer: { ...done.answer, at: "2026-12-01T10:15:00Z" } }] }, ...cards.slice(1)] });
     if (held) await phoneSection(page, /Needs you,.*update.*waiting/);
-    await expect(first.locator(".nc-ans")).toHaveCount(1);
+    await page.waitForFunction(() => document.querySelectorAll('[data-card="c0"] .nc-ans').length === 1);
     const moved = (await next.boundingBox())!;
     expect(moved.y - old.y).toBeGreaterThan(40);
     const low = Math.max(aim.y, moved.y);
