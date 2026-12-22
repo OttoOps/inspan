@@ -924,8 +924,11 @@ impl Wf {
 
     pub fn watcher_alive(&self) -> bool {
         let last = self.store.meta_get(LAST_PASS).ok().flatten();
-        let limit = 3.0 * self.config().watcher_interval_secs.max(60) as f64 / 60.0;
-        self.mins(last.as_deref()).is_some_and(|m| m <= limit)
+        self.mins(last.as_deref()).is_some_and(|m| m <= self.pass_grace_mins())
+    }
+
+    pub(crate) fn pass_grace_mins(&self) -> f64 {
+        3.0 * self.config().watcher_interval_secs.max(60) as f64 / 60.0
     }
 
     fn watcher_line(&self) -> String {
@@ -944,7 +947,10 @@ impl Wf {
     pub(crate) async fn read_thread(&self, id: &str) -> Result<Value, HarnessError> {
         match self.harness().read_thread(&ReadThread::latest(id)).await {
             Ok(r) => {
-                let th = to_json(&r.thread);
+                let mut th = to_json(&r.thread);
+                if let Some(ended) = crate::idle::run_ended(&r) {
+                    th[crate::idle::RUN_ENDED] = json!(ended);
+                }
                 let enriching = pr_list_key(&th).is_some();
                 let (seq, at) = self.answer_read(id, Ok((&th, enriching)));
                 let th = self.with_closed_prs(id, th).await;

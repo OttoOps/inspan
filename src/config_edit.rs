@@ -277,6 +277,7 @@ fn flow_value(flow: &FlowConfig) -> Value {
         "excludeRepos": flow.exclude_repos,
         "optIn": opt_in,
         "maxTickets": flow.max_tickets,
+        "idleReleaseMinutes": flow.idle_release(),
         "launch": flow.launch,
         "serializeFileConflicts": flow.serialize_file_conflicts,
     })

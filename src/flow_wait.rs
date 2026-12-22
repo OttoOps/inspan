@@ -218,6 +218,7 @@ pub(crate) struct WaitInputs<'a> {
     pub room: usize,
     pub tickets_free: usize,
     pub binding: WaitSetting,
+    pub idle_release: u64,
 }
 
 fn binding(tickets: SlotBudget, execution: SlotBudget) -> WaitSetting {
@@ -242,32 +243,41 @@ fn capacity_hold(view: &FlowView, tickets: SlotBudget, execution: SlotBudget) ->
     })
 }
 
-fn cap_full(key: WaitSetting) -> WaitReason {
+fn idle_long_enough(idle_release: u64) -> Option<String> {
+    let unit = if idle_release == 1 { "minute" } else { "minutes" };
+    (idle_release > 0).then(|| format!("stays idle for {idle_release} {unit}"))
+}
+
+fn cap_full(key: WaitSetting, idle_release: u64) -> WaitReason {
     let next = match key {
         WaitSetting::MaxActiveWork => {
-            "a worker or ticket anywhere on the board finishes or is paused: the execution slots (maxActiveWork) are full"
+            let idle = idle_long_enough(idle_release).map(|idle| format!(", or a ticket {idle}")).unwrap_or_default();
+            format!(
+                "a worker or ticket anywhere on the board finishes or is paused{idle}: the execution slots (maxActiveWork) are full"
+            )
         }
-        _ => "a ticket anywhere on the board closes: the open ticket slots (maxTicketsTotal) are full",
+        _ => "a ticket anywhere on the board closes: the open ticket slots (maxTicketsTotal) are full".into(),
     };
     WaitReason::new(WaitKind::CapFull, WaitActor::Work, WaitHold::Enforced, next).at(WaitTarget::Setting { key })
 }
 
 fn no_room(view: &FlowView, w: &WaitInputs<'_>) -> Option<WaitReason> {
     if view.active >= view.max_tickets {
+        let frees = match idle_long_enough(w.idle_release) {
+            Some(idle) => format!("finishes, is paused or {idle}"),
+            None => "finishes or is paused".into(),
+        };
         return Some(
             WaitReason::new(
                 WaitKind::FlowFull,
                 WaitActor::Work,
                 WaitHold::Enforced,
-                format!(
-                    "a flow ticket finishes or is paused: {} of {} flow slots are in use",
-                    view.active, view.max_tickets
-                ),
+                format!("a flow ticket {frees}: {} of {} flow slots are in use", view.active, view.max_tickets),
             )
             .at(WaitTarget::Setting { key: WaitSetting::FlowMaxTickets }),
         );
     }
-    (w.room == 0).then(|| cap_full(w.binding))
+    (w.room == 0).then(|| cap_full(w.binding, w.idle_release))
 }
 
 fn conflict_peer<'a>(
@@ -458,10 +468,12 @@ fn ready_waits(view: &FlowView, w: &WaitInputs<'_>) -> HashMap<String, WaitReaso
                     conflict(view, conflict_peer(&k, &chosen, adj).map_or("", String::as_str), &none)
                         .at(WaitTarget::run(run))
                 }
-                RUN_READY if busy + plan.start.len() < run.slots => {
-                    if w.room == 0 { cap_full(w.binding) } else { queued_behind(&run_ahead, &MapAhead::default()) }
-                        .at(WaitTarget::run(run))
+                RUN_READY if busy + plan.start.len() < run.slots => if w.room == 0 {
+                    cap_full(w.binding, w.idle_release)
+                } else {
+                    queued_behind(&run_ahead, &MapAhead::default())
                 }
+                .at(WaitTarget::run(run)),
                 RUN_READY => run_slot(run, busy, &starts),
                 _ => continue,
             };
@@ -912,6 +924,7 @@ impl Wf {
                 room: cap.room,
                 tickets_free: cap.tickets.free,
                 binding: binding(cap.tickets, cap.execution),
+                idle_release: config.idle_release_minutes(),
             };
             Waits::of(view, plan, &inputs)
         });
@@ -980,7 +993,8 @@ mod tests {
     }
 
     fn inputs<'a>(launch: Launch, runs: &'a [FlowRun], cards: &'a [(String, FlowPick)], room: usize) -> WaitInputs<'a> {
-        WaitInputs { launch, runs, cards, room, tickets_free: room, binding: WaitSetting::MaxTicketsTotal }
+        let binding = WaitSetting::MaxTicketsTotal;
+        WaitInputs { launch, runs, cards, room, tickets_free: room, binding, idle_release: 0 }
     }
 
     fn waits_of(view: &mut FlowView, w: &WaitInputs<'_>, launching: &HashSet<String>) -> HashMap<u64, WaitReason> {
