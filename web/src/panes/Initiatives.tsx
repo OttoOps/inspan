@@ -78,24 +78,15 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
   stalled: ["Busy with nothing sent for", ""],
 };
 
-function ProgressBar({ x }: { x: InitRow }) {
-  if (!x.total) return null;
-  const { segs, sum } = x.progress;
-  return (
-    <span className="ini-bar" aria-hidden="true">
-      {segs.map(([cls, n]) => (
-        <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} />
-      ))}
-      {x.total > sum ? <span className="g-rest" data-n={x.total - sum} style={{ flexGrow: x.total - sum }} /> : null}
-    </span>
-  );
-}
-
 function ProgressMeter({ x }: { x: InitRow }) {
   const p = x.progress;
   return (
     <span className="ini-prog" title={p.rest ? `${p.lead} · ${p.rest}` : undefined}>
-      <ProgressBar x={x} />
+      {x.total ? (
+        <span className="ini-bar" aria-hidden="true">
+          <span className="g-done" style={{ transform: `scaleX(${x.done / x.total})` }} />
+        </span>
+      ) : null}
       <span className="ini-txt num">
         <b>{p.lead}</b>
         {p.rest ? <span className="ini-rest sr">{` · ${p.rest}`}</span> : null}
@@ -365,6 +356,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
   const details = useProjectDetails(x, onInspect, { label: x.name });
   const done = doneOf(x);
   const cap = capacityOf(x);
+  const p = x.progress;
   const sig = x.sig;
   const asks = [...(sig?.ask ? x.asks.filter((a) => a.card.id !== sig.ask) : x.asks), ...x.offers];
   const ask = asks[0];
@@ -394,7 +386,13 @@ function GlanceLine({ x, inspected, onInspect, jump, links, removed }: { x: Glan
         <ProjectStatus x={x} />
       </td>
       <td className="ini-g-done" title={done.label}>
-        {done.bar ? <ProgressBar x={x} /> : null}
+        {done.bar ? (
+          <span className="ini-bar" aria-hidden="true">
+            {[...p.segs, ["g-rest", Math.max(0, (x.total ?? 0) - p.sum)] as const].map(([cls, n]) =>
+              n > 0 ? <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} /> : null,
+            )}
+          </span>
+        ) : null}
         <span className="ini-g-n num" aria-hidden="true">
           <b>{done.n}</b>
           {done.rest}

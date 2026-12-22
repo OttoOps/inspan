@@ -80,6 +80,11 @@
 .ini-bar .g-stall { background: var(--violet); }
 .ini-bar .g-wait { background: var(--border-strong); }
 .ini-bar .g-skip { background: var(--fg-3); }
+.ini-prog .ini-bar { height: 5px; background: color-mix(in srgb, var(--fg) 14%, transparent); }
+.ini-prog .ini-bar .g-done { flex: 1; transform-origin: left; background: var(--done); }
+@media (prefers-reduced-motion: no-preference) {
+  .ini-prog .ini-bar .g-done { transition: transform .26s cubic-bezier(.24, .8, .25, 1); }
+}
 .ini-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
 .ini-txt b { color: var(--fg); font-weight: 600; }
 

@@ -96,6 +96,25 @@ test("keeps both investigations and full progress beside their actions", async (
   }
 });
 
+test("draws the actual completed fraction, including zero, and no bar for unknown totals", async ({ page, isMobile }) => {
+  await open(page, loadBoard(asksFor(6)), "stacked-dispatch", isMobile ? undefined : { width: 1440, height: 2400 });
+  if (isMobile) await view(page, "Initiatives");
+  const meters = page.locator("[data-pane=initiatives] .ini-prog");
+  await expect(meters.first()).toBeVisible();
+  await expect(meters.filter({ hasText: "0/5 done" }).first()).toBeVisible();
+  await expect(meters.filter({ hasText: "1/6 done" }).first()).toBeVisible();
+  await expect(meters.filter({ hasText: "2 open" }).first()).toBeVisible();
+  for (const meter of await meters.all()) {
+    const label = await meter.locator("b").innerText();
+    const parts = /^(\d+)\/(\d+)\+? done$/.exec(label);
+    const bar = meter.locator(".ini-bar");
+    if (parts && Number(parts[2])) {
+      const portion = await bar.evaluate(el => el.firstElementChild!.getBoundingClientRect().width / el.getBoundingClientRect().width);
+      expect(portion, label).toBeCloseTo(Number(parts[1]) / Number(parts[2]), 2);
+    } else await expect(bar).toHaveCount(0);
+  }
+});
+
 test("gives each project one status in every view", async ({ page, isMobile }) => {
   test.skip(isMobile, "reads the desktop views side by side");
   const board = loadBoard(asksFor(6));

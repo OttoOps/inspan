@@ -82,13 +82,7 @@ describe("Initiatives pane", () => {
       "widgets#13 idle 50m",
       "›",
     ]);
-    const bar = row("run-1").querySelector(".ini-bar")!;
-    expect([...bar.children].map((s) => [s.className, (s as HTMLElement).style.flexGrow])).toEqual([
-      ["g-done", "2"],
-      ["g-run", "1"],
-      ["g-stall", "1"],
-      ["g-wait", "2"],
-    ]);
+    expect(row("run-1").querySelector(".ini-bar .g-done")).toHaveStyle({ transform: `scaleX(${2 / 6})` });
     expect(cells("repo:acme/ledger").slice(0, 3)).toEqual(["acme/ledgerrepoTicket 40 · idle 10m", "Idle", "1 open · 1 idle"]);
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
   });
@@ -108,12 +102,7 @@ describe("Initiatives pane", () => {
     const flow = flowWith([rollup("run-1", { progress })], [node(12, "run-1")]);
     await mount({ flow: true, tree: [ticket(12)] })({ flow });
     expect(cells("run-1")[2]).toBe("10/12 done · 1 idle · 1 skipped");
-    const bar = row("run-1").querySelector(".ini-bar")!;
-    expect([...bar.children].map((s) => [s.className, (s as HTMLElement).style.flexGrow])).toEqual([
-      ["g-done", "10"],
-      ["g-stall", "1"],
-      ["g-skip", "1"],
-    ]);
+    expect(row("run-1").querySelector(".ini-bar .g-done")).toHaveStyle({ transform: `scaleX(${10 / 12})` });
   });
 
   it("flags a blocked initiative first and raises a blocker in the summary bar", async () => {
@@ -352,7 +341,7 @@ describe("Initiatives pane", () => {
     const tree = [ticket(12, { status: "running" }), ticket(14, { status: "running" })];
     await mount({ flow: true, tree })({ flow });
     expect(cells("run-1")[2]).toBe("2/5 done · 1 running");
-    expect(row("run-1").querySelector(".g-rest")).toHaveStyle({ flexGrow: "2" });
+    expect(row("run-1").querySelector(".ini-bar .g-done")).toHaveStyle({ transform: "scaleX(0.4)" });
   });
 
   it("blocks the initiative of a stuck launch with an open card", async () => {
