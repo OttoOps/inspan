@@ -199,7 +199,8 @@
 .side-item:hover { background: var(--surface-hover); color: var(--fg); }
 .side-item[aria-current="page"] { background: var(--surface-hover); color: var(--fg); box-shadow: inset 2px 0 0 var(--go); }
 .side-head { display: flex; align-items: center; gap: var(--sp-xs); margin-bottom: var(--sp-sm); min-width: 0; }
-.side-brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0 6px; color: var(--fg); font: 800 16px/22px var(--sans); letter-spacing: -0.02em; }
+.side-brand { position: relative; display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0 6px; color: var(--fg); font: 800 16px/22px var(--sans); letter-spacing: -0.02em; }
+.side-brand .ver-pop { max-width: calc(var(--sidebar-w) - 2 * var(--sp-sm) - 1px); }
 .side-toggle { flex: none; width: 34px; padding: 0; justify-content: center; color: var(--fg-3); }
 .side-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-count {

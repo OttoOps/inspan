@@ -751,6 +751,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   const solo = spec.solo;
   const everConnected = useBoard((s) => s.board !== null);
   const paneOffline = useBoard((s) => s.connection === "offline");
+  const besideSidebar = sidebar && !solo && !spec.stack && !spec.pair;
 
   if (auth) return <AuthScreen error={auth} everConnected={everConnected} />;
 
@@ -762,7 +763,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
       <FullProvider backRef={fullBack}>
       <div
         className="app"
-        data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined}
+        data-sidebar={besideSidebar ? "" : undefined}
         data-view={view}
         data-offline={paneOffline ? "" : undefined}
         data-focus={focusOn ? "" : undefined}
@@ -794,6 +795,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
           canEdit={canEdit}
           editing={editing}
           onEditingChange={setEditing}
+          sidebar={besideSidebar}
           storage={storage}
           onShortcuts={() => setKeysOpen(true)}
           onSettings={(from) => settings.show(null, from)}

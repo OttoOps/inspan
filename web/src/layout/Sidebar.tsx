@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState, type MouseEvent } from "react";
-import { BrandMark } from "../shell/Brand";
+import { BrandMark, BrandVersion } from "../shell/Brand";
 import { useWorkbench, useWorkbenchValue } from "./context";
 import { Icon } from "./icons";
 import { PaneNavHostContext, useRevealPane } from "./nav";
@@ -90,6 +90,7 @@ export function Sidebar({ panes, docked = [], rail, onToggle }: { panes: readonl
           <span className="side-brand">
             <BrandMark />
             <span className="side-label">Inspan</span>
+            <BrandVersion />
           </span>
         )}
         <button
