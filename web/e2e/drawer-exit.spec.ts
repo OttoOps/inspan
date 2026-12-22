@@ -336,6 +336,23 @@ test.describe("desktop", () => {
     });
   }
 
+  test("Focus entered while the inspector leaves docks it without a slide", async ({ page }) => {
+    await open(page);
+    await DRAWERS["the inspector"].show(page);
+    await settled(page);
+    await watch(card(page, "c0"));
+    await hold(page);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".insp[data-leaving]")).toHaveCount(1);
+    await page.keyboard.press("f");
+    const docked = page.locator(".insp[data-docked]");
+    await expect(docked.getByRole("heading", { level: 2 })).toBeVisible();
+    const rest = (await docked.boundingBox())!.x;
+    const { returns } = await watched(page);
+    expect(returns.length).toBeGreaterThan(0);
+    expect(returns.filter((f) => f.sliding || f.left !== rest)).toEqual([]);
+  });
+
   test("docking the inspector for Focus, and leaving it, slides nothing", async ({ page }) => {
     await open(page);
     await DRAWERS["the inspector"].show(page);
