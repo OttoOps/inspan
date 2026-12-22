@@ -120,11 +120,11 @@ export function Icon({ d, dash }: { d: keyof typeof PATH; dash?: boolean }) {
   );
 }
 
-export function Sec({ uid, name, title, n, children }: { uid: string; name: string; title: string; n?: string | number; children: ReactNode }) {
+export function Sec({ uid, name, title, n, quietHead = false, children }: { uid: string; name: string; title: string; n?: string | number; quietHead?: boolean; children: ReactNode }) {
   const id = `${uid}-${name}`;
   return (
     <section className="insp-sec" aria-labelledby={id} data-sec={name}>
-      <h3 id={id}>
+      <h3 id={id} className={quietHead ? "sr" : undefined}>
         <span>{title}</span>
         {n ? <span className="num">{n}</span> : null}
       </h3>

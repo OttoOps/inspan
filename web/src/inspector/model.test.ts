@@ -7,7 +7,8 @@ import { dispatchOf, type Ticket } from "../panes/tickets";
 import { boardState, exceptionCard, flowView } from "../test/fixtures";
 import { node, NOW, ticket } from "../test/tickets";
 import { queuedFlow, rootedFlow } from "../test/queued";
-import { backlogOf, cardLeftSaid, ctxOf, depsOf, find, goneSaid, hitGroup, holdOrder, initRowOf, laneSaid, prExact, refNamer, resolve, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
+import { prChip } from "../panes/issues";
+import { backlogOf, cardLeftSaid, ctxOf, depsOf, find, goneSaid, hitGroup, holdOrder, initRowOf, laneSaid, prExact, refNamer, resolve, SHOWN_SUGGESTIONS, ticketPr, workerMins, type Deps } from "./model";
 
 const pr = (n: number) => ({ url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" });
 
@@ -268,5 +269,29 @@ describe("holdOrder", () => {
     ]);
     const back = holdOrder([{ id: "b", v: 3 }], key, next.next);
     expect(back.list.map((k) => [k.key, k.gone])).toEqual([["a", true], ["b", false], ["c", true], ["d", true]]);
+  });
+
+  it("marks failing or conflicted PRs as alert instead of review and computes running worker minutes", () => {
+    const failing = prChip({
+      url: "https://github.com/acme/atlas/pull/410",
+      number: 410,
+      state: "open",
+      verdict: "checksFailing",
+      readiness: { isDraft: false, mergeStateStatus: "BLOCKED", reviewDecision: null, checks: "failing" },
+    });
+    expect(failing?.mark).toBe("alert");
+    expect(failing?.word).toBe("CI failing");
+
+    const dirty = prChip({
+      url: "https://github.com/acme/atlas/pull/411",
+      number: 411,
+      state: "open",
+      readiness: { isDraft: false, mergeStateStatus: "DIRTY", reviewDecision: null, checks: "passing" },
+    });
+    expect(dirty?.mark).toBe("alert");
+
+    const now = Date.parse("2026-12-21T20:00:00Z");
+    expect(workerMins({ upAt: "2026-12-21T19:45:00Z" }, "run", now)).toBe(15);
+    expect(workerMins({ upAt: "2026-12-21T19:45:00Z" }, "idle", now)).toBeNull();
   });
 });
