@@ -6210,9 +6210,11 @@ impl Wf {
                     v["run"] = json!(run);
                 }
                 let by = run.as_ref().map_or_else(|| "Flow".to_string(), |r| format!("Flow run {r}"));
-                if claim.is_none() && self.launch_taken(&i.url, i.node.as_deref()) {
-                    self.flow_event(&format!("{by} deferred {}: another launch of it is under way", i.label));
-                    v["reason"] = json!("another launch of it is under way");
+                if claim.is_none()
+                    && let Some(why) = self.launch_deferral(&i.url, i.node.as_deref())
+                {
+                    self.flow_event(&format!("{by} deferred {}: {why}", i.label));
+                    v["reason"] = json!(why);
                     done.push(v);
                     continue;
                 }
@@ -6269,8 +6271,10 @@ impl Wf {
                         v["launched"] = r;
                     }
                     _ if self.launch_taken(&i.url, i.node.as_deref()) => {
-                        self.flow_event(&format!("{by} deferred {}: another launch of it is under way", i.label));
-                        v["reason"] = json!("another launch of it is under way");
+                        let why = self.launch_deferral(&i.url, i.node.as_deref());
+                        let why = why.unwrap_or("another launch of it is under way");
+                        self.flow_event(&format!("{by} deferred {}: {why}", i.label));
+                        v["reason"] = json!(why);
                     }
                     Ok((r, _)) => {
                         self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;

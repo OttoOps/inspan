@@ -2067,7 +2067,8 @@ impl Wf {
         if held.is_empty() {
             return Ok(Vec::new());
         }
-        let unchecked = self.unchecked_github_repos();
+        let mut unchecked = self.unchecked_github_repos();
+        unchecked.extend(self.lost_github_redirects().into_keys());
         let maps: Vec<HashMap<String, String>> =
             [self.cached_run_renames(&held), self.cached_run_renames(held.iter().rev())]
                 .into_iter()
@@ -2130,17 +2131,6 @@ impl Wf {
     pub(crate) async fn recheck_run_slugs(&self, slugs: &[String]) {
         let _publish = PublishRepoChanges::new(self);
         self.recheck_run_chain(slugs).await;
-    }
-
-    pub(crate) async fn recheck_launch_slugs(&self, slugs: &[String]) {
-        let _publish = PublishRepoChanges::new(self);
-        let before = self.repo_aliases_snapshot();
-        self.recheck_run_chain(slugs).await;
-        for slug in self.unchecked_github_repos() {
-            if let Some(canonical) = before.get(&slug) {
-                self.keep_unanswered_github_repo_alias(&slug, canonical);
-            }
-        }
     }
 
     pub(crate) fn rechecks_launches(&self) -> Result<bool> {
