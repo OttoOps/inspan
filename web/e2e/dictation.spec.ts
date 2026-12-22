@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, fromMenu, gateCards, holdStream, liveStream, pane, phoneSection, searchFor, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, holdStream, liveStream, pane, phoneSection, searchBox, serveBoard, watchCsp } from "./board";
 import { VOICE_HEARD, VOICE_PREVIEW, VOICE_TICKET } from "./voiceSocket";
 
 const MODELS = {
@@ -422,12 +422,14 @@ test("holds a dictated card reply back when the card changes while recording", a
   expect(answers).toEqual([]);
 });
 
-test("sends a dictated card reply when a filter hides its card mid-dictation", async ({ page }) => {
+test("sends a dictated card reply when a filter hides its card mid-dictation", async ({ page, isMobile }) => {
   await fakeVoice(page, "merge it", "Merge it.");
   const { answers, tile } = await replyBoard(page);
   await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
   await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
-  await searchFor(page, "zzzqqq");
+  const box = await searchBox(page);
+  await box.fill("zzzqqq");
+  if (isMobile) await box.press("Enter");
   const held = pane(page, "needs").locator("article.nc");
   await expect(held).toHaveCount(1);
   await expect(held).not.toHaveAttribute("data-stale");
@@ -442,13 +444,13 @@ test("keeps a held card reply across phone tab switches", async ({ page, isMobil
   await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
   await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
   await emit({ ...state, rev: 2, cards: [] });
-  await phoneSection(page, /PRs in progress/);
+  await phoneSection(page, /^PRs in progress/);
   await phoneSection(page, /^Needs you/);
   const held = pane(page, "needs").locator("article.nc[data-stale]");
   await held.getByRole("button", { name: "Stop dictating" }).click();
   const input = held.getByRole("textbox", { name: "Reply to c0 widgets#10" });
   await expect(input).toHaveValue("Merge it.");
-  await phoneSection(page, /PRs in progress/);
+  await phoneSection(page, /^PRs in progress/);
   await phoneSection(page, /^Needs you/);
   await expect(held.getByRole("group", { name: "Dictation" })).toContainText("This decision changed while you dictated.");
   await expect(input).toHaveValue("Merge it.");

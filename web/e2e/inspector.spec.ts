@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, holdStream, liveStream, pane, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, holdStream, liveStream, pane, phoneSection, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -158,8 +158,7 @@ async function open(page: Page) {
 const drawer = (page: Page) => page.getByRole("dialog");
 
 async function inspectRow(page: Page) {
-  const tab = page.getByRole("tab", { name: /Issues in progress/ });
-  if (await tab.count()) await tab.click();
+  if ((page.viewportSize()?.width ?? 0) <= 720) await phoneSection(page, /^Issues in progress/);
   const ix = pane(page, "issues");
   await expect(ix.locator('[data-group="run-1"] > .ix-hd')).toBeVisible();
   const btn = ix.getByRole("button", { name: /^Inspect widgets#12/ });
