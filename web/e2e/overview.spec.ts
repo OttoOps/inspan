@@ -237,15 +237,33 @@ async function initiativesCut(page: Page) {
   return { cut: rows.some((r) => r.state === "whole") && rows.some((r) => r.state === "hidden"), partial: rows.filter((r) => r.state === "partial") };
 }
 
+function overflowingProjects(count: 0 | 2 | 6) {
+  const board = evidenceBoard(ASKS_BY_COUNT[count]);
+  const stalled = board.tree.find((t) => t.label === "atlas#348")!;
+  for (let i = 1; i <= 4; i++) {
+    const repo = `acme/library-${i}`;
+    board.tree.push({ ...stalled, thread: `library-${i}`, repo, issue: `${repo}#1`, label: `library-${i}#1` });
+  }
+  board.openTickets = board.counts.tickets = board.capacity.slotsUsed = board.tree.length;
+  board.capacity.slotsFree = board.capacity.slotsCap - board.openTickets;
+  board.capacity.activeWorkUsed += 4 * stalled.activeSlots;
+  board.capacity.activeWorkFree = board.capacity.activeWorkCap - board.capacity.activeWorkUsed;
+  return board;
+}
+
 test.describe("the Initiatives pane in Stacked Dispatch", () => {
   test.skip(({ isMobile }) => isMobile, "Stacked Dispatch runs at desktop width");
 
   for (const [width, height] of DESKTOP) {
     for (const count of [0, 2, 6] as const) {
       test(`shows no part of a row past its last whole row at ${width} by ${height} with ${count} asks`, async ({ page }) => {
-        await openLive(page, width, height, evidenceBoard(ASKS_BY_COUNT[count]));
+        const emit = await openLive(page, width, height, evidenceBoard(ASKS_BY_COUNT[count]));
         await blur(page);
-        await expect(pane(page, "initiatives").locator(".ini-inv-row")).toHaveCount(3);
+        const rows = pane(page, "initiatives").locator(".ini-inv-row");
+        await expect(rows).toHaveCount(3);
+        await expect.poll(() => initiativesCut(page)).toEqual({ cut: width === 1280 && count > 0, partial: [] });
+        await emit(overflowingProjects(count));
+        await expect(rows).toHaveCount(7);
         await expect.poll(() => initiativesCut(page)).toEqual({ cut: true, partial: [] });
       });
     }
