@@ -88,6 +88,8 @@ function Badge({ text }: { text: string }) {
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
+const LOUD: ReadonlySet<string> = new Set(["fail", "alert", "pause"]);
+
 function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup; r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean; member: boolean }) {
   const { current, inspect } = useInspector();
   const target = targetOf(r);
@@ -103,6 +105,7 @@ function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup;
   const at = src.upAt && Date.parse(src.upAt) ? src.upAt : null;
   const url = r.pr ? safeUrl(r.pr.url) : null;
   const pinned = pin(r.key);
+  const state = !member && !usual && r.s.mark !== "need" && (r.s.card || !LOUD.has(r.s.mark)) ? cap(r.s.word) : null;
   const open = (from: HTMLElement) => {
     if (target) inspect(target, from);
   };
@@ -167,6 +170,7 @@ function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup;
       </div>
       <div className="pr-2">
         <span className="pr-m">
+          {state ? <span className={`pr-st s-${r.s.mark}`} aria-hidden="true">{state}</span> : null}
           <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
             {parent}
           </span>

@@ -108,12 +108,13 @@
   .nc-list[data-pin] > .nc-inline-next > .nc-next { box-shadow: 0 24px 0 var(--surface); }
 }
 .pane-body[data-fitting] .nc-inline-next { position: static; }
+.nc-item { --nc-arrive: var(--ochre-bg); }
 .nc-item[data-arrive] > .nc { animation: nc-arrive 4s ease-in; }
 .nc-item > .k-fail { --nc-arrive: var(--red-bg); }
 .nc-item > .k-report { --nc-arrive: var(--surface-hover); }
-@keyframes nc-arrive { 0%, 40% { background-color: var(--nc-arrive, var(--ochre-bg)); } }
+@keyframes nc-arrive { 0%, 40% { background-color: var(--nc-arrive); } }
 @media (prefers-reduced-motion: reduce) {
-  .nc-item[data-arrive] > .nc { animation: none; background-color: var(--nc-arrive, var(--ochre-bg)); }
+  .nc-item[data-arrive] > .nc { animation: none; background-color: var(--nc-arrive); }
   .nc-asked-sum .ico, .nc-ask-head .ico { transition: none; }
 }
 .nc-gone, .nc-clear {

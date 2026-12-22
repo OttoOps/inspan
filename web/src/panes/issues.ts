@@ -429,6 +429,11 @@ export function rowAt(t: Ticket, cards: readonly PlacedCard[]): { iso: string | 
   return !cards.length && l?.iso ? { iso: l.iso, local: l.at ?? null } : lastAt(t, cards);
 }
 
+export function runningAt(t: Ticket): string | null {
+  const heard = [t.status === "running" ? t.upAt : null, ...(t.workers ?? []).filter((w) => workerState(w, []) === "run").map((w) => w.upAt)];
+  return heard.reduce<string | null>((a, b) => (Date.parse(b ?? "") > (Date.parse(a ?? "") || 0) ? (b ?? null) : a), null);
+}
+
 export function lastAt(t: Ticket, cards: readonly PlacedCard[]): { iso: string | null; local: string | null } {
   const c = cards[0];
   if (c) return { iso: c.at, local: c.atLocal };
