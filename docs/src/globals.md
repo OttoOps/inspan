@@ -1311,6 +1311,7 @@ not at a time it can promise.
 | `offers` | Open launch cards, with `launch: "ask"`. |
 | `eligible` | Ready issues the ordinary flow may launch: the queue less the issues a flow run holds and the launches under way, and `0` with `launch: "off"`. A full cap and `eligible: 0` can both hold. |
 | `runs` | Each active or paused [flow run](#flow-runs): `id`, `state`, its `slots`, the `busy` members with a ticket, and `free`. Empty while the flow is off. |
+| `idleReleaseMinutes` | [`flow.idleReleaseMinutes`](config.md#idle-tickets) as the flow uses it, `120` when unset: how long a ticket stays idle before it frees its slots. `0` never frees them. |
 
 `capacity` is there even while the flow is off, with `flow` at `0`. A
 `stale` view keeps the `wait` and `capacity` it had at `syncedAt`.

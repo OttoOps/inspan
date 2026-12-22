@@ -365,7 +365,7 @@ describe("forecast and placement", () => {
 
   it("names the limit that holds the flow, not only the flow's own", () => {
     const budget = (used: number, cap: number) => ({ used, cap, free: cap - used });
-    const capacity = { flow: budget(1, 4), tickets: budget(1, 9), execution: budget(2, 2), room: 0, free: 0, heldBy: "execution" as const, runningWorkers: 2, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 0, runs: [] };
+    const capacity = { flow: budget(1, 4), tickets: budget(1, 9), execution: budget(2, 2), room: 0, free: 0, heldBy: "execution" as const, runningWorkers: 2, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 0, runs: [], idleReleaseMinutes: 120 };
     const v = view({ launch: "auto", capacity });
     expect(readyHeaderWhy(v)).toBe("Waiting for a worker slot");
     expect(cast(v, 8).lead.sub).toBe("The queue waits for a worker slot. Launch now skips the wait.");

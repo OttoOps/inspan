@@ -3,4 +3,4 @@ import type { CapacityHold } from "./CapacityHold";
 import type { RunBudget } from "./RunBudget";
 import type { SlotBudget } from "./SlotBudget";
 
-export type FlowCapacity = { flow: SlotBudget, tickets: SlotBudget, execution: SlotBudget, room: number, free: number, heldBy: CapacityHold | null, runningWorkers: number, pendingLaunches: number, watchers: number, offers: number, eligible: number, runs: Array<RunBudget>, };
+export type FlowCapacity = { flow: SlotBudget, tickets: SlotBudget, execution: SlotBudget, room: number, free: number, heldBy: CapacityHold | null, runningWorkers: number, pendingLaunches: number, watchers: number, offers: number, eligible: number, runs: Array<RunBudget>, idleReleaseMinutes: number, };

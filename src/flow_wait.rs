@@ -209,6 +209,8 @@ pub struct FlowCapacity {
     pub offers: usize,
     pub eligible: usize,
     pub runs: Vec<RunBudget>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub idle_release_minutes: u64,
 }
 
 pub(crate) struct WaitInputs<'a> {
@@ -853,6 +855,7 @@ pub(crate) struct Counts {
     pub tickets_cap: usize,
     pub execution_cap: usize,
     pub running_workers: usize,
+    pub idle_release: u64,
 }
 
 pub(crate) fn capacity(view: &FlowView, c: &Counts, runs: &[FlowRun], offers: usize) -> FlowCapacity {
@@ -876,6 +879,7 @@ pub(crate) fn capacity(view: &FlowView, c: &Counts, runs: &[FlowRun], offers: us
         offers,
         eligible,
         runs: if view.enabled { run_budgets(view, runs) } else { Vec::new() },
+        idle_release_minutes: c.idle_release,
     }
 }
 
@@ -908,6 +912,7 @@ impl Wf {
             tickets_cap: config.max_tickets_total,
             execution_cap: config.active_work_cap(),
             running_workers: board.active_running_workers,
+            idle_release: config.idle_release_minutes(),
         };
         let offers = match view.launch {
             Some(Launch::Ask) => cards.len(),
@@ -924,7 +929,7 @@ impl Wf {
                 room: cap.room,
                 tickets_free: cap.tickets.free,
                 binding: binding(cap.tickets, cap.execution),
-                idle_release: config.idle_release_minutes(),
+                idle_release: counts.idle_release,
             };
             Waits::of(view, plan, &inputs)
         });
