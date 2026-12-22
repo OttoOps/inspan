@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.131.0](https://github.com/OttoOps/inspan/compare/v0.130.1...v0.131.0) - 2026-12-22
+
+### Added
+
+- *(board)* quiet the top bar and dialogs
+- *(board)* lead Dispatch with what is stuck
+- *(board)* open Activity with what changed
+- *(board)* lead Queue with what can start
+- *(board)* lead Triage with what is new
+- *(board)* share short names, leads and motion
+- *(board)* judge board text in the background
+- give each project one status in every view
+
+### Fixed
+
+- count every launch in the board log
+
+### Other
+
+- replay a board and watch what moves
+- describe the quieter board
+- exempt Dependabot PRs from AI review
+
 ## [0.130.1](https://github.com/OttoOps/inspan/compare/v0.130.0...v0.130.1) - 2026-12-21
 
 ### Fixed
