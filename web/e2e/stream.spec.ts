@@ -230,7 +230,7 @@ test("holds the first flow read in place, then fills it without moving the lead"
   await expect(page.getByRole("tablist", { name: "Board views" })).toBeVisible();
   const plan = l.getByRole("button", { name: /^Plan work/ });
   await expect(plan).toBeVisible();
-  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("waiting: unknown");
+  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("blocked issues: unknown");
 
   const graph = pane(page, "graph");
   await expect(graph.locator('.g-wait[data-read="loading"]')).toHaveText("Reading the dependency graph.");
@@ -472,6 +472,9 @@ test("a later response cannot overwrite a newer selection", async ({ page }) => 
   await expect(bar).toContainText("2 selected");
   release();
   await expect(pane(page, "flow").locator(".fq-pane")).not.toHaveAttribute("data-refreshing");
+  await expect(gnode(3)).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await expect(gnode(2)).toBeFocused();
   await expect(gnode(3)).toHaveCount(0);
   await qlead(page).focus();
   await expect(gnode(3)).toBeVisible();

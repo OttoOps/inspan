@@ -62,7 +62,7 @@ const NO_CARDS: readonly PlacedCard[] = [];
 function FlowSlots({ slots }: { slots: NonNullable<Lead["slots"]> }) {
   const { used, limit, free, mode, label } = slots;
   const otherCap = free < Math.max(0, limit - used);
-  const launch = mode === "off" ? "Launch off" : mode === "auto" ? "Auto launch" : "Ask before launch";
+  const launch = mode === "off" ? "Launch off" : mode === "auto" ? "Auto launch" : "Ask first";
   return (
     <p className="ql-budget meta" title={label}>
       <span>Flow slots</span>
@@ -75,7 +75,7 @@ function FlowSlots({ slots }: { slots: NonNullable<Lead["slots"]> }) {
         </span>
       ) : null}
       {used > limit ? <b>{used - limit} over</b> : null}
-      {otherCap ? <b>{free} available</b> : null}
+      {otherCap ? <b>{free} free</b> : null}
       <span>{launch}</span>
     </p>
   );
