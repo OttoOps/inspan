@@ -18,7 +18,7 @@ import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/R
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, decisionNote, decisionOf, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -39,7 +39,7 @@ import { focusStop, startsInView } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
-import { GlanceContext, GlanceOverviewSlot, useGlance } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, useGlance } from "../layout/context";
 import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
@@ -525,15 +525,19 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
 function levelTargets(root: HTMLElement) {
   if (!root.offsetParent) return;
   const rows = new Map<number, HTMLElement[]>();
-  for (const line of root.querySelectorAll<HTMLElement>(".nc-list > .nc-item .nc-target")) {
+  for (const line of root.querySelectorAll<HTMLElement>(".nc-list > .nc-item .nc-line")) {
     const top = line.closest<HTMLElement>(".nc-item")?.offsetTop ?? 0;
     rows.set(top, [...(rows.get(top) ?? []), line]);
   }
   const height = (el: Element | null | undefined) => el?.getBoundingClientRect().height ?? 0;
   for (const row of rows.values()) {
-    const tall = Math.max(...row.map((line) => height(line.previousElementSibling) + height(line.firstElementChild)));
-    for (const line of row) {
-      const h = row.length > 1 ? `${tall - height(line.previousElementSibling)}px` : "";
+    const offsets = row.map(line => {
+      const tile = line.parentElement!;
+      return line.getBoundingClientRect().top - tile.getBoundingClientRect().top + (parseFloat(getComputedStyle(tile).rowGap) || 0);
+    });
+    const tall = Math.max(...row.map((line, i) => offsets[i]! + height(line.firstElementChild)));
+    for (const [i, line] of row.entries()) {
+      const h = row.length > 1 ? `${tall - offsets[i]!}px` : "";
       if (line.style.minHeight !== h) line.style.minHeight = h;
     }
   }
@@ -843,7 +847,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
   const previewKey = useContext(GlanceOverviewSlot)?.previewKey;
-  const decision = useDecision(card, useGlance() || key === previewKey);
+  const glance = useGlance() || key === previewKey;
+  const decision = useDecision(card, glance);
   const { request } = decision;
   const { heading, lead, rest } = tileText(card, ask, title);
   const bare = heading ? taskTitle(lead) : lead;
@@ -1178,6 +1183,19 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     ...(dismissable(card) ? [{ key: "dismiss", label: "Dismiss", icon: "dismiss" as const, aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") }] : []),
   ];
 
+  const brief = !glance && !!heading && decision.sure && !card.exception && !card.loosePr && !card.escalation;
+  const note = brief && decision.target ? decisionNote(card, ask, decision.target, evidence) : evidence;
+  const proof = brief && !parked;
+  const head = note !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
+  const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
+  const subject = !request || heading ? (
+    <RefTab.Provider value={-1}>
+      <span className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={brief ? undefined : openDetails}>
+        {cut ? <span className="sr">{lead.slice(0, cut)}</span> : null}
+        <RefText text={cut ? lead.slice(cut, cut + 1).toUpperCase() + lead.slice(cut + 1) : lead} />
+      </span>
+    </RefTab.Provider>
+  ) : null;
   const ageText = age(card.at, now) || card.atLocal;
   const label = `${card.label ?? "No ticket"}, ${untok(request || lead)}`;
 
@@ -1187,6 +1205,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       ref={root}
       tabIndex={-1}
       className={`nc k-${tone}${stale ? " nc-stale" : ""}`}
+      data-brief={brief ? "" : undefined}
       data-card={stale ? undefined : card.id}
       data-stale={stale ? "" : undefined}
       data-kind={card.kind}
@@ -1195,8 +1214,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       aria-label={label}
     >
       <p className="nc-top nc-open" onClick={openDetails}>
+        {brief ? subject : null}
         {tkey ? (
-          <span className="nc-key">
+          <span className="nc-key" hidden={!!repeats}>
             <span className="nc-num num">{tkey.num}</span>
             {tkey.repo ? <span className="nc-repo">{tkey.repo}</span> : null}
           </span>
@@ -1218,8 +1238,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </span>
         ) : null}
       </p>
-      <p className="nc-target nc-open" data-fit-keep="" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
+      <p className="nc-line nc-open" data-fit-keep="" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
         <span className="nc-target-in">
+        <span className="nc-target" data-sure={decision.sure ? undefined : "false"}>
         {request ? (
           <RefTab.Provider value={-1}>
             <span className="nc-request" title={plain(card.text)}><RefText text={request} /></span>
@@ -1227,7 +1248,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ) : null}
         {decision.sure ? null : <Icon name="warning" small />}
         <span className="nc-target-text">
-          {request && decision.sure ? null : decision.pre}
+          {request && decision.sure ? null : brief && decision.pre === "Your call on " ? <span className="sr">{decision.pre}</span> : decision.pre}
           {decision.target && decision.change && decision.url ? (
             <a className="nc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`} onClick={(e) => e.stopPropagation()}>
               {decision.target}
@@ -1241,6 +1262,14 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         </span>
         {decision.sure ? null : <> <span className="nc-target-see">See Full message.</span></>}
         {decision.step ? <> <span className="nc-step num">{decision.step}</span></> : null}
+        </span>
+        {proof ? (
+          <RefTab.Provider value={-1}>
+            <span className="nc-q nc-open" data-head={head ? "" : undefined} title={note ? plain(card.text) : undefined}>
+              {note ? <RefText text={note} /> : null}
+            </span>
+          </RefTab.Provider>
+        ) : null}
         </span>
       </p>
       {waiting && send ? (
@@ -1299,7 +1328,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                     if (blocked || !detail.click(e, o)) start("answer", o);
                   }}
                 >
-                  <span className="nc-opt-text">{o}</span>
+                  <span className="nc-opt-text">{brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : o}</span>
                 </button>
                 ),
               )}
@@ -1318,7 +1347,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               ) : null}
               {primary ? (
                 <button type="button" className="nc-btn nc-answer" aria-label={`${replyWith} to ${name}`} aria-expanded={box === "reply"} onClick={openReply}>
-                  <span className="nc-opt-text">{replyWith}</span>
+                  <span className="nc-opt-text">{brief ? "Reply" : replyWith}</span>
                 </button>
               ) : null}
               {showDismiss ? (
@@ -1450,16 +1479,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {failed.error}
         </p>
       ) : null}
-      {!request || heading ? (
-        <RefTab.Provider value={-1}>
-          <p className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
-            {cut ? <span className="sr">{lead.slice(0, cut)}</span> : null}
-            <RefText text={cut ? lead.slice(cut, cut + 1).toUpperCase() + lead.slice(cut + 1) : lead} />
-          </p>
-        </RefTab.Provider>
-      ) : null}
+      {!brief ? subject : null}
       <div className="nc-body">
-        <RefTab.Provider value={-1}>
+        {!proof ? <RefTab.Provider value={-1}>
           <p className="nc-q nc-open" data-esc={card.escalation ? "" : undefined} data-loose={card.loosePr ? "" : undefined} title={evidence && !parked ? plain(card.text) : undefined} onClick={openDetails}>
             {parked && failed ? (
               <>
@@ -1472,11 +1494,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   {failed.error}
                 </span>
               </>
-            ) : evidence ? (
-              <RefText text={evidence} />
+            ) : note ? (
+              <RefText text={note} />
             ) : null}
           </p>
-        </RefTab.Provider>
+        </RefTab.Provider> : null}
         {card.escalation ? (
           <p className="nc-esc nc-open" onClick={openDetails}>
             {escalationFacts(card.escalation, now).join(" · ")}
@@ -1913,6 +1935,8 @@ export function NeedsYou() {
   const overview = useContext(GlanceOverviewSlot)?.target;
   const revealPane = useRevealPane();
   const tally = useNeedsTally();
+  const phone = useContext(PhoneTabsContext) && !glance;
+  const [pick, setPick] = useState<string | null>(null);
   const limit = glance === "phone" ? 0 : glance ? 1 : TILE_LIMIT;
 
   const announce = useCallback<Announce>((text) => setSaid(text), []);
@@ -2112,14 +2136,17 @@ export function NeedsYou() {
   const top = glance ? ((held ? askable.find((x) => x.key === lead.current) : undefined) ?? askable.reduce<Slot | undefined>((a, x) => (a && rankOf(a) <= rankOf(x) ? a : x), undefined) ?? slots[0]) : undefined;
   lead.current = top?.key ?? null;
   if (top && !held && slots[0] !== top) slots.unshift(...slots.splice(slots.indexOf(top), 1));
-  const short = slots.length > limit ? slots.filter((x, i) => {
+  const choosing = phone && slots.length > limit;
+  const selected = choosing ? slots.find(x => x.key === pick) ?? slots[0] : null;
+  const compact = slots.length > limit ? slots.filter((x, i) => {
     if (pinned(x) || ("gone" in x && wasListed.has(x.key))) return true;
     if (glance === "phone") return false;
+    if (selected) return x === selected;
     return top ? x === top || x.key === focused.current?.key : i < limit;
   }) : slots;
-  const listed = whole ? slots : short;
+  const listed = whole ? slots : compact;
   const hidden = slots.filter((x) => !listed.includes(x)).flatMap((x) => ("card" in x ? [x.key] : x.changed ? shown.filter((y) => y.card.id === x.id && !keyed.has(cardKey(y.card))).map((y) => cardKey(y.card)) : []));
-  const canFold = short.length < slots.length || (glance && whole && slots.some((x) => "card" in x && (glance === "phone" || x !== top) && !pinned(x)));
+  const canFold = compact.length < slots.length || (glance && whole && slots.some((x) => "card" in x && (glance === "phone" || x !== top) && !pinned(x)));
   allOn.current = canFold || (held && allOn.current);
   const allLeaves = !allOn.current && !!allBtn.current && allBtn.current === document.activeElement;
   listedKeys.current = new Set(listed.map((x) => x.key));
@@ -2194,6 +2221,7 @@ export function NeedsYou() {
   const showHeld = () => {
     const next = shown.map((x) => cardKey(x.card));
     if (arrivals.some((c) => next.indexOf(cardKey(c)) >= limit)) setWhole(true);
+    setPick(null);
     hold.list.toTop();
     request("card");
   };
@@ -2223,6 +2251,7 @@ export function NeedsYou() {
     const next = whole ? undefined : slots.find((x) => "card" in x && unlistedKey(x.key));
     if (next) land.current = { key: next.key };
     fewer.current = whole;
+    setPick(null);
     setWhole(!whole);
   };
   useLayoutEffect(() => {
@@ -2487,13 +2516,15 @@ export function NeedsYou() {
     </button>
   ) : null;
   const rows: (Slot | "fold")[] = [...listed];
-  if (allOn.current && !glance) rows.splice(whole ? rows.length : columns, 0, "fold");
+  if (allOn.current && !glance) rows.splice(whole || selected ? rows.length : columns, 0, "fold");
   const jump = (key: string) => {
     if (!backTo(key)) return;
-    if (unlistedKey(key)) setWhole(true);
+    if (choosing) setPick(key);
+    else if (unlistedKey(key)) setWhole(true);
     shifted.current = Date.now() + GUARD_MS;
   };
-  const upNext = preview ? slots.slice(columns, columns + (columns >= 3 ? 4 : 6)) : [];
+  const upcoming = !preview ? [] : selected ? slots.filter(x => !listedKeys.current.has(x.key)) : slots.slice(columns);
+  const upNext = upcoming.slice(0, columns >= 3 ? 4 : 6);
   const stripHold = { onPointerEnter: hold.also.onPointerEnter, onPointerLeave: inFrame(hold.also.onPointerLeave), onPointerDown: hold.also.onPointerDown, onPointerOver: hold.also.onPointerOver };
   const strip =
     slots.length || heldWord ? (
@@ -2557,9 +2588,9 @@ export function NeedsYou() {
               {rows.map((x) => {
                 if (x === "fold") {
                   return (
-                    <li key="fold" role="none" className={whole || glance ? "nc-fold" : "nc-inline-next"}>
+                    <li key="fold" role="none" data-fit-through={preview ? "" : undefined} className={whole || glance ? "nc-fold" : "nc-inline-next"}>
                       <div className="nc-next" role="group" aria-label={whole ? undefined : "Up next"}>
-                        {preview ? <span className="nc-next-head">Up next</span> : null}
+                        {preview ? <span className="nc-next-head">Up next{upcoming.length ? <span className="nc-total num">{upcoming.length} more</span> : null}</span> : null}
                         {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} title={"card" in item ? ticketTitle(ticketOf(item.card, tree ?? [])) : ""} jump={jump} />)}
                         {fold}
                       </div>

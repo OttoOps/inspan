@@ -860,7 +860,10 @@ test.describe("phone", () => {
       await page.goto("./");
       const needs = pane(page, "needs");
       await expect(needs.locator("article.nc").first()).toBeVisible();
-      if (scrolled) await needs.locator(".pane-body").evaluate((el) => (el.scrollTop = 300));
+      if (scrolled) {
+        await needs.getByRole("button", { name: `Show all ${state.cards.length}` }).tap();
+        await needs.locator(".pane-body").evaluate((el) => (el.scrollTop = 300));
+      }
       const answers = needs.locator(".nc-answer:visible");
       const target = answers.nth(scrolled ? 4 : 0);
       await target.focus();

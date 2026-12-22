@@ -998,8 +998,8 @@ describe("docking panes from other views", () => {
       ["Triage", "false"],
       ["Activity", "false"],
       ["Finished", "false"],
-      ["Dependency graph", "false"],
       ["Flow queue", "false"],
+      ["Dependency graph", "false"],
       ["Flow runs", "false"],
       ["Launch routing", "false"],
     ]);

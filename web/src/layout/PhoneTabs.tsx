@@ -21,11 +21,13 @@ const GLANCE: Section = {
 function PhoneTab({
   spec,
   selected,
+  overview,
   onSelect,
   onKey,
 }: {
   spec: Section;
   selected: boolean;
+  overview: boolean;
   onSelect: () => void;
   onKey: (e: KeyboardEvent<HTMLButtonElement>) => void;
 }) {
@@ -62,7 +64,7 @@ function PhoneTab({
       ) : null}
       {stuck ? (
         <span className="phone-tab-stuck num" aria-hidden="true">
-          {stuck}
+          {!overview && spec.id === "needs" ? `${shown} due` : stuck}
         </span>
       ) : null}
       {news ? <span className="phone-tab-news" data-urgent={news.urgent ? "" : undefined} aria-hidden="true" /> : null}
@@ -179,7 +181,7 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
         </GlanceContext.Provider>
         <div className="phone-bar" role="tablist" aria-label="Board sections" ref={bar}>
           {sections.map((spec, i) => (
-            <PhoneTab key={spec.id} spec={spec} selected={spec.id === active} onSelect={() => select(spec.id)} onKey={(e) => move(e, i)} />
+            <PhoneTab key={spec.id} spec={spec} overview={glance} selected={spec.id === active} onSelect={() => select(spec.id)} onKey={(e) => move(e, i)} />
           ))}
         </div>
       </div>

@@ -1276,7 +1276,7 @@ test.describe("container reflow", () => {
     await expect(c0.getByText(`Sending “${eight[7]}” to widgets#10`)).toBeVisible();
   });
 
-  test("gives cards one height whether titles and asks take one line or two, with or without an ask or ticket number", async ({ page }) => {
+  test("aligns cards in each row whether titles and asks take one line or two, with or without an ask or ticket number", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     const long = "Hold the deploy until the canary has run in every region and the dashboards stay green for a full day";
     const base = gateCards(7);
@@ -1323,10 +1323,12 @@ test.describe("container reflow", () => {
         return { y: Math.round(r.top), h: r.height, opt: opt.top };
       }),
     );
-    for (const b of boxes) expect(b.h).toBeCloseTo(boxes[0]!.h, 0);
     const rows = [...new Set(boxes.map((b) => b.y))].map((y) => boxes.filter((b) => b.y === y));
     expect(rows.some((row) => row.length > 1)).toBe(true);
-    for (const row of rows) for (const b of row) expect(b.opt).toBeCloseTo(row[0]!.opt, 0);
+    for (const row of rows) for (const b of row) {
+      expect(b.h).toBeCloseTo(row[0]!.h, 0);
+      expect(b.opt).toBeCloseTo(row[0]!.opt, 0);
+    }
 
     await slot(page, 260);
     const list = await page.locator('[data-pane="needs"] .nc-list').evaluate((el) => el.clientWidth);
@@ -1937,6 +1939,14 @@ test("leaves a scrolled pane and its cards still while a done notice appears and
   expect([...still]).toEqual([`${states[0]![0]}|${states[0]![2]}`]);
 });
 
+async function expandPhoneCards(page: Page) {
+  const needs = needsPane(page);
+  await needs.getByRole("button", { name: /^Show all \d+$/ }).tap();
+  await expect(needs.locator("article.nc").nth(1)).toBeFocused();
+  await card(page, "c0").focus();
+  await needs.locator(".pane-body").evaluate(el => el.scrollTop = 0);
+}
+
 test("keeps the next card whole above the phone tabs when a tapped tall card resolves under a done notice", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   const cards = gateCards(6);
@@ -1946,6 +1956,8 @@ test("keeps the next card whole above the phone tabs when a tapped tall card res
   const push = await liveStream(page, state);
   await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
   await page.goto("./");
+  await page.setViewportSize({ width: 390, height: 580 });
+  await expandPhoneCards(page);
   const body = needsPane(page).locator(".pane-body");
   const next = card(page, "c1");
   await expect(next).toBeAttached();
@@ -1993,14 +2005,21 @@ async function noticeBoard(page: Page, cards: unknown[]) {
   return { push, resolve };
 }
 
-async function answerTop(page: Page, late = false, answer = "merge") {
+async function answerTop(page: Page, late = false, answer = "merge", compact = false) {
   const cards = gateCards(6);
   cards[0] = { ...cards[0]!, options: [answer, "hold"] };
   const { push, resolve } = await noticeBoard(page, cards);
   const { sent, answered } = await heldReply(page, "c0");
   if (!late) answered();
   await page.goto("./");
-  await expect(card(page, "c1")).toBeAttached();
+  if (compact) {
+    await expect(needsPane(page).locator("article.nc")).toHaveCount(1);
+    await expect(needsPane(page).locator(".nc-total")).toHaveText("5 more");
+  } else {
+    await expandPhoneCards(page);
+    await page.clock.runFor(500);
+    await expect(card(page, "c1")).toBeAttached();
+  }
   await card(page, "c0").locator('button[data-opt="1"]').tap();
   await page.clock.runFor(noticeUndoMs);
   return { sent, drop: () => resolve(cards.slice(1)), answered, push, cards };
@@ -2026,6 +2045,16 @@ async function clearOfNotice(page: Page, ids: string[]) {
   expect(await Promise.all(ids.map((id) => card(page, id).boundingBox()))).toEqual(boxes);
   expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
 }
+
+test("advances the phone decision and counter together under a done notice", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  const { drop } = await answerTop(page, false, "merge", true);
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/);
+  await drop();
+  await clearOfNotice(page, ["c1"]);
+  await expect(needsPane(page).locator("article.nc")).toHaveCount(1);
+  await expect(needsPane(page).locator(".nc-total")).toHaveText("4 more");
+});
 
 test("keeps the next card clear of a phone done notice when the top card resolves, and still when it fades", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
@@ -2097,6 +2126,8 @@ async function twoNotices(page: Page) {
   const { resolve } = await noticeBoard(page, cards);
   const { sent, answered } = await heldReply(page, "c1");
   await page.goto("./");
+  await expandPhoneCards(page);
+  await page.clock.runFor(500);
   await card(page, "c0").locator('button[data-opt="1"]').tap();
   await card(page, "c1").locator('button[data-opt="1"]').tap();
   await page.clock.runFor(noticeUndoMs);
@@ -2153,6 +2184,8 @@ test("keeps the next card clear of a taller second done notice while the whole l
   const { resolve } = await noticeBoard(page, cards);
   const { sent, answered } = await heldReply(page, "c1");
   await page.goto("./");
+  await expandPhoneCards(page);
+  await page.clock.runFor(500);
   await card(page, "c0").locator('button[data-opt="1"]').tap();
   await card(page, "c1").getByRole("button", { name: /^Hold the deploy .*, reply to c1/ }).tap();
   await needsPane(page).locator(".pane-body").evaluate((el) => el.scrollTo({ top: 0 }));
@@ -2197,6 +2230,8 @@ async function stackedNotices(page: Page) {
   const { resolve } = await noticeBoard(page, cards);
   await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
   await page.goto("./");
+  await expandPhoneCards(page);
+  await page.clock.runFor(500);
   const body = needsPane(page).locator(".pane-body");
   for (const id of ["c2", "c1", "c0"]) await card(page, id).locator('button[data-opt="1"]').tap();
   await body.evaluate((el) => el.scrollTo({ top: 0 }));
@@ -2291,6 +2326,8 @@ test("keeps a landscape phone's new top row clear of a late notice for the right
   const { resolve } = await noticeBoard(page, cards);
   const { sent, answered } = await heldReply(page, "c1");
   await page.goto("./");
+  await expandPhoneCards(page);
+  await page.clock.runFor(500);
   await card(page, "c1").locator('button[data-opt="1"]').tap();
   await page.clock.runFor(noticeUndoMs);
   await sent;

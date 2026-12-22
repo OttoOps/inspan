@@ -122,7 +122,9 @@ function measureRows(body: HTMLElement, content: HTMLElement): Measured {
       if (el.offsetParent) keep = Math.max(keep, layoutTop(el) - top + el.offsetHeight + inset);
   let floor = 0;
   const cuts = [...rows.keys()].sort((a, b) => a - b).map((at) => (floor = Math.max(floor, rows.get(at) ?? 0)));
-  const natural = Math.ceil(content.getBoundingClientRect().height + inset);
+  const through = content.querySelector<HTMLElement>("[data-fit-through]");
+  const bottom = through?.offsetParent ? layoutTop(through) - top + through.offsetHeight : content.getBoundingClientRect().height;
+  const natural = Math.ceil(bottom + inset);
   const first = Math.ceil(cuts[0] ?? head ?? natural);
   return { natural, rows: [...new Set(cuts)], first, keep: keep ? (leads === firsts ? Math.min(first, Math.ceil(keep)) : Math.ceil(keep)) : first };
 }
