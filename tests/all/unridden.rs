@@ -521,7 +521,7 @@ async fn an_install_verifies_and_activates_then_a_repeat_downloads_nothing() {
         assert!(!runtime.join("source").exists() && !runtime.join("uv").exists() && !runtime.join("venv").exists());
         let rec = f.record();
         assert_eq!(rec["runtime"]["server"], "linked");
-        assert!(rec["runtime"].get("source").is_none() && rec["runtime"].get("uv").is_none());
+        assert_eq!((&rec["runtime"]["source"], &rec["runtime"]["uv"]), (&json!(""), &json!("")));
     } else {
         let args = std::fs::read_to_string(runtime.join("venv/args")).unwrap();
         for flag in ["sync", "--frozen", "--no-dev", "--no-install-project", "--no-build", "3.12"] {
