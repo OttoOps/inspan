@@ -1,0 +1,161 @@
+name: Sidepull compatibility
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17,47 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sidepull-proposal
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: github.repository == 'OttoOps/inspan' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      eligible: ${{ steps.proposal.outputs.eligible }}
+      version: ${{ steps.scan.outputs.version }}
+      key: ${{ steps.previous.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare all newer stable Sidepull releases
+        id: scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp 'repos/OttoOps/sidepull/releases?per_page=100' |
+            jq 'add' > "$RUNNER_TEMP/catalog.json"
+          git clone --no-checkout --quiet https://github.com/OttoOps/sidepull "$RUNNER_TEMP/source"
+          python3 .github/scripts/sidepull_update.py scan \
+            --repo "$RUNNER_TEMP/source" --catalog "$RUNNER_TEMP/catalog.json" \
+            --releases "$RUNNER_TEMP/releases.json" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Look for a completed evaluation of these inputs
+        if: steps.scan.outputs.version && github.event_name == 'schedule'
+        id: previous
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/evaluated
+          key: sidepull-${{ steps.scan.outputs.key }}-${{ hashFiles('src/sidepull_release.json', '.github/scripts/sidepull*', '.github/workflows/sidepull.yml', 'src/unridden*.rs', 'src/unridden/**/*.rs', 'Cargo.toml', 'Cargo.lock', 'fuzz/Cargo.lock') }}
+      - uses: ./.github/actions/install-rust
+        if: steps.scan.outputs.version && steps.previous.outputs.cache-hit != 'true'
+      - name: Check provenance and prepare the pin change
+        if: steps.scan.outputs.version && steps.previous.outputs.cache-hit != 'true'
+        id: proposal
+        run: |
+          python3 .github/scripts/sidepull_update.py prepare \
+            --releases "$RUNNER_TEMP/releases.json" --cache "$RUNNER_TEMP/assets" \
+            --proposal "$RUNNER_TEMP/review/files" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/review/"
+          git diff --binary -- Cargo.toml Cargo.lock fuzz/Cargo.lock src/sidepull_release.json > "$RUNNER_TEMP/review/sidepull.patch"
+      - name: Keep the candidate and every disposition for review
+        if: steps.proposal.outputs.eligible != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: sidepull-review
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error
+      - name: Remember an incompatible candidate
+        if: steps.proposal.outputs.eligible == 'false' && github.event_name == 'schedule'
+        run: cp "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/evaluated"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.proposal.outputs.eligible == 'false' && github.event_name == 'schedule'
+        with:
+          path: ${{ runner.temp }}/evaluated
+          key: ${{ steps.previous.outputs.cache-primary-key }}
+      - name: Require the existing Python, prompt and calibration contracts
+        if: steps.proposal.outputs.eligible == 'false'
+        run: |
+          echo "::error::Sidepull is blocked. See the compatibility report and review artifact."
+          exit 1
+      - name: Exercise the linked provider, worker pins and fuzz lock
+        if: steps.proposal.outputs.eligible == 'true'
+        run: |
+          cargo test --locked --lib
+          cargo test --locked --lib -- --ignored every_pinned_worker_matches_the_release_checksums the_pinned_runtime_source_downloads_and_matches_its_digest
+          cargo test --locked --test all -- unridden
+          cargo check --manifest-path fuzz/Cargo.toml --bin decode_ops --locked
+      - name: Run Sidepull's own contracts at the verified commit
+        if: steps.proposal.outputs.eligible == 'true'
+        run: |
+          revision=$(jq -er '.commit' src/sidepull_release.json)
+          cd "$RUNNER_TEMP/source"
+          git checkout --detach "$revision"
+          cargo test --locked --all-features --test api_contracts --test bundle_fetch --test harness
+
+  propose:
+    needs: candidate
+    if: needs.candidate.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: sidepull-review
+          path: ${{ runner.temp }}/review
+      - name: Rebuild the four-file change without running dependency code
+        id: restore
+        run: |
+          python3 .github/scripts/sidepull_update.py restore \
+            --releases "$RUNNER_TEMP/review/releases.json" --proposal "$RUNNER_TEMP/review/files" \
+            --output "$GITHUB_OUTPUT"
+          git diff --check
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open one proposal under the normal review gates
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          BOT: ${{ steps.token.outputs.app-slug }}
+          VERSION: ${{ steps.restore.outputs.version }}
+          CANDIDATE: ${{ needs.candidate.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$VERSION" = "$CANDIDATE"
+          gh auth setup-git
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          branch=automation/sidepull
+          id=$(gh api "users/$BOT%5Bbot%5D" --jq .id)
+          previous=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+          if [ -n "$previous" ]; then
+            git fetch --depth=2 origin "$previous"
+            test "$(git show -s --format=%ae "$previous")" = "$id+$BOT[bot]@users.noreply.github.com"
+            test "$(git show -s --format=%ce "$previous")" = "$id+$BOT[bot]@users.noreply.github.com"
+            test "$(git show -s --format=%s "$previous")" = "chore: pair Sidepull $(git show "$previous:src/sidepull_release.json" | jq -er .version)"
+          fi
+          git config user.name "$BOT[bot]"
+          git config user.email "$id+$BOT[bot]@users.noreply.github.com"
+          git add -- Cargo.toml Cargo.lock fuzz/Cargo.lock src/sidepull_release.json
+          if [ -z "$previous" ] || ! git diff --quiet --cached "$previous" -- Cargo.toml Cargo.lock fuzz/Cargo.lock src/sidepull_release.json; then
+            git commit -s -m "chore: pair Sidepull $VERSION"
+            git push --force-with-lease="refs/heads/$branch:$previous" origin "HEAD:refs/heads/$branch"
+          fi
+          title="chore: pair Sidepull $VERSION"
+          body="Review the linked client, four worker bundles and both locks. Check the active and stopped Local transitions before merging. Evidence: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          pr=$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr" -f title="$title" -f body="$body" >/dev/null
+          else
+            gh pr create --base main --head "$branch" --title "$title" --body "$body"
+          fi
+      - name: Remember the proposed change
+        if: github.event_name == 'schedule'
+        run: cp "$RUNNER_TEMP/review/releases.json" "$RUNNER_TEMP/evaluated"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'schedule'
+        with:
+          path: ${{ runner.temp }}/evaluated
+          key: ${{ needs.candidate.outputs.key }}
