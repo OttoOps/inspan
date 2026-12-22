@@ -414,6 +414,7 @@ test("a merge request points only at its own PR when two belong to the same tick
   const rows = page.locator('.pr-row[data-thread="th-ledger-103"]');
   await expect(rows).toHaveCount(2);
   const decision = page.locator('.nc[data-card="c1"]');
+  await expect(decision.locator(".nc-key")).toHaveText("Issue ledger#103");
   await decision.focus();
   await expect(page.locator(".pr-row[data-tracked]")).toHaveCount(1);
   await expect(page.locator(".pr-row[data-tracked]")).toContainText("#152");
