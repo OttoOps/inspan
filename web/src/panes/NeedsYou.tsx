@@ -469,7 +469,7 @@ function fitRow(act: HTMLElement): RowFit {
   const gapY = px(getComputedStyle(act).rowGap);
   const cut = line * (parseInt(getComputedStyle(answers[0]?.querySelector(".nc-opt-text") ?? act).webkitLineClamp) || 0) + chrome;
   const budget = Math.max(ANSWER_ROWS * row + (ANSWER_ROWS - 1) * gapY, cut + gapY + row);
-  const reach = roomFor(act);
+  let reach = roomFor(act);
   const lay = (k: number, withRun: boolean) => {
     show(run, withRun);
     answers.forEach((a, i) => show(a, i < k));
@@ -479,8 +479,11 @@ function fitRow(act: HTMLElement): RowFit {
     const span = rects.length ? Math.max(...rects.map((r) => r.bottom)) - Math.min(...rects.map((r) => r.top)) : 0;
     const box = act.getBoundingClientRect();
     const end = tail.getBoundingClientRect();
-    return { fits: span <= budget + 0.5 && box.height <= reach + 0.5 && end.right <= box.right + 0.5, room: box.width - end.width };
+    return { fits: span <= budget + 0.5 && box.height <= reach + 0.5 && end.right <= box.right + 0.5, room: box.width - end.width, height: box.height };
   };
+  if (n === 2 && Number.isFinite(reach) && answers.every((a) => a.hasAttribute("data-meaning"))) {
+    reach = Math.max(reach, lay(1, false).height);
+  }
   let k = n;
   while (k > 1 && !lay(k, false).fits) k--;
   const bare = lay(k, false);
