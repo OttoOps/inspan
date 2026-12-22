@@ -96,6 +96,27 @@ describe("Initiatives pane", () => {
     expect(row("repo:acme/ledger").querySelector(".ini-bar")).toBeNull();
   });
 
+  it.each([
+    [81, "a", "PR 1/1", 1],
+    [81, "b", "PR 1/1", 2],
+    [82, "a", "PR 1/1", 2],
+    [81, "a", "PR 2/2", 2],
+  ] as const)("shows a shared CI wait once only for an identical PR (%s, %s, %s)", async (number, head, step, count) => {
+    const readiness = { checks: "pending" };
+    const tree = [
+      ticket(12, {
+        pr: pr(81, { head: "a", readiness }),
+        workers: [worker("w", { label: "widgets#12 " + step, pr: pr(number, { head, readiness }) })],
+      }),
+      ticket(13, { status: "running" }),
+    ];
+    await mount({ tree })();
+    const reason = row("repo:acme/widgets").querySelector<HTMLElement>(".ini-why")!;
+    expect(reason.textContent?.match(/Waiting for CI/g)).toHaveLength(count);
+    expect(reason.title.match(/Waiting for CI/g)).toHaveLength(2);
+    expect(reason).toHaveTextContent("Ticket 13");
+  });
+
   it("counts a run's skipped members apart from its waiting ones", async () => {
     const graphDone = Array.from({ length: 10 }, (_, i) => `acme/widgets#${i + 1}`);
     const progress = { done: 10, total: 12, running: 0, blocked: 0, failed: 0, needsYou: 0, idle: 1, paused: 0, waiting: 0, ready: 0, skipped: 1, graphWaiting: [], graphReady: [], graphDone, graphSkipped: ["acme/widgets#11"] };
