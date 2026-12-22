@@ -1131,7 +1131,10 @@ test.describe("phone", () => {
     await expect(needs.locator(".all-clear")).toBeVisible();
     for (const count of [1, 2, 6]) {
       await emit(gateCards(count));
-      await expect(needs.locator("article.nc")).toHaveCount(Math.min(count, 4));
+      await expect(needs.locator("article.nc")).toHaveCount(count > 4 ? 1 : count);
+      const jumps = count > 4 ? count - 1 : 0;
+      await expect(needs.locator(".nc-jump")).toHaveCount(jumps);
+      for (const jump of await needs.locator(".nc-jump").all()) await expect(jump).toBeVisible();
       expect(await firstRowWhole(page)).toBe(true);
     }
   });
