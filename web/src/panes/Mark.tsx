@@ -89,12 +89,31 @@ const SHAPES: Record<MarkState, ReactNode> = {
   ),
 };
 
-export function Mark({ state, word, pill = false }: { state: MarkState; word: string; pill?: boolean }) {
+const HOUR = 60;
+
+function Fresh({ mins }: { mins: number }) {
+  const gone = Math.max(0, Math.min(HOUR, mins));
+  return (
+    <>
+      <circle cx="6" cy="6" r="4.9" {...S} strokeWidth="1.6" opacity=".28" />
+      <circle className="mark-fresh" cx="6" cy="6" r="4.9" {...S} strokeWidth="1.6" pathLength={HOUR} strokeDasharray={`${HOUR - gone} ${HOUR}`} strokeDashoffset={-gone} transform="rotate(-90 6 6)" />
+      <path d="M6 3.2a2.8 2.8 0 0 1 0 5.6z" fill="currentColor" />
+    </>
+  );
+}
+
+export function Glyph({ state, mins }: { state: MarkState; mins?: number | null }) {
+  return (
+    <svg className="mark-ico" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+      {state === "run" && mins != null ? <Fresh mins={mins} /> : SHAPES[state]}
+    </svg>
+  );
+}
+
+export function Mark({ state, word, pill = false, mins }: { state: MarkState; word: string; pill?: boolean; mins?: number | null }) {
   return (
     <span className={`mark s-${state}${pill ? " spill" : ""}`} data-mark={state}>
-      <svg className="mark-ico" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-        {SHAPES[state]}
-      </svg>
+      <Glyph state={state} mins={mins} />
       <span className="mark-w">{word}</span>
     </span>
   );
