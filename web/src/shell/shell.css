@@ -136,7 +136,7 @@ a.hbtn { text-decoration: none; }
   background: var(--surface-2); color: var(--fg); font: 12.5px/18px var(--mono); user-select: all;
 }
 .pop-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-sm); }
-.ver { position: absolute; inset: calc(50% - 17px) 0; }
+.ver { position: absolute; inset: calc(50% - 16px) 0; }
 .ver-btn { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
 .ver-pop { width: max-content; letter-spacing: normal; overflow-wrap: anywhere; }
 .ver-pop:focus { outline: none; }
