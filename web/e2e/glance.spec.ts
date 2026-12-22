@@ -1496,6 +1496,7 @@ test.describe("every issue and pull request from Glance", () => {
     await group.getByRole("button", { name: /^Standalone, 2 tickets/ }).click();
     const row = group.locator('.ix-row[data-thread="th-71"]');
     await expect(row).toContainText("docs");
+    await row.hover();
     await row.getByRole("button", { name: "Pause ticket docs", exact: true }).click();
     await expect.poll(() => paused).toEqual(["th-70", "th-71"]);
     const open = row.getByRole("button", { name: "Inspect docs: Refresh the guide" });

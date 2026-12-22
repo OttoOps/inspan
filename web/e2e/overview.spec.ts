@@ -528,8 +528,8 @@ function crowding(page: Page) {
     const short = [...document.querySelectorAll<HTMLElement>(".tele .fb-facets .fb-lbl")]
       .filter((l) => l.clientWidth + 1 < Math.min(l.scrollWidth, 4 * parseFloat(getComputedStyle(l).fontSize)))
       .map((l) => `${l.textContent}: ${l.clientWidth}px`);
-    const boxes = [...document.querySelectorAll(".tele .fb-ctls > *, .tele .fb-facets > *")]
-      .filter((el) => el.getClientRects().length && !el.classList.contains("fb-facets"))
+    const boxes = [...document.querySelectorAll(".tele :is(.fb-ctls, .fb-pick, .fb-facets) > *")]
+      .filter((el) => el.getClientRects().length && !el.matches(".fb-cue, .fb-pick, .fb-facets"))
       .map((el) => el.getBoundingClientRect());
     const overlap = boxes.some((p, i) => boxes.slice(i + 1).some((q) => p.right > q.left + 0.5 && q.right > p.left + 0.5 && p.bottom > q.top + 0.5 && q.bottom > p.top + 0.5));
     const end = document.querySelector(".tele .t-end")!.getBoundingClientRect();
