@@ -29,6 +29,7 @@
   --s2: var(--theme-series-2);
   --s3: var(--theme-series-3);
   --s4: var(--theme-series-4);
+  --shade: var(--theme-shadow-pop);
   --shadow-pop: 0 12px 32px var(--theme-shadow-pop);
   --flash: var(--theme-flash);
   --lift: inset 0 1px 0 color-mix(in srgb, var(--theme-text) 7%, transparent), 0 1px 2px var(--theme-shadow-pop), 0 8px 24px -12px var(--theme-shadow-pop);
@@ -72,7 +73,21 @@
   --review: var(--blue-text);
   --pause: var(--violet-text);
   --unlock: var(--review);
+  --need-mark: var(--need);
+  --fail-mark: var(--fail);
+  --done-mark: var(--done);
+  --run-mark: var(--blue-text);
+  --pause-mark: var(--pause);
 }
 :root[data-theme="light"] {
   --shadow-pop: 0 12px 28px var(--theme-shadow-pop);
+}
+@supports (color: oklch(from red l c h)) {
+  :root[data-theme="light"] {
+    --need-mark: oklch(from var(--need) max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
+    --fail-mark: oklch(from var(--fail) max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
+    --done-mark: oklch(from var(--done) max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
+    --run-mark: oklch(from var(--blue-text) max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
+    --pause-mark: oklch(from var(--pause) max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
+  }
 }

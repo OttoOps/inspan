@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { themeProperties } from "./apply";
 import { BUILTIN_IDS, builtinTheme } from "./builtins";
+import { contrast, fromOklch, parseColor, toOklch } from "./color";
 import { CONTRAST_PAIRS, contrastMisses } from "./gate";
 import { cssVar, DERIVED, ROLES } from "./roles";
 
@@ -58,6 +59,23 @@ describe("theme stylesheet", () => {
       const name = relative(SRC, file);
       if (name === "theme/tokens.css" || name === "theme/aliases.css") continue;
       expect(readFileSync(file, "utf8"), name).not.toContain("--theme-");
+    }
+  });
+
+  it("brightens the light theme's marks and keeps each at 3:1 on every ground", () => {
+    const lifts = [...read("theme/aliases.css").matchAll(/--(\w+)-mark: oklch\(from var\(--[\w-]+\) max\(l, min\(l \+ min\(c \* ([\d.]+), ([\d.]+)\), ([\d.]+)\)\) calc\(c \* ([\d.]+)\) h\);/g)];
+    const slots = { need: "interrupt-text", fail: "blocker-text", done: "done-text", run: "active-text", pause: "paused-text" } as const;
+    expect(lifts.map((m) => m[1])).toEqual(Object.keys(slots));
+    for (const id of BUILTIN_IDS) {
+      const roles = builtinTheme(id)!.theme.light;
+      for (const [, name, gain, most, top, chroma] of lifts) {
+        const c = toOklch(parseColor(roles[slots[name as keyof typeof slots]])!);
+        const l = Math.max(c.l, Math.min(c.l + Math.min(c.c * +gain!, +most!), +top!));
+        const mark = fromOklch({ ...c, l, c: c.c * +chroma! });
+        for (const bg of ["canvas", "surface", "surface-raised"] as const) {
+          expect(contrast(mark, parseColor(roles[bg])!), `${id} ${name} on ${bg}`).toBeGreaterThanOrEqual(3);
+        }
+      }
     }
   });
 
