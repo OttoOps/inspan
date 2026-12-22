@@ -19,7 +19,7 @@ export function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
       el.style.setProperty("--shift", "0px");
       el.style.setProperty("--lift", "0px");
       const box = el.getBoundingClientRect();
-      const over = box.right - (document.documentElement.clientWidth - EDGE);
+      const over = Math.max(box.right, box.left + el.offsetWidth) - (document.documentElement.clientWidth - EDGE);
       if (over > 0) el.style.setProperty("--shift", `${Math.ceil(over)}px`);
       const below = window.innerHeight - box.top - EDGE;
       const want = Math.min(el.scrollHeight, MIN_ROOM, window.innerHeight - 2 * EDGE);
