@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0](https://github.com/OttoOps/inspan/compare/v1.6.0...v1.7.0) - 2026-12-22
+
+### Added
+
+- *(queue)* show what holds each flow slot
+
+### Fixed
+
+- address HeyDeer findings on the queue
+
+### Other
+
+- hold done notices open while measured
+- stop three browser tests from racing
+
 ## [1.6.0](https://github.com/OttoOps/inspan/compare/v1.5.1...v1.6.0) - 2026-12-22
 
 ### Added
