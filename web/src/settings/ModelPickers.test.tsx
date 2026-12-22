@@ -147,6 +147,21 @@ describe("ModelPickers", () => {
     expect(within(sec("Ticket launches")).queryByText("refused")).toBeNull();
   });
 
+  it("puts keyboard focus back on Save when a save with edits is refused", async () => {
+    const user = userEvent.setup();
+    const putModel = vi.fn(async () => {
+      (document.activeElement as HTMLElement).blur();
+      throw new Error("refused");
+    });
+    await setup({}, { putModel });
+    await openPicker(user, "Ticket launches");
+    await user.selectOptions(sel("Ticket launches", "Effort"), "low");
+    await user.click(btn("Ticket launches", "Save ticket model"));
+    expect(await within(sec("Ticket launches")).findByText("refused")).toBeVisible();
+    expect(sel("Ticket launches", "Effort").value).toBe("low");
+    expect(btn("Ticket launches", "Save ticket model")).toHaveFocus();
+  });
+
   it("cascades the instance to its models and the model to its efforts", async () => {
     const user = userEvent.setup();
     await setup();

@@ -71,7 +71,7 @@
   .conf-launch-list { grid-template-columns: minmax(0, 1fr) auto auto auto; }
   .conf-launch-row { gap: 2px 12px; }
   .conf-launch-model { grid-area: 2 / 1 / auto / -1; }
-  .conf-personal-tile { flex-direction: column; align-items: start; position: relative; gap: 2px; }
+  .conf-personal-tile { flex-direction: column; align-items: start; position: relative; gap: 2px; padding-right: 30px; }
   .conf-personal-tile > .conf-personal-v { margin-left: 0; }
   .conf-personal-tile > .ico { position: absolute; right: 10px; top: 50%; translate: 0 -50%; }
 }

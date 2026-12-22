@@ -333,22 +333,25 @@ impl Wf {
         Ok(crate::upstream::redact_json(out, &|s| self.t3.redact(s)))
     }
 
-    pub(crate) async fn report_pool_members(&self, targets: [&mut Value; 3]) -> Result<()> {
+    pub(crate) async fn report_pool_members(&self, targets: [&mut Value; 3], checked: bool) {
         let targets: Vec<&mut Value> = targets.into_iter().filter(|t| t["mode"] == "pool").collect();
         let pools: BTreeMap<String, PoolConfig> = targets
             .iter()
-            .filter(|t| t["error"].is_null())
+            .filter(|t| checked && t["error"].is_null())
             .filter_map(|t| t["pool"].as_str())
             .filter_map(|name| Some((name.to_string(), self.pool(name).ok()?)))
             .collect();
         let ids: BTreeSet<String> =
             pools.values().flat_map(|p| p.members.iter().map(|m| m.instance_id.clone())).collect();
         let mut found = BTreeMap::new();
-        if !ids.is_empty() {
-            let limits = self.store.limits()?;
+        if !ids.is_empty()
+            && let Ok(limits) = self.store.limits()
+        {
             let reported = self.usage_of(&ids.into_iter().collect::<Vec<_>>()).await;
             for (name, pool) in &pools {
-                let mut entry = self.pool_entry(name, pool, &Ok(BTreeMap::new()), &limits, &reported).await?;
+                let Ok(mut entry) = self.pool_entry(name, pool, &Ok(BTreeMap::new()), &limits, &reported).await else {
+                    continue;
+                };
                 let members = entry["members"].as_array_mut().into_iter().flatten().map(|m| {
                     m["status"] = json!(status(m));
                     let reason = held_why(m).or_else(|| m["reason"].as_str().map(|why| self.t3.redact(why.into())));
@@ -372,7 +375,6 @@ impl Wf {
         for t in targets {
             t["members"] = json!(t["pool"].as_str().and_then(|name| found.get(name)));
         }
-        Ok(())
     }
 
     async fn pool_usage(

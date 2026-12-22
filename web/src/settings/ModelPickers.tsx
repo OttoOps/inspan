@@ -234,6 +234,7 @@ function PickerSection({
   const [flashed, setFlashed] = useState(false);
   const modeBtns = useRef<Record<PickerMode, HTMLButtonElement | null>>({ model: null, pool: null });
   const toggleBtn = useRef<HTMLButtonElement>(null);
+  const saveBtn = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
 
   const [seenOpen, setSeenOpen] = useState(opened);
@@ -281,7 +282,8 @@ function PickerSection({
   useLayoutEffect(() => {
     if (!settling.current || busy) return;
     settling.current = false;
-    if (!cur.dirty && !document.activeElement?.closest("button, input, select, textarea, a")) toggleBtn.current?.focus({ preventScroll: true });
+    if (document.activeElement?.closest("button, input, select, textarea, a")) return;
+    (cur.dirty ? saveBtn : toggleBtn).current?.focus({ preventScroll: true });
   }, [cur.dirty, busy]);
 
   const wasExpanded = useRef(expanded);
@@ -529,6 +531,7 @@ function PickerSection({
                     </button>
                   )}
                   <button
+                    ref={saveBtn}
                     className={saveOff ? "pbtn" : "pbtn go"}
                     type="button"
                     disabled={saveOff}
