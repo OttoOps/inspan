@@ -161,7 +161,7 @@ impl Manager {
         pair.save(&self.root)
     }
 
-    async fn activate(&self, pair: &mut Pair) -> Result<()> {
+    async fn activate_pair(&self, pair: &mut Pair) -> Result<()> {
         let _idle = self.take_worker_lease().await?.context("the previous worker is still running")?;
         let cfg = self.worker_config();
         ensure!(pair.settings == settings(&cfg)?, "Local settings changed after staging");
@@ -208,7 +208,7 @@ impl Manager {
         if pair.phase == Phase::Failed {
             bail!("the new Sidepull pair failed its health check");
         }
-        if let Err(e) = self.activate(&mut pair).await {
+        if let Err(e) = self.activate_pair(&mut pair).await {
             pair.rollback(self)?;
             return Err(e);
         }
