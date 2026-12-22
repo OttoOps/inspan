@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, fromMenu, gateCards, holdStream, liveStream, pane, searchBox, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, holdStream, liveStream, pane, phoneSection, searchFor, serveBoard, watchCsp } from "./board";
 import { VOICE_HEARD, VOICE_PREVIEW, VOICE_TICKET } from "./voiceSocket";
 
 const MODELS = {
@@ -427,7 +427,7 @@ test("sends a dictated card reply when a filter hides its card mid-dictation", a
   const { answers, tile } = await replyBoard(page);
   await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
   await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
-  await (await searchBox(page)).fill("zzzqqq");
+  await searchFor(page, "zzzqqq");
   const held = pane(page, "needs").locator("article.nc");
   await expect(held).toHaveCount(1);
   await expect(held).not.toHaveAttribute("data-stale");
@@ -442,14 +442,14 @@ test("keeps a held card reply across phone tab switches", async ({ page, isMobil
   await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
   await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
   await emit({ ...state, rev: 2, cards: [] });
-  await page.getByRole("tab", { name: /PRs in progress/ }).click();
-  await page.getByRole("tab", { name: /Needs you/ }).click();
+  await phoneSection(page, /PRs in progress/);
+  await phoneSection(page, /^Needs you/);
   const held = pane(page, "needs").locator("article.nc[data-stale]");
   await held.getByRole("button", { name: "Stop dictating" }).click();
   const input = held.getByRole("textbox", { name: "Reply to c0 widgets#10" });
   await expect(input).toHaveValue("Merge it.");
-  await page.getByRole("tab", { name: /PRs in progress/ }).click();
-  await page.getByRole("tab", { name: /Needs you/ }).click();
+  await phoneSection(page, /PRs in progress/);
+  await phoneSection(page, /^Needs you/);
   await expect(held.getByRole("group", { name: "Dictation" })).toContainText("This decision changed while you dictated.");
   await expect(input).toHaveValue("Merge it.");
   expect(answers).toEqual([]);

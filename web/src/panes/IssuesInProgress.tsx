@@ -1224,7 +1224,7 @@ export function IssuesInProgress() {
             </div>
           ))}
         </div>
-      ) : offline ? (
+      ) : offline && !(unmatched && view?.d.open.length) ? (
         <CalmPlate
           kind="offline"
           size="inline"

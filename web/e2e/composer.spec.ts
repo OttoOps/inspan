@@ -130,6 +130,7 @@ test("keeps Show all, and focus on it, for a short answer that overflows its box
     .locator(".aa")
     .evaluate((el: HTMLElement) => {
       el.style.width = "60px";
+      el.style.maxHeight = "60px";
     });
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await more.focus();

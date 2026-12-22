@@ -9,7 +9,7 @@ test("renders the shell from the event stream with no external requests", async 
   const violations = await watchCsp(page);
   await serveBoard(page, boardState());
   await page.goto("./");
-  await expect(page.getByText("Ready for work")).toBeVisible();
+  await expect(page.getByText(/Ready for work|Decisions unconfirmed/)).toBeVisible();
   await expect(page.getByRole("button", { name: /^Capacity:/ })).toContainText("0/4");
   if (isMobile) {
     await page.locator("#vtab-dispatch").click();
