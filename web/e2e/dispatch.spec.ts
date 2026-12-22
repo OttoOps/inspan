@@ -711,6 +711,28 @@ test.describe("phone", () => {
     });
   }
 
+  for (const width of [320, 390]) {
+    test(`keeps the section tabs in one place along the bottom, with three rows of controls above every section at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, phoneBoard());
+      const bar = page.getByRole("tablist", { name: "Board sections" });
+      const at = await box(bar);
+      expect(at.y + at.height).toBeCloseTo(844, 0);
+      for (const name of [/^Glance/, /^Needs you/, /^Initiatives/, /^Issues in progress/, /^PRs in progress/]) {
+        await bar.getByRole("tab", { name }).tap();
+        await expect(bar.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+        expect(await box(bar), `${name} tabs`).toEqual(at);
+        const content = await box(page.locator(`[role=tabpanel][id^="phone-panel-"]:visible`));
+        expect(content.y + content.height, `${name} content`).toBeLessThanOrEqual(at.y + 0.5);
+        const rows = await page.locator(".app button:visible, .app [role=tab]:visible").evaluateAll((els, top) => {
+          const mid = els.map((e) => e.getBoundingClientRect()).filter((r) => r.bottom <= top + 0.5).map((r) => (r.top + r.bottom) / 2).sort((a, b) => a - b);
+          return mid.filter((y, i) => i === 0 || y - mid[i - 1]! > 16).length;
+        }, content.y);
+        expect(rows, `${name} rows of controls`).toBeLessThanOrEqual(3);
+      }
+    });
+  }
+
   test("keeps every section tab on one row in a wide system font", async ({ page }) => {
     await open(page, phoneBoard());
     await page.evaluate(() => document.documentElement.style.setProperty("--sans", 'Verdana, "DejaVu Sans", sans-serif'));

@@ -507,8 +507,8 @@ test.describe("phone header", () => {
       await expect(page.getByRole("button", { name: /^Capacity:/ })).toBeVisible();
       await expect(page.getByRole("searchbox", { name: "Search the board" })).toBeHidden();
       await headerFits(page);
-      const bar = await box(page.getByRole("tablist", { name: "Board sections" }));
-      expect(bar.y).toBeLessThan(width === 320 ? 260 : 220);
+      const content = await box(page.locator("[role=tabpanel][data-pane]:visible"));
+      expect(content.y).toBeLessThan(width === 320 ? 260 : 220);
     });
   }
 

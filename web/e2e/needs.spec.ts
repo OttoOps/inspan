@@ -1668,8 +1668,9 @@ async function docked(page: Page, toast: Locator) {
   const view = page.viewportSize()!;
   const { bar, hit } = await toast.evaluate((el) => {
     const t = el.getBoundingClientRect();
-    const bars = [...document.querySelectorAll<HTMLElement>(".app > .top, .app > .tele, .phone-bar")];
-    const controls = bars.flatMap((b) => [...b.querySelectorAll<HTMLElement>("button, a, [role=tab], input")]);
+    const bars = [...document.querySelectorAll<HTMLElement>(".app > .top, .app > .tele")];
+    const tabs = document.querySelector<HTMLElement>(".phone-bar");
+    const controls = [...bars, ...(tabs ? [tabs] : [])].flatMap((b) => [...b.querySelectorAll<HTMLElement>("button, a, [role=tab], input")]);
     const hit = controls
       .map((c) => [c, c.getBoundingClientRect()] as const)
       .filter(([, r]) => r.width > 0 && r.height > 0 && r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom)
@@ -1785,7 +1786,7 @@ test("keeps every stacked done notice's dismiss button reachable on a short scre
   await expect(toast).toHaveCount(2);
 });
 
-test("moves a done notice below the phone tabs when Dispatch comes back", async ({ page, isMobile }) => {
+test("keeps a done notice clear of the phone tabs when Dispatch comes back", async ({ page, isMobile }) => {
   test.skip(!isMobile, "uses the phone tab strip");
   await serveQuick(page, gateCards(2));
   await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
@@ -1796,6 +1797,21 @@ test("moves a done notice below the phone tabs when Dispatch comes back", async 
   await page.locator("#vtab-dispatch").press("Enter");
   await expect(page.locator(".phone-bar")).toBeVisible();
   await toast.hover();
+  await docked(page, toast);
+});
+
+test("shows a done notice on phone Glance, between the header and the tabs", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "uses the phone tab strip");
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  await toast.hover();
+  await page.getByRole("tab", { name: "Glance", exact: true }).press("Enter");
+  await expect(page.locator(".phone-overview")).toBeVisible();
+  await toast.hover();
+  const [notice, tabs] = await Promise.all([toast.boundingBox(), page.locator(".phone-bar").boundingBox()]);
+  expect(notice!.y + notice!.height).toBeLessThanOrEqual(tabs!.y);
   await docked(page, toast);
 });
 
@@ -1919,7 +1935,7 @@ test("leaves a scrolled pane and its cards still while a done notice appears and
   expect([...still]).toEqual([`${states[0]![0]}|${states[0]![2]}`]);
 });
 
-test("keeps the next card whole below the phone tabs when a tapped tall card resolves under a done notice", async ({ page }, testInfo) => {
+test("keeps the next card whole above the phone tabs when a tapped tall card resolves under a done notice", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   const cards = gateCards(6);
   cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
@@ -1942,9 +1958,9 @@ test("keeps the next card whole below the phone tabs when a tapped tall card res
   await expect(toast).toBeVisible();
   await next.evaluate((el) => Promise.all(el.closest("li")!.getAnimations().map((a) => a.finished)));
   expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
-  const [view, head, box] = await Promise.all([body.boundingBox(), page.locator(".phone-bar").boundingBox(), next.boundingBox()]);
-  expect(box!.y).toBeGreaterThanOrEqual(Math.max(view!.y, head!.y + head!.height));
-  expect(box!.y + box!.height).toBeLessThanOrEqual(view!.y + view!.height);
+  const [view, tabs, box] = await Promise.all([body.boundingBox(), page.locator(".phone-bar").boundingBox(), next.boundingBox()]);
+  expect(box!.y).toBeGreaterThanOrEqual(view!.y);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(Math.min(view!.y + view!.height, tabs!.y));
 });
 
 async function noticeFrames(page: Page) {

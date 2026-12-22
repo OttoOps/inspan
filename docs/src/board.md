@@ -1473,16 +1473,16 @@ first new row.
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch opens on **Needs you**
 unless you picked **Glance**. The [Glance dashboard](#glance) puts progress,
-decisions and the last hour in one scrolling view. The section tabs move
-to the bottom. Tap **Glance** in the header for board views, live status,
-search and filters. Connection warnings and active filters stay visible.
+decisions and the last hour in one scrolling view. Tap **Glance** in the
+header for board views, live status, search and filters. Connection warnings and active filters stay visible.
 Tap a request to open its full card in Needs you. Back returns to that
 request. To read all the cards in Glance, scroll down to **Show all**.
 Drafts and pending replies keep their full cards. The browser remembers
 Glance on this phone until you select another section. A jump to a card
 leaves that preference alone.
 
-The four tabs beside Glance open Needs you, Initiatives, Issues or PRs,
+The section tabs stay along the bottom of the screen, in the same place in
+every section. The four tabs beside Glance open Needs you, Initiatives, Issues or PRs,
 each with its count when it is not zero, shown as 99+ past 99. On narrow
 screens the counts sit below the labels so all five tabs fit from 320 px.
 With larger text the tabs can wrap. While a filter is on, a tab shows how many of its
