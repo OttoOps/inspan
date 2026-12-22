@@ -86,11 +86,11 @@ describe("Flow queue pane", () => {
     expect(rows("ready")).toEqual(["acme/widgets#1", "acme/widgets#2", "acme/gizmo#3"]);
     expect(rows("blocked")).toEqual(["acme/widgets#4", "acme/widgets#6"]);
     expect(rows("skipped")).toEqual(["acme/widgets#7"]);
-    expect(document.querySelector(".fq-why")).toHaveTextContent("3 · 2 need you, 1 starts next");
+    expect(document.querySelector(".fq-why")).toHaveTextContent("3 · 2 need you, 1 offered next");
     const slots = [...document.querySelectorAll('[data-col="ready"] [data-part="slot"]')].map((s) => s.textContent);
     expect(slots).toEqual(["Offered next", "Offered", "Queued"]);
     const first = document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!;
-    expect(within(first).getByText("priority: high")).toBeInTheDocument();
+    expect(first.querySelector(".fq-priority")).toHaveTextContent("High priority");
     expect(within(first).getByRole("link", { name: "#9" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/9");
     expect(first.querySelector('[data-part="wait"]')).toHaveTextContent("No action needed: the flow acts on its own · Moves on when the next flow pass offers it on a launch card while a slot stays free.");
     expect(within(first).queryByRole("group", { name: /^Act on/ })).toBeNull();
@@ -101,7 +101,9 @@ describe("Flow queue pane", () => {
     expect(within(third).getByRole("group", { name: "Act on gizmo#3" })).toHaveTextContent("Answer card c7Inspect widgets#1");
     const hot = document.querySelector<HTMLElement>('[data-key="acme/widgets#4"]')!;
     expect(hot).toHaveAttribute("data-hot");
-    expect(hot).toHaveTextContent("priority: none");
+    expect(hot).toHaveTextContent("No priority");
+    const marked = [...document.querySelectorAll<HTMLElement>("[data-first]")].map((r) => [r.dataset.key, r.dataset.first, r.querySelector(".fq-first")?.textContent]);
+    expect(marked).toEqual([["acme/widgets#2", "act", "Offered"]]);
     expect(hot).toHaveTextContent("Must close first");
     expect(within(hot).getByRole("button", { name: "Inspect acme/widgets#5" })).toHaveTextContent("Inspect widgets#5");
     expect(within(hot).getByRole("link", { name: "Open acme/widgets#5 on GitHub" })).toHaveAttribute("href", ref(5).url);
@@ -176,7 +178,8 @@ describe("Flow queue pane", () => {
     await settle();
     const row = document.querySelector<HTMLElement>('[data-key="acme/widgets#9"]')!;
     expect(row.querySelector('[data-part="slot"]')).toHaveTextContent("Open PR");
-    expect(row.querySelector('[data-part="why"]')).toHaveTextContent("open PR #77 (draft by @forker), PR acme/tools#12 (ready by @alice) · priority: none");
+    expect(row.querySelector('[data-part="why"]')).toHaveTextContent("open PR #77 (draft by @forker), PR acme/tools#12 (ready by @alice)");
+    expect(row).toHaveTextContent("No priority");
     const pr77 = within(row.querySelector<HTMLElement>('[data-part="why"]')!).getByRole("link", { name: "PR #77" });
     expect(pr77).toHaveAttribute("href", "https://github.com/acme/widgets/pull/77");
     const pr12 = within(row.querySelector<HTMLElement>('[data-part="why"]')!).getByRole("link", { name: "PR acme/tools#12" });
@@ -202,7 +205,7 @@ describe("Flow queue pane", () => {
     expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("The flow limit is full: 2 of 2 flow slots are in use, so the queue launches nothing until one frees.");
     const note = screen.getByText(/^The flow limit is full/);
     expect(note).not.toBeVisible();
-    fireEvent.click(screen.getByText("Slot limits"));
+    fireEvent.click(screen.getByText(/^Flow 2\/2/));
     expect(note).toBeVisible();
   });
 
@@ -403,6 +406,15 @@ describe("Flow queue pane", () => {
     expect(pane()).toHaveAttribute("data-read", "ready");
     expect(rows("ready")).toHaveLength(3);
     expect(fresh()).toHaveTextContent(/^Read at \d{2}:\d{2}\.$/);
+  });
+
+  it("suppresses redundant unknown wait text on blocked rows that already show their blocker", async () => {
+    const noWait = blocked(12, { blockers: [ref(5)], wait: undefined });
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ queue: [], blocked: [noWait], skipped: [] }) });
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-key="acme/widgets#12"]')!;
+    expect(row).toHaveTextContent("blocked by #5");
+    expect(row).not.toHaveTextContent("Wait reason unknown.");
   });
 
   it("leaves DAG triage to the graph pane", async () => {

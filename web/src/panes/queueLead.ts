@@ -134,6 +134,10 @@ const RUN_HOLDS: ReadonlySet<WaitKind> = new Set(["runPaused", "runHeld", "runSt
 
 export const runHeld = (i: FlowIssue) => !!i.wait && RUN_HOLDS.has(i.wait.kind);
 
+export function nextUp(v: Pick<FlowView, "queue" | "launch">): FlowIssue | null {
+  return v.launch === "off" ? null : startOrder(v.queue).find((i) => !runHeld(i)) ?? null;
+}
+
 function nextLine(i: FlowIssue): string {
   const w = i.wait;
   if (!w) return "Ready. Wait reason unknown.";
@@ -190,9 +194,10 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
         : `Nothing can start yet: ${v.queue.length === 1 ? "the ready issue is" : `all ${v.queue.length} ready issues are`} held by ${whose}.`;
       return { ...base, kind: paused ? "paused" : "held", line };
     }
-    const manual = hit.wait?.kind === "manual";
+    const off = hit.wait?.kind === "manual";
+    const manual = off || v.launch === "off";
     const card = hit.wait?.kind === "offered" ? cardOf(hit.wait) : null;
-    const line = current || manual ? nextLine(hit) : LEAD_UNCONFIRMED;
+    const line = current || off ? nextLine(hit) : LEAD_UNCONFIRMED;
     const said = filtering && hit !== order[0] ? `${line} First ready issue that matches the filter.` : line;
     return { ...base, kind: manual ? "manual" : "next", line: said, next: hit, card: current ? card : null };
   }

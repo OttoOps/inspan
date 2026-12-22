@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { cloneElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { cardKey, launchAgainFailed, type IssueLaunchConfirm, type IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
@@ -115,6 +115,7 @@ import { FlowArrow, JourneyStrip, StoryTimeline } from "./StoryTrack";
 import { growFrom, settleIn } from "../layout/grow";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
+import { LEAVING, Leaving, useLeaving } from "../layout/leaving";
 import { still, timing } from "../layout/spring";
 import "./inspector.css";
 
@@ -1583,6 +1584,8 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
+  const drawn = useRef<ReactElement<ComponentProps<"div">> | null>(null);
+  const exits = useRef(0);
   const liveKey = useRef("");
   const lastNotice = useRef("");
   const dockedRef = useRef(docked);
@@ -1637,6 +1640,11 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const shownHit = shown?.hit ?? null;
   const shownCtx = shown?.ctx ?? null;
   const opened = shownHit && shownCtx && sub ? openedSaid(shownHit, sub, shownCtx) : "";
+  const leaving = useLeaving(!docked && !!current && !!sub && !!shownHit && !!shownCtx, dialog, !docked);
+
+  useLayoutEffect(() => {
+    if (leaving) exits.current += 1;
+  }, [leaving]);
 
   useLayoutEffect(() => {
     if (!fresh || !opened) return;
@@ -1673,15 +1681,18 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
 
   useEffect(() => {
     if (current || !wasOpen.current) return;
-    wasOpen.current = false;
     last.current = null;
     setErr(null);
     setSaid("Details closed.");
   }, [current]);
 
+  useEffect(() => {
+    if (!current && !leaving) wasOpen.current = false;
+  }, [current, leaving]);
+
   useLayoutEffect(() => {
     const d = dialog.current;
-    if (!d || docked) return;
+    if (!d || docked || leaving) return;
     const a = document.activeElement;
     if (a?.closest("dialog[open]")) return;
     if (!a || a === document.body || !d.contains(a) || a.closest("[hidden]")) title.current?.focus();
@@ -1793,10 +1804,14 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
       }),
   };
 
-  const region = (
-    <p className="sr" role="status" aria-live="polite">
-      {said}
-    </p>
+  const layers = (panel: ReactElement | null) => (
+    <Leaving.Provider value={leaving}>
+      <p className="sr" role="status" aria-live="polite">
+        {said}
+      </p>
+      {panel && !docked ? <div className="insp-scrim" aria-hidden="true" {...(leaving ? LEAVING : null)} onClick={() => close(true)} /> : null}
+      {panel}
+    </Leaving.Provider>
   );
 
   const cardId = sub?.kind === "card" ? sub.key : sub?.kind === "ticket" ? sub.card : null;
@@ -1817,34 +1832,31 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   );
 
   if (!current || !sub || !shownHit || !shownCtx || (docked && listed === 0 && !gone && hidden)) {
-    if (!docked) return region;
-    return (
-      <>
-        {region}
-        {null}
-        <div
-          ref={dialog}
-          className="insp"
-          role="region"
-          aria-label="Details"
-          data-docked=""
-          data-empty=""
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return;
-            e.preventDefault();
-            e.stopPropagation();
-            leave();
-          }}
-        >
-          <GoneContext.Provider value={false}>
-            <div className="insp-top">
-              <p className="insp-crumb">Details</p>
-              <div className="insp-tacts">{leaveBtn}</div>
-            </div>
-            <p className="insp-none">{needs > 0 ? "Pick a card in Needs you to see its details here." : queueText}</p>
-          </GoneContext.Provider>
-        </div>
-      </>
+    if (!leaving) drawn.current = null;
+    if (!docked) return layers(drawn.current && cloneElement(drawn.current, LEAVING));
+    return layers(
+      <div
+        ref={dialog}
+        className="insp"
+        role="region"
+        aria-label="Details"
+        data-docked=""
+        data-empty=""
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          leave();
+        }}
+      >
+        <GoneContext.Provider key={exits.current} value={false}>
+          <div className="insp-top">
+            <p className="insp-crumb">Details</p>
+            <div className="insp-tacts">{leaveBtn}</div>
+          </div>
+          <p className="insp-none">{needs > 0 ? "Pick a card in Needs you to see its details here." : queueText}</p>
+        </GoneContext.Provider>
+      </div>,
     );
   }
 
@@ -1885,111 +1897,108 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
         })()
       : null;
 
-  return (
-    <>
-      {region}
-      {docked ? null : <div className="insp-scrim" aria-hidden="true" onClick={() => close(true)} />}
-      <div
-        ref={dialog}
-        className="insp"
-        role={docked ? "region" : "dialog"}
-        aria-modal={docked ? undefined : "true"}
-        aria-labelledby={titleId}
-        data-docked={docked ? "" : undefined}
-        data-kind={sub.kind}
-        data-gone={gone ? "" : undefined}
-        onKeyDown={onKey}
-      >
-        <GoneContext.Provider value={gone}>
-          <div className="insp-top">
-            <Crumb hit={shownHit} env={env} onClose={dismiss} />
-            <div className="insp-tacts">
-              {docked ? (
-                leaveBtn
-              ) : needs > 0 ? (
-                <GoneContext.Provider value={false}>
-                  <Btn className="insp-btn insp-need" label={`Go to Needs you, ${needs} ${needs === 1 ? "card" : "cards"}`} onClick={() => goCard(null)}>
-                    {`Needs you ${needs}`}
-                  </Btn>
-                </GoneContext.Provider>
-              ) : quiet ? (
-                <span className="insp-needq" data-needs="quiet">
-                  {quiet}
-                </span>
-              ) : null}
-              {docked ? null : (
-                <button type="button" className="insp-btn" aria-label="Close details" title="Close details (Esc)" onClick={() => close(true)}>
-                  Close
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="insp-head">
-            <p className="insp-id">
-              <span className="insp-chip" title={head.id}>
-                {head.id}
+  drawn.current = (
+    <div
+      ref={dialog}
+      className="insp"
+      role={docked ? "region" : "dialog"}
+      aria-modal={docked ? undefined : "true"}
+      aria-labelledby={titleId}
+      data-docked={docked ? "" : undefined}
+      data-kind={sub.kind}
+      data-gone={gone ? "" : undefined}
+      onKeyDown={onKey}
+    >
+      <GoneContext.Provider key={exits.current} value={gone}>
+        <div className="insp-top">
+          <Crumb hit={shownHit} env={env} onClose={dismiss} />
+          <div className="insp-tacts">
+            {docked ? (
+              leaveBtn
+            ) : needs > 0 ? (
+              <GoneContext.Provider value={false}>
+                <Btn className="insp-btn insp-need" label={`Go to Needs you, ${needs} ${needs === 1 ? "card" : "cards"}`} onClick={() => goCard(null)}>
+                  {`Needs you ${needs}`}
+                </Btn>
+              </GoneContext.Provider>
+            ) : quiet ? (
+              <span className="insp-needq" data-needs="quiet">
+                {quiet}
               </span>
-              {head.tag ? <span className="insp-tag">{head.tag}</span> : null}
-              <IdChips ids={head.ids} owner={head.id} repo={shownHit.kind === "ticket" ? shownHit.t.repo : null} />
-              {ticketMeta ? (
-                <span className="insp-facts">
-                  {ticketMeta.pl.repo ? (
-                    <span className="insp-fact" title={`Repository ${ticketMeta.pl.repo}`}>
-                      {ticketMeta.pl.repo}
-                    </span>
-                  ) : null}
-                  {ticketMeta.pl.project ? (
-                    <span className="insp-fact" title={`Project ${ticketMeta.pl.project}`}>
-                      {ticketMeta.pl.project}
-                    </span>
-                  ) : null}
-                  {ticketMeta.priority ? (
-                    <span className="insp-fact" title="Priority from its priority: label">
-                      {`priority: ${ticketMeta.priority}`}
-                    </span>
-                  ) : null}
-                  {ticketMeta.ms ? (
-                    <span className="insp-fact" title={`Milestone ${ticketMeta.ms.title}${ticketMeta.ms.dueOn ? `, due ${ticketMeta.ms.dueOn.slice(0, 10)}` : ""}`}>
-                      {ticketMeta.ms.title}
-                    </span>
-                  ) : null}
-                </span>
-              ) : null}
-            </p>
-            <h2 id={titleId} ref={title} tabIndex={-1}>
-              {heading}
-            </h2>
-            {shownHit.kind === "ticket" && sub.kind === "ticket" ? (
-              <TicketHead t={shownHit.t} settled={shownHit.settled} sub={sub} env={env} />
             ) : null}
-          </div>
-          <div ref={body} className="insp-body">
-            {gone ? (
-              <p className="insp-gone">{notice}</p>
-            ) : null}
-            {shownHit.kind === "init" ? (
-              <InitBody hit={shownHit} env={env} />
-            ) : shownHit.kind === "ticket" && sub.kind === "ticket" ? (
-              <TicketBody t={shownHit.t} settled={shownHit.settled} sub={sub} left={leftText} env={env} />
-            ) : shownHit.kind === "card" ? (
-              <CardBody c={shownHit.c} env={env} />
-            ) : shownHit.kind === "issue" ? (
-              <IssueBody n={shownHit.n} env={env} />
-            ) : shownHit.kind === "new" ? (
-              <NewBody i={shownHit.i} env={env} />
-            ) : null}
-          </div>
-          {docked ? <p className="insp-queue">{needs === 0 ? queueText : ""}</p> : null}
-          {err ? (
-            <div className="insp-err" role="alert">
-              <span>{err}</span>
-              <button type="button" className="insp-btn insp-quiet" onClick={() => setErr(null)}>
+            {docked ? null : (
+              <button type="button" className="insp-btn" aria-label="Close details" title="Close details (Esc)" onClick={() => close(true)}>
                 Close
               </button>
-            </div>
+            )}
+          </div>
+        </div>
+        <div className="insp-head">
+          <p className="insp-id">
+            <span className="insp-chip" title={head.id}>
+              {head.id}
+            </span>
+            {head.tag ? <span className="insp-tag">{head.tag}</span> : null}
+            <IdChips ids={head.ids} owner={head.id} repo={shownHit.kind === "ticket" ? shownHit.t.repo : null} />
+            {ticketMeta ? (
+              <span className="insp-facts">
+                {ticketMeta.pl.repo ? (
+                  <span className="insp-fact" title={`Repository ${ticketMeta.pl.repo}`}>
+                    {ticketMeta.pl.repo}
+                  </span>
+                ) : null}
+                {ticketMeta.pl.project ? (
+                  <span className="insp-fact" title={`Project ${ticketMeta.pl.project}`}>
+                    {ticketMeta.pl.project}
+                  </span>
+                ) : null}
+                {ticketMeta.priority ? (
+                  <span className="insp-fact" title="Priority from its priority: label">
+                    {`priority: ${ticketMeta.priority}`}
+                  </span>
+                ) : null}
+                {ticketMeta.ms ? (
+                  <span className="insp-fact" title={`Milestone ${ticketMeta.ms.title}${ticketMeta.ms.dueOn ? `, due ${ticketMeta.ms.dueOn.slice(0, 10)}` : ""}`}>
+                    {ticketMeta.ms.title}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+          </p>
+          <h2 id={titleId} ref={title} tabIndex={-1}>
+            {heading}
+          </h2>
+          {shownHit.kind === "ticket" && sub.kind === "ticket" ? (
+            <TicketHead t={shownHit.t} settled={shownHit.settled} sub={sub} env={env} />
           ) : null}
-        </GoneContext.Provider>
-      </div>
-    </>
+        </div>
+        <div ref={body} className="insp-body">
+          {gone ? (
+            <p className="insp-gone">{notice}</p>
+          ) : null}
+          {shownHit.kind === "init" ? (
+            <InitBody hit={shownHit} env={env} />
+          ) : shownHit.kind === "ticket" && sub.kind === "ticket" ? (
+            <TicketBody t={shownHit.t} settled={shownHit.settled} sub={sub} left={leftText} env={env} />
+          ) : shownHit.kind === "card" ? (
+            <CardBody c={shownHit.c} env={env} />
+          ) : shownHit.kind === "issue" ? (
+            <IssueBody n={shownHit.n} env={env} />
+          ) : shownHit.kind === "new" ? (
+            <NewBody i={shownHit.i} env={env} />
+          ) : null}
+        </div>
+        {docked ? <p className="insp-queue">{needs === 0 ? queueText : ""}</p> : null}
+        {err ? (
+          <div className="insp-err" role="alert">
+            <span>{err}</span>
+            <button type="button" className="insp-btn insp-quiet" onClick={() => setErr(null)}>
+              Close
+            </button>
+          </div>
+        ) : null}
+      </GoneContext.Provider>
+    </div>
   );
+  return layers(drawn.current);
 }

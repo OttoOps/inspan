@@ -1,4 +1,6 @@
-.insp-scrim { position: fixed; inset: 0; z-index: 55; background: rgb(6 9 14 / 0.5); }
+.insp-scrim { position: fixed; inset: 0; z-index: 55; background: rgb(6 9 14 / 0.5); transition: opacity var(--spring-move); }
+.insp-scrim[data-leaving] { z-index: 54; opacity: 0; }
+@starting-style { .insp-scrim { opacity: 0; } }
 :root[data-theme="light"] .insp-scrim { background: rgb(15 23 42 / 0.28); }
 
 .insp {
@@ -7,13 +9,14 @@
   display: flex; flex-direction: column; min-height: 0;
   background: var(--surface); color: var(--fg);
   border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-pop);
-  animation: insp-in var(--spring-slow);
+  animation: insp-in var(--spring-slow); transition: translate var(--spring-move);
   container: insp / inline-size;
 }
+.insp[data-leaving] { z-index: 59; translate: 100%; }
 .app > .insp[data-docked] {
   position: relative; inset: auto; z-index: 1; grid-column: 2; grid-row: -2;
   width: auto; max-width: none; min-width: 0;
-  box-shadow: none; animation: none;
+  box-shadow: none; animation: none; transition: none;
 }
 .insp-none { padding: 18px 20px; color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .insp-queue { flex: none; height: 39px; padding: 10px 20px; border-top: 1px solid var(--border); color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -56,10 +56,10 @@ describe("flow queue helpers", () => {
     expect(refText(ref(4), null)).toBe("widgets#4");
   });
 
-  it("states priority, unblockers and the milestone due date", () => {
-    expect(text(readyFacts(issue(1)).flat())).toBe("priority: none");
+  it("states unblockers and the milestone due date", () => {
+    expect(readyFacts(issue(1))).toEqual([]);
     const i = issue(1, { priority: "high", unblockedBy: [ref(2), ref(3, "acme/gizmo")], milestone: { title: "M1", dueOn: "2026-12-09T00:00:00Z" } });
-    expect(readyFacts(i).map((f) => text(f))).toEqual(["priority: high", "unblocked by #2, gizmo#3", "M1, due 2026-12-09"]);
+    expect(readyFacts(i).map((f) => text(f))).toEqual(["unblocked by #2, gizmo#3", "M1 · due Dec 9"]);
     expect(dueOf(issue(1, { milestone: { title: "M2", dueOn: null } }))).toBe("M2");
   });
 
@@ -103,6 +103,8 @@ describe("flow queue helpers", () => {
   it("sums the ready queue by who acts", () => {
     const queue = [issue(1, { wait: wait("offered") }), issue(2, { wait: wait("starts") }), issue(3, { wait: wait("flowFull") }), issue(4)];
     expect(readyWhy(queue)).toBe("4 · 1 needs you, 1 starts next, 2 waiting");
+    expect(readyWhy([issue(1, { wait: wait("offerNext") }), issue(2, { wait: wait("queued") })])).toBe("2 · 1 offered next, 1 waiting");
+    expect(readyWhy([issue(1, { wait: wait("runStarts") }), issue(2, { wait: wait("offerNext") })])).toBe("2 · 1 starts next, 1 offered next");
     expect(readyWhy([])).toBe("");
   });
 

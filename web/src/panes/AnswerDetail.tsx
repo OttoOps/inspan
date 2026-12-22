@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { dockSpan, offDock, watchClips } from "../layout/dock";
+import { Leaving } from "../layout/leaving";
 import { useMenuDismiss } from "../shell/RowMenu";
 import { focusVisible, tapped } from "./BottleneckBadge";
 import { askAt, gateBody, gateParts, mdPlain, mdTooBig, optWhy } from "./markdown";
@@ -153,6 +154,7 @@ export interface AnswerHandlers {
 
 export function useAnswerDetail({ options, why: answers, live, confirmName, announce, home, onSend }: AnswerDetailProps) {
   const { why, pending, failed, load } = answers;
+  const leaving = useContext(Leaving);
   const tipId = useId();
   const okId = useId();
   const [tip, setTip] = useState<At | null>(null);
@@ -189,6 +191,12 @@ export function useAnswerDetail({ options, why: answers, live, confirmName, anno
     overTip.current = false;
     setTip(null);
   };
+
+  useLayoutEffect(() => {
+    if (!leaving) return;
+    forget();
+    setAsk(null);
+  }, [leaving]);
 
   const shape = options.join("\n");
   useEffect(() => {

@@ -171,7 +171,7 @@ export function GraphZoom({
     const why = project ? projectCue(project) : t.why;
     const cls = ["gzn", t.adhoc ? "adhoc" : "", on ? "on" : "", out ? "out" : "", low ? "low" : ""].filter(Boolean).join(" ");
     const edge = grp.in.length || grp.out.length ? t.note : "";
-    const named = (ids: readonly string[]) => [...new Set(ids)].map((id) => m.projects.get(id)?.short ?? id).join(" and ");
+    const named = (ids: readonly string[]) => [...new Set(ids)].map((id) => m.projects.get(id)?.short ?? (id === "ad_hoc" ? "Standalone" : id)).join(" and ");
     const holds = grp.out.length ? `Holds up ${named(grp.out.map((e) => e.toG))}` : !t.why && grp.in.length ? `Waiting on ${named(grp.in.map((e) => e.fromG))}` : "";
     return (
       <button key={grp.id} type="button" className={cls} data-group={grp.id} data-key={grp.id} data-state={project?.state} aria-expanded={on} aria-label={said} title={said} onClick={pick}>
@@ -183,8 +183,8 @@ export function GraphZoom({
           <span className="gz-slots" title={slotNames}>
             {used}
             {slots.slice(0, 5).map(s => (
-              <span key={s.key} className={`s-${s.state}`} data-focus={s.key === focus || refKey(s.id) === refKey(focus) || undefined}>
-                <Glyph state={s.state} mins={s.mins} />
+              <span key={s.key} className={`s-${s.markState}`} data-focus={s.key === focus || refKey(s.id) === refKey(focus) || undefined}>
+                <Glyph state={s.markState} mins={s.mins} />
               </span>
             ))}
           </span>

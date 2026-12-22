@@ -94,6 +94,7 @@ class FakeService {
     await page.route(/\/api\/update$/, (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ status: 405, json: { error: "method" } });
       this.posts += 1;
+      this.refusedAuth ||= this.reply.status === 401;
       return route.fulfill(this.reply);
     });
   }
@@ -266,7 +267,6 @@ test("the update button never shows once the board needs a sign-in", async ({ pa
   svc.reply = { status: 401, json: { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } } };
   const pop = await confirm(page);
   await pop.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-  svc.refusedAuth = true;
   await pop.getByRole("button", { name: "Update and restart" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Session expired or revoked" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Update now|Update to|Updating to|Reload for/ })).toHaveCount(0);

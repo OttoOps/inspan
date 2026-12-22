@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 const FOCUS_TARGETS = ".fq-row, .gnode, .xnode, .ql-item";
-const PRESS_TARGETS = `${FOCUS_TARGETS}, .fq-ctl, .ql [data-act="card"], .ql [data-act="bottleneck"]`;
+const PRESS_TARGETS = `${FOCUS_TARGETS}, .fq-ctl, .fq-limits summary, .ql button`;
 
 interface Hold {
   readonly el: Element | null;
@@ -87,6 +87,8 @@ export interface SteadyOpts {
   readonly ignore?: string;
   readonly press?: boolean;
 }
+
+export const PRESS_ONLY: SteadyOpts = { press: true };
 
 export function useSteady<T>(value: T, opts: SteadyOpts = {}): T {
   const { el, press } = useHold();

@@ -1994,6 +1994,10 @@ async function noticeLayout(page: Page) {
     .map((a) => a.finished)));
 }
 
+async function holdNotices(page: Page) {
+  await page.locator(".nc-toast").evaluateAll((all) => all.forEach((el) => el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }))));
+}
+
 const noticeUndoMs = 3000;
 const touchAndIdleMs = 6000;
 
@@ -2141,6 +2145,7 @@ async function twoNotices(page: Page) {
   await sent;
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveCount(1);
+  await holdNotices(page);
   await resolve(cards.slice(2));
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("Merge sent widgets#10");
   await noticeLayout(page);
@@ -2153,6 +2158,7 @@ test("keeps the next card still and clear when a second done notice lands after 
   const before = await card(page, "c2").boundingBox();
   answered();
   await expect(toast).toHaveCount(2);
+  await holdNotices(page);
   await noticeLayout(page);
   const [dock, box] = await Promise.all([page.locator(".done-dock").boundingBox(), card(page, "c2").boundingBox()]);
   expect(box).toEqual(before);
@@ -2173,6 +2179,7 @@ test("keeps the next card clear of the done notices after the pane scrolls away 
   await noticeFrames(page);
   answered();
   await expect(toast).toHaveCount(2);
+  await holdNotices(page);
   await noticeLayout(page);
   await page.setViewportSize({ width: 390, height: 900 });
   await noticeFrames(page);
@@ -2208,6 +2215,7 @@ test("keeps the next card clear of a taller second done notice while the whole l
   const before = await card(page, "c2").boundingBox();
   answered();
   await expect(toast).toHaveCount(2);
+  await holdNotices(page);
   await noticeLayout(page);
   const [dock, newest, box] = await Promise.all([page.locator(".done-dock").boundingBox(), toast.first().boundingBox(), card(page, "c2").boundingBox()]);
   expect(newest!.height).toBeGreaterThan(first);
@@ -2225,6 +2233,7 @@ test("keeps the done notice stack to the newest notice while the pane is scrolle
   expect(line!.y + line!.height).toBeGreaterThan(view!.y);
   answered();
   await expect(toast).toHaveCount(2);
+  await holdNotices(page);
   await noticeLayout(page);
   await noticeFrames(page);
   const [dock, newest] = await Promise.all([page.locator(".done-dock").boundingBox(), toast.first().boundingBox()]);
@@ -2245,6 +2254,7 @@ async function stackedNotices(page: Page) {
   await noticeFrames(page);
   await page.clock.runFor(noticeUndoMs);
   await expect(page.locator(".nc-toast")).toHaveCount(3);
+  await holdNotices(page);
   await resolve(cards.slice(3));
   await expect(card(page, "c3")).toBeFocused();
   await expect(page.locator(".nc-toast")).toHaveCount(3);
@@ -2398,6 +2408,7 @@ test("keeps a done notice whole when a phone turns from landscape to portrait wi
   const { drop } = await answerTop(page);
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#10 answered: merge/);
+  await holdNotices(page);
   await drop();
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("Merge sent widgets#10");
   const next = card(page, "c1");

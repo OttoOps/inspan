@@ -13,6 +13,7 @@ const LANE: Record<string, RegExp> = {
   done: /^Completed$/,
 };
 
+const NOW = new Date();
 const FAILED_BESIDE_RUNNING = "run-search";
 const ONLY_WAITING = "track:billing";
 
@@ -38,6 +39,7 @@ function flowWithNodes() {
 }
 
 async function open(page: Page, board: object, flow: object, preset: "glance" | "stacked-dispatch") {
+  await page.clock.setFixedTime(NOW);
   await pinFonts(page);
   await serveBoard(page, board, new FakeLayouts(preset));
   await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: flow }));

@@ -86,6 +86,8 @@ test("goes offline when an open stream falls silent, and reconnects when the net
   const routeDot = () => page.locator(".route-btn .rdot").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await routeDot()).not.toBe(grey);
   await speak(page, false);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000);
+  await ping(page);
   await page.clock.runFor(SILENCE_MS - 1000);
   await expect(status(page)).toHaveText("Live");
   await page.clock.runFor(1000);
@@ -103,6 +105,7 @@ test("goes offline when an open stream falls silent, and reconnects when the net
 
   await page.clock.runFor(5000);
   await expect(status(page)).toHaveText("Offline, reconnecting");
+  await page.clock.resume();
   await speak(page, true);
   expect(await opensOn(page, "window", "online")).toBe(1);
   await expect(status(page)).toHaveText("Live");
@@ -215,6 +218,10 @@ async function serveFlowReads(page: Page, state: unknown, replies: Array<() => R
   return { push, reads: () => n };
 }
 
+const behindPaused = (json: ReturnType<typeof flowRead>) => ({
+  ...json,
+  queue: [{ ...wissue(7), wait: { kind: "runPaused", actor: "person", hold: "enforced", next: "a person resumes flow run r1", targets: [] } }, ...json.queue],
+});
 const ok = (json: unknown) => () => ({ status: 200, json });
 const qlead = (page: Page) => page.locator("main [data-lead]");
 
@@ -388,7 +395,7 @@ test("keeps the row under keyboard focus through a refresh", async ({ page }) =>
 });
 
 test("keeps the Up next issue under keyboard focus through a refresh", async ({ page }) => {
-  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([3, 1, 2]))]);
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(behindPaused(flowRead([1, 2]))), ok(behindPaused(flowRead([3, 1, 2])))]);
   await page.goto("#queue");
   const l = qlead(page);
   const inspect = l.getByRole("button", { name: "Inspect widgets#1: Widget issue 1" });
@@ -401,7 +408,7 @@ test("keeps the Up next issue under keyboard focus through a refresh", async ({ 
 });
 
 test("keeps the focused Up next issue when the read then turns stale", async ({ page }) => {
-  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([3, 1, 2])), ok(flowRead([3, 1, 2], { stale: true }))]);
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(behindPaused(flowRead([1, 2]))), ok(behindPaused(flowRead([3, 1, 2]))), ok(behindPaused(flowRead([3, 1, 2], { stale: true })))]);
   await page.goto("#queue");
   const l = qlead(page);
   const inspect = l.getByRole("button", { name: "Inspect widgets#1: Widget issue 1" });
@@ -412,6 +419,20 @@ test("keeps the focused Up next issue when the read then turns stale", async ({ 
   await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "stale");
   await expect(l.locator('[data-part="outcome"]')).toHaveText("Order unconfirmed. Retry before launching.");
   await expect(inspect).toBeFocused();
+});
+
+test("keeps focus on the blocked count when a good read folds the summary away", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone never folds the summary");
+  const blocked = [{ ...wissue(4), blockers: [{ repo: "acme/widgets", number: 1, label: "widgets#1", url: "https://github.com/acme/widgets/issues/1" }], unresolved: [] }];
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2], { blocked, stale: true })), ok(flowRead([1, 2], { blocked }))]);
+  await page.goto("#queue");
+  const go = qlead(page).getByRole("button", { name: /^1 blocked/ });
+  await go.focus();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "ready");
+  await expect(go).toBeFocused();
+  await go.blur();
+  await expect(go).toBeHidden();
 });
 
 test("keeps a pressed Refresh in place while the first read answers with an empty graph", async ({ page }) => {

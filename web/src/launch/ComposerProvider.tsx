@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { LaunchItem, LaunchModel, LaunchResult, LaunchResults, ModelChoice, ModelOverrides, ModelsView } from "../api/board";
 import { asksOf, type Ask } from "../panes/activity";
 import { useInspector } from "../panes/inspect";
@@ -185,6 +185,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState<Said>({ text: "", urgent: false, n: 0 });
   const [unread, setUnread] = useState(false);
   const from = useRef<HTMLElement | null>(null);
+  const goingBack = useRef<{ to: HTMLElement | null; mode: ComposerMode } | null>(null);
   const gen = useRef(0);
   const polls = useRef(new Map<string, { t: ReturnType<typeof setTimeout> | null }>());
   const answered = useRef<Set<string> | null>(null);
@@ -226,16 +227,19 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
       if (!open) return;
       dict.stopIf((id) => id === SLOTS.launch || id === SLOTS.ask);
       setOpen(false);
-      const back = from.current;
+      goingBack.current = focus ? { to: from.current, mode } : null;
       from.current = null;
-      if (!focus) return;
-      requestAnimationFrame(() => {
-        if (back?.isConnected && !back.closest("[hidden]")) back.focus();
-        else document.querySelector<HTMLElement>(`.top [data-composer="${mode}"]`)?.focus();
-      });
     },
     [open, mode, dict],
   );
+
+  useLayoutEffect(() => {
+    const back = goingBack.current;
+    if (open || !back) return;
+    goingBack.current = null;
+    if (back.to?.isConnected && !back.to.closest("[hidden], [inert]")) back.to.focus();
+    else document.querySelector<HTMLElement>(`.top [data-composer="${back.mode}"]`)?.focus();
+  }, [open]);
 
   const toggle = useCallback(
     (m: ComposerMode, el?: HTMLElement | null) => {

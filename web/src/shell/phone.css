@@ -86,9 +86,11 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   border: 0; border-top: 1px solid var(--border-strong); border-radius: 16px 16px 0 0;
   color: var(--fg); background: var(--surface); box-shadow: var(--shadow-pop);
-  translate: 0 var(--drag, 0px); overscroll-behavior: contain; animation: phone-up var(--spring-slow);
+  translate: 0 var(--drag, 0px); overscroll-behavior: contain; animation: phone-up var(--spring-slow); transition: translate var(--spring-move);
+  &[data-dragging]:not([data-leaving]) { transition: none; }
 }
 .app:has(.phone-bar) :is(.cmp, .insp) { overflow: hidden; }
+.app:has(.phone-bar) :is(.cmp, .insp)[data-leaving] { translate: 0 100%; }
 .app:has(.phone-bar) .insp { height: min(80dvh, 740px); }
 .app:has(.phone-bar) .cmp { max-height: min(80dvh, var(--phone-height, 100dvh) - env(safe-area-inset-top, 0px) - 8px); }
 .app:has(.phone-bar) .cmp-body { flex: 0 1 auto; }
