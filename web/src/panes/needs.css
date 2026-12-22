@@ -21,7 +21,7 @@
   border-radius: 14px;
 }
 .nc-list:where(:has(.nc-next), [data-glance] .nc-list) .nc { padding: 10px 14px 6px; gap: 4px; }
-.nc-inline-next { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+.nc-inline-next { grid-column: 1 / -1; grid-row: 2; min-width: 0; margin-bottom: 6px; }
 .nc-fold { grid-column: 1; }
 .nc-next { container: decisions / inline-size; min-width: 0; }
 .nc-inline-next .nc-next { display: grid; grid-template-columns: 1fr auto; align-items: center; }

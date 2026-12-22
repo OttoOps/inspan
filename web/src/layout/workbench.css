@@ -276,6 +276,7 @@
 .phone-tab .side-count { padding: 0 5px; }
 .phone-tab .side-count:not([data-urgency="gate"]) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .phone-tab-stuck { padding: 0 5px; border-radius: var(--r-sm); background: var(--red-bg); color: var(--fail); font: 700 11px/17px var(--sans); }
+.phone-tab-stuck[data-due] { background: var(--ochre-bg); color: var(--need); }
 .phone-pane { flex: 1; min-height: 0; height: auto; margin: 0; border-width: 0; border-radius: 0; }
 .phone-pane > .pane-body { padding: 8px 10px; }
 .phone-page { display: contents; }
