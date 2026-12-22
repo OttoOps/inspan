@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use inspan::board::BOARD;
 use inspan::clock::Clock;
 use inspan::config::{Config, RemoteOrigin};
 use inspan::config_edit::{Document, Stale, effective};
@@ -445,6 +446,29 @@ async fn a_save_applies_at_once_and_returns_what_waits_for_a_restart() {
 }
 
 #[tokio::test]
+async fn a_saved_idle_release_limit_reads_back_and_moves_the_slots_at_once() {
+    let b = Board::start(H::new()).await;
+    b.h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    let used = || b.h.app.wf.snapshot().unwrap()["capacity"]["activeWorkUsed"].clone();
+    b.h.tick(60).await;
+    assert_eq!(used(), 1, "an hour is short of the default with no flow block");
+    b.saved(json!({"flow": {"excludeRepos": []}})).await;
+    assert_eq!(b.settings().await["values"]["flow"]["idleReleaseMinutes"], 120);
+    assert_eq!(used(), 1, "or with one that leaves it out");
+
+    for (minutes, slots) in [(60, 0), (61, 1), (0, 1)] {
+        let file = json!({"flow": {"idleReleaseMinutes": minutes}});
+        b.saved(file.clone()).await;
+
+        let shown = b.settings().await;
+        assert_eq!(shown["file"], file);
+        assert_eq!(shown["values"]["flow"]["idleReleaseMinutes"], minutes);
+        assert_eq!(shown["running"]["flow"]["idleReleaseMinutes"], minutes);
+        assert_eq!(used(), slots, "{minutes} minutes");
+    }
+}
+
+#[tokio::test]
 async fn a_save_that_changes_nothing_still_reloads() {
     let b = Board::start(H::new()).await;
     let text = "{ \"board\": {\"feed\":  9} }";
@@ -507,6 +531,8 @@ async fn an_invalid_save_names_its_field_and_leaves_the_file() {
         (json!({"link": {"stall": 1}}), "link.stall"),
         (json!({"flow": {"maxTickets": 9}}), "flow.maxTickets"),
         (json!({"maxTicketsTotal": 2, "flow": {"maxTickets": 3}}), "flow.maxTickets"),
+        (json!({"flow": {"idleReleaseMinutes": -1}}), "flow.idleReleaseMinutes"),
+        (json!({"flow": {"idleReleaseMinutes": 1.5}}), "flow.idleReleaseMinutes"),
         (json!({"maxTicketsTotal": 0}), "maxTicketsTotal"),
         (json!({"maxTicketsTotal": 2, "maxActiveWork": 3}), "maxActiveWork"),
         (json!({"maxActiveWork": 2, "flow": {"maxTickets": 3}}), "flow.maxTickets"),

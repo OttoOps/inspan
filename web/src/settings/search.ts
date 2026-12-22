@@ -67,6 +67,7 @@ const ALIASES: Record<string, string> = {
   "maxActiveWork": "concurrency concurrent workers parallelism capacity",
   "maxTicketsTotal": "concurrent tickets capacity limit",
   "flow.maxTickets": "max open tickets queue concurrency automatic launches",
+  "flow.idleReleaseMinutes": "inactive stalled waiting tickets free slots timeout",
   "flow.serializeFileConflicts": "overlapping files",
   "decisions.provider": "AI local model install download Sidepull Unridden hosted TypeSafe Jev",
   "decisions.glance": "short names titles new issues asks page Jev Unridden Sidepull local hosted",

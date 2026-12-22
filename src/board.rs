@@ -23,6 +23,7 @@ use crate::harness::{
     Delivery, HarnessError, Launch, LaunchStatus, Launched, ListThreads, Message, ModelSelection, Organize, Place,
     Project, ReadThread, Thread, View, to_json,
 };
+use crate::idle::LastRun;
 use crate::issues::{NewIssueView, issue_key};
 use crate::moves::Offer;
 use crate::pools::{HeldPick, Picked};
@@ -675,9 +676,15 @@ pub(crate) struct ThreadRead {
     seq: u64,
     at: Option<String>,
     stale: Option<(String, &'static str)>,
+    last_run: LastRun,
 }
 
 impl ThreadRead {
+    pub(crate) fn quiet(&self) -> Option<(jiff::Timestamp, jiff::Timestamp)> {
+        let read_at = self.at.as_deref().filter(|_| self.stale.is_none()).and_then(parse_ts)?;
+        Some((read_at, self.last_run.quiet_since()?))
+    }
+
     fn record(&mut self, at: &str, error: Option<&'static str>) -> bool {
         let before = self.stale.clone();
         self.stale = match error {
@@ -2796,6 +2803,7 @@ impl Wf {
         let r = reads.entry(id.to_string()).or_default();
         let mut changed = r.record(&at, read.err());
         if let Ok((th, enriching)) = read {
+            r.last_run.record(th, &at);
             let mut v = live_view(th);
             if enriching && let Some((_, old)) = live.get(id) {
                 for k in ENRICHED {
@@ -6519,9 +6527,10 @@ impl Wf {
         Ok(open)
     }
 
-    pub(crate) fn slot_counts_with(&self, own: Own<'_>, watch: &RunWatch) -> Result<SlotCounts> {
+    fn slot_counts_with(&self, cfg: &Config, own: Own<'_>, watch: &RunWatch) -> Result<SlotCounts> {
         let (open_links, all_pending) = self.store.open_links_and_pending()?;
-        self.slot_counts_in(own, watch, &open_links, &all_pending)
+        let idle = self.idle_tickets(cfg, &open_links, &all_pending);
+        self.slot_counts_in(own, watch, &open_links, &all_pending, &idle)
     }
 
     pub(crate) fn slot_counts_in(
@@ -6530,6 +6539,7 @@ impl Wf {
         watch: &RunWatch,
         open_links: &[Link],
         all_pending: &[Pending],
+        idle: &HashSet<String>,
     ) -> Result<SlotCounts> {
         let links: Vec<&Link> = open_links.iter().filter(|l| l.parent == BOARD).collect();
         let open: std::collections::HashSet<String> = links.iter().map(|l| l.child.clone()).collect();
@@ -6551,7 +6561,7 @@ impl Wf {
                 continue;
             }
             tickets += 1;
-            active += self.ticket_slots(l, watch, open_links, all_pending)?;
+            active += self.ticket_slots(l, watch, open_links, all_pending, idle)?;
         }
         let pending_loose = self.pending_loose_fix_count(&open, None)?;
         let launching = pending.len() + claimed + pending_loose;
@@ -6564,8 +6574,10 @@ impl Wf {
         watch: &RunWatch,
         open_links: &[Link],
         all_pending: &[Pending],
+        idle: &HashSet<String>,
     ) -> Result<usize> {
-        if ticket.closed || ticket.paused_at.is_some() || self.watches_run(ticket, watch) {
+        let quiet = ticket.paused_at.is_some() || idle.contains(&ticket.child);
+        if ticket.closed || quiet || self.watches_run(ticket, watch) {
             return Ok(0);
         }
         let workers: Vec<&Link> = open_links.iter().filter(|w| w.parent == ticket.child).collect();
@@ -6579,15 +6591,12 @@ impl Wf {
     }
 
     pub(crate) fn slot_counts(&self) -> Result<SlotCounts> {
-        self.slot_counts_with(Own::default(), &self.run_watch()?)
+        self.slot_counts_with(&self.config(), Own::default(), &self.run_watch()?)
     }
 
     pub(crate) fn flow_room_with(&self, watch: &RunWatch) -> Result<usize> {
-        self.flow_room_in(&self.config(), watch)
-    }
-
-    pub(crate) fn flow_room_in(&self, cfg: &Config, watch: &RunWatch) -> Result<usize> {
-        Ok(Self::room_left(cfg, &self.slot_counts_with(Own::default(), watch)?))
+        let cfg = self.config();
+        Ok(Self::room_left(&cfg, &self.slot_counts_with(&cfg, Own::default(), watch)?))
     }
 
     pub(crate) fn room_left(cfg: &Config, c: &SlotCounts) -> usize {
@@ -6606,8 +6615,9 @@ impl Wf {
     }
 
     fn active_work_full(&self, own: Own<'_>) -> Result<Option<String>> {
-        let cap = self.config().active_work_cap();
-        let used = self.slot_counts_with(own, &self.run_watch()?)?.active;
+        let cfg = self.config();
+        let cap = cfg.active_work_cap();
+        let used = self.slot_counts_with(&cfg, own, &self.run_watch()?)?.active;
         Ok((used >= cap).then(|| {
             let slots = if used == 1 { "execution slot is" } else { "execution slots are" };
             format!("{used} {slots} in use, at the maxActiveWork cap of {cap}")
@@ -10134,10 +10144,11 @@ impl Wf {
         let cards = self.cards()?;
         let watch = self.run_watch()?;
         let (open_links, all_pending) = self.store.open_links_and_pending()?;
+        let idle = self.idle_tickets(&self.config(), &open_links, &all_pending);
         for t in open.iter().chain(closed.iter()) {
             let mut v = self.node_view_in(t, &watch);
             if !t.closed {
-                v["activeSlots"] = json!(self.ticket_slots(t, &watch, &open_links, &all_pending)?);
+                v["activeSlots"] = json!(self.ticket_slots(t, &watch, &open_links, &all_pending, &idle)?);
             }
             let kids = self.store.children(&t.child, false)?;
             let workers: Vec<Value> = kids.iter().map(|w| self.node_view_in(w, &watch)).collect();

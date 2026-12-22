@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0108 for idle tickets and tickets that wait on a person keeping their slots, and for counting without live status; the rest stands"
 date: 2026-12-01
 ---
 
