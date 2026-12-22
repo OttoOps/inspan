@@ -51,7 +51,7 @@ const NEEDS_SHARE = 0.34;
 const GLANCE_NEEDS_SHARE = 0.6;
 const INITIATIVES_HEIGHT = 168;
 const INITIATIVES_WHOLE = 320;
-const WORK_EASY = 236;
+const WORK_EASY = 206;
 const WORK_MIN = 120;
 export const ISSUES_SHARE = 1.24 / 2.24;
 

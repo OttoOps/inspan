@@ -77,8 +77,8 @@ describe("planStack", () => {
   it("shows every initiative that fits above an easy work row when the whole list is short", () => {
     const list = { measured: { natural: 260, rows: [40, 80, 120, 160, 200, 240], first: 40 }, min: 96, max: 320 };
     const quiet = { natural: 120, rows: [120], first: 120 };
-    expect(planStack({ height: 616, needs: quiet, initiatives: list, work: 224 })).toEqual({ needs: 120, initiatives: 260 });
-    expect(planStack({ height: 615, needs: quiet, initiatives: list, work: 224 })).toEqual({ needs: 120, initiatives: 240 });
+    expect(planStack({ height: 586, needs: quiet, initiatives: list, work: 180 })).toEqual({ needs: 120, initiatives: 260 });
+    expect(planStack({ height: 585, needs: quiet, initiatives: list, work: 180 })).toEqual({ needs: 120, initiatives: 240 });
   });
 
   it("keeps the automatic Initiatives height at its target when the pane has no height cap", () => {
