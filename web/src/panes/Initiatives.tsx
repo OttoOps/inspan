@@ -8,6 +8,7 @@ import { matchingInitiatives } from "../filter/initiatives";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
 import { Glide } from "../layout/glide";
+import "../layout/peek.css";
 import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, WorkbenchContext } from "../layout/context";
 import { Icon } from "../layout/icons";
 import { usePaneSlot } from "../layout/paneSlot";
@@ -131,8 +132,8 @@ function InvCells({ x, on, inspect, trace, project }: {
             {hint ? <span className="ini-inv-detail">{`${x.kind !== "silent" ? " · " : ""}${hint}`}</span> : null}
           </span>
         ) : null}
-        <span className="ini-inv-ref" title={work === x.work ? undefined : x.work}>{work}</span>
-        {impact ? <span className="ini-inv-imp"><span> · </span>{impact}</span> : null}
+        <span className="ini-inv-ref peek" title={work === x.work ? undefined : x.work}>{work}</span>
+        {impact ? <span className={x.impact === "Nothing waits on it" ? "ini-inv-imp peek" : "ini-inv-imp"}><span> · </span>{impact}</span> : null}
       </span>
       {project ? <span className="ini-inv-progress"><ProgressMeter x={project.row} /></span> : null}
       {ask && project ? (
@@ -278,7 +279,7 @@ function Investigate({
             return (
               <li
                 key={key}
-                className="ini-inv-row"
+                className="ini-inv-row peeks"
                 data-fit-row=""
                 data-key={key}
                 data-inv={x.key}
@@ -512,8 +513,10 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
   const reason = !x.stale && x.delay && x.briefDelay && why.endsWith(x.delay) ? why.slice(0, -x.delay.length) + x.briefDelay : why;
   const launch = x.queued !== null && x.launch !== why ? x.launch : "";
   const aside = x.aside.text !== why ? x.aside.text : "";
+  const said = why || aside.startsWith("Silent");
+  const busy = asks.length > 0 || !!launch || (!!aside && !said);
   return (
-    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-decide={decide ? "" : undefined} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
+    <tr className="peeks" data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-busy={busy ? "" : undefined} data-decide={decide ? "" : undefined} data-inspected={inspected ? "true" : undefined} onClick={rowClick}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
         <span className="ini-name">
           <ShortName full={x.name} short={x.short ?? x.name} />
@@ -521,7 +524,7 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
         {why ? (
-          <span className="ini-why" title={why}>
+          <span className={busy ? "ini-why" : "ini-why peek"} title={why}>
             {reason}
           </span>
         ) : null}
@@ -539,7 +542,7 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
           </span>
         ))}
       </td>
-      <td className="ini-c-slots num" title={slotsText(x)}>
+      <td className="ini-c-slots num peek" title={slotsText(x)}>
         <b>{x.slots}</b>
         {x.watchers ? <span className="sr"> + watcher</span> : null}
       </td>
@@ -551,7 +554,7 @@ function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspecte
         {x.asks.length > ASKS_SHOWN ? <span className="ini-ask-more num">+{x.asks.length - ASKS_SHOWN} in Needs you</span> : null}
         {launch ? <span className="ini-launch">{launch}</span> : null}
         {aside ? (
-          <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={aside} data-said={why || aside.startsWith("Silent") ? "" : undefined}>
+          <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={aside} data-said={said ? "" : undefined}>
             {aside}
           </span>
         ) : null}
