@@ -67,7 +67,7 @@ function FlowSlots({ slots }: { slots: NonNullable<Lead["slots"]> }) {
     <p className="ql-budget meta" title={label}>
       <span>Flow slots</span>
       <span className="ql-used num" data-full={used >= limit || undefined}>
-        <Tick n={used} />/{limit} used
+        {used}/{limit} used
       </span>
       {limit > 0 && limit <= 24 && used <= limit ? (
         <span className="ql-slots" aria-hidden="true">
