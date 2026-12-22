@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, t
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
-import { Strands, Tick, type LeadTone } from "../layout/Lead";
+import { JumpCounts, Tick, type LeadTone } from "../layout/Lead";
 import { hmAt } from "../shell/time";
 import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { useAskJump } from "./AskLink";
@@ -300,7 +300,7 @@ export function QueueLead() {
         ) : null}
         {acts.length ? <div className="ql-acts">{acts}</div> : null}
       </div>
-      <Strands
+      <JumpCounts
         className="ql-stats"
         itemClass="ql-stat"
         label="Queue counts"
@@ -308,7 +308,7 @@ export function QueueLead() {
           {
             key: "waiting",
             count: waiting === null ? null : lead.waitingShown,
-            weight: waiting ?? 0,
+            icon: "graph",
             word: "waiting",
             label: `${lead.waitingShown} waiting on other work, go to Blocked by dependency`,
             tone: "waiting",
@@ -317,7 +317,7 @@ export function QueueLead() {
           {
             key: "runs",
             count: lead.openRuns,
-            weight: lead.openRuns ?? 0,
+            icon: "runs",
             word: runWord,
             label: `${lead.openRuns} ${runWord}, go to Flow runs`,
             tone: lead.openRuns ? "moving" : "waiting",
