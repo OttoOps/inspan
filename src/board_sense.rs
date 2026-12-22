@@ -311,21 +311,7 @@ fn segments(text: &str) -> Vec<Vec<(usize, usize)>> {
     let opens = |c: char| {
         matches!(
             c,
-            '(' | '['
-                | '{'
-                | '<'
-                | '"'
-                | '\''
-                | '`'
-                | '*'
-                | ','
-                | ';'
-                | ':'
-                | '!'
-                | '?'
-                | '|'
-                | '\u{201c}'
-                | '\u{2018}'
+            '(' | '[' | '{' | '<' | '"' | '\'' | '`' | '*' | ',' | ';' | '!' | '?' | '|' | '\u{201c}' | '\u{2018}'
         )
     };
     let mut out = vec![Vec::new()];
@@ -903,6 +889,8 @@ mod tests {
             ("Parcel map, live: show van positions", &["Parcel map", "live", "show van positions"]),
             ("Show the driver's route on the parcel map", &["Show the driver's route", "parcel map"]),
             ("Rename 'parcel hub' to depot", &["Rename", "parcel hub", "depot"]),
+            ("Install :8080/:8084 server units on native Linux", &["Install :8080/:8084 server units", "native Linux"]),
+            ("Parcel map : show van positions", &["Parcel map", "show van positions"]),
         ] {
             assert_eq!(phrases(title), want, "{title}");
         }
