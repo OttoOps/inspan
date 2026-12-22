@@ -461,6 +461,7 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
   const { progress: p, why = "" } = x;
   const asks = x.asks;
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
+  const reason = !x.stale && x.delay && x.briefDelay && why.endsWith(x.delay) ? why.slice(0, -x.delay.length) + x.briefDelay : why;
   const launch = x.queued !== null && x.launch !== why ? x.launch : "";
   const aside = x.aside.text !== why ? x.aside.text : "";
   return (
@@ -473,7 +474,7 @@ function Row({ x, inspected, onInspect, jump }: { x: ShownRow; inspected: boolea
         {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
         {why ? (
           <span className="ini-why" title={why}>
-            {why}
+            {reason}
           </span>
         ) : null}
       </td>

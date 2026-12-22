@@ -176,6 +176,7 @@ export interface InitRow extends GroupStatus {
   motionSource: "worker" | "ticket" | null;
   idleTask?: { title: string; minutes: number | null };
   delay?: string;
+  briefDelay?: string;
   nextWake?: string;
   firstWait?: string;
   progress: Progress;
@@ -510,18 +511,23 @@ function motionOf(g: TicketGroup): Pick<InitRow, "motion" | "motionSource"> {
   };
 }
 
-function knownWaits(t: Ticket): string[] {
-  return [t, ...(t.workers ?? [])].flatMap(node => {
+function knownWaits(t: Ticket) {
+  let parent: string | undefined;
+  return [t, ...(t.workers ?? [])].flatMap<{ text: string; repeated?: boolean }>(node => {
     if (node.done) return [];
     const ref = node === t ? t.label : workLink(t, node).label;
     const name = blind(node) ? ref + " · Last known" : ref;
-    if (node.paused || node.status === "paused") return [name + " · Paused"];
+    if (node.paused || node.status === "paused") return [{ text: name + " · Paused" }];
     if (node.status !== "waiting" && node.status !== "idle") return [];
-    if (node.gate === "review") return [name + " · " + WAIT_LABELS.review];
+    if (node.gate === "review") return [{ text: name + " · " + WAIT_LABELS.review }];
     const waits = prWaits(node);
     return waits.map(({ code, ref, lastKnown }, i) => {
       const label = node.readyWait && i > 0 && code === "ci" ? "Checks pending" : PR_WAITS[code].label;
-      return [name, waits.length > 1 && ref, label, lastKnown && "Last known", lastKnown].filter(Boolean).join(" · ");
+      const text = [name, waits.length > 1 && ref, label, lastKnown && "Last known", lastKnown].filter(Boolean).join(" · ");
+      if (waits.length !== 1 || !node.pr?.url || node.otherPrs?.length || node.readyWait || blind(node)) return { text };
+      if (node === t) parent = label;
+      const repeated = node !== t && label === parent && node.pr.url === t.pr?.url && node.pr.head === t.pr.head && node.label === t.label + " PR 1/1";
+      return { text, repeated };
     });
   });
 }
@@ -637,11 +643,14 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
     const snoozes = new Set([...snoozedOf(g), ...offersOf(g, ctx, ctx.snoozed ?? [])].map(cardKey));
     const waits = snoozes.size ? d.attention.waits.filter(w => snoozes.has(w.key)) : [];
     const known = source.rows.flatMap(r => r.watcher ? [] : knownWaits(r.t));
-    const delay = [
-      uncertain && [uncertain.t.label, UNCONFIRMED, last && `Last known · ${last.reason}`].filter(Boolean).join(" · "),
+    const delays: { text?: string; repeated?: boolean }[] = [
+      { text: uncertain && [uncertain.t.label, UNCONFIRMED, last && `Last known · ${last.reason}`].filter(Boolean).join(" · ") },
       ...known,
-      ...waits.map(w => [w.target, w.reason, `Wakes ${wakeText(w.wakes, ctx.now)}`].filter(Boolean).join(" · ")),
-    ].filter(Boolean).join(" · ");
+      ...waits.map(w => ({ text: [w.target, w.reason, `Wakes ${wakeText(w.wakes, ctx.now)}`].filter(Boolean).join(" · ") })),
+    ];
+    const describe = (brief: boolean) => delays.flatMap(d => !d.text || (brief && d.repeated) ? [] : [d.text]).join(" · ");
+    const delay = describe(false);
+    const briefDelay = known.some(w => w.repeated) ? describe(true) : undefined;
     if (!n && label.mark !== "fail") {
       if (offers.length) label = { mark: "need", word: "Needs you" };
       else if (waits.length) label = { mark: "idle", word: "Snoozed" };
@@ -670,8 +679,9 @@ export function initRows(d: Dispatch, ctx: InitContext, includeRollups = false):
       motionSource,
       idleTask: idleTitle && alone ? { title: idleTitle, minutes: sinceMins(alone.t, ctx.now) } : undefined,
       delay,
+      briefDelay,
       nextWake: waits.length ? wakeTime(Math.min(...waits.map(w => w.wakes)), ctx.now) : undefined,
-      firstWait: known[0],
+      firstWait: known[0]?.text,
       progress,
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
