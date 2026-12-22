@@ -2972,13 +2972,13 @@ mod tests {
     #[tokio::test]
     #[ignore = "downloads the pinned release's SHA256SUMS from GitHub"]
     async fn every_pinned_worker_matches_the_release_checksums() {
-        const RELEASE_SUMS: &str = "5d2e1f58d3c9839b89056093ae47c699dc08d5c0cf60e5ea3fb55a817e244926";
+        let release_sums = crate::unridden_pins::checksums_digest();
         let workers = Manifest::pinned().runtime.workers;
         let release = workers[0].artifact.url.rsplit_once('/').unwrap().0;
         assert!(workers.iter().all(|w| w.artifact.url.rsplit_once('/').unwrap().0 == release));
         let sums = client().get(format!("{release}/SHA256SUMS")).send().await.unwrap().error_for_status().unwrap();
         let sums = sums.bytes().await.unwrap();
-        assert_eq!(hex(&Sha256::digest(&sums)), RELEASE_SUMS, "the release's SHA256SUMS changed");
+        assert_eq!(hex(&Sha256::digest(&sums)), release_sums, "the release's SHA256SUMS changed");
         let listed: BTreeMap<&str, &str> = std::str::from_utf8(&sums)
             .unwrap()
             .lines()
