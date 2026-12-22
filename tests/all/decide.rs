@@ -52,7 +52,7 @@ fn the_config_file_round_trips_every_provider() {
         let shown = serde_json::to_value(&config).unwrap();
         assert_eq!(
             shown["decisions"],
-            json!({ "provider": name, "activity": false, "replies": false, "ask": false, "launch": false })
+            json!({ "provider": name, "activity": false, "replies": false, "ask": false, "launch": false, "glance": false })
         );
         assert_eq!(Config::from_value(shown).unwrap().decisions, config.decisions);
     }
@@ -61,13 +61,17 @@ fn the_config_file_round_trips_every_provider() {
     let unset = serde_json::to_value(Config::default()).unwrap();
     assert_eq!(
         unset["decisions"],
-        json!({ "activity": false, "replies": false, "ask": false, "launch": false }),
+        json!({ "activity": false, "replies": false, "ask": false, "launch": false, "glance": false }),
         "an unset provider stays unset"
     );
     assert!(!Config::default().decisions.activity, "activity labeling defaults to off");
     assert!(!Config::default().decisions.replies, "the card reply check defaults to off");
     assert!(!Config::default().decisions.ask, "local Ask answers default to off");
     assert!(!Config::default().decisions.launch, "Launch suggestions default to off");
+    assert!(!Config::default().decisions.glance, "Glance judgments default to off");
+    let older = json!({ "decisions": { "provider": "typesafe", "activity": true, "launch": true } });
+    let older = Config::from_value(older).unwrap().decisions;
+    assert!(older.activity && older.launch && !older.glance, "a config from before the setting still loads");
     let run = json!({ "device": "GPU-1a2b", "launcher": ["lane", "--"], "timeoutSecs": 5 });
     let config = Config::from_value(json!({ "decisions": { "provider": "unridden", "unridden": run } })).unwrap();
     assert_eq!(config.decisions.unridden.device, "GPU-1a2b");
@@ -83,6 +87,8 @@ fn an_unknown_provider_or_key_is_refused_at_its_field() {
         (json!({ "decisions": { "provider": "hosted" } }), "decisions.provider"),
         (json!({ "decisions": { "provider": true } }), "decisions.provider"),
         (json!({ "decisions": { "providers": "off" } }), "decisions.providers"),
+        (json!({ "decisions": { "glances": true } }), "decisions.glances"),
+        (json!({ "decisions": { "glance": "on" } }), "decisions.glance"),
         (json!({ "decisions": "off" }), "decisions"),
         (json!({ "decisions": ["unridden"] }), "decisions"),
         (json!({ "decisions": { "unridden": { "device": "cuda:0" } } }), "decisions.unridden.device"),
@@ -118,7 +124,7 @@ async fn settings_save_and_read_back_every_provider() {
     let view = h.app.wf.settings().await.unwrap();
     assert_eq!(
         view.defaults["decisions"],
-        json!({ "activity": false, "replies": false, "ask": false, "launch": false }),
+        json!({ "activity": false, "replies": false, "ask": false, "launch": false, "glance": false }),
         "the built-in default leaves the provider to follow TypeSafe and keeps activity, replies, local Ask answers and Launch suggestions off"
     );
     assert!(view.file.unwrap().get("decisions").is_none());

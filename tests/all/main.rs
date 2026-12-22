@@ -7,6 +7,7 @@ mod ask_local;
 mod board;
 mod board_api;
 mod board_layouts;
+mod board_sense;
 mod board_signals;
 mod board_themes;
 mod board_update;

@@ -3362,6 +3362,17 @@ impl Wf {
         Ok((open, dismissed))
     }
 
+    /// The id and title of every report the open list shows that GitHub has not said is closed.
+    pub(crate) fn open_report_titles(&self) -> Result<Vec<(String, String)>> {
+        let tickets = self.ticket_marks()?;
+        let rows = self.store.new_issues()?.into_iter().rev();
+        Ok(rows
+            .filter(|(_, i)| i.dismissed_at.is_none() && i.github.state != ReportState::Closed)
+            .filter(|(_, i)| !self.ticketed(&tickets, i))
+            .filter_map(|(seq, i)| Some((format!("n{seq}"), i.title?)))
+            .collect())
+    }
+
     fn new_issue_row(&self, id: &str) -> Result<(i64, NewIssue)> {
         let seq = seq_of(id)?;
         let i = self.store.new_issue_get(seq)?.ok_or_else(|| anyhow!("no new issue {id:?}"))?;

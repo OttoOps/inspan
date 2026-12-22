@@ -1031,7 +1031,8 @@ pub fn builtin_defaults() -> Value {
             "activity": false,
             "replies": false,
             "ask": false,
-            "launch": false
+            "launch": false,
+            "glance": false
         }
     })
 }

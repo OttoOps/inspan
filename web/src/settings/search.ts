@@ -42,6 +42,7 @@ export const SHORTCUTS = {
 
 const CUSTOM: Destination[] = [
   ...Object.values(SHORTCUTS),
+  { sec: "browser", label: "Glance layout", keywords: "personal workspace dispatch preset", selector: "#pref-layout" },
   { sec: "pools", label: "Instance reserves", keywords: "usage limit quota", selector: "#conf-reserves" },
   { sec: "typesafe", label: "API key", keywords: "typesafe.apiKey test replace remove hosted Jev", selector: ".ts-key h3" },
   { sec: "workflow", label: "Review", keywords: "reviewer skill pull request PR repo overrides", selector: "#wf-review" },
@@ -67,6 +68,7 @@ const ALIASES: Record<string, string> = {
   "flow.maxTickets": "max open tickets queue concurrency automatic launches",
   "flow.serializeFileConflicts": "overlapping files",
   "decisions.provider": "AI local model install download Sidepull Unridden hosted TypeSafe Jev",
+  "decisions.glance": "short names titles new issues asks page Jev Unridden Sidepull local hosted",
   "upstreams": "MCP servers tools integrations",
   "deny": "MCP block tools permissions deny list",
   "": "config.json raw configuration file harness",

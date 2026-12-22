@@ -75,6 +75,10 @@ In scope, for example:
   another repository, sending after the opt-in is removed, sending a held
   (sensitive, clipped or cross-revision) pair, or reusing an answer across
   pull requests or content revisions.
+- A board decision sending text to TypeSafe while its opt-in under `decisions`
+  is off or `decisions.provider` is not TypeSafe, or a Glance judgment sending
+  text that its redaction would change, or more than the one title or ask it
+  is about.
 - Resource exhaustion that gets past the configured CPU, memory, timeout and
   output limits.
 

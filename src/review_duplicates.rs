@@ -648,7 +648,7 @@ impl Wf {
                         now.typesafe.clone(),
                         ask_for(a, pa, b, pb, left),
                         Some(RUBRIC),
-                        false,
+                        None,
                         Some(&still_allowed),
                     )
                     .await

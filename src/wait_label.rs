@@ -127,14 +127,14 @@ fn glued_to_separators(gate: &str) -> String {
     out
 }
 
-fn holds_secret_prefix(text: &str) -> bool {
+pub(crate) fn holds_secret_prefix(text: &str) -> bool {
     SECRET_PREFIXES.iter().any(|prefix| {
         text.match_indices(prefix)
             .any(|(i, _)| text[..i].chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric()))
     })
 }
 
-fn is_opaque(word: &str) -> bool {
+pub(crate) fn is_opaque(word: &str) -> bool {
     let core = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
     core.chars().count() >= OPAQUE_MIN_CHARS
         && core.chars().any(|c| c.is_ascii_digit())
@@ -256,6 +256,10 @@ pub(crate) struct WaitRunner {
 impl WaitRunner {
     fn state(&self) -> std::sync::MutexGuard<'_, WaitState> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.state().idle()
     }
 }
 

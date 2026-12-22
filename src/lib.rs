@@ -9,6 +9,7 @@ mod bindings;
 pub mod board;
 pub mod board_layouts;
 pub mod board_overrides;
+pub mod board_sense;
 pub mod board_theme_sessions;
 pub mod board_themes;
 pub mod board_update;

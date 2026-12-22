@@ -120,7 +120,7 @@ pub struct ActivityMetrics {
 pub(crate) struct ActivitySpec {
     pub(crate) provider: DecisionProvider,
     prepared: Option<crate::unridden_run::UnriddenRunConfig>,
-    configured_model: String,
+    pub(crate) configured_model: String,
     base_url: Option<String>,
     api_key: Option<String>,
     timeout_secs: Option<u64>,
@@ -199,6 +199,10 @@ impl ActivityRunner {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.clone()
     }
 
+    pub(crate) fn is_idle(&self) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).idle()
+    }
+
     pub async fn wait_idle(&self) {
         loop {
             let notified = self.idle.notified();
@@ -271,10 +275,34 @@ impl ActivityRunner {
     }
 }
 
-pub(crate) fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
-    if !config.decisions.activity {
-        return None;
+/// The default-off switch a background request runs under. Each hosted send checks it again in the saved settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OptIn {
+    Activity,
+    Glance,
+}
+
+impl OptIn {
+    const fn rubric(self) -> &'static str {
+        match self {
+            OptIn::Activity => RUBRIC,
+            OptIn::Glance => crate::board_sense::FEATURE,
+        }
     }
+
+    pub(crate) fn spec(self, config: &Config) -> Option<ActivitySpec> {
+        match self {
+            OptIn::Activity => configured_spec(config, self.rubric()),
+            OptIn::Glance => crate::board_sense::glance_spec(config),
+        }
+    }
+}
+
+pub(crate) fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
+    config.decisions.activity.then(|| provider_spec(config, rubric)).flatten()
+}
+
+pub(crate) fn provider_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
     match config.decision_provider() {
         DecisionProvider::Off => None,
         DecisionProvider::Typesafe => config.typesafe.enabled.then(|| ActivitySpec::hosted(&config.typesafe, rubric)),
@@ -887,8 +915,9 @@ impl Wf {
         }
     }
 
-    pub(crate) async fn activity_attempt(
+    pub(crate) async fn opted_in_attempt(
         &self,
+        opt_in: OptIn,
         hosted: &crate::typesafe::TypesafeConfig,
     ) -> Result<(i64, ActivityPermit), TypesafeError> {
         let settings = self.store.lock_activity_settings().await.map_err(|_| TypesafeError::Disabled)?;
@@ -915,7 +944,7 @@ impl Wf {
         };
         let disk = Config::load(&target).map_err(|_| TypesafeError::Disabled)?;
         if crate::config_edit::Document::location(&path) != target
-            || configured_spec(&disk, RUBRIC) != Some(ActivitySpec::hosted(hosted, RUBRIC))
+            || opt_in.spec(&disk) != Some(ActivitySpec::hosted(hosted, opt_in.rubric()))
         {
             return Err(TypesafeError::Disabled);
         }
@@ -956,7 +985,11 @@ impl Wf {
 
     pub(crate) fn refresh_activity(&self, provider: DecisionProvider) {
         let _commit = self.activity.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.config().decision_provider() == provider && self.activity_enabled() {
+        if self.config().decision_provider() != provider {
+            return;
+        }
+        self.sense.renew();
+        if self.activity_enabled() {
             self.activity.invalidate(&mut self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()));
             self.backfill_activity();
         }
