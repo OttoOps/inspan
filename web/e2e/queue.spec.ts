@@ -1054,6 +1054,8 @@ test("explains a flow queue that is off and still offers Plan work", async ({ pa
   await expect(l.getByRole("button", { name: "Routing: go to Launch routing" })).toHaveCount(0);
   await l.getByRole("button", { name: "Plan a manual launch" }).click();
   const dlg = page.getByRole("dialog", { name: "Plan work" });
+  await expect(dlg.getByRole("button", { name: /^Flow off/ })).toBeVisible();
+  await dlg.getByRole("button", { name: /Rules$/ }).click();
   await expect(dlg.getByRole("region", { name: "How work starts" })).toHaveText(/The flow queue is off, so there is no queue to add to/);
 });
 

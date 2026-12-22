@@ -5,7 +5,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import { flowView } from "../test/fixtures";
 import { blocked, issue, ref, run } from "../test/flow";
 import { node } from "../test/tickets";
-import { candidates, coveredRepos, effectOf, epicPick, itemResults, laneNamed, optInRule, planItem, planRefs, policyLines, runPicks, search, searchRuns, UNCOVERED_LOCK } from "./plan";
+import { candidates, coveredRepos, effectOf, epicPick, itemResults, laneNamed, optInRule, planForecast, planItem, planRefs, policyLines, predictedPlace, runPicks, search, searchRuns, UNCOVERED_LOCK } from "./plan";
 
 const open = (n: number, over: Partial<GraphNode> = {}) => node(n, null, { ticket: null, optIn: { on: false, inFlow: false }, ...over });
 
@@ -260,5 +260,31 @@ describe("run targets", () => {
     expect(searchRuns(picks, "https://github.com/beta/widgets/issues/5", ["https://github.com/beta/widgets/issues/5"]).map((p) => p.key)).toEqual(["epic:beta/widgets#5"]);
     expect(searchRuns(picks, "gizmo", []).map((p) => p.key)).toEqual(["epic:acme/widgets#5", "epic:beta/widgets#5"]);
     expect(searchRuns(picks, "gadgets", []).map((p) => p.key)).toEqual(["lane:core"]);
+  });
+});
+
+describe("forecast and placement", () => {
+  it("predicts where an unblocked issue joins the ready queue by priority, milestone and age", () => {
+    const v = view();
+    const highEarly = open(20, { priority: "high", milestone: { title: "M0", dueOn: "2026-12-10T00:00:00Z" }, createdAt: "2026-12-05T00:00:00Z" });
+    const med = open(21, { priority: "medium", createdAt: "2026-12-05T00:00:00Z" });
+    const low = open(22, { priority: "low", createdAt: "2026-12-05T00:00:00Z" });
+    expect(predictedPlace(v, highEarly)).toEqual({ place: 1, total: 3 });
+    expect(predictedPlace(v, med)).toEqual({ place: 2, total: 3 });
+    expect(predictedPlace(v, low)).toEqual({ place: 2, total: 3 });
+  });
+
+  it("summarizes what Launch skips, why a disabled button is off, and slot overflow", () => {
+    const full = view({ maxTickets: 2, active: 2, free: 0 });
+    const ready = planItem("acme/widgets#1", ctx(full))!;
+    const f1 = planForecast([ready], { ...ctx(full), room: 3 }, false, false);
+    expect(f1.add.offReason).toBe("Already in the queue");
+    expect(f1.launch.summary).toContain("Skips the full flow queue");
+    expect(f1.launch.summary).toContain("uses 1 of 3 free");
+
+    const f2 = planForecast([ready], { ...ctx(full), room: 0 }, false, false);
+    expect(f2.lead.tone).toBe("blocked");
+    expect(f2.launch.warnTone).toBe("bad");
+    expect(f2.launch.warning).toMatch(/No ticket slot is free/);
   });
 });

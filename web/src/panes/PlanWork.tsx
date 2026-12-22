@@ -4,26 +4,34 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import { useOpenRun, useShowRun } from "../graph/RunDialog";
 import { bulkArgs, bulkSummary } from "../graph/select";
 import { useOptionalComposer } from "../launch/ComposerProvider";
+import { Seats } from "../launch/Manifest";
+import { useGlide } from "../layout/glide";
+import { Icon } from "../layout/icons";
+import { Lead } from "../layout/Lead";
 import { useBoard, useBoardStore } from "../store/react";
 import { PartGuard } from "../shell/lazy";
 import { activeEl, focusFirst } from "./focusBack";
 import { Segs } from "./FlowQueue";
 import { useInspector } from "./inspect";
-import { Mark, type MarkState } from "./Mark";
+import { Glyph, type MarkState } from "./Mark";
 import { safeUrl } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
 import {
   candidates,
-  effectOf,
   epicPick,
+  flowModeLabel,
   itemResults,
   laneNamed,
+  planForecast,
   planItem,
   planRefs,
   policyLines,
+  readyHeaderWhy,
+  runningTally,
   runPicks,
   search,
   searchRuns,
+  type Candidate,
   type ItemResult,
   type PlanAction,
   type PlanItem,
@@ -32,6 +40,7 @@ import {
 } from "./plan";
 import { nodeById } from "./queue";
 import "../graph/graph.css";
+import "../launch/composer.css";
 import "./newIssues.css";
 import "./queue.css";
 import "./plan.css";
@@ -52,8 +61,8 @@ export function usePlan(): PlanApi | null {
 }
 
 const MARK: Readonly<Record<PlanState, MarkState>> = {
-  ready: "launch",
-  blocked: "wait",
+  ready: "pr-green",
+  blocked: "fail",
   skipped: "idle",
   held: "wait",
   optedOut: "idle",
@@ -73,7 +82,6 @@ interface Said {
   text: string;
   bad: boolean;
 }
-
 
 const actKey = (key: string, action: PlanAction) => `${action} ${key}`;
 
@@ -143,7 +151,15 @@ function RunLine({ pick, onRun, onShowRun }: { pick: RunPick; onRun: (t: GraphRu
   );
 }
 
-function Item({
+function fateTag(item: PlanItem): { mark: MarkState; text: string } {
+  if (item.liveMark && item.liveWord) return { mark: item.liveMark, text: item.liveWord };
+  if (item.state === "ready" && item.queueAt) return { mark: "pr-green", text: `Queue #${item.queueAt}` };
+  if (item.state === "optedOut" && item.add.ok && item.predictedAt) return { mark: "launch", text: `Joins #${item.predictedAt}` };
+  if (item.state === "blocked") return { mark: "fail", text: "Blocked" };
+  return { mark: MARK[item.state], text: item.word };
+}
+
+function PickedRow({
   item,
   result,
   busy,
@@ -167,92 +183,190 @@ function Item({
   onShowRun: (id: string) => void;
 }) {
   const u = item.url ? safeUrl(item.url) : null;
+  const tag = fateTag(item);
+  const warn = item.launch.ok && (item.blockers.length > 0 || item.state === "blocked");
+  const simpleBlocked = item.state === "blocked" && item.blockers.length > 0 && !(item.lineSegs && item.lineSegs.some((s) => typeof s !== "string" && "pr" in s)) && !/conflict|stacked|unresolved|external/i.test(item.line);
+  const showState = item.state !== "ready" && item.state !== "optedOut" && !simpleBlocked;
+  const showOrder = Boolean(item.order) && (item.state === "optedOut" || (item.state === "ready" && !item.order?.startsWith("priority none · no milestone")));
   return (
-    <li className="pl-item" data-issue={item.key} data-state={item.state}>
-      <div className="pl-top">
-        <Mark state={MARK[item.state]} word={item.word} pill />
-        <span className="pl-l">
-          {u ? (
-            <a href={u} target="_blank" rel="noopener noreferrer">
-              {item.label}
-            </a>
-          ) : (
-            item.label
-          )}
-        </span>
-        {item.title ? <span className="pl-t">{item.title}</span> : null}
-        <button type="button" className="ni-btn pl-drop" data-quiet="" aria-label={`Remove ${item.label} from the plan`} onClick={onDrop}>
-          Remove
-        </button>
-      </div>
-      <p className="pl-line" data-part="state">
-        {item.lineSegs ? <Segs segs={item.lineSegs} /> : item.line}
-      </p>
-      {item.blockers.length ? <p className="pl-meta" data-part="blockers">{`Blocked by ${item.blockers.join(", ")}.`}</p> : null}
-      {item.order ? <p className="pl-meta" data-part="order">{`Ordering: ${item.order}.`}</p> : null}
-      {item.subIssues ? (
-        <p className="pl-meta" data-part="epic">
-          {`An epic with ${item.subIssues} ${item.subIssues === 1 ? "sub-issue" : "sub-issues"}. Here it is one issue: adding or launching it acts on it alone, not on its sub-issues. ${run ? "A flow run launches its open sub-issues instead." : "Launch epic in its details runs them."}`}
-          {run ? (
-            <>
-              {" "}
-              <RunLine pick={run} onRun={onRun} onShowRun={onShowRun} />
-            </>
-          ) : onInspect ? (
-            <>
-              {" "}
-              <button type="button" className="pl-link" onClick={onInspect}>{`Open ${item.label}'s details`}</button>
-            </>
+    <li className="pl-item mf-row" data-key={item.key} data-issue={item.key} data-state={item.state} data-fate={item.launch.ok ? "starts" : "open"}>
+      <span className={`mf-g s-${tag.mark}`}>
+        <Glyph state={tag.mark} />
+      </span>
+      <span className="pl-item-head">
+        <span className="mf-t">{item.title || item.label}</span>
+      </span>
+      <span className={`mf-w s-${tag.mark}`}>{tag.text}</span>
+      <button type="button" className="mf-x" aria-label={`Remove ${item.label} from the plan`} title="Remove from plan" onClick={onDrop}>
+        <Icon name="dismiss" small />
+      </button>
+      <div className="pl-item-body">
+        <div className="pl-item-sub">
+          <span className="mf-ref">
+            {u ? (
+              <a href={u} target="_blank" rel="noopener noreferrer" className="pl-ref-link">
+                {item.label}
+              </a>
+            ) : (
+              item.label
+            )}
+          </span>
+          {showOrder ? (
+            <span className="pl-order" data-part="order">
+              {item.order}
+            </span>
           ) : null}
-        </p>
-      ) : null}
-      <ul className="pl-gates">
-        <li data-gate="add" data-ok={item.add.ok ? "" : undefined}>{item.add.ok ? "Can be added to the queue." : `Add to the queue: no. ${item.add.why}`}</li>
-        <li data-gate="launch" data-ok={item.launch.ok ? "" : undefined}>{item.launch.ok ? "Can launch now." : `Launch now: no. ${item.launch.why}`}</li>
-      </ul>
-      {item.state === "uncovered" ? <p className="pl-meta" data-part="alt">To queue it, add its repository to flow.repos or flow.includeRepos in the config. Launch now still starts a ticket.</p> : null}
-      {item.state === "other" ? (
-        <p className="pl-meta" data-part="alt">
-          <button type="button" className="ni-btn" data-quiet="" aria-disabled={busy || undefined} onClick={() => !busy && onOpen()}>
-            {`Open ${item.label} in Launch`}
-          </button>
-        </p>
-      ) : null}
-      {item.state === "unread" ? (
-        <p className="pl-meta" data-part="alt">
-          If its repository is outside the flow, add it to flow.repos or flow.includeRepos to queue it. Launch now still starts a ticket.{" "}
-          <button type="button" className="ni-btn" data-quiet="" aria-disabled={busy || undefined} onClick={() => !busy && onRead()}>
-            Read the flow again
-          </button>
-        </p>
-      ) : null}
-      {result ? (
-        <p className="pl-res" data-part="result" data-ok={result.ok ? "" : undefined}>
-          {result.text}
-        </p>
-      ) : null}
+        </div>
+        {showState ? (
+          <p className="pl-line" data-part="state">
+            {item.lineSegs ? <Segs segs={item.lineSegs} /> : item.line}
+          </p>
+        ) : (
+          <p className="sr" data-part="state">
+            {item.lineSegs ? <Segs segs={item.lineSegs} /> : item.line}
+          </p>
+        )}
+        {item.blockers.length ? (
+          <p className="pl-meta" data-part="blockers" data-check={warn || undefined}>
+            {`Blocked by ${item.blockers.join(", ")}.`}
+          </p>
+        ) : null}
+        {item.subIssues ? (
+          <p className="pl-meta" data-part="epic" data-check="">
+            {`An epic with ${item.subIssues} ${item.subIssues === 1 ? "sub-issue" : "sub-issues"}. Here it is one issue: adding or launching it acts on it alone, not on its sub-issues. ${run ? "A flow run launches its open sub-issues instead." : "Launch epic in its details runs them."}`}
+            {run ? (
+              <>
+                {" "}
+                <RunLine pick={run} onRun={onRun} onShowRun={onShowRun} />
+              </>
+            ) : onInspect ? (
+              <>
+                {" "}
+                <button type="button" className="pl-link" onClick={onInspect}>{`Open ${item.label}'s details`}</button>
+              </>
+            ) : null}
+          </p>
+        ) : null}
+        <ul className="pl-gates">
+          <li data-gate="add" data-ok={item.add.ok ? "" : undefined}>
+            {item.add.ok ? "Can be added to the queue." : `Add to the queue: no. ${item.add.why}`}
+          </li>
+          {!item.launch.ok ? (
+            <li data-gate="launch">
+              {`Launch now: no. ${item.launch.why}`}
+            </li>
+          ) : (
+            <li data-gate="launch" data-ok="" className="sr">
+              Can launch now.
+            </li>
+          )}
+        </ul>
+        {item.state === "uncovered" ? (
+          <p className="pl-meta" data-part="alt">
+            To queue it, add its repository to flow.repos or flow.includeRepos in the config. Launch now still starts a ticket.
+          </p>
+        ) : null}
+        {item.state === "other" ? (
+          <p className="pl-meta" data-part="alt">
+            <button type="button" className="cmp-btn pl-alt-btn" aria-disabled={busy || undefined} onClick={() => !busy && onOpen()}>
+              {`Open ${item.label} in Launch`}
+            </button>
+          </p>
+        ) : null}
+        {item.state === "unread" ? (
+          <p className="pl-meta" data-part="alt">
+            If its repository is outside the flow, add it to flow.repos or flow.includeRepos to queue it. Launch now still starts a ticket.{" "}
+            <button type="button" className="cmp-link" aria-disabled={busy || undefined} onClick={() => !busy && onRead()}>
+              Read the flow again
+            </button>
+          </p>
+        ) : null}
+        {result ? (
+          <p className="pl-res" data-part="result" data-ok={result.ok ? "" : undefined}>
+            {result.text}
+          </p>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+function CandidateRow({ c, picked, onToggle }: { c: Candidate; picked: boolean; onToggle: () => void }) {
+  const running = c.group === "running";
+  const showDetail = Boolean(c.detail) && !running;
+  const rankTag = c.group === "ready" && c.rank ? `#${c.rank}` : null;
+  const aria = [
+    c.label,
+    c.title,
+    rankTag ? `queue ${rankTag}` : "",
+    c.detail || c.where,
+    picked ? "picked" : "",
+  ].filter(Boolean).join(", ");
+  return (
+    <li className="nx-row" data-key={c.key}>
+      <button
+        type="button"
+        className={`nx-b pl-cand${running ? " pl-cand-run" : ""}`}
+        aria-pressed={picked}
+        aria-label={aria}
+        data-issue={c.key}
+        data-group={c.group}
+        data-facts={showDetail ? "" : undefined}
+        onClick={onToggle}
+      >
+        <span className={`mf-g s-${c.mark}`}>
+          <Glyph state={c.mark} />
+        </span>
+        <span className="nx-t pl-cand-title">
+          {rankTag ? <span className="pl-rank num">{rankTag}</span> : null}
+          <span className="pl-cand-name">{c.title || c.shortLabel}</span>
+        </span>
+        <span className="mf-ref">{c.shortLabel}</span>
+        {showDetail ? (
+          <span className="nx-f pl-cand-f" data-tone={c.detailTone}>
+            {c.detail}
+          </span>
+        ) : null}
+        {running ? (
+          <span className={`pl-run-state s-${c.mark}`}>{c.detail}</span>
+        ) : (
+          <span className="nx-add pl-check" data-on={picked ? "" : undefined} aria-hidden="true">
+            <Icon name={picked ? "clear" : "launch"} small />
+          </span>
+        )}
+      </button>
     </li>
   );
 }
 
 function RunList({ picks, onRun, onShowRun }: { picks: readonly RunPick[]; onRun: (t: GraphRunTarget, from: HTMLElement) => void; onShowRun: (id: string) => void }) {
   return (
-    <ul className="pl-cands pl-runs" aria-label="Epics and lanes">
+    <ul className="pl-runs" aria-label="Epics and lanes">
       {picks.map((r) => (
-        <li key={r.key} data-target={r.key}>
+        <li key={r.key} className="pl-run-li" data-target={r.key}>
           <button
             type="button"
-            className="pl-cand"
+            className="nx-b pl-run-b"
             aria-haspopup="dialog"
+            data-facts=""
             aria-label={`Preview a run of ${r.say}${r.title ? `, ${r.title}` : ""}: ${r.where}${r.open ? `, run ${r.open.id} ${r.open.state}` : ""}`}
             onClick={(e) => onRun(r.target, e.currentTarget)}
           >
-            <span className="pl-l">{r.name}</span>
-            {r.title ? <span className="pl-t">{r.title}</span> : null}
-            <span className="pl-where">{r.open ? `${r.where} · run ${r.open.id} ${r.open.state}` : r.where}</span>
+            <span className="mf-g s-run">
+              <Icon name="runs" small />
+            </span>
+            <span className="nx-t">{r.title || r.name}</span>
+            <span className="mf-ref">{r.name}</span>
+            <span className="nx-f">
+              <span>{r.where}</span>
+              {r.open ? <span className="pl-run-open">{`Run ${r.open.id} ${r.open.state}`}</span> : null}
+            </span>
+            <span className="pl-run-go" aria-hidden="true">
+              <Icon name="chevron" small />
+            </span>
           </button>
           {r.open ? (
-            <button type="button" className="ni-btn pl-show" data-quiet="" data-act="show-run" onClick={() => onShowRun(r.open!.id)}>
+            <button type="button" className="cmp-link pl-show" data-act="show-run" onClick={() => onShowRun(r.open!.id)}>
               {`Show run ${r.open.id}`}
             </button>
           ) : null}
@@ -270,15 +384,19 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
   useEffect(() => store.watchFlow(), [store]);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const tray = useRef<HTMLDivElement>(null);
+  const browse = useRef<HTMLDivElement>(null);
   const head = useId();
-  const sub = useId();
+  const rulesId = useId();
   const hintId = useId();
   const flowOn = !!board?.flow;
   const v = snap.data;
   const room = board ? board.capacity.slotsFree : null;
-  const ctx = useMemo(() => ({ flowOn, v, room }), [flowOn, v, room]);
+  const ctx = useMemo(() => ({ flowOn, v, room, board }), [flowOn, v, room, board]);
   const [text, setText] = useState("");
-  const [hint, setHint] = useState("");
+  const [hint, setHint] = useState<{ text: string; quiet: boolean }>({ text: "", quiet: false });
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [runningOpen, setRunningOpen] = useState(false);
   const { picked, setPicked, results, setResults, byAction, setByAction, said, setSaid, busy, setBusy, readAgain } = draft;
   const unread = !!snap.error || !!v?.stale;
 
@@ -324,8 +442,9 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
       setPicked((prev) => prev.map((p) => (!p.node && known.has(p.key) ? { ...p, node: known.get(p.key) } : p)));
     }
   }, [items, picked, setPicked]);
+
   const keys = useMemo(() => new Set(items.map((i) => i.key)), [items]);
-  const pool = useMemo(() => candidates(v), [v]);
+  const pool = useMemo(() => candidates(v, board), [v, board]);
   const found = useMemo(() => search(pool, text), [pool, text]);
   const typed = useMemo(() => planRefs(text), [text]);
   const typedOk = typed.refs.length > 0 && !typed.bad.length;
@@ -342,6 +461,8 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
     }).map((i) => i.key);
   const retries = (["addToFlow", "launch"] as const).map((a) => [a, retryOf(a)] as const).filter(([, k]) => k.length);
   const policy = useMemo(() => policyLines(ctx), [ctx]);
+  const fc = useMemo(() => planForecast(items, ctx, snap.loading, unread), [items, ctx, snap.loading, unread]);
+  const modeWord = flowModeLabel(ctx);
 
   const pick = useCallback(
     (refs: readonly string[]) => {
@@ -373,23 +494,31 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
       next.delete(actKey(key, "launch"));
       return next;
     });
-    setHint("");
+    setHint({ text: "", quiet: false });
+  };
+
+  const clearAll = () => {
+    setPicked([]);
+    setResults(new Map());
+    setByAction(new Map());
+    setHint({ text: "Cleared all picked issues.", quiet: true });
+    input.current?.focus();
   };
 
   const toggle = (ref: string, key: string, label: string) => {
     if (keys.has(key)) {
       drop(key);
-      setHint(`Removed ${label}.`);
+      setHint({ text: `Removed ${label}.`, quiet: true });
     } else {
       pick([ref]);
-      setHint(`Picked ${label}.`);
+      setHint({ text: `Picked ${label}.`, quiet: true });
     }
   };
 
   const takeTyped = () => {
     const n = pick(typed.refs);
     setText("");
-    setHint(n ? `Picked ${issues(n)}.` : "Already picked.");
+    setHint({ text: n ? `Picked ${issues(n)}.` : "Already picked.", quiet: true });
     input.current?.focus();
   };
 
@@ -423,6 +552,21 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
   };
 
   const shownList = found.slice(0, PLAN_SHOWN);
+  const readyRows = useMemo(() => shownList.filter((c) => c.group === "ready"), [shownList]);
+  const addableRows = useMemo(() => shownList.filter((c) => c.group === "addable"), [shownList]);
+  const waitingRows = useMemo(() => shownList.filter((c) => c.group === "waiting"), [shownList]);
+  const runningRows = useMemo(() => shownList.filter((c) => c.group === "running"), [shownList]);
+  const tally = useMemo(() => runningTally(runningRows), [runningRows]);
+  const searching = text.trim().length > 0;
+  const hasActionable = readyRows.length + addableRows.length + waitingRows.length > 0;
+  const showRunning = searching || runningOpen || !hasActionable;
+  const readyWhy = useMemo(() => readyHeaderWhy(v, fc.room), [v, fc.room]);
+
+  const browseSig = shownList.map((c) => c.key).join("\n");
+  const traySig = items.map((i) => i.key).join("\n");
+  useGlide({ root: browse, rows: "[data-key]", signature: browseSig, push: browseSig });
+  useGlide({ root: tray, rows: "[data-key]", signature: traySig, push: traySig });
+
   const listNote = !v
     ? snap.error
       ? "Could not read the flow, so there is no list to pick from. Type or paste an issue reference."
@@ -433,18 +577,17 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
       ? flowOn
         ? "The flow has no open issues to pick from. Type or paste an issue reference."
         : "The flow queue is off, so there is no list to pick from. Type or paste an issue reference."
-        : !found.length
-          ? "No issue in the flow matches. Type or paste an issue reference."
-          : found.length > PLAN_SHOWN
-            ? `Showing ${PLAN_SHOWN} of ${found.length}. Type more to narrow the list.`
-            : "";
+      : !found.length
+        ? "No issue in the flow matches. Type or paste an issue reference."
+        : found.length > PLAN_SHOWN
+          ? `Showing ${PLAN_SHOWN} of ${found.length}. Type more to narrow the list.`
+          : "";
 
   return (
     <dialog
       ref={dialog}
-      className="run-dlg plan-dlg"
+      className="plan-dlg"
       aria-labelledby={head}
-      aria-describedby={sub}
       onClose={onClose}
       onCancel={(e) => {
         e.preventDefault();
@@ -458,43 +601,68 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
         }
       }}
     >
-      <div className="rd-head">
+      <div className="cmp-top pl-head">
         <h2 id={head}>Plan work</h2>
-        <p className="rd-meta" id={sub}>
-          Pick issues to add to the flow's queue or to launch now, or preview a run of an epic or a lane. Nothing changes until you press an action.
-        </p>
+        <button
+          type="button"
+          className="pl-rules-btn"
+          aria-expanded={rulesOpen}
+          aria-controls={rulesOpen ? rulesId : undefined}
+          onClick={() => setRulesOpen((o) => !o)}
+        >
+          <span>{modeWord}</span>
+          <span className="pl-rules-sep" aria-hidden="true">·</span>
+          <span>Rules</span>
+          <Icon name={rulesOpen ? "collapse" : "chevron"} small />
+        </button>
+        <button type="button" className="cmp-x" aria-label="Close" onClick={onClose}>
+          <Icon name="dismiss" />
+        </button>
       </div>
-      <div className="rd-body pl-body">
-        <section className="pl-sec" data-part="policy" aria-label="How work starts">
+
+      {rulesOpen ? (
+        <section id={rulesId} className="pl-rules" data-part="policy" aria-label="How work starts">
           <ul className="pl-policy">
             {policy.map((l) => (
               <li key={l}>{l}</li>
             ))}
           </ul>
-          {unread ? (
-            <p className="pl-meta">
-              The last flow read failed, so this may be out of date and Add to the queue waits for a fresh read.{" "}
-              <button type="button" className="ni-btn" data-quiet="" onClick={readAgain}>
-                Read the flow again
-              </button>
-            </p>
-          ) : null}
         </section>
-        <section className="pl-sec" data-part="find" aria-label="Find issues">
-          <label className="pl-find">
-            <span>Issue, URL or search</span>
+      ) : null}
+
+      <div className="pl-top-pin">
+        {unread ? (
+          <div className="pl-alert" role="alert">
+            <span className="mf-g s-fail">
+              <Glyph state="alert" />
+            </span>
+            <span className="pl-alert-text">
+              The last flow read failed, so this may be out of date and Add to the queue waits for a fresh read.
+            </span>
+            <button type="button" className="cmp-btn pl-alert-btn" onClick={readAgain}>
+              Read the flow again
+            </button>
+          </div>
+        ) : null}
+
+        <section className="pl-find-sec" data-part="find" aria-label="Find issues">
+          <div className="pl-search">
+            <span className="pl-search-ico" aria-hidden="true">
+              <Icon name="search" small />
+            </span>
             <input
               ref={input}
               type="search"
               enterKeyHint="go"
               autoComplete="off"
               spellCheck={false}
-              placeholder="owner/repo#41, an issue URL, a lane, or words from a title"
+              aria-label="Issue, URL or search"
+              placeholder="owner/repo#41, an issue URL, a lane, or words"
               aria-describedby={hintId}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
-                setHint("");
+                setHint({ text: "", quiet: false });
               }}
               onKeyDown={(e) => {
                 if (e.key !== "Enter") return;
@@ -504,113 +672,239 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onSho
                 else if (typedOk) takeTyped();
                 else if (found.length === 1) toggle(found[0]!.ref, found[0]!.key, found[0]!.label);
                 else if (!found.length && runsFound.length === 1) onRun(runsFound[0]!.target, e.currentTarget);
-                else if (text.trim()) setHint(typed.refs.length ? `Not an issue reference: ${typed.bad.join(", ")}.` : "Pick an issue, epic or lane from the lists, or type owner/repo#41, an issue URL or a lane's name.");
+                else if (text.trim()) setHint({ text: typed.refs.length ? `Not an issue reference: ${typed.bad.join(", ")}.` : "Pick an issue, epic or lane from the lists, or type owner/repo#41, an issue URL or a lane's name.", quiet: false });
               }}
             />
-          </label>
-          <p className="pl-meta" id={hintId} role="status" aria-live="polite">
-            {hint}
-          </p>
+          </div>
           {typedOk ? (
-            <button type="button" className="ni-btn pl-typed" data-go="" onClick={takeTyped}>
+            <button type="button" className="cmp-go pl-typed" onClick={takeTyped}>
               {typed.refs.length === 1 ? `Pick ${typed.refs[0]}` : `Pick ${typed.refs.length} typed issues`}
             </button>
           ) : null}
-          {shownList.length ? (
-            <ul className="pl-cands" aria-label="Issues in the flow">
-              {shownList.map((c) => {
-                const on = keys.has(c.key);
+          <p className={hint.quiet ? "sr" : "pl-hint"} id={hintId} role="status" aria-live="polite">
+            {hint.text}
+          </p>
+        </section>
+
+        {items.length > 0 ? (
+          <section className="pl-picked" ref={tray} data-part="picked" aria-labelledby={`${head}-picked`}>
+            <div className="nx-h pl-picked-h">
+              <h3 id={`${head}-picked`}>
+                Picked <b className="num">{items.length}</b>
+              </h3>
+              {items.length > 1 ? (
+                <button type="button" className="cmp-link pl-clear" onClick={clearAll}>
+                  Clear all {items.length}
+                </button>
+              ) : null}
+            </div>
+            {items.length > 1 ? (
+              <p className="pl-meta pl-multi">
+                Acts on each issue on its own. These issues are not an epic or a run.
+              </p>
+            ) : null}
+            <ul className="mf pl-items">
+              {items.map((i) => {
+                const node = i.github ? nodeById(v, i.ref) : null;
                 return (
-                  <li key={c.key}>
-                    <button type="button" className="pl-cand" aria-pressed={on} data-issue={c.key} onClick={() => toggle(c.ref, c.key, c.label)}>
-                      <span className="pl-l">{c.label}</span>
-                      <span className="pl-t">{c.title}</span>
-                      <span className="pl-where">{c.where}</span>
-                    </button>
-                  </li>
+                  <PickedRow
+                    key={i.key}
+                    item={i}
+                    result={results.get(i.key)}
+                    busy={off}
+                    run={i.github && i.subIssues ? epicPick(picks, i.ref) : null}
+                    onRun={onRun}
+                    onShowRun={onShowRun}
+                    onDrop={() => drop(i.key)}
+                    onOpen={() => onLaunchElsewhere(i.ref)}
+                    onInspect={node && i.subIssues ? () => onInspect(node) : null}
+                    onRead={readAgain}
+                  />
                 );
               })}
             </ul>
-          ) : null}
-          {listNote ? <p className="pl-meta">{listNote}</p> : null}
-        </section>
-        {v?.enabled && flowOn ? (
-          <section className="pl-sec" data-part="runs" aria-labelledby={`${head}-runs`}>
-            <h3 id={`${head}-runs`}>Run an epic or a lane</h3>
-            <p className="pl-meta">A run covers one epic's open sub-issues or one lane's issues, never the issues picked above. Pick one to preview the run: nothing starts until you confirm it there.</p>
-            {runsShown.length ? <RunList picks={runsShown} onRun={onRun} onShowRun={onShowRun} /> : null}
-            <p className="pl-meta">
-              {!picks.length
-                ? "The flow has no open epic or lane to run."
-                : !runsFound.length
-                  ? "No epic or lane matches."
-                  : runsFound.length > PLAN_SHOWN
-                    ? `Showing ${PLAN_SHOWN} of ${runsFound.length}. Type more to narrow the list.`
-                    : ""}
-            </p>
-          </section>
-        ) : null}
-        <section className="pl-sec" data-part="picked" aria-labelledby={`${head}-picked`}>
-          <h3 id={`${head}-picked`}>
-            Picked <span className="rd-n num">{items.length}</span>
-          </h3>
-          {items.length ? (
-            <>
-              {items.length > 1 ? <p className="pl-meta">Each action acts on every issue on its own. These issues are not an epic or a run, and their order here is not the order the flow starts them in.</p> : null}
-              <ul className="pl-items">
-                {items.map((i) => {
-                  const node = i.github ? nodeById(v, i.ref) : null;
-                  return (
-                    <Item
-                      key={i.key}
-                      item={i}
-                      result={results.get(i.key)}
-                      busy={off}
-                      run={i.github && i.subIssues ? epicPick(picks, i.ref) : null}
-                      onRun={onRun}
-                      onShowRun={onShowRun}
-                      onDrop={() => drop(i.key)}
-                      onOpen={() => onLaunchElsewhere(i.ref)}
-                      onInspect={node && i.subIssues ? () => onInspect(node) : null}
-                      onRead={readAgain}
-                    />
-                  );
-                })}
-              </ul>
-            </>
-          ) : (
-            <p className="rd-none">Nothing picked yet.</p>
-          )}
-        </section>
-        {items.length ? (
-          <section className="pl-sec" data-part="effects" aria-label="What each action does">
-            <p className="pl-eff" data-act="addToFlow">
-              <strong>Add to the queue.</strong> {effectOf("addToFlow", items, ctx)}
-            </p>
-            <p className="pl-eff" data-act="launch">
-              <strong>Launch now.</strong> {effectOf("launch", items, ctx)}
-            </p>
           </section>
         ) : null}
       </div>
-      <div className="rd-foot pl-foot">
-        <p className="rd-msg" role="status" aria-live="polite" data-bad={said?.bad ? "" : undefined}>
-          {said?.text ?? ""}
-        </p>
-        <button type="button" className="ni-btn" data-quiet="" onClick={onClose}>
-          Close
-        </button>
-        {retries.map(([action, keys]) => (
-          <button key={action} type="button" className="ni-btn" data-quiet="" data-act="retry" aria-disabled={off || undefined} onClick={() => run(action, new Set(keys))}>
-            {retries.length > 1 ? `Retry ${keys.length} failed ${action === "launch" ? "launches" : "adds"}` : `Retry ${keys.length} failed`}
-          </button>
-        ))}
-        <button type="button" className="ni-btn" data-act="addToFlow" aria-disabled={off || !addN || undefined} onClick={() => run("addToFlow")}>
-          {addN ? `Add ${issues(addN)} to the queue` : "Add to the queue"}
-        </button>
-        <button type="button" className="ni-btn" data-go="" data-act="launch" aria-disabled={off || !launchN || undefined} onClick={() => run("launch")}>
-          {launchN ? `Launch ${issues(launchN)} now` : "Launch now"}
-        </button>
+
+      <div className="cmp-body pl-body" ref={browse}>
+        {shownList.length > 0 ? (
+          <ul className="nx pl-list" aria-label="Issues in the flow">
+            {readyRows.length > 0 ? (
+              <>
+                <li className="pl-gh" role="presentation">
+                  <span className="nx-h">
+                    Ready in the queue <b className="num">{readyRows.length}</b>
+                    {readyWhy ? <span>{readyWhy}</span> : null}
+                  </span>
+                </li>
+                {readyRows.map((c) => (
+                  <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
+                ))}
+              </>
+            ) : null}
+
+            {addableRows.length > 0 ? (
+              <>
+                <li className="pl-gh" role="presentation">
+                  <span className="nx-h">
+                    Not queued <b className="num">{addableRows.length}</b>
+                    <span>Can add to queue or launch now</span>
+                  </span>
+                </li>
+                {addableRows.map((c) => (
+                  <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
+                ))}
+              </>
+            ) : null}
+
+            {waitingRows.length > 0 ? (
+              <>
+                <li className="pl-gh" role="presentation">
+                  <span className="nx-h">
+                    Held &amp; waiting <b className="num">{waitingRows.length}</b>
+                    <span>Blocked, skipped, or in a run</span>
+                  </span>
+                </li>
+                {waitingRows.map((c) => (
+                  <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
+                ))}
+              </>
+            ) : null}
+          </ul>
+        ) : null}
+
+        {listNote ? <p className="pl-meta">{listNote}</p> : null}
+
+        {v?.enabled && flowOn && picks.length > 0 ? (
+          <section className="nx-g pl-runs-sec" data-part="runs" aria-labelledby={`${head}-runs`}>
+            <h3 className="nx-h" id={`${head}-runs`}>
+              Run an epic or a lane <b className="num">{runsFound.length}</b>
+              <span>Preview before starting</span>
+            </h3>
+            {runsShown.length ? <RunList picks={runsShown} onRun={onRun} onShowRun={onShowRun} /> : null}
+            {!runsFound.length ? (
+              <p className="pl-meta">No epic or lane matches.</p>
+            ) : runsFound.length > PLAN_SHOWN ? (
+              <p className="pl-meta">{`Showing ${PLAN_SHOWN} of ${runsFound.length}. Type more to narrow the list.`}</p>
+            ) : null}
+          </section>
+        ) : null}
+
+        {runningRows.length > 0 ? (
+          <section className="pl-run-sec" aria-label="Already on the board">
+            {!searching && hasActionable ? (
+              <button
+                type="button"
+                className="pl-fold"
+                aria-expanded={runningOpen}
+                onClick={() => setRunningOpen((o) => !o)}
+              >
+                <Icon name={runningOpen ? "collapse" : "chevron"} small />
+                <span className="pl-fold-t">
+                  Already on the board <b className="num">{tally.total}</b>
+                </span>
+                <span className="pl-tally">
+                  {tally.parts.map((p) => (
+                    <span key={p.key} className={`pl-tally-p s-${p.mark}`}>
+                      <Glyph state={p.mark} />
+                      {p.text}
+                    </span>
+                  ))}
+                </span>
+              </button>
+            ) : (
+              <div className="nx-h">
+                Already on the board <b className="num">{runningRows.length}</b>
+                <span>Ticket open · cannot start again</span>
+              </div>
+            )}
+            {showRunning ? (
+              <ul className="pl-list">
+                {runningRows.map((c) => (
+                  <CandidateRow key={c.key} c={c} picked={keys.has(c.key)} onToggle={() => toggle(c.ref, c.key, c.label)} />
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
+
+      <div className="cmp-dock pl-dock">
+        <div className="pl-dock-top">
+          <Lead tone={fc.lead.tone} focus={fc.lead.focus} rest={fc.lead.rest} sub={fc.lead.sub} />
+          {fc.flowCap ? (
+            <span className="pl-flow-pill num" data-full={fc.flowCap.flow.free === 0 ? "" : undefined}>
+              {fc.flowCap.flow.free === 0
+                ? `Flow ${fc.flowCap.flow.used}/${fc.flowCap.flow.cap} full`
+                : `Flow ${fc.flowCap.flow.used}/${fc.flowCap.flow.cap}`}
+            </span>
+          ) : null}
+        </div>
+
+        <Seats plan={{ lines: [], starts: fc.seatsStarts, room: fc.room }} />
+
+        <section className="pl-acts" data-part="effects" aria-label="What each action does">
+          <div className="pl-act-col" data-act="addToFlow" data-ready={addN > 0 ? "" : undefined}>
+            <button
+              type="button"
+              className="cmp-btn pl-act-btn"
+              data-act="addToFlow"
+              aria-disabled={off || !addN || undefined}
+              onClick={() => run("addToFlow")}
+            >
+              {addN ? `Add ${issues(addN)} to the queue` : "Add to the queue"}
+            </button>
+            <p className="pl-eff" data-act="addToFlow">
+              {addN > 0 ? fc.add.summary : fc.add.offReason}
+            </p>
+            {fc.add.warning ? (
+              <p className="pl-eff-warn" data-tone={fc.add.warnTone ?? undefined}>
+                {fc.add.warning}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="pl-act-col" data-act="launch" data-ready={launchN > 0 ? "" : undefined}>
+            <button
+              type="button"
+              className="cmp-go pl-act-btn"
+              data-go=""
+              data-act="launch"
+              data-idle={!launchN ? "" : undefined}
+              aria-disabled={off || !launchN || undefined}
+              onClick={() => run("launch")}
+            >
+              {launchN ? `Launch ${issues(launchN)} now` : "Launch now"}
+            </button>
+            <p className="pl-eff" data-act="launch">
+              {launchN > 0 ? fc.launch.summary : fc.launch.offReason}
+            </p>
+            {fc.launch.warning ? (
+              <p className="pl-eff-warn" data-tone={fc.launch.warnTone ?? undefined}>
+                {fc.launch.warning}
+              </p>
+            ) : null}
+          </div>
+        </section>
+
+        <div className="pl-foot-msg" data-empty={said?.text || retries.length ? undefined : ""}>
+          <p className="rd-msg" role="status" aria-live="polite" data-bad={said?.bad ? "" : undefined}>
+            {said?.text ?? ""}
+          </p>
+          {retries.map(([action, rkeys]) => (
+            <button
+              key={action}
+              type="button"
+              className="cmp-btn"
+              data-act="retry"
+              aria-disabled={off || undefined}
+              onClick={() => run(action, new Set(rkeys))}
+            >
+              {retries.length > 1 ? `Retry ${rkeys.length} failed ${action === "launch" ? "launches" : "adds"}` : `Retry ${rkeys.length} failed`}
+            </button>
+          ))}
+        </div>
       </div>
     </dialog>
   );

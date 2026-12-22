@@ -91,6 +91,8 @@ async function serve(page: Page) {
 const lead = (page: Page) => page.locator("main [data-lead]");
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Plan work" });
 
+const rules = (d: Locator) => d.getByRole("button", { name: /Rules$/ });
+
 async function press(isMobile: boolean, target: Locator) {
   if (isMobile) await target.tap();
   else {
@@ -105,11 +107,17 @@ test("queues and launches issues from Queue with per-issue results and a retry o
   await press(isMobile, lead(page).getByRole("button", { name: /^Plan work/ }));
   const d = dialog(page);
   await expect(d).toBeVisible();
-  await expect(d.getByRole("region", { name: "How work starts" })).toContainText("Launch is auto");
-  await expect(d.getByRole("region", { name: "How work starts" })).toContainText("Adding an issue to the queue can start work on its own.");
-
   const box = d.getByRole("searchbox", { name: "Issue, URL or search" });
   await expect(box).toBeFocused();
+  const how = d.getByRole("region", { name: "How work starts" });
+  await expect(how).toHaveCount(0);
+  await expect(rules(d)).toHaveText(/^Auto launch/);
+  await press(isMobile, rules(d));
+  await expect(rules(d)).toHaveAttribute("aria-expanded", "true");
+  await expect(how).toContainText("Launch is auto");
+  await expect(how).toContainText("Adding an issue to the queue can start work on its own.");
+  await press(isMobile, rules(d));
+  await expect(how).toHaveCount(0);
   await box.fill("gizmo polish");
   const list = d.getByRole("list", { name: "Issues in the flow" });
   await expect(list.getByRole("button")).toHaveCount(2);
@@ -122,9 +130,9 @@ test("queues and launches issues from Queue with per-issue results and a retry o
   const waiting = d.locator('.pl-item[data-issue="acme/widgets#3"]');
   await expect(waiting.locator('[data-part="state"]')).toHaveText("In the queue, but held: blocked by widgets#9.");
   await expect(waiting.locator('[data-part="blockers"]')).toHaveText("Blocked by acme/widgets#9.");
-  await expect(d.locator('.pl-item[data-issue="acme/widgets#5"] [data-part="order"]')).toHaveText("Ordering: priority medium · no milestone · opened 2026-12-05.");
+  await expect(d.locator('.pl-item[data-issue="acme/widgets#5"] [data-part="order"]')).toHaveText("priority medium · no milestone · opened 2026-12-05");
   await expect(d.getByText(/These issues are not an epic or a run/)).toBeVisible();
-  await expect(d.locator('[data-act="addToFlow"].pl-eff')).toContainText("the flow launches it on its own");
+  await expect(d.locator('[data-act="addToFlow"].pl-eff')).toContainText("auto-launches on a free slot");
   expect(sent).toEqual([]);
 
   const add = d.getByRole("button", { name: "Add 2 issues to the queue" });
@@ -280,7 +288,9 @@ test("picks one of two same-titled epics, previews it again on a slot change, ig
     start: (b) => ({ reply: { run: { id: "run-7", members: [1] }, optIn: [], preview: shown(Number(b.slots)) }, run: runOf("run-7", { kind: "epic", epic: "beta/widgets#8" }, 1) }),
   });
   const d = await openPlan(page, isMobile);
+  await press(isMobile, rules(d));
   await expect(d.getByRole("region", { name: "How work starts" })).toContainText("A flow run takes one epic's open sub-issues or one lane's issues");
+  await press(isMobile, rules(d));
   await d.getByRole("searchbox", { name: "Issue, URL or search" }).fill("gizmo epic");
   const runs = d.getByRole("list", { name: "Epics and lanes" });
   await expect(runs.getByRole("button", { name: /^Preview a run of/ })).toHaveCount(2);
@@ -324,7 +334,7 @@ test("runs a lane by name among same-named lanes, cancels with nothing written, 
   const box = d.getByRole("searchbox", { name: "Issue, URL or search" });
   await box.fill("core");
   const runs = d.getByRole("list", { name: "Epics and lanes" });
-  await expect(runs.locator('[data-target="lane:core"]')).toContainText("2 open issues in acme/gadgets and acme/widgets · run run-2 active");
+  await expect(runs.locator('[data-target="lane:core"]')).toContainText(/2 open issues in acme\/gadgets and acme\/widgets\s*Run run-2 active/);
   await expect(runs.locator('[data-target="lane:Core"]')).toContainText("1 open issue in acme/widgets");
 
   await box.fill("Core");

@@ -70,19 +70,27 @@ describe("Plan work", () => {
     vi.useRealTimers();
   });
 
-  it("explains the launch policy and picks a typed reference without writing anything", async () => {
+  it("explains the launch policy behind the rules disclosure and picks a typed reference without writing anything", async () => {
     const { user, dlg, bulkFlow } = await mount();
+    expect(within(dlg).queryByRole("region", { name: "How work starts" })).toBeNull();
+    const rulesBtn = within(dlg).getByRole("button", { name: /Ask to launch.*Rules/ });
+    expect(rulesBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(rulesBtn);
+    expect(rulesBtn).toHaveAttribute("aria-expanded", "true");
     const policy = within(dlg).getByRole("region", { name: "How work starts" });
     expect(policy).toHaveTextContent(/Launch is ask: .*launch card in Needs you/);
     expect(policy).toHaveTextContent(/The order you pick issues in here changes nothing\./);
+    await user.click(rulesBtn);
+    expect(within(dlg).queryByRole("region", { name: "How work starts" })).toBeNull();
     const box = within(dlg).getByRole("searchbox", { name: "Issue, URL or search" });
+    await user.click(box);
     expect(box).toHaveFocus();
     await user.type(box, "acme/widgets#5{Enter}");
     const item = dlg.querySelector<HTMLElement>('.pl-item[data-issue="acme/widgets#5"]')!;
     expect(item).toHaveAttribute("data-state", "optedOut");
     expect(item).toHaveTextContent("opened 2026-10-05");
     expect(within(item).getByText("Can be added to the queue.")).toBeInTheDocument();
-    expect(within(dlg).getByRole("region", { name: "What each action does" })).toHaveTextContent(/Adds the flow's opt-in label to 1 issue on GitHub\./);
+    expect(within(dlg).getByRole("region", { name: "What each action does" })).toHaveTextContent(/Adds opt-in label \(Joins at #1\) · asks in Needs you/);
     expect(within(dlg).getByRole("button", { name: "Add 1 issue to the queue" })).toBeInTheDocument();
     expect(bulkFlow).not.toHaveBeenCalled();
   });
@@ -242,7 +250,7 @@ describe("Plan work", () => {
     expect(within(again).getByRole("button", { name: "Add to the queue" })).toHaveAttribute("aria-disabled", "true");
     expect(within(again).getByText(/Add to the queue: no\. The last flow read failed/)).toBeInTheDocument();
     vi.mocked(api.flow).mockResolvedValue(view());
-    await user.click(within(within(again).getByRole("region", { name: "How work starts" })).getByRole("button", { name: "Read the flow again" }));
+    await user.click(within(within(again).getByRole("alert")).getByRole("button", { name: "Read the flow again" }));
     await act(() => vi.advanceTimersByTimeAsync(50));
     expect(within(again).getByRole("button", { name: "Add 1 issue to the queue" })).toBeInTheDocument();
   });
@@ -386,6 +394,45 @@ describe("Plan work", () => {
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "nothing like this{Enter}");
     expect(within(dlg).getByText("No issue in the flow matches. Type or paste an issue reference.")).toBeInTheDocument();
     expect(within(dlg).getByText("Pick an issue, epic or lane from the lists, or type owner/repo#41, an issue URL or a lane's name.")).toBeInTheDocument();
+  });
+
+  it("folds running issues with live states, hides empty runs section, and expands on search", async () => {
+    const withRunning = view({
+      graph: {
+        nodes: [
+          open(1, { optIn: { on: true, inFlow: true } }),
+          open(11, { title: "Reindex search", ticket: { thread: "th-11", link: null, status: "idle" } }),
+          open(12, { title: "Sync cursors", ticket: { thread: "th-12", link: null, status: "running" } }),
+        ],
+        edges: [],
+        warnings: [],
+      },
+    });
+    const m = await mountPane(
+      <PlanProvider>
+        <Opener />
+      </PlanProvider>,
+      boardState({
+        flow: true,
+        tree: [
+          { thread: "th-11", label: "widgets#11", issue: "acme/widgets#11", repo: "acme/widgets", title: "Reindex search", status: "idle", done: false, workers: [], pr: null, upAt: null, lastProgressAt: null, activeSlots: 1 },
+          { thread: "th-12", label: "widgets#12", issue: "acme/widgets#12", repo: "acme/widgets", title: "Sync cursors", status: "running", done: false, workers: [], pr: null, upAt: null, lastProgressAt: null, activeSlots: 1 },
+        ] as never,
+        cards: [{ id: "c1", kind: "blocker", label: "widgets#11", ticket: "th-11", repo: "acme/widgets", text: "Failed", options: ["retry"] }] as never,
+      }),
+      { flow: withRunning },
+    );
+    await settle();
+    await m.user.click(screen.getByRole("button", { name: "Plan work" }));
+    await settle();
+    const dlg = screen.getByRole("dialog", { name: "Plan work" });
+    expect(dlg.querySelector('[data-part="runs"]')).toBeNull();
+    const fold = within(dlg).getByRole("button", { name: /Already on the board/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(fold).toHaveTextContent("1 blocked");
+    expect(fold).toHaveTextContent("1 active");
+    await m.user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "reindex");
+    expect(within(dlg).getByRole("button", { name: /widgets#11.*Blocked on you/ })).toBeInTheDocument();
   });
 
   it("closes on Escape and puts focus back on Plan work", async () => {
