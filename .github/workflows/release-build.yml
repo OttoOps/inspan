@@ -50,7 +50,6 @@ jobs:
           path: web/dist
           if-no-files-found: error
           retention-days: 1
-          overwrite: true
 
   build:
     name: build (${{ matrix.target }})
@@ -71,7 +70,7 @@ jobs:
       ARCHIVE: inspan-${{ inputs.version }}-${{ matrix.target }}
       LEGACY: t3cm-${{ inputs.version }}-${{ matrix.target }}
       INSPAN_REQUIRE_WEB: "1"
-      CROSS: ${{ endsWith(matrix.target, '-apple-darwin') && !startsWith(matrix.os, 'macos-') }}
+      CROSS: ${{ endsWith(matrix.target, '-apple-darwin') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -163,4 +162,3 @@ jobs:
             dist/${{ env.LEGACY }}.*
           if-no-files-found: error
           retention-days: ${{ inputs.retention-days }}
-          overwrite: true

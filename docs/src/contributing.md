@@ -29,7 +29,7 @@ actionlint                          # when you change a workflow
 
 CI compiles for macOS on Linux and runs those tests on a Mac when a change can
 behave differently there
-([ADR 0102](https://github.com/OttoOps/inspan/blob/main/docs/adr/0102-compile-for-macos-on-linux.md)).
+([ADR 0103](https://github.com/OttoOps/inspan/blob/main/docs/adr/0103-compile-for-macos-on-linux.md)).
 On a Mac, the commands above need nothing extra.
 
 The board at `/` is built from `web/` and embedded by `build.rs`. To embed

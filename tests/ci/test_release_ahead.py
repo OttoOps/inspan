@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import os
 import re
 import subprocess
@@ -248,54 +247,15 @@ class TestReleaseGraph(unittest.TestCase):
         jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)+)", text.split("\njobs:\n", 1)[1], re.MULTILINE))
         self.assertEqual(
             set(jobs),
-            {
-                "version",
-                "build",
-                "promote",
-                "sign-macos",
-                "build-on-mac",
-                "sign-mac-build",
-                "checksums",
-                "install",
-                "attest",
-                "publish",
-                "notify",
-            },
+            {"version", "build", "promote", "sign-macos", "checksums", "install", "attest", "publish", "notify"},
         )
-        for name in set(jobs) - {"version", "build", "promote", "build-on-mac"}:
+        for name in set(jobs) - {"version", "build", "promote"}:
             condition = re.search(r"^    if: (.*\n(?:      .*\n)*)", jobs[name], re.MULTILINE)
             assert condition is not None, name
             self.assertIn("!cancelled()", condition[1], name)
             self.assertIn(".result == 'success'", condition[1], name)
         search = jobs["version"].split("- name: Find the archives main already built", 1)[1]
         self.assertIn("continue-on-error: true", search)
-
-    def test_a_rejected_linux_build_is_replaced_by_a_mac_build(self) -> None:
-        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-        rebuild = text.split("\n  build-on-mac:\n", 1)[1].split("\n  sign-mac-build:\n", 1)[0]
-        self.assertIn("!cancelled()", rebuild)
-        self.assertIn("needs.sign-macos.outputs.signed != 'true'", rebuild)
-        self.assertIn("needs.sign-macos.result != 'skipped'", rebuild)
-        targets = re.search(r"targets: '(.*)'", rebuild)
-        assert targets is not None
-        [mac] = json.loads(targets[1])
-        self.assertIn(mac["target"], {built["target"] for built in release_ahead.RELEASED})
-        self.assertTrue(mac["os"].startswith("macos-"))
-        checksums = text.split("\n  checksums:\n", 1)[1].split("    steps:\n", 1)[0]
-        self.assertIn("needs.sign-macos.outputs.signed == 'true'", checksums)
-        self.assertNotIn("needs.sign-macos.result == 'success'", checksums)
-        self.assertIn("needs.sign-mac-build.result == 'success'", checksums)
-
-    def test_only_the_first_signing_attempt_may_fail_in_a_passing_run(self) -> None:
-        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-        first = text.split("\n  sign-macos:\n", 1)[1].split("\n  build-on-mac:\n", 1)[0]
-        fallback = text.split("\n  build-on-mac:\n", 1)[1].split("\n  checksums:\n", 1)[0]
-        self.assertIn("\n    continue-on-error: true\n", first)
-        self.assertNotIn("continue-on-error", fallback)
-        self.assertIn("signed: ${{ steps.signed.outcome == 'success' }}", first)
-        last_step = first.rsplit("\n      - ", 1)[1]
-        self.assertTrue(last_step.startswith("uses: actions/upload-artifact@"))
-        self.assertIn("\n        id: signed\n", last_step)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 name: macOS cross-build
-description: Set up a Linux runner to compile for aarch64-apple-darwin with cargo-zigbuild (ADR 0102)
+description: Set up a Linux runner to compile for aarch64-apple-darwin with cargo-zigbuild (ADR 0103)
 
 runs:
   using: composite
