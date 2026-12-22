@@ -10,8 +10,8 @@ const step = (label: string, minsAgo: number): StoryStep => {
 
 describe("spanText", () => {
   it("gives the time between two milestones, not the age of the first", () => {
-    expect(spanText(step("Queued", 187), step("Refused", 2))).toBe("3h 5m · Queued → Refused");
-    expect(spanText(step("Launched", 45), step("Merged #619", 37))).toBe("8m · Launched → Merged #619");
+    expect(spanText(step("Queued", 187), step("Refused", 2))).toBe("3h 5m from Queued");
+    expect(spanText(step("Launched", 45), step("Merged #619", 37))).toBe("8m from Launched");
   });
 
   it("names a stage once when the ticket stayed in it", () => {
@@ -19,6 +19,6 @@ describe("spanText", () => {
   });
 
   it("never says a step took now", () => {
-    expect(spanText(step("Launched", 5), step("Testing", 5))).toBe("<1m · Launched → Testing");
+    expect(spanText(step("Launched", 5), step("Testing", 5))).toBe("<1m from Launched");
   });
 });

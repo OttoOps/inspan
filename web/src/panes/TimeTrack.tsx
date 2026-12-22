@@ -418,8 +418,8 @@ export function HourLoom({
 export function spanText(first: StoryStep, last: StoryStep): string {
   const span = first.iso ? age(first.iso, last.at) : "";
   const took = span === "now" ? "<1m" : span;
-  const path = first.label === last.label ? last.label : `${first.label} → ${last.label}`;
-  return took ? `${took} · ${path}` : path;
+  if (first.label === last.label) return took ? `${took} · ${last.label}` : last.label;
+  return took ? `${took} from ${first.label}` : `From ${first.label}`;
 }
 
 export function TicketLane({
