@@ -10,8 +10,8 @@
   --pg-violet: color-mix(in srgb, var(--s4) 54%, var(--header-fg));
 }
 .app:has(.phone-page[role="tabpanel"]) {
-  grid-template-rows: auto auto minmax(0, 1fr);
-  & > .main { grid-row: 3; }
+  --bar-row: auto;
+  & > .main { grid-row: -2; }
   & > .top { padding-inline: 12px; gap: 6px; }
   & > .top .brand { display: none; }
   & > .top .tools { padding-block: 3px; min-height: 50px; }

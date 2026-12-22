@@ -34,9 +34,14 @@ class FakeService {
   restart = { calls: 0, drainSecs: 40 as number | null };
   posts = 0;
   loads = 0;
+  offer: { ghProblem: string | null } | null = null;
+  settings: Reply = { status: 200, json: { path: "config.json", revision: "r1", file: { board: { feed: 33 } }, values: null, defaults: {}, running: {}, restart: [], errors: [] } };
+  save: Reply = { status: 200, json: { revision: "r2", restart: [], warnings: [] } };
+  dismissal: Reply = { status: 200, json: {} };
+  saves: unknown[] = [];
 
   state() {
-    return { ...boardState(), service: { version: this.version, undoSecs: 5, update: this.update, restart: { ...this.restart }, modelsRev: 0, modelsSession: "s" } };
+    return { ...boardState(), service: { version: this.version, undoSecs: 5, update: this.update, ...(this.offer ? { autoUpdateOffer: this.offer } : {}), restart: { ...this.restart }, modelsRev: 0, modelsSession: "s" } };
   }
 
   progress(stage: string, patch: Record<string, unknown> = {}) {
@@ -74,6 +79,16 @@ class FakeService {
     await page.route(/\/api\/(flow|usage-stats)/, (route) => route.fulfill({ status: 200, json: {} }));
     await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { instanceLabels: {} } }));
     await page.route(/\/api\/update\/restart$/, (route) => route.fulfill({ status: 200, json: this.restart }));
+    await page.route(/\/api\/settings$/, (route) => {
+      if (route.request().method() !== "PUT") return route.fulfill(this.settings);
+      this.saves.push(route.request().postDataJSON());
+      if (this.save.status === 200) this.offer = null;
+      return route.fulfill(this.save);
+    });
+    await page.route(/\/api\/update\/offer\/dismiss$/, (route) => {
+      if (this.dismissal.status === 200) this.offer = null;
+      return route.fulfill(this.dismissal);
+    });
     const layouts = new FakeLayouts();
     await page.route(/\/api\/board\/layouts/, (route) => layouts.handle(route));
     await page.route(/\/api\/update$/, (route) => {
@@ -287,5 +302,80 @@ for (const theme of ["dark", "light"] as const) {
     await pop.getByRole("button", { name: "Dismiss" }).click();
     await expect(page.getByRole("button", { name: /Updated to|Update to|Reload for/ })).toHaveCount(0);
     expect(svc.posts).toBe(0);
+  });
+}
+
+function offering(patch: Partial<FakeService> = {}): FakeService {
+  return Object.assign(new FakeService(), { update: { current: "0.35.0", latest: "0.35.0", available: false }, offer: { ghProblem: null }, ...patch });
+}
+
+const offerStrip = (page: Page) => page.getByRole("region", { name: "Keep Inspan up to date automatically?" });
+
+test("the automatic updates offer survives a failed save, then turns the setting on for good", async ({ page }) => {
+  const svc = await open(page, offering({ save: { status: 409, json: { error: "config.json changed on disk since it was read, so it was not written; try again" } } }), "./", "Enable auto-updates");
+  const strip = offerStrip(page);
+  await expect(strip).toContainText("Inspan waits for active tool calls to finish, then installs new releases and restarts.");
+  await strip.getByRole("button", { name: "Enable auto-updates" }).click();
+  await expect(strip.getByRole("alert")).toHaveText("Automatic updates are still off. config.json changed on disk since it was read, so it was not written; try again");
+  await page.reload();
+  await expect(strip).toBeVisible();
+  svc.save = { status: 200, json: { revision: "r2", restart: [], warnings: [] } };
+  await strip.getByRole("button", { name: "Enable auto-updates" }).click();
+  await expect(strip).toHaveCount(0);
+  await expect(page.locator('.vtab[aria-selected="true"]')).toBeFocused();
+  expect(svc.saves.at(-1)).toEqual({ revision: "r1", file: { board: { feed: 33 }, autoUpdate: true } });
+  await page.reload();
+  await expect(page.locator(".vtab").first()).toBeVisible();
+  await expect(strip).toHaveCount(0);
+});
+
+test("dismissing the automatic updates offer holds in another browser and leaves the update button", async ({ page, browser }) => {
+  const svc = await open(page, offering({ update: { ...OFFER }, dismissal: { status: 500, json: { error: "disk is full" } } }), "./", "Enable auto-updates");
+  const strip = offerStrip(page);
+  await strip.getByRole("button", { name: "Dismiss" }).click();
+  await expect(strip.getByRole("alert")).toHaveText("Not dismissed. disk is full");
+  svc.dismissal = { status: 200, json: {} };
+  await strip.getByRole("button", { name: "Dismiss" }).click();
+  await expect(strip).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Update to 0.36.0" })).toBeVisible();
+  expect(svc.saves).toEqual([]);
+  const other = await browser.newContext({ baseURL: `http://127.0.0.1:${port}/` });
+  const second = await other.newPage();
+  await svc.serve(second, false);
+  await second.goto("./");
+  await expect(second.getByRole("button", { name: "Update to 0.36.0" })).toBeVisible();
+  await expect(offerStrip(second)).toHaveCount(0);
+  await other.close();
+});
+
+test("a remote browser sees the automatic updates offer only when it may change settings", async ({ page }) => {
+  const svc = offering({ update: { ...OFFER }, settings: { status: 403, json: { error: "only the board's owner can change settings" } } });
+  const refused = page.waitForResponse(/\/api\/settings$/);
+  await open(page, svc, REMOTE);
+  expect((await refused).status()).toBe(403);
+  await expect(offerStrip(page)).toHaveCount(0);
+  svc.settings = offering().settings;
+  await page.reload();
+  await expect(offerStrip(page)).toBeVisible();
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the automatic updates offer takes its own row and reads well in the ${theme} theme`, async ({ page, isMobile }) => {
+    await page.addInitScript((t) => localStorage.setItem("t3board.theme", t), theme);
+    await open(page, offering({ offer: { ghProblem: "gh is missing or not signed in, so a release's build provenance cannot be checked; install gh and run gh auth login" } }), "./", "Enable auto-updates");
+    const strip = offerStrip(page);
+    await expect(strip).toContainText("Right now, gh is missing or not signed in");
+    for (const width of isMobile ? [320, 390] : [800, 1280, 1900]) {
+      await page.setViewportSize({ width, height: 844 });
+      const [row, main, bar] = await Promise.all([strip, page.locator("main.main"), page.locator(isMobile ? ".phone-bar" : ".tele")].map((l) => l.boundingBox()));
+      expect(row!.width).toBe(width);
+      expect(main!.y).toBeGreaterThanOrEqual(row!.y + row!.height - 0.5);
+      expect(main!.height).toBeGreaterThan(300);
+      if (isMobile) expect(bar!.y + bar!.height).toBeCloseTo(844, 0);
+      else expect(row!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height - 0.5);
+      expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+      for (const button of await strip.getByRole("button").all()) if (isMobile) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    for (const part of [strip.getByRole("heading"), strip.getByRole("paragraph").first(), ...(await strip.getByRole("button").all())]) expect(await contrast(part)).toBeGreaterThanOrEqual(4.5);
   });
 }

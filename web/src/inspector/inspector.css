@@ -11,7 +11,7 @@
   container: insp / inline-size;
 }
 .app > .insp[data-docked] {
-  position: relative; inset: auto; z-index: 1; grid-column: 2; grid-row: 3;
+  position: relative; inset: auto; z-index: 1; grid-column: 2; grid-row: -2;
   width: auto; max-width: none; min-width: 0;
   box-shadow: none; animation: none;
 }

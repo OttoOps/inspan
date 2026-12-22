@@ -16,6 +16,7 @@ const SILENCE: Duration = Duration::from_secs(90);
 const MIN_GAP: Duration = Duration::from_secs(5);
 
 pub fn spawn(wf: Arc<Wf>, dir: PathBuf) {
+    wf.auto_update_seen(wf.config().auto_update);
     if check_disabled(true) {
         return;
     }
@@ -25,7 +26,7 @@ pub fn spawn(wf: Arc<Wf>, dir: PathBuf) {
 }
 
 pub(crate) async fn follow(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {
-    tokio::join!(watch(wf, dir, releases, stream), wf.install_releases());
+    tokio::join!(watch(wf, dir, releases, stream), wf.install_releases(), wf.offer_auto_updates());
 }
 
 async fn watch(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {

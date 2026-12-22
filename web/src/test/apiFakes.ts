@@ -49,6 +49,7 @@ export function settingsFakes(): Pick<
   | "testUnridden"
   | "checkUpdate"
   | "startUpdate"
+  | "dismissUpdateOffer"
   | "updateRestart"
 > {
   return {
@@ -70,6 +71,7 @@ export function settingsFakes(): Pick<
     clearWorkflowSlot: vi.fn(async () => ({})),
     checkUpdate: vi.fn(async () => ({})),
     startUpdate: vi.fn(() => new Promise<never>(() => {})),
+    dismissUpdateOffer: vi.fn(async () => ({})),
     updateRestart: vi.fn(() => new Promise<never>(() => {})),
     putRepoOverride: vi.fn(async () => ({})),
     clearRepoOverride: vi.fn(async () => ({})),

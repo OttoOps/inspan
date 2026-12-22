@@ -2903,6 +2903,18 @@ async fn post_update_check(State(web): State<Web>) -> Response {
     json_ok(StatusCode::ACCEPTED, json!({}))
 }
 
+async fn dismiss_update_offer(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+    match web.app.wf.dismiss_auto_update_offer() {
+        Ok(()) => {
+            if let Some(Extension(SettingsLogin(login))) = remote {
+                tracing::info!(login = %login, "dismissed the automatic updates offer over a remote sign-in");
+            }
+            json_ok(StatusCode::OK, json!({}))
+        }
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.redact(format!("{e:#}"))),
+    }
+}
+
 async fn get_update_restart(State(web): State<Web>) -> Response {
     json_ok(StatusCode::OK, json!(web.app.wf.restart_view()))
 }
@@ -2953,6 +2965,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/models/projects/{role}", put(put_project_model).delete(delete_project_model))
         .route("/api/update", post(post_update))
         .route("/api/update/check", post(post_update_check))
+        .route("/api/update/offer/dismiss", post(dismiss_update_offer))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()
         .route("/", get(app::index))

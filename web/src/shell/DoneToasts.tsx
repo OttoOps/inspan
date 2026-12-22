@@ -60,7 +60,7 @@ function DoneToast({ notice, onDismiss, onActivity }: { notice: Notice; onDismis
   );
 }
 
-const BARS = ".app > .top, .app > .tele";
+const BARS = ".app > .top, .app > .tele, .app > .auto-offer";
 const TABS = ".phone-bar";
 const TABS_GAP = 8;
 const LINE = ".nc-clear";

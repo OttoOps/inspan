@@ -11,6 +11,8 @@ use crate::board_update::{StartRefused, UpdateStage, public_text};
 use crate::release::Version;
 use crate::wf::Wf;
 
+pub mod offer;
+
 pub const TRIED_FILE: &str = "auto-update.json";
 const RETRY: Duration = Duration::from_secs(1);
 const RECHECK: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(300) };
@@ -49,6 +51,7 @@ pub(crate) struct State {
     found: watch::Sender<Option<Version>>,
     shown: Mutex<Option<(Version, AutoUpdate)>>,
     stop_waiting: Mutex<Option<String>>,
+    offer: offer::State,
 }
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -331,13 +334,15 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::{Router, response::Redirect, routing::get};
     use futures_util::future::BoxFuture;
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use crate::board_update::{Launcher, UpdateJob, Updater, read_progress, write_progress};
     use crate::config::Config;
+    use crate::store::Store;
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
@@ -349,6 +354,7 @@ mod tests {
         unavailable: Option<&'static str>,
         cannot_verify: Mutex<Option<&'static str>>,
         calls_off: Option<&'static str>,
+        asked: AtomicUsize,
     }
 
     impl Launcher for Fakes {
@@ -361,6 +367,7 @@ mod tests {
         }
 
         fn unavailable<'a>(&'a self, _exe: &'a Path, _port: u16) -> BoxFuture<'a, Option<String>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
             Box::pin(async { self.unavailable.map(String::from) })
         }
 
@@ -422,8 +429,12 @@ mod tests {
 
     impl Service {
         fn start(source: &Source, dir: &Path, config: Arc<Config>, launcher: Fakes) -> Service {
+            Service::over(Arc::new(Store::open_memory().unwrap()), source, dir, config, launcher)
+        }
+
+        fn over(store: Arc<Store>, source: &Source, dir: &Path, config: Arc<Config>, launcher: Fakes) -> Service {
             let wf = Wf::new(
-                Arc::new(crate::store::Store::open_memory().unwrap()),
+                store,
                 Arc::new(crate::fake::FakeT3::default()),
                 Arc::new(crate::clock::FakeClock::at("2026-12-22T10:00:00Z")),
                 config,
@@ -448,6 +459,28 @@ mod tests {
 
         fn set(&self, config: Arc<Config>) {
             self.wf.config.send_replace(config);
+        }
+
+        async fn publish(&self, config: Arc<Config>) {
+            let lock = self.wf.config_publish_lock.lock().await;
+            self.wf.publish_config_locked(&lock, config);
+        }
+
+        fn offer(&self) -> Value {
+            serde_json::to_value(self.wf.service_state()).unwrap()["autoUpdateOffer"].clone()
+        }
+
+        fn answer(&self) -> Option<String> {
+            self.wf.store.meta_get("auto_update_offer").unwrap()
+        }
+
+        fn asked(&self) -> usize {
+            self.launcher.asked.load(Ordering::SeqCst)
+        }
+
+        async fn never_offered(&self) {
+            tokio::time::sleep(RECHECK * 4).await;
+            assert_eq!(self.offer(), Value::Null);
         }
 
         fn automatic(&self) -> Value {
@@ -752,5 +785,95 @@ mod tests {
         record_attempt(dir, &v("1.3.0")).unwrap();
         assert!(settle_attempt(dir, Some(&v("1.3.0")), &current, &current).unwrap());
         assert_eq!(read(dir).unwrap(), ["1.2.0"], "nothing newer was there to try");
+    }
+
+    #[tokio::test]
+    async fn automatic_updates_are_offered_without_a_newer_release_until_dismissed_for_good() {
+        let (source, dir) = (Source::publishing("0.0.1").await, tempfile::tempdir().unwrap());
+        let store = Arc::new(Store::open_memory().unwrap());
+        let s = Service::over(store.clone(), &source, dir.path(), settings(true, false), Fakes::default());
+        s.until("offered", |s| s.offer() == json!({"ghProblem": null})).await;
+        s.wf.dismiss_auto_update_offer().unwrap();
+        assert_eq!((s.offer(), s.answer().as_deref()), (Value::Null, Some("dismissed")));
+        assert!(!s.wf.config().auto_update);
+        source.publish("99.0.0");
+        s.wf.release_refresh.notify_one();
+        s.until_offered("99.0.0").await;
+        s.never_offered().await;
+        drop(s);
+
+        let s = Service::over(store, &source, dir.path(), settings(true, false), Fakes::default());
+        s.never_offered().await;
+        assert_eq!(s.asked(), 0, "an answered offer needs no checks");
+    }
+
+    #[tokio::test]
+    async fn an_install_that_cannot_update_itself_is_never_offered_automatic_updates() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        let checkout = Fakes { unavailable: Some("this inspan runs from a checkout"), ..Fakes::default() };
+        let s = Service::start(&source, dir.path(), settings(true, false), checkout);
+        s.until("checked twice", |s| s.asked() > 1).await;
+        s.never_offered().await;
+        assert_eq!(s.answer(), None);
+    }
+
+    #[tokio::test]
+    async fn automatic_updates_are_not_offered_while_update_checks_are_off() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        let s = Service::start(&source, dir.path(), settings(false, false), Fakes::default());
+        s.never_offered().await;
+        assert_eq!(s.asked(), 0);
+        s.publish(settings(true, false)).await;
+        s.until("offered", |s| !s.offer().is_null()).await;
+        s.publish(settings(false, false)).await;
+        assert_eq!((s.offer(), s.answer()), (Value::Null, None));
+    }
+
+    #[tokio::test]
+    async fn the_offer_says_what_gh_needs_and_drops_it_once_gh_is_ready() {
+        let (source, dir) = (Source::publishing("0.0.1").await, tempfile::tempdir().unwrap());
+        let no_gh = Fakes { cannot_verify: Mutex::new(Some("gh is missing or not signed in")), ..Fakes::default() };
+        let s = Service::start(&source, dir.path(), settings(true, false), no_gh);
+        s.until("offered", |s| s.offer() == json!({"ghProblem": "gh is missing or not signed in"})).await;
+        *locked(&s.launcher.cannot_verify) = None;
+        s.until("gh is ready", |s| s.offer() == json!({"ghProblem": null})).await;
+    }
+
+    #[tokio::test]
+    async fn seeing_automatic_updates_on_answers_the_offer_even_if_they_go_off_again() {
+        let (source, dir) = (Source::publishing("0.0.1").await, tempfile::tempdir().unwrap());
+        let s = Service::start(&source, dir.path(), settings(true, false), Fakes::default());
+        s.until("offered", |s| !s.offer().is_null()).await;
+        s.publish(settings(false, true)).await;
+        assert_eq!(s.answer().as_deref(), Some("enabled"));
+        s.publish(settings(true, false)).await;
+        s.never_offered().await;
+        s.wf.dismiss_auto_update_offer().unwrap();
+        assert_eq!(s.answer().as_deref(), Some("enabled"), "the first answer stays");
+    }
+
+    #[tokio::test]
+    async fn a_service_that_starts_with_automatic_updates_on_has_its_answer() {
+        let (source, dir) = (Source::publishing("0.0.1").await, tempfile::tempdir().unwrap());
+        let store = Arc::new(Store::open_memory().unwrap());
+        let s = Service::over(store.clone(), &source, dir.path(), settings(false, true), Fakes::default());
+        assert_eq!(s.answer(), None);
+        crate::release::watch::spawn(s.wf.clone(), dir.path().to_path_buf());
+        assert_eq!(s.answer().as_deref(), Some("enabled"));
+        drop(s);
+        let s = Service::over(store, &source, dir.path(), settings(true, false), Fakes::default());
+        s.never_offered().await;
+    }
+
+    #[tokio::test]
+    async fn reading_the_state_runs_no_checks() {
+        let (source, dir) = (Source::publishing("0.0.1").await, tempfile::tempdir().unwrap());
+        let s = Service::start(&source, dir.path(), settings(true, false), Fakes::default());
+        s.until("offered", |s| !s.offer().is_null()).await;
+        let asked = s.asked();
+        for _ in 0..100 {
+            assert!(!s.offer().is_null());
+        }
+        assert_eq!(s.asked(), asked);
     }
 }

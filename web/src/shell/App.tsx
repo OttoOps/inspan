@@ -30,6 +30,7 @@ import { lazyPart, PartGuard } from "./lazy";
 import { settingsWaiting } from "../settings/stashKey";
 import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
+import { AutoUpdateOffer } from "./AutoUpdateOffer";
 import { DoneToasts } from "./DoneToasts";
 import { useBackStep } from "./backStep";
 import { CardGo, GoCheck, HELD_SAID, OPT_EVENT, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
@@ -824,6 +825,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
         <Telemetry onNeedsJump={onNeedsJump} onQueue={onQueue}>
           {bucket !== "phone" ? <FilterBar includeRollups={dashboard} glance={dashboard} /> : null}
         </Telemetry>
+        <AutoUpdateOffer />
         <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={paneOffline ? "true" : undefined}>
           {solo ? (
             <SoloPane spec={solo} />

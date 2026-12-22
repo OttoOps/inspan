@@ -15,6 +15,7 @@ const PORT: u16 = 47999;
 pub(crate) struct FakeLauncher {
     jobs: Mutex<Vec<UpdateJob>>,
     refuse: Option<String>,
+    gh: Option<String>,
 }
 
 impl FakeLauncher {
@@ -34,6 +35,10 @@ impl Launcher for FakeLauncher {
             }
         })
     }
+
+    fn cannot_verify(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { self.gh.clone() })
+    }
 }
 
 fn state_dir(h: &H) -> PathBuf {
@@ -48,6 +53,38 @@ async fn board(launcher: Arc<FakeLauncher>) -> Srv {
     let s = start(H::new()).await;
     with_updater(&s.h, state_dir(&s.h), launcher);
     s
+}
+
+async fn offering(launcher: FakeLauncher) -> Srv {
+    let s = board(Arc::new(launcher)).await;
+    let wf = s.h.app.wf.clone();
+    tokio::spawn(async move { wf.offer_auto_updates().await });
+    for _ in 0..500 {
+        if !offer(&s).await.is_null() {
+            return s;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("automatic updates were not offered: {}", s.get("/api/state").await["service"]);
+}
+
+async fn offer(s: &Srv) -> Value {
+    s.get("/api/state").await["service"]["autoUpdateOffer"].clone()
+}
+
+fn answer(s: &Srv) -> Option<String> {
+    s.h.app.store.meta_get("auto_update_offer").unwrap()
+}
+
+async fn dismiss(s: &Srv, csrf: Option<&str>) -> (u16, Value) {
+    let r = s.post("/api/update/offer/dismiss", json!({}), csrf, None).await;
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+async fn save_auto_update(s: &Srv, file: Value) -> (u16, Value) {
+    let revision = s.get("/api/settings").await["revision"].clone();
+    let r = s.put("/api/settings", json!({"revision": revision, "file": file}), Some(&s.csrf())).await;
+    (r.status().as_u16(), r.json().await.unwrap())
 }
 
 async fn update(s: &Srv) -> (u16, Value) {
@@ -426,4 +463,54 @@ async fn the_board_shows_an_update_error_without_credentials_or_the_home_folder(
         assert!(error.contains("~/.local/state/inspan/log") && !error.contains(&home), "{error}");
     }
     assert_eq!(read_progress(&dir).unwrap().error.as_deref(), Some(raw.as_str()), "the file keeps the full error");
+}
+
+#[tokio::test]
+async fn dismissing_the_automatic_updates_offer_needs_the_csrf_token_and_changes_nothing_else() {
+    let s = offering(FakeLauncher { gh: Some("gh is missing or not signed in".into()), ..Default::default() }).await;
+    assert_eq!(offer(&s).await, json!({"ghProblem": "gh is missing or not signed in"}));
+    let before = (s.get("/api/settings").await, s.get("/api/state").await["service"]["update"].clone());
+    for csrf in [None, Some("guess")] {
+        assert_eq!(dismiss(&s, csrf).await.0, 403);
+    }
+    assert_eq!((offer(&s).await.is_null(), answer(&s)), (false, None));
+    for _ in 0..2 {
+        assert_eq!(dismiss(&s, Some(&s.csrf())).await, (200, json!({})));
+        assert_eq!((offer(&s).await, answer(&s).as_deref()), (Value::Null, Some("dismissed")));
+    }
+    let after = (s.get("/api/settings").await, s.get("/api/state").await["service"]["update"].clone());
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn a_dismissal_that_cannot_be_stored_says_so_and_keeps_the_offer() {
+    let s = offering(FakeLauncher::default()).await;
+    let db = rusqlite::Connection::open(s.h.app.store.path()).unwrap();
+    db.execute_batch("CREATE TRIGGER no_meta BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT, 'disk is full'); END;")
+        .unwrap();
+    let (status, body) = dismiss(&s, Some(&s.csrf())).await;
+    assert_eq!(status, 500, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("disk is full"), "{body}");
+    assert_eq!(offer(&s).await, json!({"ghProblem": null}));
+    db.execute_batch("DROP TRIGGER no_meta;").unwrap();
+    assert_eq!(dismiss(&s, Some(&s.csrf())).await.0, 200);
+    assert_eq!(offer(&s).await, Value::Null);
+}
+
+#[tokio::test]
+async fn saving_automatic_updates_answers_the_offer_and_a_failed_save_does_not() {
+    let s = offering(FakeLauncher::default()).await;
+    let (status, body) = save_auto_update(&s, json!({"autoUpdate": true, "board": {"feed": "many"}})).await;
+    assert_eq!(status, 422, "{body}");
+    let stale = json!({"revision": "earlier", "file": {"autoUpdate": true}});
+    assert_eq!(s.put("/api/settings", stale, Some(&s.csrf())).await.status(), 409);
+    assert_eq!((offer(&s).await, answer(&s)), (json!({"ghProblem": null}), None));
+
+    let (status, body) = save_auto_update(&s, json!({"autoUpdate": true, "board": {"feed": 33}})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!((offer(&s).await, answer(&s).as_deref()), (Value::Null, Some("enabled")));
+    assert_eq!(s.h.app.config().board.feed, 33);
+    assert_eq!(save_auto_update(&s, json!({"board": {"feed": 33}})).await.0, 200);
+    assert!(!s.h.app.config().auto_update);
+    assert_eq!(offer(&s).await, Value::Null);
 }
