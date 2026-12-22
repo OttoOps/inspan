@@ -870,8 +870,10 @@ reports needing a decision (showing `matched/total` when filtered while the
 Triage tab keeps the global count), with a scope line explaining filtered
 versus global counts and live arrivals versus backlog.
 Repo groups rows under each repository, Thread under the thread that filed
-them, and Newest lists them in one run. The group with the worst report comes
-first, and inside a group the worst reports come first, then the newest.
+them, and Newest lists them by age: the last 24 hours, the last 7 days, then
+older. In the other groupings the group with the worst report comes first, and
+inside a group the worst reports come first, then the newest. On a wide
+screen, the arrow in a group header goes to the next group.
 Every grouping keeps every row, and the board remembers the pick. Each row
 shows a selection checkbox (on a phone, after you press Select), the issue's `repo#n` as a code badge linked to
 GitHub, a status pill (such as `open`, `reopened`, `review status`,
@@ -4488,7 +4490,7 @@ title, and from the model's sorting while `decisions.glance` is on:
 
 | Mark | Means |
 |---|---|
-| Solid red triangle | Broken and risky: the title mentions data loss, security, a crash, a hang or loop, or billing. A report that GitHub reopened gets it too |
+| Solid red triangle | Broken, and the title also mentions data loss, security, a crash, a hang, a loop or billing. A report that GitHub reopened gets it too |
 | Outlined red triangle | Broken |
 | Blue circle with an arrow | An improvement |
 | Grey ring | Upkeep, or a report that is already handled |
@@ -4504,8 +4506,13 @@ opens beside the list on a wide screen and in place on a phone. It shows:
 - the reports with a similar title, with a button to dismiss each one
 - on a wide screen, the other tickets in that repository that need you, and
   its other waiting reports unless the list is grouped by repository
-- whether a launch has room to start now. In the row of cells, blue is a ticket
-  that is open and the bright cell is the one this launch takes
+- whether a launch has room to start now, which depends on the
+  [ticket cap](config.md#the-ticket-cap) alone. In the row of cells, blue is a
+  ticket that is open and the bright cell is the one this launch takes
+
+While the pointer or focus is in the list, or for five seconds after a touch,
+the selected report stays put. If it leaves the list in that time, the detail
+says so and its buttons do nothing, so a click never lands on another report.
 
 On the page, the Triage tab (`#issues`, shortcut `2` or `g n`) always shows the
 global `counts.newIssues`, the `triage` entries, so a routed or closed entry

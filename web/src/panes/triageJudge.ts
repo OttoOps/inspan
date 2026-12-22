@@ -6,7 +6,7 @@ import { taskTitle } from "./glanceBrief";
 import { minsSince } from "./initiatives";
 import { coversOf, newAt, newLabels, type NewBy, type NewGroup } from "./newIssues";
 import type { ReportKind } from "./sense";
-import { ticketState, titleOf, type Ticket, type TicketState } from "./tickets";
+import { rowState, titleOf, type Ticket, type TicketState } from "./tickets";
 
 export type SeverityTier = 0 | 1 | 2 | 3;
 
@@ -47,19 +47,15 @@ export interface DuplicateCluster {
   sharedPrefix: string | null;
 }
 
-export interface OpenPrSummary {
-  number: number;
-  verdict: string | null;
-}
-
 export interface RelatedTicket {
   ticket: Ticket;
   state: TicketState;
   running: boolean;
   shared: string[];
   sharedWords: string[];
+  noteWords: string[];
   matchedIn: "title" | "note" | "both";
-  openPrs: OpenPrSummary[];
+  openPrs: number[];
   latestHead: string | null;
   latestIso: string | null;
   workerCount: number;
@@ -82,14 +78,9 @@ export interface RepoPulse {
 }
 
 export interface LaunchRoom {
-  launchable: number;
-  ticketUsed: number;
-  ticketCap: number;
-  ticketFree: number;
-  execUsed: number;
-  execCap: number;
-  execFree: number;
-  running: number;
+  used: number;
+  cap: number;
+  free: number;
   tone: "ok" | "tight" | "full";
   verdict: string;
   short: string;
@@ -104,12 +95,16 @@ const SEVERE_PATTERNS: ReadonlyArray<readonly [RegExp, string, string, number]> 
   [/\b(deletes?|data\s+loss|corrupt(?:s|ed|ion)?|wipes?|overwrites?)\b/i, "mentions data loss", "data loss?", 5],
   [/\b(security|vuln(?:erability)?|auth(?:entication|orization)?\s+bypass|leak(?:s|ed|ing)?\s+(?:token|secret|key))\b/i, "mentions security", "security?", 4],
   [/\b(crash(?:es|ed|ing)?|panic(?:s|ked)?|deadlock(?:s|ed)?|oom)\b/i, "mentions crash", "crash?", 3],
-  [/\b(loops?|infinite|hangs?|freez(?:es?|ing))\b/i, "mentions hang or loop", "loops?", 2],
+  [/\b(hangs?|freez(?:es?|ing))\b/i, "mentions a hang", "hangs?", 2],
+  [/\b(loops?|infinite)\b/i, "mentions a loop", "loops?", 2],
   [/\b(billing|invoice(?:s)?|checkout|payment(?:s)?)\b/i, "mentions billing or checkout", "billing?", 1],
 ];
 
 const BROKEN_RE =
   /\b(deletes?|loses?|lost|loops?|crash(?:es|ed)?|corrupt(?:s|ed)?|panic(?:s)?|deadlock(?:s)?|broken|breaks?|fails?|failing|regression|flashes?|freez(?:es?|ing)|hangs?|leak(?:s|ing)?|rollback|fix(?:es)?|bug|error|wrong|stale|missing|duplicate)\b/i;
+
+const FAILURE_RE =
+  /\b(deletes|loses|data\s+loss|data\s+lost|crash(?:es|ed|ing)|corrupt(?:s|ed|ion)?|wipes|overwrites|breaks|broken|fails|failing|hangs|freezes|leaks|deadlock(?:s|ed)?|panic(?:s|ked)|oom|out\s+of\s+memory|infinite\s+loops?|regression|vulnerability|auth\s+bypass)\b/i;
 
 const UPKEEP_RE =
   /\b(upgrade|supported\s+image|test\s+runner|fixed\s+clock|single\s+source\s+of\s+truth|reduce\s+memory|refactor|cleanup|clean\s+up|chore|bump|migrate|deprecat(?:e|ed|ion)|lint|ci\b|docs?\b|document)\b/i;
@@ -250,11 +245,14 @@ function surfaceWordsForStems(text: string | null | undefined, wanted: ReadonlyS
 
 export function severityOf(i: NewIssueView, senseKind?: ReportKind | null): SeverityInfo {
   const title = taskTitle(i.title ?? "");
-  const handled = i.dismissed || i.disposition === "closed" || i.disposition === "routed" || coversOf(i).length > 0;
+  const handled = i.dismissed || i.disposition === "closed" || i.disposition === "routed" || (coversOf(i).length > 0 && i.reason !== "reopened");
   let kind: ReportKind;
   let inferred = false;
   if (senseKind) {
     kind = senseKind;
+  } else if (FAILURE_RE.test(title)) {
+    kind = "broken";
+    inferred = true;
   } else if (UPKEEP_RE.test(title)) {
     kind = "upkeep";
     inferred = true;
@@ -286,7 +284,7 @@ export function severityOf(i: NewIssueView, senseKind?: ReportKind | null): Seve
       }
     }
     if (!matchedText) {
-      const m = BROKEN_RE.exec(title);
+      const m = FAILURE_RE.exec(title) ?? BROKEN_RE.exec(title);
       if (m) matchedText = m[0];
     }
   } else if (kind === "upkeep") {
@@ -346,6 +344,10 @@ export function reasonTooltip(info: SeverityInfo, senseBy?: string | null): stri
   const kindWord = info.kind === "broken" ? "broken" : info.kind === "upkeep" ? "upkeep" : "an improvement";
   if (!info.inferred && senseBy) return `Sorted as ${kindWord} by ${senseBy} from the title (guess)`;
   return `Guessed as ${kindWord} from the title wording`;
+}
+
+export function markCountWords(c: GroupMarkCounts): string[] {
+  return [c.risky ? `${c.risky} risky` : "", c.broken ? `${c.broken} broken` : "", c.improvement ? `${c.improvement} improvement` : "", c.upkeep ? `${c.upkeep} upkeep or handled` : ""].filter(Boolean);
 }
 
 export function groupMarkCounts(rows: readonly NewIssueView[], kinds?: Readonly<Record<string, ReportKind>>): GroupMarkCounts {
@@ -466,7 +468,7 @@ export function clusterSimilar(rows: readonly NewIssueView[]): ClusterIndex {
       id: `sim:${members.map((m) => m.id).join("+")}`,
       members,
       size: members.length,
-      repo: members[0]!.repo || "",
+      repo: members.every((m) => m.repo === members[0]!.repo) ? members[0]!.repo || "" : "",
       sharedPrefix,
     };
     clusters.push(cluster);
@@ -571,20 +573,16 @@ const GENERIC_OVERLAP = new Set([
   "tests",
 ]);
 
-function openPrsOf(t: Ticket): OpenPrSummary[] {
-  const seen = new Set<number>();
-  const out: OpenPrSummary[] = [];
-  const add = (pr: { number?: number | null; state?: string | null; verdict?: string | null } | null | undefined) => {
-    if (!pr?.number || seen.has(pr.number)) return;
-    if (pr.state === "merged" || pr.state === "closed") return;
-    seen.add(pr.number);
-    out.push({ number: pr.number, verdict: pr.verdict ?? pr.state ?? null });
+function openPrsOf(t: Ticket): number[] {
+  const out = new Set<number>();
+  const add = (pr: { number?: number | null; state?: string | null } | null | undefined) => {
+    if (pr?.number && pr.state !== "merged" && pr.state !== "closed") out.add(pr.number);
   };
   add(t.pr);
   for (const w of t.workers ?? []) {
     if (!w.done) add(w.pr);
   }
-  return out;
+  return [...out];
 }
 
 function cardsForTicket(t: Ticket, cards: readonly PlacedCard[]): PlacedCard[] {
@@ -594,9 +592,22 @@ function cardsForTicket(t: Ticket, cards: readonly PlacedCard[]): PlacedCard[] {
 
 function effectiveTicketState(t: Ticket, cards: readonly PlacedCard[]): TicketState {
   const tCards = cardsForTicket(t, cards);
-  if (tCards.some((c) => c.kind === "blocker")) return "fail";
-  return ticketState(t, tCards);
+  const st = rowState(t, tCards);
+  return st === "blocked" ? "fail" : st;
 }
+
+const OVERLAP_WORD: Readonly<Record<TicketState, string>> = {
+  need: "needs you",
+  fail: "blocked",
+  run: "running",
+  launch: "launching",
+  wait: "waiting",
+  pause: "paused",
+  idle: "idle",
+  done: "done",
+};
+
+export const overlapWord = (state: TicketState): string => OVERLAP_WORD[state];
 
 export function relatedWorkOf(i: NewIssueView, tickets: readonly Ticket[], cards: readonly PlacedCard[] = []): RelatedTicket[] {
   if (!i.repo || !i.title || i.dismissed || i.disposition === "closed") return [];
@@ -618,7 +629,8 @@ export function relatedWorkOf(i: NewIssueView, tickets: readonly Ticket[], cards
     const state = effectiveTicketState(t, cards);
     const running = state === "run" || state === "launch";
     const sharedSet = new Set(shared);
-    const sharedWords = surfaceWordsForStems(tTitle, sharedSet);
+    const noteWords = surfaceWordsForStems(noteHead, sharedSet);
+    const sharedWords = titleShared.length ? surfaceWordsForStems(tTitle, sharedSet) : noteWords;
     const workerCount = (t.workers ?? []).filter((w) => !w.done).length;
     out.push({
       ticket: t,
@@ -626,6 +638,7 @@ export function relatedWorkOf(i: NewIssueView, tickets: readonly Ticket[], cards
       running,
       shared,
       sharedWords: sharedWords.length ? sharedWords : shared,
+      noteWords,
       matchedIn,
       openPrs: openPrsOf(t),
       latestHead: noteHead,
@@ -682,43 +695,34 @@ export function repoPulseOf(
 
 export function launchRoomOf(c: Capacity | null | undefined): LaunchRoom | null {
   if (!c) return null;
-  const ticketFree = Math.max(0, c.slotsFree);
-  const execFree = Math.max(0, c.activeWorkFree);
-  const launchable = Math.min(ticketFree, execFree);
-  const tone: LaunchRoom["tone"] = ticketFree === 0 || execFree === 0 ? "full" : launchable <= 2 ? "tight" : "ok";
-  let verdict: string;
-  let short: string;
-  if (ticketFree === 0) {
-    verdict = "Ticket cap full - launch refused";
-    short = `${c.slotsUsed}/${c.slotsCap} open tickets · ${execFree} exec free`;
-  } else if (execFree === 0) {
-    verdict = "Exec slots full - may wait or refuse";
-    short = `${c.activeWorkUsed}/${c.activeWorkCap} exec in use · ${ticketFree} ticket free`;
-  } else if (launchable <= 2) {
-    verdict = `Tight: room for ${launchable} more now`;
-    short = `${ticketFree} ticket slot${ticketFree === 1 ? "" : "s"} free · ${execFree} exec free`;
-  } else {
-    verdict = "Room to start now";
-    short = `${ticketFree} ticket slot${ticketFree === 1 ? "" : "s"} free · ${execFree} exec free`;
-  }
-  const detail =
-    ticketFree === 0
-      ? `Open tickets ${c.slotsUsed}/${c.slotsCap} (cap reached; new launches are refused) · Execution ${c.activeWorkUsed}/${c.activeWorkCap}`
-      : execFree === 0
-        ? `Execution slots ${c.activeWorkUsed}/${c.activeWorkCap} full (launch can wait or be refused) · Open tickets ${c.slotsUsed}/${c.slotsCap}`
-        : `Capacity shows room for ${launchable} more now (${c.slotsUsed}/${c.slotsCap} tickets, ${c.activeWorkUsed}/${c.activeWorkCap} exec, ${c.activeRunningWorkers} running). A launch can still wait or be refused if capacity or GitHub state changes.`;
+  const free = Math.max(0, c.slotsFree);
+  const tone: LaunchRoom["tone"] = free === 0 ? "full" : free <= 2 ? "tight" : "ok";
   return {
-    launchable,
-    ticketUsed: c.slotsUsed,
-    ticketCap: c.slotsCap,
-    ticketFree,
-    execUsed: c.activeWorkUsed,
-    execCap: c.activeWorkCap,
-    execFree,
-    running: c.activeRunningWorkers,
+    used: c.slotsUsed,
+    cap: c.slotsCap,
+    free,
     tone,
-    verdict,
-    short,
-    detail,
+    verdict: tone === "full" ? "Ticket cap full - launch refused" : tone === "tight" ? `Tight: room for ${free} more now` : "Room to start now",
+    short: free === 0 ? `${c.slotsUsed}/${c.slotsCap} open tickets` : `${free} ticket slot${free === 1 ? "" : "s"} free`,
+    detail:
+      free === 0
+        ? `Open tickets ${c.slotsUsed}/${c.slotsCap}. The board refuses a new launch until one closes.`
+        : `Open tickets ${c.slotsUsed}/${c.slotsCap}. Each cell is a ticket slot: blue is open now, the bright one is this launch. Launching here does not wait for an execution slot (${c.activeWorkFree} of ${c.activeWorkCap} free).`,
   };
+}
+
+const AGE_BANDS = [
+  ["age:day", "Last 24 hours", DAY_MINS],
+  ["age:week", "Last 7 days", 7 * DAY_MINS],
+  ["age:older", "Older", Infinity],
+] as const;
+
+export function ageBandsOf<T>(rows: readonly T[], isoOf: (row: T) => string | null | undefined, at: number): { id: string; name: string; rows: T[] }[] {
+  const bands = AGE_BANDS.map(([id, name]) => ({ id: id as string, name: name as string, rows: [] as T[] }));
+  for (const row of rows) {
+    const mins = minsSince(isoOf(row), at);
+    const hit = AGE_BANDS.findIndex(([, , under]) => mins !== null && mins < under);
+    bands[hit < 0 ? AGE_BANDS.length - 1 : hit]!.rows.push(row);
+  }
+  return bands.filter((b) => b.rows.length > 0);
 }

@@ -37,7 +37,7 @@ export function GroupMarkTally({ counts }: { counts: GroupMarkCounts }) {
   if (counts.risky) parts.push({ tier: 3, n: counts.risky, word: "risky" });
   if (counts.broken) parts.push({ tier: 2, n: counts.broken, word: "broken" });
   if (counts.improvement) parts.push({ tier: 1, n: counts.improvement, word: "improvement" });
-  if (counts.upkeep) parts.push({ tier: 0, n: counts.upkeep, word: "upkeep" });
+  if (counts.upkeep) parts.push({ tier: 0, n: counts.upkeep, word: "upkeep or handled" });
   if (!parts.length) return null;
   return (
     <span className="ni-hd-marks" aria-hidden="true">
@@ -52,12 +52,13 @@ export function GroupMarkTally({ counts }: { counts: GroupMarkCounts }) {
   );
 }
 
-export function MarkKey() {
+export function MarkKey({ inList = false }: { inList?: boolean }) {
   return (
-    <div className="ni-key" aria-label="Report mark key">
+    <div className="ni-key" role={inList ? "listitem" : "group"} aria-label="What the marks mean">
+      <span>Guess from the title:</span>
       <span className="ni-key-item" data-tier="3">
         <MarkShape tier={3} small />
-        <span>Risky broken (guess)</span>
+        <span>Risky or reopened</span>
       </span>
       <span className="ni-key-item" data-tier="2">
         <MarkShape tier={2} small />
@@ -69,7 +70,7 @@ export function MarkKey() {
       </span>
       <span className="ni-key-item" data-tier="0">
         <MarkShape tier={0} small />
-        <span>Upkeep</span>
+        <span>Upkeep or handled</span>
       </span>
     </div>
   );
@@ -85,11 +86,11 @@ export function SimilarGlyph() {
 }
 
 export function SlotCells({ room, compact = false }: { room: LaunchRoom; compact?: boolean }) {
-  const cap = Math.max(1, room.ticketCap);
+  const cap = Math.max(1, room.cap);
   const cells = Math.min(cap, 30);
-  const usedCells = cap <= 30 ? Math.min(cells, room.ticketUsed) : Math.round((room.ticketUsed / cap) * cells);
-  const nextIdx = room.tone !== "full" && usedCells < cells ? usedCells : -1;
-  const fullTicket = room.ticketFree === 0;
+  const full = room.free === 0;
+  const usedCells = full ? cells : Math.max(room.used > 0 ? 1 : 0, Math.min(cells - 1, Math.round((room.used / cap) * cells)));
+  const nextIdx = full ? -1 : usedCells;
   const step = 100 / cells;
   const gap = cells > 20 ? 0.8 : 1.2;
   const w = Math.max(1.2, step - gap);
@@ -99,7 +100,7 @@ export function SlotCells({ room, compact = false }: { room: LaunchRoom; compact
       <div className="ni-room-head">
         <span className="ni-room-dot" aria-hidden="true" />
         <span className="ni-room-verdict">{room.verdict}</span>
-        <span className="ni-room-counts num">{compact && room.tone !== "full" ? room.short.split(" · ")[0] : room.short}</span>
+        <span className="ni-room-counts num">{room.short}</span>
       </div>
       <svg className="ni-cells-svg" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
         {Array.from({ length: cells }, (_, idx) => {
@@ -107,7 +108,7 @@ export function SlotCells({ room, compact = false }: { room: LaunchRoom; compact
             idx === nextIdx
               ? "ni-cell-next"
               : idx < usedCells
-                ? fullTicket
+                ? full
                   ? "ni-cell-full"
                   : "ni-cell-used"
                 : "ni-cell-free";
@@ -116,8 +117,4 @@ export function SlotCells({ room, compact = false }: { room: LaunchRoom; compact
       </svg>
     </div>
   );
-}
-
-export function RoomMeter({ room, compact }: { room: LaunchRoom; compact?: boolean }) {
-  return <SlotCells room={room} compact={compact} />;
 }

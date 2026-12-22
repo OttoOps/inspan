@@ -50,12 +50,36 @@ describe("triageJudge", () => {
       plainReason: 'Looks broken: the title says "deletes"',
     });
     expect(reasonTooltip(severityOf(loss, "broken"), "Sidepull")).toBe("Sorted as broken by Sidepull from the title (guess)");
-    expect(severityOf(loop, "broken")).toMatchObject({ kind: "broken", tier: 3, inferred: false, cue: "mentions hang or loop", shortCue: "loops?", matchedText: "loops" });
+    expect(severityOf(loop, "broken")).toMatchObject({ kind: "broken", tier: 3, inferred: false, cue: "mentions a loop", shortCue: "loops?", matchedText: "loops" });
     expect(severityOf(flash, "broken")).toMatchObject({ kind: "broken", tier: 2, inferred: false, cue: null, matchedText: "flashes" });
     expect(severityOf(upkeep, "upkeep")).toMatchObject({ kind: "upkeep", tier: 0, inferred: false });
 
     expect(severityOf(loss)).toMatchObject({ kind: "broken", tier: 3, inferred: true, cue: "mentions data loss", matchedText: "deletes" });
     expect(severityOf(upkeep)).toMatchObject({ kind: "upkeep", tier: 0, inferred: true });
+  });
+
+  it("puts a failing verb before an upkeep word, and names hangs and loops apart", () => {
+    const of = (title: string) => severityOf(newIssue("v", "acme/ledger", 1, { title }));
+    expect(of("Migrate script deletes user rows")).toMatchObject({ kind: "broken", tier: 3, shortCue: "data loss?", matchedText: "deletes" });
+    expect(of("Bump of the parser crashes on start")).toMatchObject({ kind: "broken", tier: 3, shortCue: "crash?" });
+    expect(of("CI hangs after the upgrade")).toMatchObject({ kind: "broken", tier: 3, shortCue: "hangs?", cue: "mentions a hang" });
+    expect(of("Upgrade the crash reporter")).toMatchObject({ kind: "upkeep", tier: 0 });
+    expect(of("Document the billing export")).toMatchObject({ kind: "upkeep", tier: 0 });
+    expect(of("Add infinite scroll")).toMatchObject({ kind: "experience" });
+  });
+
+  it("keeps a reopened report risky when an earlier pull request for it merged", () => {
+    const cover = { kind: "pr" as const, ticket: "ledger#8", ticketThread: "th-8", worker: "PR 1/1", thread: "th-9", link: null, status: "done", pr: { repo: "acme/ledger", number: 12, state: "merged" } };
+    const report = (reason: "reopened" | "open") => newIssue("r", "acme/ledger", 9, { title: "Clear import status", reason, disposition: "triage", coveredBy: [cover] });
+    expect(severityOf(report("reopened")).tier).toBe(3);
+    expect(severityOf(report("open")).tier).toBe(0);
+  });
+
+  it("names no repository for a cluster that spans two", () => {
+    const a = newIssue("a", "acme/atlas", 552, { title: "Search loses filters after opening a result" });
+    const b = newIssue("b", "acme/ledger", 551, { title: "Search loses filters when you go back" });
+    const idx = clusterSimilar([a, b]);
+    for (const c of idx.clusters) expect(c.repo).toBe("");
   });
 
   it("orders repo and thread groups by worst report, then count, then name, and prioritizes rows inside each group", () => {
@@ -107,9 +131,10 @@ describe("triageJudge", () => {
     const themeChore = newIssue("t", "acme/themes", 820, { title: "Use a single source of truth for the theme preference" });
 
     const hits = relatedWorkOf(syncBug, tickets);
-    expect(hits.map((h) => [h.ticket.label, h.running, h.shared, h.matchedIn, h.openPrs.map((p) => p.number), h.latestHead])).toEqual([
+    expect(hits.map((h) => [h.ticket.label, h.running, h.shared, h.matchedIn, h.openPrs, h.latestHead])).toEqual([
       ["ledger#101", true, ["sync"], "both", [150], "Rebased on main, rerunning the sync tests"],
     ]);
+    expect(hits[0]!.noteWords).toEqual(["sync"]);
     expect(relatedWorkOf(themeChore, tickets)).toEqual([]);
   });
 
@@ -147,18 +172,26 @@ describe("triageJudge", () => {
     expect(say({ dismissed: true, disposition: "dismissed", reason: "dismissed" })).toBe("Dismissed");
   });
 
-  it("answers whether a launch has room to start now or hits a ticket or exec cap", () => {
-    const ok = launchRoomOf({ slotsUsed: 23, slotsCap: 30, slotsFree: 7, activeWorkUsed: 24, activeWorkCap: 40, activeWorkFree: 16, activeRunningWorkers: 10, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 });
-    expect(ok).toMatchObject({ launchable: 7, tone: "ok", verdict: "Room to start now" });
-    expect(ok?.short).toBe("7 ticket slots free · 16 exec free");
+  it("names the word a progress note shares, whole, when the title shares none", () => {
+    const tickets: Ticket[] = [{ label: "ledger#101", repo: "acme/ledger", status: "waiting", title: "Import path", thread: "t1", latest: { head: "Configuring the exporter", iso: "2026-12-21T19:57:00Z" } }];
+    const [hit] = relatedWorkOf(newIssue("s", "acme/ledger", 9, { title: "Exporter ignores configuring twice" }), tickets);
+    expect(hit).toMatchObject({ matchedIn: "note", sharedWords: ["Configuring", "exporter"] });
+  });
 
-    const tight = launchRoomOf({ slotsUsed: 29, slotsCap: 30, slotsFree: 1, activeWorkUsed: 24, activeWorkCap: 40, activeWorkFree: 16, activeRunningWorkers: 10, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 });
-    expect(tight).toMatchObject({ launchable: 1, tone: "tight", verdict: "Tight: room for 1 more now", short: "1 ticket slot free · 16 exec free" });
+  it("calls a ticket blocked for every kind of failure card", () => {
+    const tickets: Ticket[] = [{ label: "ledger#101", repo: "acme/ledger", status: "running", title: "Sync writes", thread: "t1" }];
+    const report = newIssue("s", "acme/ledger", 9, { title: "Sync drops rows" });
+    for (const kind of ["blocker", "error", "escalate"] as const) expect(relatedWorkOf(report, tickets, [card({ id: "c", kind, ticket: "t1" })])[0]?.state).toBe("fail");
+    expect(relatedWorkOf(report, tickets, [card({ id: "c", kind: "question", ticket: "t1" })])[0]?.state).toBe("need");
+  });
 
-    const full = launchRoomOf({ slotsUsed: 30, slotsCap: 30, slotsFree: 0, activeWorkUsed: 24, activeWorkCap: 40, activeWorkFree: 16, activeRunningWorkers: 10, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 });
-    expect(full).toMatchObject({ launchable: 0, tone: "full", verdict: "Ticket cap full - launch refused" });
-
-    const execFull = launchRoomOf({ slotsUsed: 10, slotsCap: 30, slotsFree: 20, activeWorkUsed: 40, activeWorkCap: 40, activeWorkFree: 0, activeRunningWorkers: 10, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 });
-    expect(execFull).toMatchObject({ launchable: 0, tone: "full", verdict: "Exec slots full - may wait or refuse" });
+  it("answers whether a launch has room from the ticket cap alone, the only cap a launch from the board checks", () => {
+    const cap = (slotsUsed: number, activeWorkFree = 16) =>
+      launchRoomOf({ slotsUsed, slotsCap: 30, slotsFree: Math.max(0, 30 - slotsUsed), activeWorkUsed: 40 - activeWorkFree, activeWorkCap: 40, activeWorkFree, activeRunningWorkers: 10, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 });
+    expect(cap(23)).toMatchObject({ free: 7, tone: "ok", verdict: "Room to start now", short: "7 ticket slots free" });
+    expect(cap(23, 0)).toMatchObject({ free: 7, tone: "ok", verdict: "Room to start now" });
+    expect(cap(29)).toMatchObject({ free: 1, tone: "tight", verdict: "Tight: room for 1 more now", short: "1 ticket slot free" });
+    expect(cap(30)).toMatchObject({ free: 0, tone: "full", verdict: "Ticket cap full - launch refused", short: "30/30 open tickets" });
+    expect(cap(31)).toMatchObject({ free: 0, tone: "full" });
   });
 });
