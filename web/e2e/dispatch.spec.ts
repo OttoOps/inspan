@@ -730,6 +730,9 @@ test.describe("phone", () => {
         }, content.y);
         expect(rows, `${name} rows of controls`).toBeLessThanOrEqual(3);
       }
+      await bar.getByRole("tab", { selected: true }).focus();
+      await page.keyboard.press("Shift+Tab");
+      await expect(page.locator(".phone-page :focus")).toHaveCount(1);
     });
   }
 

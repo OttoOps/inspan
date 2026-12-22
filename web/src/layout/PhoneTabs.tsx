@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { GLANCE_PRESET } from "../api/layouts";
 import type { PrefStorage } from "../theme/prefs";
 import { GlanceContext, GlanceOverviewSlot, type GlanceSelection } from "./context";
@@ -76,6 +76,8 @@ function HoldProbe({ spec, onHold }: { spec: PaneSpec & { useHold: () => boolean
   return null;
 }
 
+const BAR_HEIGHT = "--phone-bar-height";
+
 const STEP: Record<string, (i: number, n: number) => number> = {
   ArrowRight: (i, n) => (i + 1) % n,
   ArrowLeft: (i, n) => (i - 1 + n) % n,
@@ -87,6 +89,23 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
   const sections = [GLANCE, ...panes];
   const [active, setActive] = useState(() => readChoice(storage, "phone") === GLANCE.id ? GLANCE.id : panes[0]?.id);
   const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    const app = el?.closest<HTMLElement>(".app");
+    if (!el || !app || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height) app.style.setProperty(BAR_HEIGHT, `${height}px`);
+      else app.style.removeProperty(BAR_HEIGHT);
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el, { box: "border-box" });
+    return () => {
+      watch.disconnect();
+      app.style.removeProperty(BAR_HEIGHT);
+    };
+  }, []);
   const selection = useRef<GlanceSelection | null>(null);
   const [previewKey, setPreviewKey] = useState<string>();
   const [overview, setOverview] = useState<HTMLDivElement | null>(null);
@@ -134,11 +153,6 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
   return (
     <PaneNavContext.Provider value={revealHere}>
       <div className="phone">
-        <div className="phone-bar" role="tablist" aria-label="Board sections" ref={bar}>
-          {sections.map((spec, i) => (
-            <PhoneTab key={spec.id} spec={spec} selected={spec.id === active} onSelect={() => select(spec.id)} onKey={(e) => move(e, i)} />
-          ))}
-        </div>
         {panes.map((spec) => (spec.useHold ? <HoldProbe key={spec.id} spec={{ ...spec, useHold: spec.useHold }} onHold={hold} /> : null))}
         <GlanceContext.Provider value={glance ? "phone" : false}>
           <div className="phone-page" role={glance ? "tabpanel" : undefined} id="phone-panel-glance" aria-labelledby={glance ? "phone-tab-glance" : undefined}>
@@ -163,6 +177,11 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
             </GlanceOverviewSlot.Provider>
           </div>
         </GlanceContext.Provider>
+        <div className="phone-bar" role="tablist" aria-label="Board sections" ref={bar}>
+          {sections.map((spec, i) => (
+            <PhoneTab key={spec.id} spec={spec} selected={spec.id === active} onSelect={() => select(spec.id)} onKey={(e) => move(e, i)} />
+          ))}
+        </div>
       </div>
     </PaneNavContext.Provider>
   );
