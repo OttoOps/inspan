@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import { useBoardFilter } from "../filter/FilterProvider";
-import { Lead, Strands, type Strand } from "../layout/Lead";
+import { Lead, JumpCounts, type JumpCount } from "../layout/Lead";
 import { useRevealPane } from "../layout/nav";
 import { TaskTitle } from "../layout/TaskTitle";
 import { hmAt } from "../shell/time";
@@ -58,14 +58,14 @@ export function ActivityLead({ groups, since, now, tickets, full }: { groups: re
   const word = work.length ? (n === 1 ? "ticket" : "tickets") : n === 1 ? "notice" : "notices";
   const newest = feedTime(groups[0]?.rows[0]);
   const asked = (attention?.due ?? []).filter((c) => filter.card(c) && Date.parse(c.at) > since.from).length;
-  const strands: Strand[] = [];
+  const jumps: JumpCount[] = [];
   if (asked)
-    strands.push({ key: "needs", count: asked, word: "new in Needs you", label: `Go to Needs you, ${asked} new`, tone: "needs", go: () => reveal("needs") });
+    jumps.push({ key: "needs", count: asked, word: asked === 1 ? "new ask" : "new asks", icon: "gate", label: `Go to Needs you, ${asked} new`, tone: "needs", go: () => reveal("needs") });
   const flip = (key: string) => () => setOpen((k) => (k === key ? null : key));
-  const listed = (key: "merges" | "starts", said: string, tone: Strand["tone"]) => {
+  const listed = (key: "merges" | "starts", said: string, tone: JumpCount["tone"]) => {
     const list = moves?.[key] ?? [];
     if (!moves || !list.length) return;
-    strands.push({ key, count: list.length, word: `${said}${moves.span}`, label: `${open === key ? "Hide" : "Show"} ${list.length} ${said}`, tone, open: open === key, go: flip(key) });
+    jumps.push({ key, count: list.length, icon: key === "merges" ? "prs" : "resume", word: `${said}${moves.span}`, label: `${open === key ? "Hide" : "Show"} ${list.length} ${said}`, tone, open: open === key, go: flip(key) });
   };
   listed("merges", "merged", "done");
   listed("starts", "started", "moving");
@@ -79,7 +79,7 @@ export function ActivityLead({ groups, since, now, tickets, full }: { groups: re
       ) : (
         <Lead tone="done" focus="Nothing new" rest={sinceText(since, now)} />
       )}
-      {strands.length ? <Strands rows={strands} label="What moved" className="af-strands" /> : null}
+      {jumps.length ? <JumpCounts rows={jumps} label="What moved" className="af-jumps" /> : null}
       {shown.length ? (
         <ul className="af-moves" aria-label={open === "merges" ? "Merged" : "Started"}>
           {shown.slice(0, LISTED).map((e) => (

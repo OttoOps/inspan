@@ -178,7 +178,7 @@ a.ni-btn, a.ni-btn:hover { color: var(--fg); text-decoration: none; }
 @container pane (max-width: 1039px) {
   .ni-ctl { padding-right: 28px; mask-image: linear-gradient(90deg, var(--fg) calc(100% - 28px), transparent); }
   .ni-lead { padding: 4px 6px 2px; }
-  .ni-lead .strands { display: none; }
+  .ni-lead .jump-counts { display: none; }
   .ni-lead .lead-s { margin-top: 4px; }
 }
 @container pane (min-width: 1040px) {
@@ -200,7 +200,7 @@ a.ni-btn, a.ni-btn:hover { color: var(--fg); text-decoration: none; }
   .solo-pane .ni-empty { grid-column: 2; grid-row: 3 / -1; align-self: start; margin: 16px 0 0 36px; }
   .solo-pane .ni-hd { padding-left: 44px; }
   .solo-pane .ni-hd-n { display: none; }
-  .ni-lead .strands { margin-top: 28px; }
+  .ni-lead .jump-counts { flex-direction: column; align-items: stretch; margin-top: 20px; }
 }
 @media (hover: hover) and (pointer: fine) {
   .ni-th, .ni-pane:not([data-picking]) .ni-pick { opacity: 0; }

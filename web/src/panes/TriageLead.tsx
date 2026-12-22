@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import { still } from "../layout/glide";
-import { Lead, Strands, type LeadTone, type Strand } from "../layout/Lead";
+import { Lead, JumpCounts, type LeadTone, type JumpCount } from "../layout/Lead";
 import { age } from "./needs";
 import { taskTitle } from "./glanceBrief";
 import type { NewBy, NewGroup, NewShow } from "./newIssues";
@@ -97,7 +97,7 @@ export function TriageLead({
   const lastAge = last ? age((last.dismissed ? last.dismissedAt : last.at) ?? "", now) : "";
   const oldest = times.length ? age(new Date(Math.min(...times)).toISOString(), now) : "";
   const lanes = lanesOf(groups, by, now);
-  const strands: Strand[] = lanes.map((l) => ({
+  const jumps: JumpCount[] = lanes.map((l) => ({
     key: l.key,
     count: l.count,
     word: l.count === 1 && l.key === "experience" ? "improvement" : l.name,
@@ -143,7 +143,7 @@ export function TriageLead({
           </button>
         ) : null}
       </Lead>
-      {strands.length > 1 ? <Strands rows={strands} label={LANE_LABEL[by]} /> : null}
+      {jumps.length > 1 ? <JumpCounts rows={jumps} label={LANE_LABEL[by]} /> : null}
     </div>
   );
 }

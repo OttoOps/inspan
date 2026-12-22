@@ -54,7 +54,7 @@ button.ql-t:hover { text-decoration: underline; text-decoration-thickness: 2px; 
 .ql-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; min-width: 0; }
 .ql-acts .ni-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .ql-stats { grid-area: stats; min-width: 0; }
-.ql-plan { grid-area: plan; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding-left: clamp(64px, 26%, 150px); }
+.ql-plan { grid-area: plan; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding-left: 0; }
 .ql-plan .ni-btn { height: 32px; }
 .ql-plan-btn { font-size: 13.5px; padding-inline: 16px; }
 .ql-more { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; }
