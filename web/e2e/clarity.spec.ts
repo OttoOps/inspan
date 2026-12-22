@@ -104,7 +104,7 @@ test("puts progress and capacity beside their tickets and keeps the oldest idle 
   await expect(groups).toHaveCount(8);
   const search = groups.filter({ hasText: "Search reindex" });
   await expect(search.locator(".ix-progress b")).toHaveText("1/6 done");
-  await expect(search.locator(".ix-counts > *")).toHaveText(["3", "3", "2", "1", ""]);
+  expect(await search.locator(".pip").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.pip))).toEqual(["run", "run", "idle"]);
   await expect(page.locator(".pr-row").first()).toContainText(/#410.*CI failing/);
   for (const g of await groups.all()) await expect(g.locator(".ix-hd")).toBeInViewport({ ratio: 1 });
   await links.first().click();
@@ -226,7 +226,7 @@ test("draws the actual completed fraction, including zero, and no bar for unknow
   await expect(meters.filter({ hasText: "1/6 done" }).first()).toBeVisible();
   await expect(meters.filter({ hasText: "2 open" }).first()).toBeVisible();
   for (const meter of await meters.all()) {
-    const label = await meter.locator("b").innerText();
+    const label = (await meter.locator("b").textContent())!;
     const parts = /^(\d+)\/(\d+)\+? done$/.exec(label);
     const bar = meter.locator(".ini-bar");
     if (parts && Number(parts[2])) {

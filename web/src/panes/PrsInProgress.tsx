@@ -1,6 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { Glide } from "../layout/glide";
+import "../layout/peek.css";
 import { useSlotRoom } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { forgeTag } from "../forge";
@@ -80,6 +81,11 @@ function targetOf(r: PrRow): InspectTarget | null {
   return r.t.thread ? { kind: "ticket", key: r.t.thread, worker: r.w ? (r.w.thread ?? r.w.label ?? null) : null, pr: r.pr?.url ?? null } : null;
 }
 
+function Badge({ text }: { text: string }) {
+  const at = Math.max(text.lastIndexOf(" "), text.lastIndexOf("/")) + 1;
+  return text.startsWith("WIP") || !at ? text : <><span className="sr">{text.slice(0, at)}</span>{text.slice(at)}</>;
+}
+
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
 function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup; r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean; member: boolean }) {
@@ -109,7 +115,7 @@ function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup;
   return (
     <div
       role="listitem"
-      className="pr-row"
+      className="pr-row peeks"
       data-fit-row=""
       data-key={r.key}
       data-kind={r.s.kind}
@@ -131,7 +137,7 @@ function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup;
         <span className="pr-b num">
           {url ? (
             <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${badge}${tag}`}>
-              {badge}
+              <Badge text={badge} />
             </a>
           ) : (
             badge
@@ -160,13 +166,13 @@ function Row({ r, now, jump, pin, usual, member, project }: { project?: PrGroup;
         ) : null}
       </div>
       <div className="pr-2">
-        <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
+        <span className="pr-p peek" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
           {parent}
           {project ? <span className="pr-project"> · {project.name}</span> : null}
           {subject ? <span className="pr-parent-name"> {subject}</span> : null}
         </span>
         {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" /> : null}
-        <span className="pr-age num" title={at ?? src.lastUp ?? undefined}>
+        <span className="pr-age num peek" title={at ?? src.lastUp ?? undefined}>
           {at ? age(at, now) : (src.lastUp ?? "")}
         </span>
       </div>
@@ -253,7 +259,7 @@ function Group({ g, name, open, onToggle, now, jump, pin }: { g: HeldGroup; name
     <div role="listitem" className="pr-group" data-group={g.id} data-kind={g.kind} data-attention={g.attention ? "" : undefined}>
       <button
         type="button"
-        className="pr-hd"
+        className="pr-hd peeks"
         data-summary={summary ? "" : undefined}
         data-fit-row="head"
         aria-expanded={open}
@@ -280,7 +286,7 @@ function Group({ g, name, open, onToggle, now, jump, pin }: { g: HeldGroup; name
           ) : null}
         </span>
         {summary ? (
-          <span className="pr-summary">
+          <span className="pr-summary peek">
             <b>{prBadge(summary)}</b>
             <span>{prParent(summary)}</span>
             {team ? <span>0 PRs</span> : null}
@@ -543,6 +549,7 @@ export function PrsInProgress() {
         root={pane}
         rows=".pr-hd, .pr-row"
         cue=".pr-v .mark"
+        push={folds}
         signature={groups.map((g) => `${g.id}:${isOpen(g)}:${g.rows.map((r) => `${r.key}=${r.s.word}`).join()}`).join("\n")}
         paused={still}
       />
