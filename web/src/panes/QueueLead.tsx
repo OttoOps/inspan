@@ -17,10 +17,10 @@ import { usePlan } from "./PlanWork";
 import { issueId, nodeOf } from "./queue";
 import { holdLine, lastRead, LEAD_UNCONFIRMED, leadOf, splitLine, type Lead, type LeadKind } from "./queueLead";
 import { CardGo } from "./RefChip";
-import { useSteady } from "./steady";
+import { PRESS_ONLY, useSteady } from "./steady";
 import { useRevealRouting } from "./routingReveal";
 import "./queue.css";
-import { QueueMap, SlotsUnread } from "./QueueMap";
+import { QueueMap } from "./QueueMap";
 
 const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
   loading: ["idle", "Reading"],
@@ -57,7 +57,7 @@ const TONE: Readonly<Partial<Record<LeadKind, LeadTone>>> = {
   runs: "moving",
 };
 
-const PRESS_ONLY = { press: true } as const;
+const SHORT_QUEUE = 4;
 const NO_CARDS: readonly PlacedCard[] = [];
 
 function Outcome({ lead }: { lead: Lead }) {
@@ -122,6 +122,9 @@ export function QueueLead() {
   const now = useSteady(computed, PRESS_ONLY);
   const lead = lastRead(shown.lead, now, cards ?? NO_CARDS);
   const v = shown.v;
+  const slots = lead.slots;
+  const mapNow = useMemo(() => (slots && fresh ? { v: fresh, slots } : null), [slots, fresh]);
+  const map = useSteady(mapNow, PRESS_ONLY);
 
   useLayoutEffect(() => {
     const was = held.current;
@@ -265,9 +268,10 @@ export function QueueLead() {
   const leadTone: LeadTone | undefined = lead.card ? "needs" : full ? "waiting" : TONE[lead.kind];
   const leadMark: MarkState = lead.card ? "need" : full ? "wait" : confirmed ? "pr-green" : mark;
   const leadWord = lead.card ? "Offered" : full ? "Waiting for slot" : confirmed ? "Up next" : word;
-  const hasMap = !!(lead.slots && fresh);
+  const hasMap = !!map;
   const unread = !hasMap && (loading || lead.kind === "error" || !!lead.stale);
-  const echo = hasMap && confirmed && !lead.card && !filter.on && !!next && !!v?.queue[0] && issueId(next) === issueId(v.queue[0]);
+  const echoNow = hasMap && confirmed && !lead.card && !filter.on && !!next && !!v?.queue[0] && issueId(next) === issueId(v.queue[0]);
+  const echo = useSteady(echoNow) && echoNow;
   const planning = plan ? (
     <button type="button" className="ni-btn ql-plan-btn" data-go={acts.length ? undefined : ""} data-quiet={acts.length ? "" : undefined} data-act="plan" aria-label={manual ? "Plan a manual launch" : "Plan work: queue or launch issues, or run an epic or lane"} onClick={(e) => plan.show(e.currentTarget)}>
       {manual ? "Plan a manual launch" : "Plan work"}
@@ -292,8 +296,8 @@ export function QueueLead() {
       onFocus={onFocus}
       onBlur={onBlur}
     >
-      {hasMap && lead.slots && fresh ? <QueueMap slots={lead.slots} v={fresh} full={full} actions={planning} /> : unread ? <SlotsUnread loading={loading} actions={planning} /> : null}
-      <div className="ql-answer" data-echo={echo ? "" : undefined}>
+      {hasMap || unread ? <QueueMap read={map} loading={loading} full={full} actions={planning} /> : null}
+      <div className="ql-answer" data-echo={!echo ? undefined : v && v.queue.length <= SHORT_QUEUE ? "short" : ""}>
         <div className={echo ? "ql-main sr" : "ql-main"} data-state={leadTone}>
           <h2 className={`ql-h${next ? "" : " sr"}`} id="ql-h">
             {next ? <Mark state={leadMark} word={leadWord} /> : <span className="ql-k">Up next</span>}

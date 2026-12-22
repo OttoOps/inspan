@@ -267,6 +267,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Violet `Idle <age>` tile in the Flow slots row | A ticket holding a flow slot with no work past the stall threshold; the longest idle comes first |
 | Red dashed frame on the Flow slots row (`N over`) | Flow tickets hold more slots than the flow limit; nothing new launches until the count drops below it |
 | Dashed `Open` tile in the Flow slots row, `N free` in green | A free flow slot ready for the next queued issue |
+| Dashed `N more in use` tile in the Flow slots row | Slots held by launches or tickets the page cannot name yet |
 | Tinted first row in the Flow queue | The issue that starts next: green when a slot is free for it, amber when its launch card waits on you, neutral while it waits for a slot |
 | State badge beside a blocker | The blocker holds a flow slot now, and this is its live state |
 | Row of cells behind the slots button | One cell per execution slot, in the state color of the ticket that holds it. The words under it name each color with its count. A faint cell is free |

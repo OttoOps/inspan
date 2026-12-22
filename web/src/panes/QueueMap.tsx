@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import type { FlowView } from "../api/generated/FlowView";
 import { useFilterController } from "../filter/FilterProvider";
 import { useGlide } from "../layout/glide";
@@ -7,20 +7,22 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
-import { decisionOf, isFail, isMergeGate, parseAsk, refKey, tilePr } from "./needs";
-import { boardPrUrl } from "./NeedsYou";
+import { isFail, parseAsk, refKey } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
 import type { Lead } from "./queueLead";
-import { firstSlot, MAP_FOCUS, occupants, releases, slotBreakdown, type Occupant } from "./queueMap";
+import { firstSlot, MAP_FOCUS, occupants, releases, slotCounts, type Occupant } from "./queueMap";
+import type { ProjectSource } from "./projects";
 import { QueuePath } from "./QueuePath";
+import { PRESS_ONLY, useSteady } from "./steady";
 import { useDispatch } from "./useDispatch";
 import "./queueMap.css";
 
-type Slots = NonNullable<Lead["slots"]>;
+type SlotUse = NonNullable<Lead["slots"]>;
 const MAX_OPEN_BAYS = 3;
 
-function SlotRack({ rows, chosen, select, limit, free }: { rows: Occupant[]; chosen: Occupant; select: (id: string) => void; limit: number; free: number }) {
+function SlotRack({ rows, chosen, select, slots: { limit, free, used } }: { rows: Occupant[]; chosen: Occupant | undefined; select: (id: string) => void; slots: SlotUse }) {
   const bar = useRef<HTMLDivElement>(null);
+  const focused = useRef<HTMLElement | null>(null);
   const [held, hold] = useState<string[] | null>(null);
   const live = new Map(rows.map(row => [row.key, row]));
   const order = held ?? [...live.keys()];
@@ -31,14 +33,25 @@ function SlotRack({ rows, chosen, select, limit, free }: { rows: Occupant[]; cho
     if (!item || !list || list.scrollHeight <= list.clientHeight || list.matches(":hover, :focus-within")) return;
     const above = item.offsetTop - list.scrollTop;
     if (above < 0 || above + item.offsetHeight > list.clientHeight) list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2;
-  }, [chosen.key, rows.length]);
-  const openRoom = limit > 0 && free > 0 ? Math.min(free, Math.max(0, limit - rows.length)) : 0;
+  }, [chosen?.key, rows.length]);
+  useLayoutEffect(() => {
+    if (!focused.current || focused.current.isConnected) return;
+    focused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const next = bar.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? bar.current?.querySelector<HTMLElement>("button");
+    next?.focus({ preventScroll: true });
+  });
+  const onBlur = (e: FocusEvent<HTMLElement>) => {
+    if (e.target.isConnected) focused.current = null;
+  };
+  const unnamed = Math.max(0, used - rows.length);
+  const openRoom = Math.min(free, Math.max(0, limit - used));
   const openShown = Math.min(openRoom, MAX_OPEN_BAYS);
   const openMore = openRoom - openShown;
   return (
     <div className="qm-rack" ref={bar}
       onPointerEnter={e => { if (e.pointerType === "mouse") hold(order); }} onPointerLeave={() => hold(null)}>
-      <div role="group" aria-label="Tickets occupying flow slots" className="qm-cells">
+      {rows.length || unnamed ? <div role="group" aria-label="Tickets occupying flow slots" className="qm-cells" onFocus={e => { focused.current = e.target; }} onBlur={onBlur}>
         {order.map(id => {
           const r = live.get(id);
           if (!r) return <span className="qm-cell" key={id} aria-hidden="true" />;
@@ -65,7 +78,8 @@ function SlotRack({ rows, chosen, select, limit, free }: { rows: Occupant[]; cho
             </button>
           );
         })}
-      </div>
+        {unnamed ? <span className="qm-cell qm-unnamed" title="Slots in use by launches or tickets this page cannot name yet">{rows.length ? `${unnamed} more in use` : `${unnamed} in use`}</span> : null}
+      </div> : null}
       {openShown > 0 ? (
         <div className="qm-opens" aria-hidden="true">
           {Array.from({ length: openShown }, (_, i) => (
@@ -79,70 +93,65 @@ function SlotRack({ rows, chosen, select, limit, free }: { rows: Occupant[]; cho
   );
 }
 
-function Budget({ slots, rows, actions }: { slots: Slots; rows: readonly Occupant[]; actions: ReactNode }) {
-  const { used, limit, free, mode, label } = slots;
-  const launch = mode === "off" ? "Launch off" : mode === "auto" ? "Auto launch" : "Ask first";
-  const over = used > limit ? used - limit : 0;
-  const open = over || used >= limit ? 0 : free;
-  const statusWord = over ? `${over} over` : limit > 0 && used === limit ? "full" : open ? `${open} free` : "used";
-  const bd = slotBreakdown(rows);
-  const parts: Array<{ key: string; state: string; text: string }> = [];
-  if (bd.fail) parts.push({ key: "fail", state: "fail", text: `${bd.fail} blocked` });
-  if (bd.need) parts.push({ key: "need", state: "need", text: `${bd.need} ${bd.need === 1 ? "needs you" : "need you"}` });
-  if (bd.staleIdle) parts.push({ key: "stale", state: "pause", text: `${bd.staleIdle} idle${bd.oldestIdle ? ` (oldest ${bd.oldestIdle})` : ""}` });
-  if (bd.ready) parts.push({ key: "ready", state: "pr-green", text: `${bd.ready} PR ready` });
-  if (bd.run) parts.push({ key: "run", state: "run", text: `${bd.run} running` });
-  if (bd.launch) parts.push({ key: "launch", state: "launch", text: `${bd.launch} launching` });
-  if (bd.idle) parts.push({ key: "idle", state: "idle", text: `${bd.idle} idle` });
+const LAUNCH_WORD = { off: "Launch off", auto: "Auto launch", ask: "Ask first" } as const;
+
+function Used({ slots: { used, limit, free } }: { slots: SlotUse }) {
+  const over = Math.max(0, used - limit);
+  const word = over ? `${over} over` : !limit ? "no slots" : used === limit ? "full" : `${free} free`;
   return (
-    <div className="qm-head" title={label} data-over={over ? "" : undefined}>
-      <div className="qm-head-main">
-        <span className="qm-heading">Flow slots</span>
-        <span className="ql-used num" data-full={used >= limit || undefined} data-over={over ? "" : undefined}>
-          <b>{used}/{limit}</b>{" "}
-          <span className="qm-cap-word" data-free={open ? "" : undefined}>{statusWord}</span>
-        </span>
-        {parts.length ? (
-          <span className="qm-mix" aria-label="Slot breakdown">
-            {parts.map((p) => (
-              <span key={p.key} className={`qm-mix-item s-${p.state}`}>{p.text}</span>
-            ))}
-          </span>
-        ) : null}
-      </div>
-      <div className="qm-acts">
-        <span className="qm-launch">{launch}</span>
-        {actions}
-      </div>
-    </div>
+    <span className="ql-used num" data-full={used >= limit || undefined} data-over={over ? "" : undefined}>
+      <b>{used}/{limit}</b>{" "}
+      <span className="qm-cap-word" data-free={!over && used < limit && free ? "" : undefined}>{word}</span>
+    </span>
   );
 }
 
-export function SlotsUnread({ loading, actions }: { loading: boolean; actions: ReactNode }) {
+export interface QueueRead {
+  v: FlowView;
+  slots: SlotUse;
+}
+
+export function QueueMap({ read, loading, full, actions }: { read: QueueRead | null; loading: boolean; full: boolean; actions: ReactNode }) {
+  const view = useSteady(useDispatch(useNow(AGE_TICK_MS)), PRESS_ONLY);
+  const ready = !!view && !!read && view.fx.view === read.v;
+  const rows = useMemo(() => ready ? occupants(view, read.v) : [], [ready, view, read]);
+  const counts = slotCounts(rows);
+  const over = read && read.slots.used > read.slots.limit;
   return (
-    <div className="qm">
-      <div className="qm-head">
+    <div className="qm" data-over={over ? "" : undefined} data-full={full ? "" : undefined}>
+      <div className="qm-head" title={read?.slots.label}>
         <div className="qm-head-main">
           <span className="qm-heading">Flow slots</span>{" "}
-          {loading ? <span className="qm-ph" aria-hidden="true" /> : <span className="qm-cap-word">unknown</span>}
+          {read ? <Used slots={read.slots} /> : loading ? <span className="qm-ph" aria-hidden="true" /> : <span className="qm-cap-word">unknown</span>}
+          {counts.length ? (
+            <span className="qm-mix" role="group" aria-label="Slot breakdown">
+              {counts.map((c) => (
+                <Fragment key={c.text}>
+                  <span className={`qm-mix-item s-${c.state}`}>{c.text}</span>{" "}
+                </Fragment>
+              ))}
+            </span>
+          ) : null}
         </div>
-        <div className="qm-acts">{actions}</div>
+        <div className="qm-acts">
+          {read ? <span className="qm-launch">{LAUNCH_WORD[read.slots.mode ?? "ask"]}</span> : null}
+          {actions}
+        </div>
       </div>
+      {ready ? <Slots read={read} rows={rows} view={view} /> : null}
     </div>
   );
 }
 
-export function QueueMap({ v, slots, full, actions }: { v: FlowView; slots: Slots; full: boolean; actions: ReactNode }) {
-  const view = useDispatch(useNow(AGE_TICK_MS));
+function Slots({ read: { v, slots }, rows, view }: { read: QueueRead; rows: Occupant[]; view: ProjectSource }) {
   const { inspect, current } = useInspector();
   const targetOf = useNodeTarget();
   const ctl = useFilterController();
   const jump = useAskJump(ctl?.announce);
   const [focus, setFocus] = usePaneMemory<string | null>(MAP_FOCUS, null);
-  const rows = useMemo(() => view && view.fx.view === v ? occupants(view, v) : [], [view, v]);
   const map = useMemo(() => releases(v), [v]);
   const selected = current?.kind === "ticket"
-    ? rows.find(r => r.thread === current.key)?.key ?? view?.fx.byThread.get(current.key)?.id
+    ? rows.find(r => r.thread === current.key)?.key ?? view.fx.byThread.get(current.key)?.id
     : current?.kind === "issue" ? map.nodes.get(refKey(current.key))?.id : null;
   useEffect(() => {
     if (selected) setFocus(selected);
@@ -152,10 +161,6 @@ export function QueueMap({ v, slots, full, actions }: { v: FlowView; slots: Slot
   const { best } = map;
   const chosen = picked ?? rows.find(r => refKey(r.id) === refKey(best?.id)) ?? firstSlot(rows);
   const card = chosen?.card;
-  const pill = card ? tilePr(card) : null;
-  const decision = view && card && isMergeGate(card)
-    ? decisionOf(card, pill, view.board.tree, pill?.tok && !pill.url ? boardPrUrl(view.board, { ...pill, tok: pill.tok }) : null)
-    : null;
   const ask = card && (isFail(card) || card.kind === "question")
     ? parseAsk({ ...card, text: card.text.split(/\r?\n\s*\r?\n/, 1)[0] ?? "" })
     : null;
@@ -163,13 +168,11 @@ export function QueueMap({ v, slots, full, actions }: { v: FlowView; slots: Slot
   const node = map.nodes.get(refKey(chosen?.id));
   const target = chosen?.thread ? { kind: "ticket", key: chosen.thread, worker: null } as const : node ? targetOf(node) : null;
   const root = trace && (trace !== node || map.up.has(refKey(trace.id)) || map.down.has(refKey(trace.id))) ? trace : best;
-  const over = slots.used > slots.limit;
   return (
-    <div className="qm" data-focus={picked ? "" : undefined} data-over={over ? "" : undefined} data-full={full ? "" : undefined}>
-      <Budget slots={slots} rows={rows} actions={actions} />
-      {chosen ? <SlotRack rows={rows} chosen={chosen} select={setFocus} limit={slots.limit} free={slots.free} /> : null}
+    <>
+      {chosen || slots.used || slots.free ? <SlotRack rows={rows} chosen={chosen} select={setFocus} slots={slots} /> : null}
       {chosen || root ? (
-        <div className="qm-focus-bar" data-same={root && root === node ? "" : undefined}>
+        <div className="qm-focus-bar" data-focus={picked ? "" : undefined} data-same={root && root === node && !card ? "" : undefined}>
           {chosen ? (
             <div className="qm-info" data-key={`decision:${chosen.key}`}>
               <div className="qm-text" key={chosen.key}>
@@ -180,13 +183,13 @@ export function QueueMap({ v, slots, full, actions }: { v: FlowView; slots: Slot
                 </div>
                 {target ? <button type="button" className="qm-title" onClick={e => inspect(target, e.currentTarget)}>{chosen.title}</button> : <strong>{chosen.title}</strong>}
                 {detail ? <p className="qm-detail">{detail}</p> : null}
-                {card ? <AskLink key={card.id} card={card} target={chosen.id} jump={jump} text={decision?.text} /> : null}
+                {card ? <AskLink key={card.id} card={card} target={chosen.id} jump={jump} text={chosen.decision?.text} /> : null}
               </div>
             </div>
           ) : null}
           {root ? <QueuePath map={map} root={root} select={setFocus} pinned={!!trace} inSlot={root === node} /> : null}
         </div>
       ) : null}
-    </div>
+    </>
   );
 }

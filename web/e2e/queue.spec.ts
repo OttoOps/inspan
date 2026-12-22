@@ -234,7 +234,7 @@ test("switches to Queue by tab, digit, g key and hash", async ({ page }) => {
   await expect(pane(page, "graph").locator(".gnode")).toHaveCount(3);
 });
 
-test("fills and frees only the changed flow slot, with no motion on refresh or reduced motion", async ({ page }) => {
+test("moves only a newly taken flow slot, with no motion on a refresh, a freed slot or reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.addInitScript(() => {
     const animate = Element.prototype.animate;
@@ -249,6 +249,7 @@ test("fills and frees only the changed flow slot, with no motion on refresh or r
   await page.goto("#queue");
   const cells = page.locator(".qm-cell");
   const moves = () => page.evaluate(() => document.documentElement.dataset.slotMoves?.trim() ?? "");
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await expect(cells).toHaveCount(1);
   await expect(page.locator(".ql-used")).toHaveText("1/2 1 free");
   expect(await moves()).toBe("");
@@ -267,9 +268,11 @@ test("fills and frees only the changed flow slot, with no motion on refresh or r
   await expect.poll(moves).toBe("acme/widgets#9");
   await set(2);
   await set(1);
+  await frames();
   expect(await moves()).toBe("acme/widgets#9");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await set(2);
+  await frames();
   expect(await moves()).toBe("acme/widgets#9");
 });
 

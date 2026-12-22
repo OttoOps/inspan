@@ -894,10 +894,13 @@ above its panels. They fit the first screen at every window size, phone
 included, however many issues, initiatives or runs the board holds:
 
 - **Flow slots.** The heading reads used/limit, then "full", "N free" or
-  "N over", and counts the tickets by state. Under it, each ticket that holds
-  a slot is a tile with its state, its age and, on a wide screen, its title.
+  "N over", and counts the tickets by state. "0 free" below the limit means
+  the ticket cap or the execution slots are full. Under it, each ticket that
+  holds a slot is a tile with its state, its age and, on a wide screen, its
+  title. The age of an idle ticket counts from its last progress.
   Blocked tickets and the ones that need you come first, then the ones idle
-  past the stall threshold, and dashed tiles stand for free slots. Press a
+  past the stall threshold, and dashed tiles stand for free slots. A slot
+  whose ticket the page cannot name yet counts under "N more in use". Press a
   tile and the line below names the ticket, says what it asks of you with a
   link to that decision, and lists the issues it holds up. Until you press
   one, the line shows the issue that unblocks the most.
@@ -915,7 +918,8 @@ included, however many issues, initiatives or runs the board holds:
   time. An issue held by a paused or cancelled run, or a stalled run member,
   is passed over, and with launch off the summary says nothing starts on its
   own. When the Flow queue's first row already marks this issue as next, the
-  summary leaves it to that row and keeps it for screen readers. With
+  summary leaves it to that row and keeps it for screen readers. A next issue
+  further down the queue is named in both. With
   nothing ready, it says why:
   every ready issue is held by a flow run (marked Paused when paused runs
   hold them all, Held otherwise), every issue waits on other work
@@ -938,7 +942,10 @@ included, however many issues, initiatives or runs the board holds:
   opens the Blocked by dependency column and moves focus to its heading, and
   the open flow runs, a button that moves focus to Flow runs. While the filter
   is on, the waiting count reads visible/total, as the column does. A count
-  with nothing to go to is plain text.
+  with nothing to go to is plain text. On a wide screen, the waiting count
+  stays out while the next issue is named only in its row and four or fewer
+  issues are ready, because the Blocked by dependency column then starts just
+  below.
 - **Dependencies** and **Routing,** which move focus to the Dependency graph
   and open Launch routing.
 
@@ -956,9 +963,13 @@ could not be read and inspan served its last good read, `unconfigured` with
 no flow queue, `disabled`, `manual` when launch is off, `empty` or `ready`.
 They carry `data-refreshing` while a read runs over shown results.
 
+After a good read, a stale or failed one keeps the two columns side by side
+and marks the flow slots unknown: the tiles, the free slots and the limits
+give no numbers until the next good read.
+
 A refresh never moves what you are about to press. While a pointer is down
-on a queue row, the next issue, its launch card button, the bottleneck button,
-the Flow queue's Refresh or a graph issue, or keyboard focus is on a queue
+on a queue row, a button in the summary, such as a slot tile or Plan work,
+the Flow queue's limits line or Refresh, or a graph issue, or keyboard focus is on a queue
 row, the next issue or a graph issue, Queue & Graph keeps showing
 the read it had and takes in the new one when the pointer lifts or focus
 moves on. In All issues, an issue that leaves the new read leaves the graph
@@ -4569,7 +4580,8 @@ a skip, raises a card or launches anything.
 
 - The heading counts the ready issues and shows the flow slots free now,
   such as "1 of 3 free". A closed line above the list gives each limit as
-  used/limit, such as "Flow 2/3 · Tickets 4/30 · Exec 6/40". Open it for the
+  used/limit, such as "Flow 2/3 · Tickets 4/30 · Exec 6/40", or reads "Limits
+  from the last read" while the newest read is stale or failed. Open it for the
   slots in words, "1 of 3 flow slots free · launch: ask", the tickets that
   hold them, which limit holds the queue
   when it is not the flow limit itself (the ticket cap or execution slots,
