@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use inspan::board_update::{Launcher, UpdateJob, UpdateProgress, UpdateStage, Updater, read_progress, write_progress};
+use inspan::config::Config;
 use serde_json::{Value, json};
 
 use crate::board::{Srv, next_state, start};
@@ -91,6 +92,8 @@ fn progress_at(stage: UpdateStage, at: jiff::Timestamp, error: Option<&str>) -> 
         error: error.map(String::from),
         note: None,
         at: at.to_string(),
+        automatic: false,
+        notes: None,
     }
 }
 
@@ -146,6 +149,54 @@ async fn the_progress_is_served_across_the_restart() {
     let p = shown(&restarted).await;
     assert_eq!((p["stage"].as_str(), p["to"].as_str()), (Some("done"), Some("9.9.9")), "{p}");
     assert_eq!(launcher.jobs().len(), 1);
+}
+
+async fn ready(s: &Srv, body: Value) -> (u16, Value) {
+    let r = s.http.post(format!("{}/update/ready", s.base)).json(&body).send().await.unwrap();
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn an_automatic_update_asks_the_service_before_it_restarts_it() {
+    let s = start(H::build(Vec::new(), Config::from_value(json!({"autoUpdate": true})).unwrap())).await;
+    let dir = state_dir(&s.h);
+    with_updater(&s.h, dir.clone(), Arc::new(FakeLauncher::default()));
+    let _lock = hold_lock(&dir);
+    let mut p = progress_at(UpdateStage::Waiting, jiff::Timestamp::now(), None);
+    write_progress(&dir, &p).unwrap();
+    assert_eq!(ready(&s, json!({})).await.0, 400);
+    assert_eq!(ready(&s, json!({"id": "earlier"})).await.0, 409, "an update the user started never asks");
+    p.automatic = true;
+    write_progress(&dir, &p).unwrap();
+    assert_eq!(ready(&s, json!({"id": "another"})).await.0, 409);
+    let proxied = s
+        .http
+        .post(format!("{}/update/ready", s.base))
+        .header("X-Forwarded-For", "203.0.113.7")
+        .json(&json!({"id": "earlier"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(proxied.status(), 403);
+
+    let call = s.h.app.drain.admit().unwrap();
+    assert_eq!(ready(&s, json!({"id": "earlier"})).await, (200, json!({"answer": "wait"})));
+    assert!(!s.h.app.drain.draining(), "a wait keeps accepting calls");
+    drop(call);
+    assert_eq!(ready(&s, json!({"id": "earlier"})).await, (200, json!({"answer": "go"})));
+    assert!(s.h.app.drain.admit().is_none(), "no call starts between the answer and the restart");
+}
+
+#[tokio::test]
+async fn the_record_of_an_automatic_update_says_so_and_links_its_release_notes() {
+    let s = board(Arc::new(FakeLauncher::default())).await;
+    let mut p = progress_at(UpdateStage::Done, jiff::Timestamp::now(), None);
+    p.automatic = true;
+    std::fs::create_dir_all(state_dir(&s.h)).unwrap();
+    write_progress(&state_dir(&s.h), &p).unwrap();
+    let shown = shown(&s).await;
+    assert_eq!(shown["automatic"], true, "{shown}");
+    assert!(shown["notes"].as_str().is_some_and(|n| n.ends_with("/releases/tag/v9.9.9")), "{shown}");
 }
 
 #[tokio::test]

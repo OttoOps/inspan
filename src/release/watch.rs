@@ -21,7 +21,11 @@ pub fn spawn(wf: Arc<Wf>, dir: PathBuf) {
     }
     let Ok(releases) = releases_url() else { return };
     let stream = (releases == RELEASES).then_some(STREAM);
-    tokio::spawn(async move { watch(&wf, &dir, &releases, stream).await });
+    tokio::spawn(async move { follow(&wf, &dir, &releases, stream).await });
+}
+
+pub(crate) async fn follow(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {
+    tokio::join!(watch(wf, dir, releases, stream), wf.install_releases());
 }
 
 async fn watch(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {
@@ -91,7 +95,7 @@ async fn run(wf: &Wf, dir: &Path, releases: &str, stream: Option<&str>) {
                     announced = Some(v.clone());
                     tracing::info!(latest = %v, "a newer inspan release is out; run `inspan update`");
                 }
-                wf.set_release(v);
+                wf.release_found(v);
                 retry = Duration::from_secs(30);
                 pending = published && unchanged;
                 due = Instant::now() + if pending { retry } else { SERVICE_EVERY };

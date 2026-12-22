@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { BoardApi } from "../api/board";
@@ -12,7 +12,7 @@ import { BoardStoreProvider } from "../store/react";
 import { VoiceProvider } from "../voice/Voice";
 import { PlanContext, type PlanApi } from "../panes/PlanWork";
 import { memoryStorage, renderWithStore } from "./harness";
-import { callsLine, driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, updateProgress, updateRefusal } from "./service";
+import { callsLine, driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, UPDATE_SEEN_KEY, updateProgress, updateRefusal } from "./service";
 import { AUTO_RELOAD_RETRY_MS, DriftButton, UPDATE_POLL_MS, UpdateButton } from "./ServicePops";
 
 const service = boardState().service;
@@ -137,6 +137,7 @@ const progress = (patch: Partial<UpdateProgress> = {}): UpdateProgress => ({
   error: null,
   note: null,
   at: "2026-12-10T10:00:00Z",
+  automatic: false,
   ...patch,
 });
 
@@ -518,6 +519,139 @@ describe("Update now", () => {
     const { emit } = renderPops();
     await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
     expect(screen.getByRole("button", { name: "Updating to 0.36.0" })).toBeInTheDocument();
+  });
+});
+
+describe("Automatic updates", () => {
+  const auto = (patch: Partial<UpdateProgress> = {}) => progress({ automatic: true, notes: offer.notes, ...patch });
+  const waiting = { ...offer, automatic: { state: "waiting" } };
+  const group = () => screen.getByRole("group", { name: "inspan update" });
+
+  it("shows a release that waits for running calls, even when it was hidden, with a live count", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTimeAsync(ms) });
+    let calls = 2;
+    const updateRestart = vi.fn(async () => ({ calls, drainSecs: 40 }));
+    const { emit } = renderPops(memoryStorage({ [UPDATE_HIDDEN_KEY]: "0.36.0" }), { updateRestart });
+    await emit({ update: waiting, restart: { calls: 2, drainSecs: 40 } });
+    expect(screen.getAllByRole("status").some((s) => s.textContent?.includes("installs by itself once no tool calls are running"))).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Waiting to update to 0.36.0" }));
+    expect(group()).toHaveTextContent("It installs by itself once no tool calls are running, and the service restarts.");
+    expect(group()).toHaveTextContent("2 tool calls are running.");
+    expect(within(group()).queryByRole("button", { name: "Hide until the next release" })).toBeNull();
+    calls = 1;
+    await act(() => vi.advanceTimersByTimeAsync(UPDATE_POLL_MS));
+    expect(group()).toHaveTextContent("1 tool call is running.");
+    await emit({ update: { ...offer, automatic: null } });
+    expect(screen.queryByRole("button", { name: /0\.36\.0/ })).toBeNull();
+  });
+
+  it("starts a waiting release at once on Update now", async () => {
+    const user = userEvent.setup();
+    const startUpdate = vi.fn(async () => ({ progress: progress() }));
+    const { emit } = renderPops(memoryStorage(), { startUpdate });
+    await emit({ update: waiting });
+    await user.click(screen.getByRole("button", { name: "Waiting to update to 0.36.0" }));
+    await user.click(within(group()).getByRole("button", { name: "Update now" }));
+    await user.click(within(group()).getByRole("button", { name: "Update and restart" }));
+    expect(startUpdate).toHaveBeenCalledTimes(1);
+    expect(group()).toHaveTextContent("Starting the update to 0.36.0.");
+  });
+
+  it("follows a downloaded release that waits for calls, and lets the user stop the wait", async () => {
+    const user = userEvent.setup();
+    const startUpdate = vi.fn(async () => ({ progress: auto({ stage: "waiting" }) }));
+    const updateRestart = vi.fn(async () => ({ calls: 1, drainSecs: 40 }));
+    const { emit } = renderPops(memoryStorage(), { startUpdate, updateRestart });
+    await emit({ update: { ...offer, progress: auto({ stage: "waiting" }) }, restart: { calls: 1, drainSecs: 40 } });
+    await user.click(screen.getByRole("button", { name: "Waiting to update to 0.36.0" }));
+    expect(group()).toHaveTextContent("Inspan is updating itself to 0.36.0.");
+    expect(within(group()).getByText("Wait for tool calls")).toHaveAttribute("aria-current", "step");
+    expect(group()).toHaveTextContent("Inspan 0.36.0 is downloaded. It installs once no tool calls are running.");
+    expect(group()).toHaveTextContent("1 tool call is running.");
+    await user.click(within(group()).getByRole("button", { name: "Update now" }));
+    expect(group()).toHaveTextContent("1 tool call is running. It gets up to 40 seconds to finish.");
+    await user.click(within(group()).getByRole("button", { name: "Update and restart" }));
+    await emit({ update: { ...offer, progress: auto({ stage: "restarting", at: "2026-12-10T10:01:00Z" }) } });
+    expect(group()).toHaveTextContent("Restarting the service on 0.36.0.");
+  });
+
+  it("returns to the offer when the update was cancelled", async () => {
+    const { emit } = renderPops();
+    await emit({ update: { ...offer, progress: auto({ stage: "waiting" }) } });
+    await emit({ update: { ...offer, progress: auto({ stage: "cancelled", note: "automatic updates were turned off" }) } });
+    expect(screen.getByRole("button", { name: "Update to 0.36.0" })).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ state: "tried" }, "Inspan already tried 0.36.0 once, so it won't install it by itself again."],
+    [{ state: "unavailable", reason: "it was built from a checkout" }, "Inspan can't install releases by itself here: it was built from a checkout."],
+  ])("keeps the offer and says why it does not install by itself: %o", async (automatic, line) => {
+    const user = userEvent.setup();
+    const { emit } = renderPops();
+    await emit({ update: { ...offer, automatic } });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    expect(group()).toHaveTextContent(line);
+    expect(within(group()).getByRole("button", { name: "Update now" })).toBeInTheDocument();
+    expect(within(group()).getByRole("button", { name: "Hide until the next release" })).toBeInTheDocument();
+  });
+
+  it("says once which version it installed unattended, with its release notes", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage({ [UPDATE_HIDDEN_KEY]: "0.36.0" });
+    const update = { current: "0.36.0", latest: "0.36.0", available: false, progress: auto({ stage: "done" }) };
+    const first = renderPops(storage);
+    await first.emit({ version: "0.36.0", update });
+    await user.click(screen.getByRole("button", { name: "Updated to 0.36.0" }));
+    expect(within(group()).getByRole("heading", { name: "Inspan updated itself to 0.36.0" })).toBeInTheDocument();
+    expect(group()).toHaveTextContent("It ran 0.35.0 before.");
+    expect(within(group()).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", offer.notes);
+    await user.click(within(group()).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("button", { name: "Updated to 0.36.0" })).toBeNull();
+    expect(storage.data.get(UPDATE_SEEN_KEY)).toBe("u1");
+    cleanup();
+    const { emit } = renderPops(storage);
+    await emit({ version: "0.36.0", update });
+    expect(screen.queryByRole("button", { name: "Updated to 0.36.0" })).toBeNull();
+  });
+
+  it("says nothing about an update the user started, or one the service no longer runs", async () => {
+    const { emit } = renderPops();
+    await emit({ version: "0.36.0", update: { progress: progress({ stage: "done" }) } });
+    expect(screen.queryByRole("button", { name: /Updated to/ })).toBeNull();
+    await emit({ version: "0.36.0", update: { progress: auto({ stage: "done", to: "0.35.9" }) } });
+    expect(screen.queryByRole("button", { name: /Updated to/ })).toBeNull();
+  });
+
+  it("shows an unattended failure to a page opened later, even for a hidden release, until it is closed", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage({ [UPDATE_HIDDEN_KEY]: "0.36.0" });
+    const { emit } = renderPops(storage);
+    const update = { ...offer, automatic: { state: "tried" }, progress: auto({ stage: "failed", error: "it did not start. Rolled back to 0.35.0" }) };
+    await emit({ update });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0 failed" }));
+    expect(group()).toHaveTextContent("The automatic update failed: it did not start. Rolled back to 0.35.0. Inspan 0.35.0 keeps running.");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: /0\.36\.0/ })).toBeNull();
+    await emit({ update });
+    expect(screen.queryByRole("button", { name: /0\.36\.0/ })).toBeNull();
+  });
+
+  it("gives an unattended failure up for the next release that installs by itself", async () => {
+    const { emit } = renderPops();
+    const failure = auto({ stage: "failed", error: "it did not start" });
+    await emit({ update: { ...offer, automatic: { state: "tried" }, progress: failure } });
+    expect(screen.getByRole("button", { name: "Update to 0.36.0 failed" })).toBeInTheDocument();
+    await emit({ update: { ...offer, latest: "0.37.0", automatic: { state: "waiting" }, progress: failure } });
+    expect(screen.getByRole("button", { name: "Waiting to update to 0.37.0" })).toBeInTheDocument();
+  });
+
+  it("reloads an older page while a later update waits", async () => {
+    const { emit, reload } = renderPops();
+    await emit({ update: null });
+    await emit({ version: "0.36.0", update: { ...offer, latest: "0.37.0", progress: auto({ stage: "waiting", from: "0.36.0", to: "0.37.0" }) } });
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 

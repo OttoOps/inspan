@@ -1,3 +1,4 @@
+import type { AutoUpdate } from "../api/generated/AutoUpdate";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { RestartView } from "../api/generated/RestartView";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
@@ -5,6 +6,7 @@ import type { UpdateStage } from "../api/generated/UpdateStage";
 
 export const UPDATE_HIDDEN_KEY = "t3board.update.hidden";
 export const UPDATE_RELOADED_KEY = "t3board.update.reloaded";
+export const UPDATE_SEEN_KEY = "t3board.update.seen";
 
 export interface SessionStore {
   getItem(key: string): string | null;
@@ -61,6 +63,30 @@ export interface UpdateOffer {
   latest: string;
   command: string;
   notes: string | null;
+  automatic: AutoUpdate | null;
+}
+
+const link = (v: JsonValue | undefined): string | null => {
+  const url = str(v);
+  return url && /^https?:\/\//.test(url) ? url : null;
+};
+
+function automatic(v: JsonValue | undefined): AutoUpdate | null {
+  const a = obj(v);
+  switch (a?.state) {
+    case "ready":
+    case "waiting":
+    case "tried":
+      return { state: a.state };
+    case "unavailable":
+      return { state: "unavailable", reason: str(a.reason) ?? "" };
+    default:
+      return null;
+  }
+}
+
+export function installsItself(offer: UpdateOffer): boolean {
+  return offer.automatic?.state === "ready" || offer.automatic?.state === "waiting";
 }
 
 export type UpdateView = { kind: "reload"; version: string } | ({ kind: "offer" } & UpdateOffer);
@@ -69,25 +95,36 @@ export function updateView(update: JsonValue | undefined, running: string | null
   if (running && page && running !== page) return { kind: "reload", version: running };
   const u = obj(update);
   const latest = str(u?.latest);
-  if (!u || u.available !== true || !latest || latest === hidden) return null;
-  const notes = str(u.notes);
-  return {
-    kind: "offer",
+  if (!u || u.available !== true || !latest) return null;
+  const offer: UpdateOffer = {
     current: str(u.current) ?? "",
     latest,
     command: str(u.command) ?? "inspan update",
-    notes: notes && /^https?:\/\//.test(notes) ? notes : null,
+    notes: link(u.notes),
+    automatic: automatic(u.automatic),
   };
+  return latest === hidden && !installsItself(offer) ? null : { kind: "offer", ...offer };
 }
 
-const STAGES: readonly string[] = ["started", "downloading", "restarting", "done", "failed"] satisfies UpdateStage[];
+const STAGES: readonly string[] = ["started", "downloading", "waiting", "restarting", "done", "failed", "cancelled"] satisfies UpdateStage[];
 
 function progress(v: JsonValue | undefined): UpdateProgress | null {
   const p = obj(v);
   const id = str(p?.id);
   const stage = str(p?.stage);
   if (!p || !id || !stage || !STAGES.includes(stage)) return null;
-  return { id, stage: stage as UpdateStage, from: str(p.from) ?? "", to: str(p.to), error: str(p.error), note: str(p.note), at: str(p.at) ?? "" };
+  const notes = link(p.notes);
+  return {
+    id,
+    stage: stage as UpdateStage,
+    from: str(p.from) ?? "",
+    to: str(p.to),
+    error: str(p.error),
+    note: str(p.note),
+    at: str(p.at) ?? "",
+    automatic: p.automatic === true,
+    ...(notes ? { notes } : {}),
+  };
 }
 
 export function updateProgress(update: JsonValue | undefined): UpdateProgress | null {
@@ -95,15 +132,26 @@ export function updateProgress(update: JsonValue | undefined): UpdateProgress | 
 }
 
 export function updateFinished(p: UpdateProgress): boolean {
-  return p.stage === "done" || p.stage === "failed";
+  return p.stage === "done" || p.stage === "failed" || p.stage === "cancelled";
+}
+
+export function unattendedResult(p: UpdateProgress | null, running: string | null, seen: string): UpdateProgress | null {
+  if (!p?.automatic || p.id === seen) return null;
+  if (p.stage === "done") return p.to === running ? p : null;
+  return p.stage === "failed" && p.from === running ? p : null;
+}
+
+export function runningCalls(restart: RestartView | null | undefined): string | null {
+  const calls = restart?.calls ?? 0;
+  return calls < 1 ? null : `${calls} tool ${calls === 1 ? "call is" : "calls are"} running.`;
 }
 
 export function callsLine(restart: RestartView | null | undefined): string | null {
   const calls = restart?.calls ?? 0;
   const secs = restart?.drainSecs;
-  if (calls < 1 || secs === undefined) return null;
+  const running = runningCalls(restart);
+  if (!running || secs === undefined) return null;
   const one = calls === 1;
-  const running = `${calls} tool ${one ? "call is" : "calls are"} running.`;
   if (secs === null) return `${running} The restart will interrupt ${one ? "it" : "them"}.`;
   return `${running} ${one ? "It gets" : "They get"} up to ${secs} ${secs === 1 ? "second" : "seconds"} to finish.`;
 }

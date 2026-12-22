@@ -79,9 +79,9 @@ impl Env {
     }
 }
 
-fn fake_archive(dir: &Path, script: &str, unit: Option<&str>) -> (String, Vec<u8>) {
+fn fake_archive(dir: &Path, version: &str, script: &str, unit: Option<&str>) -> (String, Vec<u8>) {
     let target = TARGET.expect("a release target");
-    let v = Version::parse(NEW).unwrap();
+    let v = Version::parse(version).unwrap();
     let stem = archive_stem(&v, target);
     let inner = dir.join("pack").join(&stem);
     std::fs::create_dir_all(&inner).unwrap();
@@ -112,7 +112,7 @@ async fn serve_release(script: &str, unit: Option<&str>, corrupt: bool, bin_dir:
 
 async fn serve_release_as(script: &str, unit: Option<&str>, corrupt: bool, bin_dir: &str, bin_name: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
-    let (name, archive) = fake_archive(dir.path(), script, unit);
+    let (name, archive) = fake_archive(dir.path(), NEW, script, unit);
     let sum = if corrupt { "0".repeat(64) } else { hex(&archive) };
     let sums = format!("{sum}  {name}\n{}  other.zip\n", "f".repeat(64));
     let app = Router::new()
@@ -405,6 +405,8 @@ fn board_started(env: &Env, id: &str) {
         error: None,
         note: None,
         at: jiff::Timestamp::now().to_string(),
+        automatic: false,
+        notes: None,
     };
     inspan::board_update::write_progress(&env.state(), &p).unwrap();
 }
@@ -487,6 +489,7 @@ async fn a_board_update_that_starts_after_the_board_gave_up_on_it_does_nothing()
 #[cfg(target_os = "linux")]
 mod service {
     use super::*;
+    use inspan::board_update::UpdateStage;
     use std::time::{Duration, Instant};
 
     const SHIPPED_UNIT: &str = include_str!("../../deploy/inspan.service");
@@ -1527,6 +1530,264 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 "#;
+
+    const BAD: &str = "9.9.8";
+
+    #[derive(Default)]
+    struct Shelf {
+        latest: String,
+        files: std::collections::HashMap<(String, String), Vec<u8>>,
+        paused: bool,
+    }
+
+    #[derive(Clone, Default)]
+    struct Releases(std::sync::Arc<std::sync::Mutex<Shelf>>);
+
+    impl Releases {
+        fn shelf(&self) -> std::sync::MutexGuard<'_, Shelf> {
+            self.0.lock().unwrap()
+        }
+
+        fn publish(&self, dir: &Path, version: &str, script: &str) {
+            let (name, archive) = fake_archive(dir, version, script, None);
+            let sums = format!("{}  {name}\n", hex(&archive));
+            let mut shelf = self.shelf();
+            shelf.latest = format!("v{version}");
+            shelf.files.insert((format!("v{version}"), name), archive);
+            shelf.files.insert((format!("v{version}"), "SHA256SUMS".into()), sums.into_bytes());
+        }
+
+        fn pause_downloads(&self, paused: bool) {
+            self.shelf().paused = paused;
+        }
+
+        async fn serve(&self) -> String {
+            let (latest, files) = (self.clone(), self.clone());
+            let app = Router::new()
+                .route(
+                    "/releases/latest",
+                    get(move || {
+                        let to = format!("/releases/tag/{}", latest.shelf().latest);
+                        async move { (StatusCode::FOUND, [(header::LOCATION, to)]) }
+                    }),
+                )
+                .route(
+                    "/releases/download/{tag}/{file}",
+                    get(move |UrlPath(asked): UrlPath<(String, String)>| async move {
+                        while files.shelf().paused {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                        files.shelf().files.get(&asked).cloned().ok_or(StatusCode::NOT_FOUND)
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://127.0.0.1:{}/releases", listener.local_addr().unwrap().port());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            url
+        }
+    }
+
+    async fn publishing(version: &str, script: &str) -> (Env, Releases) {
+        let dir = tempfile::tempdir().unwrap();
+        let releases = Releases::default();
+        releases.publish(dir.path(), version, script);
+        let url = releases.serve().await;
+        let path = dir.path().join("path");
+        std::fs::create_dir_all(&path).unwrap();
+        for tool in ["tar", "gzip"] {
+            std::os::unix::fs::symlink(which(tool), path.join(tool)).unwrap();
+        }
+        let python = Command::new("python3")
+            .args(["-c", "import os, sys; print(os.path.realpath(sys.executable))"])
+            .output()
+            .unwrap();
+        std::os::unix::fs::symlink(text(&python).trim(), path.join("python3")).unwrap();
+        let bin = dir.path().join(".local/bin/inspan");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        inspan::fake::copy_executable(Path::new(env!("CARGO_BIN_EXE_inspan")), &bin);
+        (Env { dir, bin, url }, releases)
+    }
+
+    async fn self_updating(version: &str, script: &str) -> (Service, Releases) {
+        let (env, releases) = publishing(version, script).await;
+        let svc = fake_systemd(env, "inspan.service");
+        let (home, fake, path) = (svc.env.dir.path().display(), svc.fake(), svc.env.path());
+        let fake = fake.display();
+        inspan::fake::write_executable(
+            &svc.fake().join("service"),
+            &format!(
+                "#!/bin/sh\nexec /usr/bin/env -i HOME='{home}' PATH='{}' T3CODE_HOME='{home}' INSPAN_T3_BIN='{home}/no-t3' \
+                 INSPAN_CONFIG='{home}/config.json' INSPAN_RELEASES_URL='{}' RUST_LOG=info \
+                 '{home}/.local/bin/inspan' serve --no-watcher --port {} --state-dir '{home}/state'\n",
+                path.display(),
+                svc.env.url,
+                svc.port
+            ),
+        );
+        inspan::fake::write_executable(
+            &path.join("systemd-run"),
+            &format!(
+                r#"#!/bin/sh
+setsid=$(PATH=/usr/bin:/bin command -v setsid)
+echo "$*" >> '{fake}/runs'
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --setenv=*) export "${{1#--setenv=}}" ;;
+    --) shift; break ;;
+  esac
+  shift
+done
+"$setsid" "$@" >> '{fake}/update-log' 2>&1 < /dev/null &
+"#
+            ),
+        );
+        svc.configure(serde_json::json!({"autoUpdate": true, "cpuBudgetMs": 60000}));
+        svc.restart();
+        svc.expect_started();
+        (svc, releases)
+    }
+
+    impl Service {
+        fn configure(&self, config: serde_json::Value) {
+            std::fs::write(self.env.dir.path().join("config.json"), config.to_string()).unwrap();
+        }
+
+        fn runs(&self) -> usize {
+            std::fs::read_to_string(self.fake().join("runs")).unwrap_or_default().lines().count()
+        }
+
+        fn progress(&self) -> Option<inspan::board_update::UpdateProgress> {
+            inspan::board_update::read_progress(&self.env.state())
+        }
+
+        fn tried(&self, version: &str) -> bool {
+            inspan::auto_update::was_tried(&self.env.state(), &Version::parse(version).unwrap()).unwrap()
+        }
+
+        async fn until(&self, what: &str, done: impl Fn(&Service) -> bool) {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !tokio::task::block_in_place(|| done(self)) {
+                let log = |f: &str| std::fs::read_to_string(self.fake().join(f)).unwrap_or_default();
+                assert!(
+                    Instant::now() < deadline,
+                    "{what}: {:?}\n{}\n{}",
+                    self.progress(),
+                    log("update-log"),
+                    log("log")
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+
+        async fn until_stage(&self, stage: UpdateStage) {
+            self.until(&format!("{stage:?}"), |s| s.progress().is_some_and(|p| p.stage == stage)).await;
+        }
+
+        async fn until_shown(&self, state: &str) {
+            self.until(state, |s| health(s.port).is_some_and(|h| h["update"]["automatic"]["state"] == state)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_release_installs_itself_and_lets_calls_that_started_during_the_download_finish() {
+        let (svc, releases) = self_updating(NEW, STUB).await;
+        releases.pause_downloads(true);
+        svc.until_stage(UpdateStage::Downloading).await;
+        let url = format!("http://127.0.0.1:{}/mcp", svc.port);
+        let call = tokio::spawn(async move {
+            let code = "async () => { const t = Date.now(); while (Date.now() - t < 6000); return 'finished' }";
+            let body = serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "execute", "arguments": {"code": code}}
+            });
+            reqwest::Client::new().post(url).json(&body).send().await.unwrap().text().await.unwrap()
+        });
+        svc.until("the call runs", |s| health(s.port).is_some_and(|h| h["runs"]["calls"] == 1)).await;
+        releases.pause_downloads(false);
+        svc.until_stage(UpdateStage::Waiting).await;
+        assert!(!call.is_finished(), "the update waits for the call");
+        assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        let answer = call.await.unwrap();
+        assert!(answer.contains("finished"), "the restart did not end the call: {answer}");
+        svc.until_stage(UpdateStage::Done).await;
+        assert_eq!(healthz(svc.port).as_deref(), Some(NEW));
+        let p = svc.progress().unwrap();
+        assert_eq!((p.to.as_deref(), p.automatic), (Some(NEW), true), "{p:?}");
+        assert_eq!(svc.runs(), 1);
+        let runs = std::fs::read_to_string(svc.fake().join("runs")).unwrap();
+        assert!(runs.contains("started by the service (autoUpdate)"), "{runs}");
+        let log = std::fs::read_to_string(svc.fake().join("log")).unwrap();
+        assert!(log.contains("started an automatic update"), "{log}");
+        assert!(svc.tried(NEW));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_release_that_rolls_back_gets_one_automatic_attempt_and_the_next_one_installs() {
+        let (svc, releases) = self_updating(BAD, &CRASHES.replace(NEW, BAD)).await;
+        svc.until_stage(UpdateStage::Failed).await;
+        let p = svc.progress().unwrap();
+        assert!(p.error.as_deref().unwrap_or_default().contains("Rolled back to"), "{p:?}");
+        svc.until_shown("tried").await;
+        svc.restart();
+        svc.expect_started();
+        svc.until_shown("tried").await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(svc.runs(), 1, "a release that rolled back is not tried again");
+        let next = tempfile::tempdir().unwrap();
+        releases.publish(next.path(), NEW, STUB);
+        svc.restart();
+        svc.until("the next release", |s| healthz(s.port).as_deref() == Some(NEW)).await;
+        assert_eq!(svc.runs(), 2);
+        svc.until_stage(UpdateStage::Done).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_record_names_the_release_an_update_found_when_a_newer_one_came_out() {
+        let (svc, releases) = self_updating(BAD, STUB).await;
+        std::fs::write(svc.fake().join("hide-pid"), "").unwrap();
+        let next = tempfile::tempdir().unwrap();
+        releases.publish(next.path(), NEW, STUB);
+        std::fs::write(inspan::auto_update::tried_path(&svc.env.state()), format!("{{\"tried\":[\"{BAD}\"]}}"))
+            .unwrap();
+        board_started(&svc.env, "a1");
+        let mut p = recorded(&svc.env);
+        (p.to, p.automatic) = (Some(BAD.into()), true);
+        inspan::board_update::write_progress(&svc.env.state(), &p).unwrap();
+        let args = ["update", "--port", &svc.port.to_string(), "--progress", "a1"];
+        let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
+        assert!(!out.status.success(), "{}", text(&out));
+        assert_eq!(recorded(&svc.env).stage, UpdateStage::Failed);
+        assert!(svc.tried(NEW) && !svc.tried(BAD), "the update tried {NEW}, not the {BAD} the service saw");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn going_back_by_hand_keeps_the_release_left_behind_from_installing_itself_again() {
+        let (env, _releases) = publishing("0.0.1", &reports("0.0.1")).await;
+        let args = ["update", "--no-restart", "--port", "9", "--version", "v0.0.1"];
+        let out = tokio::task::block_in_place(|| env.inspan(&args));
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(inspan::auto_update::was_tried(&env.state(), &Version::current()).unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn turning_the_setting_off_during_the_download_installs_nothing() {
+        let (svc, releases) = self_updating(NEW, STUB).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        releases.pause_downloads(true);
+        svc.until_stage(UpdateStage::Downloading).await;
+        svc.configure(serde_json::json!({"autoUpdate": false}));
+        let path = svc.env.dir.path().join("config.json");
+        let reload = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{}/reload", svc.port))
+            .json(&serde_json::json!({"path": path}))
+            .send();
+        assert!(reload.await.unwrap().status().is_success());
+        releases.pause_downloads(false);
+        svc.until_stage(UpdateStage::Cancelled).await;
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        assert!(!svc.tried(NEW), "a cancelled update is tried again once the setting is back on");
+    }
 }
 
 async fn up_to_date_update(prepare: fn(&Path)) -> Output {

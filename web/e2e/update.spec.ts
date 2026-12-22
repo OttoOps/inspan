@@ -17,6 +17,7 @@ const progress = (stage: string, patch: Record<string, unknown> = {}) => ({
   error: null,
   note: null,
   at: "2026-12-10T10:00:00Z",
+  automatic: false,
   ...patch,
 });
 
@@ -85,11 +86,11 @@ class FakeService {
 
 let violations: (() => Promise<string[]>) | null = null;
 
-async function open(page: Page, svc = new FakeService(), url = "./") {
+async function open(page: Page, svc = new FakeService(), url = "./", shows = "Update to 0.36.0") {
   violations = await watchCsp(page);
   await svc.serve(page, url === REMOTE);
   await page.goto(url);
-  await expect(page.getByRole("button", { name: "Update to 0.36.0" })).toBeVisible();
+  await expect(page.getByRole("button", { name: shows })).toBeVisible();
   return svc;
 }
 
@@ -255,3 +256,35 @@ test("the update button never shows once the board needs a sign-in", async ({ pa
   await expect(page.getByRole("button", { name: /Update now|Update to|Updating to|Reload for/ })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "inspan update" })).toHaveCount(0);
 });
+
+for (const theme of ["dark", "light"] as const) {
+  test(`a release that installs itself shows its wait, then the version it installed, AA in ${theme}`, async ({ page }) => {
+    await page.addInitScript((t: string) => localStorage.setItem("t3board.theme", t), theme);
+    const svc = new FakeService();
+    svc.restart = { calls: 2, drainSecs: 40 };
+    svc.update = { ...OFFER, automatic: { state: "waiting" } };
+    await open(page, svc, "./", "Waiting to update to 0.36.0");
+    await page.getByRole("button", { name: "Waiting to update to 0.36.0" }).click();
+    const pop = page.getByRole("group", { name: "inspan update" });
+    await expect(pop).toContainText("It installs by itself once no tool calls are running, and the service restarts.");
+    await expect(pop).toContainText("2 tool calls are running.");
+    svc.restart = { calls: 1, drainSecs: 40 };
+    await expect(pop).toContainText("1 tool call is running.");
+    const automatic = { automatic: true, notes: OFFER.notes };
+    svc.progress("waiting", automatic);
+    await expect(pop).toContainText("Inspan 0.36.0 is downloaded. It installs once no tool calls are running.");
+    expect(await contrast(pop.locator(".upd-steps li[data-state='now']"))).toBeGreaterThanOrEqual(4.5);
+    expect(await contrast(pop.getByRole("button", { name: "Update now" }))).toBeGreaterThanOrEqual(4.5);
+    await page.keyboard.press("Escape");
+    svc.version = svc.page = "0.36.0";
+    svc.update = { current: "0.36.0", latest: "0.36.0", available: false, progress: progress("done", automatic) };
+    await expect(page.locator('meta[name="inspan-version"]')).toHaveAttribute("content", "0.36.0", { timeout: 6_000 });
+    await page.getByRole("button", { name: "Updated to 0.36.0" }).click();
+    await expect(pop.getByRole("heading", { name: "Inspan updated itself to 0.36.0" })).toBeVisible();
+    await expect(pop.getByRole("link", { name: "Release notes" })).toHaveAttribute("href", OFFER.notes);
+    expect(await contrast(pop.getByRole("button", { name: "Dismiss" }))).toBeGreaterThanOrEqual(4.5);
+    await pop.getByRole("button", { name: "Dismiss" }).click();
+    await expect(page.getByRole("button", { name: /Updated to|Update to|Reload for/ })).toHaveCount(0);
+    expect(svc.posts).toBe(0);
+  });
+}

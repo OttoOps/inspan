@@ -2721,7 +2721,12 @@ impl Wf {
     pub fn update_view(&self) -> Value {
         let latest = self.release.lock().unwrap().clone().filter(|_| self.config().update_check);
         let releases = crate::release::releases_url().unwrap_or_else(|_| crate::release::RELEASES.to_string());
-        self.with_update_progress(crate::release::view(&crate::release::Version::current(), latest.as_ref(), &releases))
+        let mut view = crate::release::view(&crate::release::Version::current(), latest.as_ref(), &releases);
+        let automatic = latest.and_then(|l| self.automatic_view(&l));
+        if let (Some(view), Some(automatic)) = (view.as_object_mut(), automatic) {
+            view.insert("automatic".into(), json!(automatic));
+        }
+        self.with_update_progress(view)
     }
 
     pub(crate) fn next_live_seq(&self) -> u64 {

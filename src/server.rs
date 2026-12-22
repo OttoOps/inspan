@@ -300,11 +300,27 @@ async fn post_reload(State(app): State<Arc<App>>, body: Bytes) -> Response {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct RestartRequest {
+    id: String,
+}
+
+async fn post_update_ready(State(app): State<Arc<App>>, body: Bytes) -> Response {
+    let Ok(RestartRequest { id }) = serde_json::from_slice(&body) else {
+        return json_response(StatusCode::BAD_REQUEST, json!({"error": "expected {\"id\": \"<update id>\"}"}));
+    };
+    match app.wf.may_restart(&id) {
+        Some(answer) => json_response(StatusCode::OK, json!({"answer": answer})),
+        None => json_response(StatusCode::CONFLICT, json!({"error": "no automatic update with that id is running"})),
+    }
+}
+
 pub fn router(app: Arc<App>, port: u16) -> Router {
     let loopback = Router::new()
         .route("/mcp", post(post_mcp).get(not_allowed).delete(not_allowed))
         .route("/healthz", get(healthz))
         .route("/reload", post(post_reload))
+        .route("/update/ready", post(post_update_ready))
         .route("/capabilities", get(get_capabilities))
         .route("/slots", post(post_slots))
         .route_layer(axum::middleware::from_fn(check_loopback))
