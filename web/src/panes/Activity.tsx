@@ -50,6 +50,7 @@ function Line({ f, sub, from, lead = false }: { f: FeedEntry; sub: string; from?
     <RefTime at={f.iso}>
       <div className="af-update">
         <p className="af-msg" title={plain(f.head ?? "") || undefined}>
+          <Doing f={f} />
           <RefText text={expanded ? full : preview} />
         </p>
         {more ? (
@@ -65,9 +66,12 @@ function Line({ f, sub, from, lead = false }: { f: FeedEntry; sub: string; from?
 function Doing({ f }: { f: FeedEntry }) {
   const act = f.kind === "note" ? activityLabel(f.activity) : null;
   return act ? (
-    <span className="af-act" data-activity={f.activity ?? undefined} title={`Current activity: ${act}`}>
-      {act}
-    </span>
+    <>
+      <span className="af-act" data-activity={f.activity ?? undefined} title={`Activity at this update: ${act}`}>
+        {f.activity === "review" ? "In review" : act}
+      </span>
+      {f.head?.trim() ? " · " : ""}
+    </>
   ) : null;
 }
 
@@ -83,7 +87,6 @@ function Entries({ rows, tickets, now, label }: { rows: readonly FeedEntry[]; ti
             <Line f={r} sub={sub} />
             <div className="af-2">
               {sub && sub !== ONLY_PR && r.label !== label ? <span className="af-sub">{sub}</span> : null}
-              <Doing f={r} />
               <When f={r} now={now} />
             </div>
           </li>
@@ -158,14 +161,9 @@ function Row({ g, tickets, now, open, onFlip, arrive, fresh, latest, request, ju
         ) : null}
       </div>
       <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={latest || (!!request && askTone(request) === "fail")} />
-      {(sub && sub !== ONLY_PR) || (f.kind === "note" && activityLabel(f.activity)) ? (
+      {sub && sub !== ONLY_PR ? (
         <div className="af-2">
-          <Doing f={f} />
-          {sub && sub !== ONLY_PR ? (
-            <span className="af-sub" title={sub}>
-              {sub}
-            </span>
-          ) : null}
+          <span className="af-sub" title={sub}>{sub}</span>
         </div>
       ) : null}
       {open && n ? <Entries rows={g.rows.slice(1)} tickets={tickets} now={now} label={f.label ?? null} /> : null}
