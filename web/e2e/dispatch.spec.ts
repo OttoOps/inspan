@@ -978,7 +978,7 @@ test.describe("phone", () => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
     const base = phoneBoard().cards[0]!;
-    const board = phoneBoard(Array.from({ length: 3 }, (_, i) => ({ ...base, id: `s${i}`, label: `widgets#${40 + i}`, ticket: `th-s${i}`, handle: `ms${i}`, token: `tok-s${i}` })));
+    const board = phoneBoard(Array.from({ length: 3 }, (_, i) => ({ ...base, at: ago(3 - i), id: `s${i}`, label: `widgets#${40 + i}`, ticket: `th-s${i}`, handle: `ms${i}`, token: `tok-s${i}` })));
     const bad = { ...board.service, t3: { connected: false, lastError: "token expired" }, watcher: { alive: false, lastPass: "10:00", lastPassAt: null } };
     const state = { ...board, service: bad };
     const emit = await liveStream(page, state);
