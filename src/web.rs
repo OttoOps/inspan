@@ -2936,6 +2936,18 @@ async fn get_update_restart(State(web): State<Web>) -> Response {
     json_ok(StatusCode::OK, json!(web.app.wf.restart_view()))
 }
 
+async fn manage_drawbar(State(web): State<Web>, raw: Bytes) -> Response {
+    let Ok(request) = serde_json::from_slice::<crate::components::drawbar::Request>(&raw) else {
+        return error(StatusCode::BAD_REQUEST, "Choose a Drawbar action.");
+    };
+    let wf = web.app.wf.clone();
+    match tokio::spawn(async move { wf.drawbar_action(request).await }).await {
+        Ok(Ok(review)) => json_ok(StatusCode::OK, json!(review)),
+        Ok(Err(reason)) => error(StatusCode::CONFLICT, reason),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not finish the Drawbar action."),
+    }
+}
+
 async fn update_inspan_component(State(web): State<Web>, raw: Bytes) -> Response {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -3007,6 +3019,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/components", get(get_components))
         .route("/api/settings/components/check", post(check_components))
         .route("/api/settings/components/inspan", post(update_inspan_component))
+        .route("/api/settings/components/drawbar", post(manage_drawbar))
         .route("/api/update", post(post_update))
         .route("/api/update/check", post(post_update_check))
         .route("/api/update/offer/dismiss", post(dismiss_update_offer))

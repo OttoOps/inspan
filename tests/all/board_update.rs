@@ -537,3 +537,24 @@ async fn component_checks_obey_consent_and_do_not_start_updates() {
     assert_eq!(checked.json::<Value>().await.unwrap(), view);
     assert!(launcher.jobs().is_empty());
 }
+
+#[tokio::test]
+async fn drawbar_settings_reject_unreviewed_or_stale_requests_even_on_loopback() {
+    let s = start(H::build(vec![], Config { update_check: false, auto_update: true, ..Config::default() })).await;
+    let path = "/api/settings/components/drawbar";
+    for (request, status) in [
+        (json!({"operation": "apply", "id": "guess"}), 409),
+        (json!({"operation": "preview", "version": "99.1.0"}), 409),
+        (json!({"operation": "apply", "id": "guess", "approved": true}), 400),
+        (json!({"operation": "automatic", "enabled": true, "force": true}), 400),
+        (json!({"operation": "install", "url": "https://example.invalid"}), 400),
+    ] {
+        assert_eq!(s.post(path, request.clone(), None, None).await.status(), 403);
+        assert_eq!(s.post(path, request, Some(&s.csrf()), None).await.status(), status);
+    }
+    let view = s.get("/api/settings/components").await;
+    assert!(view["components"][0]["automatic"].as_bool().unwrap());
+    assert_eq!(view["components"][2]["automatic"], false);
+    assert!(s.h.app.store.meta_get("components.drawbar.authorization").unwrap().is_none());
+    assert!(s.h.app.store.meta_get("components.drawbar.result").unwrap().is_none());
+}

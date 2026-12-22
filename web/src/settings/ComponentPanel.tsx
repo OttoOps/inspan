@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { DrawbarRequest } from "../api/board";
+import type { DrawbarReview } from "../api/generated/DrawbarReview";
 import type { Component } from "../api/generated/Component";
 import type { Components } from "../api/generated/Components";
 import { Icon } from "../layout/icons";
@@ -8,7 +10,7 @@ import "./components.css";
 
 const names = { inspan: "Inspan", sidepull: "Sidepull", drawbar: "Drawbar" };
 const captions = { inspan: "Board service", sidepull: "Local decisions", drawbar: "Git and build routing" };
-const actions = { current: "Up to date", paired: "Paired with Inspan", update: "Update available", blocked: "Needs attention", unavailable: "Not checked" };
+const actions = { install: "Optional", current: "Up to date", paired: "Paired with Inspan", update: "Update available", blocked: "Needs attention", unavailable: "Not checked" };
 
 function ComponentRow({ item, routes, children }: { item: Component; routes: string[]; children: React.ReactNode }) {
   const name = names[item.id];
@@ -36,6 +38,83 @@ function ComponentRow({ item, routes, children }: { item: Component; routes: str
       {children}
       {item.checkedAt && <p className="meta">Last checked <time dateTime={item.checkedAt}>{new Date(item.checkedAt).toLocaleString()}</time></p>}
     </li>
+  );
+}
+
+function DrawbarActions({ item, view, reload, disabled }: {
+  item: Component;
+  view: Components;
+  reload: () => Promise<void>;
+  disabled: boolean;
+}) {
+  const store = useBoardStore();
+  const [plan, setPlan] = useState<DrawbarReview | null>(null);
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState("");
+  const reviewing = useRef<string | null>(null);
+  const busy = disabled || !!working || view.drawbar.busy;
+  const install = item.action === "install";
+  const version = item.latest;
+  const latestPlan = plan?.version === version ? plan : null;
+
+  useEffect(() => () => {
+    const id = reviewing.current;
+    if (id) void store.settings.manageDrawbar({ operation: "cancel", id }).catch(() => {});
+  }, [store, version]);
+
+  async function manage(action: DrawbarRequest) {
+    setError("");
+    setWorking(action.operation === "preview" ? "Preparing a verified plan…" :
+      action.operation === "cancel" ? "Discarding the plan…" :
+      action.operation === "automatic" && !action.enabled ? "Turning off automatic updates…" :
+      "Confirm on the host desktop. Drawbar will report the outcome here.");
+    if (action.operation !== "preview") {
+      setPlan(null);
+      reviewing.current = null;
+    }
+    try {
+      const review = await store.settings.manageDrawbar(action);
+      if (review) {
+        reviewing.current = review.id;
+        setPlan(review);
+      } else {
+        await reload();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      if (action.operation === "apply") await reload();
+    } finally {
+      setWorking("");
+    }
+  }
+
+  return (
+    <>
+      {view.drawbar.result && <p>{view.drawbar.result}</p>}
+      {(working || view.drawbar.busy) && <p role="status">{working || "Drawbar is busy. Check again when it finishes."}</p>}
+      {error && <p role="alert" className="component-error">{error}</p>}
+      {latestPlan && <div className="component-review">
+        <strong>{install ? "Install" : "Update to"} Drawbar {latestPlan.version}</strong>
+        <ul>{latestPlan.changes.map((change) => <li key={change}>{change}</li>)}</ul>
+        <p>Approve these changes on <bdi>{view.machine}</bdi>. This review expires in ten minutes.</p>
+        <div className="component-actions">
+          <button type="button" className="pbtn" disabled={busy} onClick={() => void manage({ operation: "cancel", id: latestPlan.id })}>Cancel</button>
+          <button type="button" className="pbtn primary" disabled={busy} onClick={() => void manage({ operation: "apply", id: latestPlan.id })}>Request host approval</button>
+        </div>
+      </div>}
+      {!latestPlan && <div className="component-actions">
+        {(install || item.action === "update") && version &&
+          <button type="button" className="pbtn" disabled={busy} onClick={() => void manage({ operation: "preview", version })}>
+            {install ? "Review Drawbar installation" : "Review Drawbar update"}
+          </button>}
+        {view.drawbar.capable && <button type="button" className="pbtn" disabled={busy}
+          onClick={() => void manage({ operation: "automatic", enabled: !item.automatic })}>
+          {item.automatic ? "Turn off automatic Drawbar updates" : "Allow automatic Drawbar updates…"}
+        </button>}
+      </div>}
+      {view.drawbar.capable && <p className="meta">Automatic Drawbar updates are {item.automatic ? "on" : "off"}.
+        {item.automatic ? " They run while release checks are on." : " Enabling them requires host approval."}</p>}
+    </>
   );
 }
 
@@ -90,7 +169,7 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
   return (
     <div className="components" aria-busy={busy}>
       <div className="component-head">
-        {view && <h3>On <bdi>{view.machine}</bdi></h3>}
+        {view && <h3>On <bdi>{view.machine}</bdi> · <bdi>{view.user}</bdi></h3>}
         <button type="button" className="pbtn" disabled={busy || (view !== null && !view.checksEnabled)} onClick={() => void load(!!view)}>
           <Icon name="refresh" />{busy ? "Checking…" : view ? "Check all" : "Retry"}
         </button>
@@ -116,6 +195,7 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
                   </div>
                 </div>}
               </>}
+              {item.id === "drawbar" && view.drawbar && <DrawbarActions item={item} view={view} reload={() => load(false)} disabled={busy} />}
               {item.id === "sidepull" && <div className="component-actions"><button type="button" className="pbtn" onClick={() => choose("decisions")}>Manage local models</button></div>}
             </ComponentRow>
           ))}
