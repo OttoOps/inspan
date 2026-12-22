@@ -151,6 +151,15 @@ describe("NeedsCalm view states", () => {
     );
     expect(screen.getByText("No cards match the filter.")).toBeInTheDocument();
     expect(screen.getByText("4 decisions hidden")).toBeInTheDocument();
+    expect(screen.queryByText(/^Last live/)).toBeNull();
+
+    rerender(
+      <PaneNavContext.Provider value={reveal}>
+        <NeedsCalm mode="filtered" summary={emptySummary} hiddenCount={4} filterOn offline lastLiveAt={NOW} phone={false} trail={null} freeMark={{}} />
+      </PaneNavContext.Provider>,
+    );
+    expect(screen.getByText("4 decisions hidden")).toBeInTheDocument();
+    expect(screen.getByText(/^Last live/)).toBeInTheDocument();
 
     rerender(
       <PaneNavContext.Provider value={reveal}>
