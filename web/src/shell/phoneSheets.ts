@@ -35,9 +35,10 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
       if (!drag || drag.id !== e.pointerId) return;
       const { sheet, y } = drag;
       drag = null;
-      sheet.style.removeProperty("--drag");
       const dy = Math.max(0, e.clientY - y);
-      if (e.type === "pointerup" && dy > Math.min(sheet.clientHeight / 3, 96)) {
+      const far = e.type === "pointerup" && dy > Math.min(sheet.clientHeight / 3, 96);
+      sheet.style.removeProperty("--drag");
+      if (far) {
         if (sheet instanceof HTMLDialogElement) sheet.close();
         else sheet.querySelector<HTMLButtonElement>(".cmp-top .cmp-x, .insp-top [aria-label='Close details']")?.click();
       } else if (!still()) sheet.animate([{ translate: `0 ${dy}px` }, { translate: "none" }], timing("move"));

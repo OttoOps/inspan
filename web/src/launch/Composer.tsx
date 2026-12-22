@@ -4,6 +4,7 @@ import type { LaunchItem, LaunchModel, LaunchResult, ModelOverrides } from "../a
 import { askRefAt, asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
 import { Icon } from "../layout/icons";
 import { useGlide } from "../layout/glide";
+import { LEAVING, useLeaving } from "../layout/leaving";
 import { Glyph, Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
@@ -1394,6 +1395,7 @@ export function Composer(): ReactNode {
   const dialog = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
+  const leaving = useLeaving(c.open, dialog);
 
   useLayoutEffect(() => {
     if (!c.open) return;
@@ -1457,8 +1459,8 @@ export function Composer(): ReactNode {
   return (
     <>
       <Said />
-      {c.open ? <div className="cmp-scrim" aria-hidden="true" onClick={() => c.close(true)} /> : null}
-      <div ref={dialog} id="composer" className="cmp" role="dialog" aria-modal="true" aria-labelledby={titleId} data-mode={c.mode} hidden={!c.open} onKeyDown={onKey}>
+      {c.open || leaving ? <div className="cmp-scrim" aria-hidden="true" {...(leaving ? LEAVING : null)} onClick={() => c.close(true)} /> : null}
+      <div ref={dialog} id="composer" className="cmp" role="dialog" aria-modal="true" {...(leaving ? LEAVING : null)} aria-labelledby={titleId} data-mode={c.mode} hidden={!c.open && !leaving} onKeyDown={onKey}>
         <div className="cmp-top">
           <h2 id={titleId} ref={title} tabIndex={-1}>
             {HEAD[c.mode]}

@@ -33,7 +33,7 @@ interface Restore {
 }
 
 const shown = (el: Element | null): el is HTMLElement =>
-  el instanceof HTMLElement && el.isConnected && !el.closest("[hidden], [data-gone], [aria-modal='true']");
+  el instanceof HTMLElement && el.isConnected && !el.closest("[hidden], [inert], [data-gone], [aria-modal='true']");
 
 function byData(sel: string, attr: string, value: string): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>(sel)].filter((el) => el.getAttribute(attr) === value);
