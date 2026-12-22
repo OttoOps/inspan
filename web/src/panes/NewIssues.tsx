@@ -45,6 +45,7 @@ import { age, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { CalmPlate, useClearFilterAction } from "./Calm";
+import { useAttention } from "./attention";
 import { isBoardVirgin, offlineStamp } from "./calm";
 import {
   actKey,
@@ -964,7 +965,7 @@ export function NewIssues() {
   const [focusIn, setFocusIn] = useState(false);
 
   const tickets = useMemo(() => ticketsOf(board?.tree ?? []), [board?.tree]);
-  const cards = board?.cards ?? NO_CARDS;
+  const cards = useAttention()?.due ?? NO_CARDS;
   const room = useMemo(() => launchRoomOf(board?.capacity), [board?.capacity]);
 
   const open = board?.newIssues ?? NO_ISSUES;

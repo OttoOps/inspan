@@ -164,6 +164,7 @@ export function TriageFocus({
 }: TriageFocusProps) {
   const { inspect } = useInspector();
   const stale = changed || left !== null;
+  const atEnd = index >= (left === null ? total - 1 : total);
   const keysOn = useShortcutsOn();
   const L = newLabels(i);
   const st = statusOf(i);
@@ -178,13 +179,15 @@ export function TriageFocus({
   const flipping = busy.includes(actKey(i.id, L.flipStep));
   const siblings = cluster ? cluster.members.filter((m) => m.id !== i.id) : [];
   const here = new Set(rows.map((r) => r.id));
-  const relatedThreads = new Set(related.map((r) => r.ticket.thread).filter((t): t is string => Boolean(t)));
+  const coverThreads = new Set(covers.flatMap((c) => [c.ticketThread, c.thread]));
+  const overlaps = related.filter((r) => !r.ticket.thread || !coverThreads.has(r.ticket.thread));
+  const relatedThreads = new Set(overlaps.map((r) => r.ticket.thread).filter((t): t is string => Boolean(t)));
   const pulse = repoPulseOf(i.repo, tickets, cards, rows, i.id, relatedThreads);
   const showWhy = Boolean(why && (i.disposition !== "triage" || i.reason !== "open" || covers.length > 0));
   const focusRoute = L.route ? { ...L.route, said: `Focused: ${L.route.said}` } : null;
   const ghCheck = githubCheckLine(i, now);
   const repoShort = i.repo ? i.repo.split("/").pop() ?? i.repo : "repo";
-  const allSharedTerms = [...new Set(related.flatMap((r) => (r.sharedWords.length ? r.sharedWords : r.shared).map((w) => w.toLowerCase())))].slice(0, 3);
+  const allSharedTerms = [...new Set(overlaps.flatMap((r) => (r.sharedWords.length ? r.sharedWords : r.shared).map((w) => w.toLowerCase())))].slice(0, 3);
   const sharedQuote = allSharedTerms.map((w) => `"${w}"`).join(", ");
   const otherNotSiblings = by === "repo" ? [] : pulse.otherReports.filter((r) => !siblings.some((s) => s.id === r.id));
   const tip = reasonTooltip(severity, senseBy);
@@ -226,7 +229,7 @@ export function TriageFocus({
                 className="nf-icon"
                 aria-label="Next report"
                 title={keysOn ? "Next report (j)" : "Next report"}
-                disabled={index >= total - 1}
+                disabled={atEnd}
                 onClick={() => onStep(1)}
               >
                 <Icon name="expand" small />
@@ -343,29 +346,28 @@ export function TriageFocus({
             </section>
           ) : null}
 
-          {covers.length ? (
-            inline ? null : (
-              <section className="nf-box nf-cov" aria-label="Existing coverage">
-                <div className="nf-box-h">
-                  <span className="nf-box-title">{i.disposition === "routed" ? "Already covered on the board" : "Work on this issue so far"}</span>
-                </div>
-                <div className="nf-cov-list">
-                  {covers.map((c) => (
-                    <CoverBadge key={`${c.kind}:${c.thread}`} c={c} label={i.label} />
-                  ))}
-                </div>
-              </section>
-            )
-          ) : related.length ? (
+          {covers.length && !inline ? (
+            <section className="nf-box nf-cov" aria-label="Existing coverage">
+              <div className="nf-box-h">
+                <span className="nf-box-title">{i.disposition === "routed" ? "Already covered on the board" : "Work on this issue so far"}</span>
+              </div>
+              <div className="nf-cov-list">
+                {covers.map((c) => (
+                  <CoverBadge key={`${c.kind}:${c.thread}`} c={c} label={i.label} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+          {overlaps.length ? (
             <section className="nf-box nf-rel" aria-label="Possible overlapping work">
               <div className="nf-box-h">
                 <span className="nf-box-title">
-                  Possible overlap in {repoShort} <span className="nf-box-n num">{related.length}</span>
+                  Possible overlap in {repoShort} <span className="nf-box-n num">{overlaps.length}</span>
                 </span>
                 <span className="nf-hedged">guess · shares {sharedQuote}</span>
               </div>
               <ul className="nf-rel-list">
-                {related.map((r) => {
+                {overlaps.map((r) => {
                   const label = r.ticket.label;
                   const title = titleOf(r.ticket) || label;
                   const thread = r.ticket.thread;
@@ -388,10 +390,10 @@ export function TriageFocus({
                         {r.openPrs.length ? (
                           <span className="nf-rel-prs">
                             {r.openPrs.slice(0, 2).map((n) => (
-                              <span key={n} className="nf-pr-pill num">{`PR #${n}`}</span>
+                              <span key={n} className="nf-pr-pill num">{n}</span>
                             ))}
                             {r.openPrs.length > 2 ? (
-                              <span className="nf-pr-pill num" title={r.openPrs.slice(2).map((n) => `PR #${n}`).join(", ")}>{`+${r.openPrs.length - 2} more`}</span>
+                              <span className="nf-pr-pill num" title={r.openPrs.slice(2).join(", ")}>{`+${r.openPrs.length - 2} more`}</span>
                             ) : null}
                           </span>
                         ) : null}
@@ -425,7 +427,7 @@ export function TriageFocus({
                 })}
               </ul>
             </section>
-          ) : (
+          ) : covers.length ? null : (
             <div className="nf-clear-ctx">
               <span className="nf-clear-mark" aria-hidden="true" />
               <span>
@@ -486,12 +488,12 @@ export function TriageFocus({
               <span>{L.flip}</span>
               {keysOn && !inline ? <kbd className="nf-kbd">e</kbd> : null}
             </button>
-            {total > 1 && !inline ? (
+            {(total > 1 || left !== null) && !inline ? (
               <button
                 type="button"
                 className="nf-btn nf-btn-ghost"
                 aria-label={`Leave ${i.label} and move to next report`}
-                disabled={index >= total - 1}
+                disabled={atEnd}
                 onClick={() => onStep(1)}
               >
                 <span>Next</span>

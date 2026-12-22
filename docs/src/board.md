@@ -4484,7 +4484,8 @@ screen, the newest one by name. Select the newest to go to its row. Kind, Repo,
 Thread and Newest pick the grouping. Kind shows while
 [`decisions.glance`](config.md#board-decisions) is on. It sorts reports into
 broken, improvements and upkeep, and leaves any the model isn't sure about
-under Not sorted yet.
+under Not sorted yet. In Kind, Repo and Thread the group with the worst report
+comes first, and the worst report leads its group.
 
 The mark on each row says how bad the report looks. It is a guess from the
 title, and from the model's sorting while `decisions.glance` is on:
@@ -4509,7 +4510,9 @@ opens beside the list on a wide screen and in place on a phone. It shows:
   its other waiting reports unless the list is grouped by repository
 - whether a launch has room to start now, which depends on the
   [ticket cap](config.md#the-ticket-cap) alone. In the row of cells, blue is a
-  ticket that is open and the bright cell is the one this launch takes
+  ticket that is open and the bright cell is the one this launch takes. Above a
+  cap of 30 the row still has 30 cells and shows the proportion; the number
+  beside it is exact
 
 While the pointer or focus is in the list, or for five seconds after a touch,
 the selected report stays put. If it leaves the list in that time, the detail

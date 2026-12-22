@@ -10,7 +10,7 @@ import type { TriageRoute } from "../api/generated/TriageRoute";
 import { ApiError } from "../api/errors";
 import { FilterProvider, useFilterController, useFilterState } from "../filter/FilterProvider";
 import { PaneNavContext } from "../layout/nav";
-import { boardState, flowView, newIssue } from "../test/fixtures";
+import { boardState, flowView, newIssue, card } from "../test/fixtures";
 import { mountPane, NOW, ticket } from "../test/tickets";
 import { setChord } from "../shell/keys";
 import { PRESS_MS } from "../shell/RowMenu";
@@ -1515,6 +1515,9 @@ describe("Triage pane", () => {
       const deck = screen.getByLabelText("Focused report: atlas#552");
       expect(deck.querySelector(".nf-reason")).toHaveTextContent("No longer in this list: gone");
       expect(deck.querySelector(".nf-pos")).toHaveTextContent("- / 1");
+      expect(within(deck).getByRole("button", { name: "Next report" })).toBeEnabled();
+      expect(within(deck).getByRole("button", { name: "Leave atlas#552 and move to next report" })).toBeEnabled();
+      expect(within(deck).getByRole("button", { name: "Previous report" })).toBeDisabled();
       const launch = within(deck).getByRole("button", { name: /^Launch focused report atlas#552/ });
       const drop = within(deck).getByRole("button", { name: /^Dismiss focused report atlas#552/ });
       expect(launch).toHaveAttribute("aria-disabled", "true");
@@ -1560,6 +1563,29 @@ describe("Triage pane", () => {
       expect(drop).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(drop);
       expect(api.newIssue).not.toHaveBeenCalled();
+    });
+
+    it("does not say a ticket needs you while its request is snoozed", async () => {
+      const report = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", reason: "open", github: ghOpen("acme/atlas", 552) });
+      const tree = [{ label: "atlas#400", repo: "acme/atlas", status: "running", title: "Reindex search on deploy", thread: "th-400" }];
+      const ask = card({ id: "c1", kind: "question", ticket: "th-400" });
+      const { emit } = await mount(issues({ newIssues: [report], tree, cards: [{ ...ask, snoozedUntil: new Date(NOW + 3_600_000).toISOString() }] }));
+      const overlap = () => within(screen.getByRole("region", { name: "Possible overlapping work" }));
+      expect(overlap().getByRole("button", { name: /^Inspect related running ticket atlas#400/ })).toBeInTheDocument();
+      await emit(issues({ newIssues: [report], tree, cards: [ask] }));
+      expect(overlap().getByRole("button", { name: /^Inspect related needs you ticket atlas#400/ })).toBeInTheDocument();
+    });
+
+    it("shows a possible overlap beside work already done on the issue", async () => {
+      const report = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", reason: "reopened", github: ghOpen("acme/atlas", 552), coveredBy: [mergedCover] });
+      const tree = [
+        { label: "atlas#400", repo: "acme/atlas", status: "running", title: "Reindex search on deploy", thread: "th-400" },
+        { label: "widgets#22", repo: "acme/atlas", status: "running", title: "Search filters", thread: "th-22" },
+      ];
+      await mount(issues({ newIssues: [report], tree }));
+      expect(screen.getByRole("region", { name: "Existing coverage" })).toBeInTheDocument();
+      const overlap = within(screen.getByRole("region", { name: "Possible overlapping work" }));
+      expect(overlap.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Inspect related running ticket atlas#400: Reindex search on deploy"]);
     });
 
     it("forgets an earlier Undo when the same report closes elsewhere", async () => {
