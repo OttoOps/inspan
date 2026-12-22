@@ -319,6 +319,13 @@ describe("Full message from the drawer", () => {
       expect(within(dialog).getByRole("region", { name: "Your call" })).toHaveTextContent(ask);
       cleanup();
     }
+    for (const ask of ["Merge [[issue:acme/widgets#81]] at bbbbbbb?", "Merge [[pr:acme/widgets#81 at bbbbbbb?"]) {
+      const dialog = await openMessage([card()], `Ran the suite.\n\n**ACTION NEEDED:** ${ask}`);
+      const call = within(dialog).getByRole("region", { name: "Your call" });
+      expect(call).toHaveTextContent(/acme\/widgets#81.* at bbbbbbb\?/);
+      expect(call).not.toHaveTextContent(/Head bbbbbbb/);
+      cleanup();
+    }
     const same = await openMessage([card()], "Ran the suite.\n\n**ACTION NEEDED:** Merge [[pr:acme/widgets#81]] at bbbbbbb?");
     expect(within(same).getByRole("region", { name: "Your call" })).toHaveTextContent(/Merge PR acme\/widgets#81\?\s*Head bbbbbbb/);
   });
