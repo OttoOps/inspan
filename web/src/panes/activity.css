@@ -229,7 +229,7 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .af-2 { align-items: center; }
   .af-update { align-items: center; }
   .af-expand { width: 44px; height: 44px; margin-block: 0; background: none; }
-  .af-peek :is(.af-expand, .af-history) { display: inline-flex; align-items: flex-end; height: 44px; min-height: 44px; margin-block: -22px 0; padding-bottom: 3px; background: none; }
+  .af-peek :is(.af-expand, .af-history) { height: 44px; min-height: 44px; margin-block: 0; }
   .af-1 .ask-link, .af-1 button.af-who { min-height: 44px; }
   button.af-who::after { inset: 0; }
   .fin-source { min-width: 44px; min-height: 44px; }

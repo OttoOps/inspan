@@ -116,9 +116,11 @@ test("reaches a quiet row's earlier updates and full message by touch", async ({
   await openActivity(page);
   const row = pane(page, "activity").locator(".af-row[data-quiet]");
   await expect(row).toHaveCount(1);
+  const title = await row.locator(".af-name").boundingBox();
   for (const name of ["Show 1 earlier from widgets#12", "Show full update from widgets#12"]) {
     const target = await row.getByRole("button", { name }).boundingBox();
     expect(Math.min(target!.width, target!.height)).toBeGreaterThanOrEqual(44);
+    expect(target!.y).toBeGreaterThanOrEqual(title!.y + title!.height - 1);
   }
   await row.getByRole("button", { name: "Show 1 earlier from widgets#12" }).click();
   await expect(row.locator(".af-earlier")).toContainText("Review started");
