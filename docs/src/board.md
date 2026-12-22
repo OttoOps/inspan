@@ -3476,34 +3476,39 @@ merge cards inspan opens itself carry no warning.
 
 ### The full message
 
-A card's **Full message** button opens its whole message in a dialog. A
-`Full message` eyebrow above the title tells it apart from the inspector, and
-the dialog is laid out for a quick read:
+A card's **Full message** button opens its whole message in a dialog. The
+top line says `Full message`, which tells it apart from the inspector, then
+the card's verdict, its reference, who wrote it and how long it has waited.
+The title under it is the ticket's name.
 
-- **Your call** leads, framed in the card's color. It shows the question,
-  then one row per answer: the answer's button and what that answer does.
-  A button there sends the same reply as the card's, through the card's undo
-  window. The question is the body's `**Decide:**` line when it has one.
+- **Your call** stays in view while you read: beside the message on a wide
+  window, under it on a narrow one. On a window 480 px tall or less, the two
+  scroll together. It shows the checks behind a merge, the question, then one
+  button per answer with what that answer does. A button there sends the same
+  reply as the card's, through the card's undo window. Under the answers it
+  says how much of the initiative is left. **Reply** and **Ask first** close
+  the dialog and open the card's own box, so what you type stays on the card. The question is the body's `**Decide:**` line when it has one.
   Otherwise it is the body's ask, wherever it sits: the text after
   `ACTION NEEDED:` (bold or plain), else a `Your call:` sentence, read as a
   question when it names choices with "or", else the body's last question.
   A plain marker or question inside a fenced code block does not count.
-  Only a body with none of these falls back to the card's text. The rows
-  replace the ask when every answer has a consequence. A blocker sent with
+  Only a body with none of these falls back to the card's own question, with
+  the rest of the card's text under the answers. The answers
+  replace the ask when every one has a consequence. A blocker sent with
   `ask` is the exception: **Your call** always shows that ask, a
-  `**Decide:**` line stays in **Details**, and for an oversized message the
-  plain-text **Details** leaves the ask line out
+  `**Decide:**` line stays in the message, and for an oversized message the
+  plain text leaves the ask line out
   ([Blocker asks](#blocker-asks)).
 - An answer's consequence is a body bullet that starts with the quoted
   answer, as in `- "merge": ships #81 now`. Without one, the board takes the
   words after that answer on the action line.
-- **Details** shows the rest of the body as markdown: `###` headings, lists
+- **The message** is the rest of the body as markdown: `###` headings, lists
   nested one level, `- [x]` and `- [ ]` items as done and to-do, lists of
-  `- **Label:** value` bullets as a two-column grid, inline code, and pipe
-  tables with numbers aligned right. The action line, the `**Decide:**` line,
+  `- **Label:** value` bullets as a two-column grid, inline code, fenced code
+  blocks, `>` quotes, and pipe tables with numbers aligned right. The action line, the `**Decide:**` line,
   the `Your call:` sentence or question shown as the ask, and the answer
-  bullets leave the details, since **Your call** shows them. When the card's
-  text is already in the details, **Your call** does not repeat it.
+  bullets leave the message, since **Your call** shows them. When the card's
+  text is already in the message, **Your call** does not repeat it.
 - **Split plan** shows the plan a ticket bound to its split approval with
   [`wf.split`](globals.md#wfsplit): its PRs numbered in merge order, each
   with branch, scope, acceptance, sub-issue, dependencies and profile; the
@@ -3514,7 +3519,7 @@ the dialog is laid out for a quick read:
   plan belongs to the card, so a newer message from the thread does not
   change it. The card itself shows only its ask. A gate relayed through a
   parent thread stores the plan's text in its message too; `GET
-  /api/msg/{handle}` returns that text as `planText`, and Details leaves it
+  /api/msg/{handle}` returns that text as `planText`, and the message leaves it
   out, so the plan shows once.
 - **Thread's last message** shows what the thread said last. It is hidden,
   with a note, when it repeats the message: leaving out blank lines and
@@ -3523,7 +3528,6 @@ the dialog is laid out for a quick read:
   up to at least 40 characters. When it shares few words with the message, a
   note says it is about something else, since the thread moved on after the
   card.
-- The title is the ticket's name, with its `owner#N` reference beside it.
 
 The `inspan-workflow` skill's `gate-bodies.md` gives the body shape that
 fills each part.
