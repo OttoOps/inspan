@@ -898,7 +898,7 @@ test.describe("Initiatives holds still while it is in use", () => {
     const ini = pane(page, "initiatives");
     await expect(ini.locator(".ini-inv-row")).toHaveCount(3);
     await ini.locator('[data-inv="silent:repo:acme/atlas"] .ini-inv-go').hover();
-    await ini.locator(".ini-inv-row .ini-inv-go").first().hover();
+    await ini.locator(".ini-inv-row").first().hover();
     expect(await ini.locator(".pane-body").evaluate((el) => el.scrollTop)).toBe(0);
     await page.waitForTimeout(1500);
     await emit(healed(first));
