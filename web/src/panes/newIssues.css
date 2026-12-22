@@ -207,13 +207,14 @@ a.ni-btn, a.ni-btn:hover { color: var(--fg); text-decoration: none; }
   .ni-lead .lead-h { text-wrap: pretty; }
   .ni-last { grid-column: 2; grid-row: 1 / 3; padding: 0; margin: 0; max-width: 17ch; overflow-wrap: anywhere; text-align: right; }
   .ni-latest { display: block; }
-  .ni-ctl { flex-wrap: wrap; gap: 0; mask-image: none; padding: 0; max-height: 32%; overflow: auto; }
-  .ni-show { width: 100%; justify-content: space-between; overflow: auto; }
+  .ni-ctl { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0; mask-image: none; padding: 0; max-height: 32%; overflow: auto; }
+  .ni-show { grid-column: 1 / -1; justify-content: space-between; overflow: auto; }
   .ni-show .ni-seg-btn { padding-inline: 4px; gap: 4px; }
   .ni-show .ni-seg-btn:not(:first-child) { font-size: 12.5px; }
-  .ni-by { margin-left: 0; overflow: auto; }
+  .ni-by { grid-area: 2 / 1; margin-left: 0; overflow: auto; }
+  .ni-ctl > .ni-more { grid-area: 2 / 2; }
   .ni-by .ni-seg-btn { padding-inline: 6px; }
-  .ni-flip { margin-left: auto; padding-inline: 5px; }
+  .ni-flip { grid-area: 2 / 3; padding-inline: 5px; }
   .ni-hd { padding-top: 4px; }
 }
 @container pane (min-width: 1040px) {

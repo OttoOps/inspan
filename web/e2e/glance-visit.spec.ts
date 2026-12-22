@@ -246,7 +246,7 @@ test("a stacked PR replacing an issue keeps the prerequisite count steady", asyn
   const dialog = next.getByRole("dialog");
   await expect(dialog).toContainText("PR #90");
   await dialog.getByRole("button", { name: /Inspect dependency acme\/tools#81/ }).click();
-  await expect(dialog.getByRole("link").filter({ hasText: /#81|GitHub/ }).first()).toHaveAttribute("href", "https://github.com/acme/tools/issues/81");
+  await expect(dialog.getByRole("link", { name: "Open issue acme/tools#81 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/tools/issues/81");
   await next.close();
 });
 
@@ -359,7 +359,7 @@ test("a recorded merge cannot move a blocked route, and the reason opens its exa
   await expect(dialog).toContainText("acme/tools#79 · fix: restore image uploads");
   await dialog.getByRole("button", { name: "Inspect dependency acme/tools#79 · fix: restore image uploads" }).click();
   await expect(dialog).toContainText("restore image uploads");
-  await expect(dialog.getByRole("link").filter({ hasText: /#79|GitHub/ }).first()).toHaveAttribute("href", "https://github.com/acme/tools/issues/79");
+  await expect(dialog.getByRole("link", { name: "Open issue acme/tools#79 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/tools/issues/79");
 });
 
 test("clearing a recorded dependency and running downstream work are separate transitions", async ({ page, context }) => {

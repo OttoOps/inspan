@@ -1,6 +1,7 @@
 .pane-body:has(> .ix-pane[data-short]) { scrollbar-gutter: stable; }
 .ix-pane { display: flex; flex-direction: column; gap: 8px; min-width: 0; height: 100%; min-height: 0; }
-.ix-empty button { margin-inline-start: 4px; }
+.ix-empty button { max-width: 100%; height: auto; min-height: 28px; white-space: normal; }
+.ix-empty button:not(:first-child) { margin-inline-start: 4px; }
 .ix-ctl:has(.ix-seg[data-idle]):not(:focus-within) { display: none; }
 .ix-pane[data-short] { height: auto; }
 .ix-pane[data-short] .ix-list { max-height: none; overflow: visible; }
