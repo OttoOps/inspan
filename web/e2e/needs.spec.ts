@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, phoneSection, pinFonts, serveBoard, showEveryDecision, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, phoneSection, pickLayout, pinFonts, serveBoard, showEveryDecision, watchCsp } from "./board";
 import { flowOf, issue } from "./flow";
 import { longPress } from "./touch";
 
@@ -3759,4 +3759,312 @@ test("snoozes a card from its more menu, keeps it in Snoozed (1), and brings it 
   await expect(c0).toBeVisible();
   await expect(page).toHaveTitle("(2) Inspan");
   await expect(needs.getByRole("button", { name: /^Snoozed/ })).toHaveCount(0);
+});
+
+test.describe("settling once the last decision clears", () => {
+  type Spot = [number, number];
+  interface Frame {
+    receipts: Spot[];
+    inBar: boolean;
+    flying: boolean;
+    initiatives: number;
+    standIn: boolean;
+    empty: boolean;
+  }
+  interface Drop {
+    start: Spot;
+    path: Spot[];
+    end: Spot;
+  }
+  type Act = "answer" | "dismiss";
+
+  const LINGER_MS = 1500;
+  const WORD: Record<Act, string> = { answer: "Back to worker", dismiss: "Dismissed" };
+  const at = "2026-12-01T10:00:00Z";
+  const worker = (k: number) => ({ thread: `worker-${k}`, label: `widgets#10 PR ${k}/2`, part: `${k}/2`, status: "running", done: false, gate: null, upAt: at, lastProgressAt: at, pr: { url: `https://github.com/acme/widgets/pull/8${k}`, number: 80 + k, state: "open", checks: "pending" }, workers: [] });
+  const ticket = { thread: "thread-0", label: "widgets#10", issue: "acme/widgets#10", repo: "acme/widgets", title: "Split the deploy", status: "running", done: false, workers: [worker(1), worker(2)], upAt: at, lastProgressAt: at };
+
+  async function setUp(page: Page, count = 1, snoozed = true) {
+    await pinFonts(page);
+    const cards = gateCards(count + 1).map((c) => ({ ...c, options: ["approve", "hold"], text: "Approve the split?\nTwo PRs." }));
+    const asleep = snoozed ? [{ ...cards[count]!, snoozedUntil: new Date(Date.now() + 3600_000).toISOString() }] : [];
+    const first = { ...boardState([...cards.slice(0, count), ...asleep]), service: { undoSecs: 1 } };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.route(/\/api\/cards\/[^/]+\/(answer|dismiss)$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+    await page.goto("./");
+    await expect(needsPane(page).locator("article.nc")).toHaveCount(count);
+    const clear = (rev: number, ...left: string[]) => emit({ ...first, rev, tree: [ticket], cards: [...cards.slice(0, count).filter((c) => left.includes(c.id)), ...asleep] });
+    return { clear, initiatives: page.locator('.pane[data-pane="initiatives"]') };
+  }
+
+  async function decide(page: Page, id: string, act: Act = "answer", how: "mouse" | "keys" = "mouse") {
+    const posted = page.waitForResponse(/\/api\/cards\/[^/]+\/(answer|dismiss)$/);
+    if (act === "dismiss") {
+      await card(page, id).getByRole("button", { name: new RegExp(`^More for ${id} `) }).click();
+      await page.getByRole("menuitem", { name: new RegExp(`^Dismiss ${id} `) }).click();
+    } else {
+      const button = card(page, id).getByRole("button", { name: new RegExp(`^approve, reply to ${id} `) });
+      if (how === "mouse") await button.click();
+      else {
+        await button.focus();
+        await page.keyboard.press("Enter");
+      }
+    }
+    await posted;
+  }
+
+  const watchFrames = (page: Page) =>
+    page.evaluate(() => {
+      const frames: Frame[] = [];
+      const drops: Drop[] = [];
+      Object.assign(window, { __frames: frames, __drops: drops });
+      const known = new Map<Element, Drop>();
+      const spot = (el: Element): Spot => {
+        const box = el.getBoundingClientRect();
+        return [box.left, box.top];
+      };
+      const beat = document.createElement("i");
+      Object.assign(beat.style, { position: "fixed", visibility: "hidden", width: "1px", height: "1px" });
+      document.body.append(beat);
+      const beforePaint = new ResizeObserver(() => {
+        const chips = [...document.querySelectorAll(".dc-sent:not(.dc-ghost)")];
+        const ghosts = [...document.querySelectorAll(".dc-ghost")];
+        for (const ghost of ghosts) {
+          let drop = known.get(ghost);
+          if (!drop) {
+            const flight = ghost.getAnimations()[0]?.effect as KeyframeEffect | undefined;
+            const from = new DOMMatrix(String(flight?.getKeyframes()[0]?.transform));
+            const { left, top } = getComputedStyle(ghost);
+            const end: Spot = [parseFloat(left), parseFloat(top)];
+            drop = { start: [end[0] + from.e, end[1] + from.f], path: [], end };
+            known.set(ghost, drop);
+            drops.push(drop);
+          }
+          drop.path.push(spot(ghost));
+        }
+        const frame = {
+          receipts: chips.map((chip) => spot(chip).map(Math.round) as Spot),
+          inBar: chips.length > 0 && chips.every((chip) => chip.closest(".pane-bar")),
+          flying: ghosts.length > 0,
+          initiatives: Math.round(document.querySelector('.pane[data-pane="initiatives"]')?.getBoundingClientRect().top ?? 0),
+          standIn: !!document.querySelector(".nc-gone"),
+          empty: !!document.querySelector('.pane[data-pane="needs"] .all-clear'),
+        };
+        if (JSON.stringify(frame) !== JSON.stringify(frames.at(-1))) frames.push(frame);
+      });
+      beforePaint.observe(beat);
+      const tick = () => {
+        beat.style.width = beat.style.width === "1px" ? "2px" : "1px";
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+  const seen = (page: Page) => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames);
+  const drops = (page: Page) => page.evaluate(() => (window as unknown as { __drops: Drop[] }).__drops);
+
+  async function landed(page: Page, ...receipts: string[]) {
+    await expect(needsPane(page).locator(".nc-gone")).toHaveText(receipts.at(-1)!);
+    await expect(page.locator(".dc-sent:not(.dc-ghost)")).toHaveText(receipts);
+    await expect(page.locator(".dc-ghost")).toHaveCount(0);
+    await watchFrames(page);
+  }
+
+  async function lingers(page: Page) {
+    await page.waitForTimeout(LINGER_MS);
+    const frames = await seen(page);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ inBar: true, standIn: true, empty: false, flying: false });
+  }
+
+  function goesDown({ start, path, end }: Drop) {
+    expect(path.length).toBeGreaterThan(2);
+    let last = start[1];
+    for (const [, y] of path) {
+      expect(y).toBeGreaterThan(last - 1);
+      expect(y).toBeLessThan(end[1] + 2);
+      last = y;
+    }
+  }
+
+  async function settlesOnce(page: Page, { still = false } = {}) {
+    await expect(needsPane(page).locator(".all-clear")).toBeVisible();
+    await page.waitForTimeout(900);
+    const frames = await seen(page);
+    expect(frames).toHaveLength(still ? 2 : 3);
+    const held = frames[0]!;
+    const settled = frames.slice(1);
+    expect(held).toMatchObject({ inBar: true, standIn: true, empty: false, flying: false });
+    const { receipts, initiatives } = settled[0]!;
+    for (const frame of settled) expect(frame).toMatchObject({ receipts, initiatives, inBar: false, standIn: false, empty: true });
+    expect(settled.map((frame) => frame.flying)).toEqual(still ? [false] : [true, false]);
+    expect(initiatives).toBeLessThan(held.initiatives - 100);
+    const fell = await drops(page);
+    expect(fell).toHaveLength(still ? 0 : held.receipts.length);
+    for (const [i, drop] of fell.entries()) {
+      for (const axis of [0, 1] as const) {
+        expect(Math.abs(drop.start[axis] - held.receipts[i]![axis])).toBeLessThan(2);
+        expect(Math.abs(drop.end[axis] - receipts[i]![axis])).toBeLessThan(2);
+      }
+      goesDown(drop);
+    }
+    return fell;
+  }
+
+  async function dropsFrom(page: Page, top: number, bottom: number) {
+    await expect(needsPane(page).locator(".all-clear")).toBeVisible();
+    await expect.poll(async () => (await drops(page)).length).toBe(1);
+    await expect(page.locator(".dc-ghost")).toHaveCount(0);
+    const [drop] = (await drops(page)) as [Drop];
+    expect(drop.start[1]).toBeGreaterThanOrEqual(top);
+    expect(drop.start[1]).toBeLessThan(bottom);
+    expect(drop.end[1] - drop.start[1]).toBeGreaterThan(20);
+    goesDown(drop);
+    return drop;
+  }
+
+  async function clearsAway(page: Page, clear: (rev: number) => Promise<void>, act: Act) {
+    await decide(page, "c0", act);
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForTimeout(LINGER_MS);
+    await watchFrames(page);
+    await clear(2);
+  }
+
+  async function pointAt(page: Page, at: Locator) {
+    const box = (await at.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+  }
+
+  test.describe("in Stacked Dispatch", () => {
+    test.skip(({ isMobile }) => isMobile, "Needs you fits its cards on Stacked Dispatch");
+    test.beforeEach(({ page }) => page.setViewportSize({ width: 1440, height: 900 }));
+
+    for (const act of ["answer", "dismiss"] as const) {
+      for (const motion of ["no-preference", "reduce"] as const) {
+        test(`drops the receipt from the title bar as Initiatives moves up, once the pointer lingers and then leaves (${act}, motion ${motion})`, async ({ page }) => {
+          await page.emulateMedia({ reducedMotion: motion });
+          const { clear, initiatives } = await setUp(page);
+          await decide(page, "c0", act);
+          await pointAt(page, card(page, "c0"));
+          await clear(2);
+          await landed(page, `${WORD[act]} widgets#10`);
+          await lingers(page);
+          await pointAt(page, initiatives);
+          await lingers(page);
+          await page.mouse.move(0, 0);
+          const fell = await settlesOnce(page, { still: motion === "reduce" });
+          for (const { start, end } of fell) expect(end[1] - start[1]).toBeGreaterThan(20);
+        });
+      }
+
+      test(`drops the receipt from the title bar when the card clears with the pointer already away (${act})`, async ({ page }) => {
+        const { clear } = await setUp(page, 1, false);
+        const bar = (await needsPane(page).locator(".pane-bar").boundingBox())!;
+        await clearsAway(page, clear, act);
+        await expect(needsPane(page).locator(".all-clear")).toBeVisible();
+        await page.waitForTimeout(900);
+        const frames = (await seen(page)).slice(1);
+        const last = frames.at(-1)!;
+        for (const frame of frames) expect(frame).toMatchObject({ receipts: last.receipts, initiatives: last.initiatives, standIn: false, empty: true });
+        const [drop, ...more] = (await drops(page)) as [Drop];
+        expect(more).toEqual([]);
+        expect(drop.start[1]).toBeGreaterThanOrEqual(bar.y);
+        expect(drop.start[1]).toBeLessThan(bar.y + bar.height);
+        goesDown(drop);
+      });
+    }
+
+    test("settles in one move a second after the pointer leaves the panes", async ({ page }) => {
+      const { clear } = await setUp(page);
+      await decide(page, "c0");
+      await clear(2);
+      await landed(page, "Back to worker widgets#10");
+      await page.mouse.move(0, 0);
+      await settlesOnce(page);
+    });
+
+    test("settles in one move from the keyboard, though the work below changed height", async ({ page }) => {
+      const { clear } = await setUp(page);
+      await needsPane(page).locator(".pane-title").hover();
+      await decide(page, "c0", "answer", "keys");
+      await clear(2);
+      await landed(page, "Back to worker widgets#10");
+      await expect(needsPane(page).locator(".nc-gone")).toBeFocused();
+      await page.mouse.move(0, 0);
+      await settlesOnce(page);
+      await expect(needsPane(page).locator(".all-clear")).toBeFocused();
+    });
+
+    for (const where of ["its dashed line", "the pane's title bar"] as const) {
+      test(`settles in one move when nothing else is left in the pane and focus is on ${where}`, async ({ page }) => {
+        const { clear } = await setUp(page, 1, false);
+        await needsPane(page).locator(".pane-title").hover();
+        await decide(page, "c0", "answer", "keys");
+        await clear(2);
+        await landed(page, "Back to worker widgets#10");
+        const focus = where === "its dashed line" ? needsPane(page).locator(".nc-gone") : needsPane(page).getByRole("button", { name: "Maximize Needs you" });
+        await focus.focus();
+        await page.mouse.move(0, 0);
+        await settlesOnce(page);
+        await expect(where === "its dashed line" ? needsPane(page).locator(".all-clear") : focus).toBeFocused();
+      });
+    }
+
+    test("keeps everything still while keyboard focus is in Initiatives, then settles in one move", async ({ page }) => {
+      const { clear, initiatives } = await setUp(page);
+      await page.mouse.move(0, 0);
+      await decide(page, "c0", "answer", "keys");
+      const control = initiatives.getByRole("button", { name: "Maximize Initiatives" });
+      await control.focus();
+      await clear(2);
+      await landed(page, "Back to worker widgets#10");
+      await lingers(page);
+      await expect(control).toBeFocused();
+      await control.blur();
+      await settlesOnce(page);
+    });
+
+    test("keeps the other card usable, never shows the empty state until both are cleared, then drops both receipts", async ({ page }) => {
+      const { clear, initiatives } = await setUp(page, 2);
+      await watchFrames(page);
+      await decide(page, "c0");
+      await clear(2, "c1");
+      await expect(needsPane(page).locator(".nc-gone")).toHaveText("Back to worker widgets#10");
+      const other = card(page, "c1").getByRole("button", { name: /^approve, reply to c1 / });
+      await expect(other).toBeEnabled();
+      await pointAt(page, initiatives);
+      await expect(needsPane(page).locator(".nc-gone")).toHaveCount(0);
+      await expect(other).toBeEnabled();
+      await page.waitForTimeout(500);
+      await decide(page, "c1", "dismiss");
+      for (const frame of await seen(page)) expect(frame.empty).toBe(false);
+      await pointAt(page, card(page, "c1"));
+      await clear(3);
+      await landed(page, "Back to worker widgets#10", "Dismissed widgets#11");
+      await pointAt(page, initiatives);
+      await lingers(page);
+      await page.mouse.move(0, 0);
+      expect(await settlesOnce(page)).toHaveLength(2);
+    });
+  });
+
+  test("drops the receipt from the title bar in the Workspace layout", async ({ page, isMobile }) => {
+    test.skip(isMobile, "phones have one layout");
+    const { clear } = await setUp(page);
+    await pickLayout(page, "workspace");
+    const bar = (await needsPane(page).locator(".pane-bar").boundingBox())!;
+    await clearsAway(page, clear, "dismiss");
+    await dropsFrom(page, bar.y, bar.y + bar.height);
+  });
+
+  test("drops the receipt from the top of the pane on a phone", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "only phones show the pane without a title bar");
+    const { clear } = await setUp(page);
+    await clearsAway(page, clear, "dismiss");
+    const top = (await needsPane(page).boundingBox())!.y;
+    await dropsFrom(page, top - 40, top);
+  });
 });

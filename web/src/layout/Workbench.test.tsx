@@ -27,7 +27,7 @@ import { PaneNavContext } from "./nav";
 import { SummaryView } from "./PaneFrame";
 import { TriageFocusContext } from "./triageFocus";
 import type { DockviewApi } from "dockview-react";
-import type { WorkbenchController } from "./controller";
+import { WorkbenchController } from "./controller";
 import type { LayoutStore } from "./useLayoutStore";
 import { watchFit, Workbench, type WorkbenchProps } from "./Workbench";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
@@ -1164,7 +1164,7 @@ describe("SummaryView", () => {
   });
 });
 
-describe("fitting Needs you while the window is unfocused", () => {
+describe("fitting Needs you around the pointer and focus", () => {
   let stop = () => {};
   afterEach(() => {
     stop();
@@ -1177,8 +1177,9 @@ describe("fitting Needs you while the window is unfocused", () => {
     root.innerHTML = `<div data-pane="needs"><div class="pane-body"><button type="button">In Needs you</button></div></div><div data-pane="issues"><div class="pane-body"><button type="button">In Issues</button><a href="#t">A link in Issues</a></div></div>`;
     document.body.append(root);
     const fit = vi.fn((): "fitted" => "fitted");
-    const layout = { fitting: () => "needs", fit } as unknown as LayoutStore;
-    const controller = { anyMaximized: () => false, foldedSizes: () => [], isEditing: () => false, subscribe: () => () => {} } as unknown as WorkbenchController;
+    let fitting: string | null = "needs";
+    const layout = { fitting: () => fitting, fit } as unknown as LayoutStore;
+    const controller = new WorkbenchController([]);
     const watch = watchFit(root, { width: 800, height: 600 } as DockviewApi, controller, () => layout);
     const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
     const lower = within(root).getByRole("button", { name: "In Issues" });
@@ -1186,8 +1187,88 @@ describe("fitting Needs you while the window is unfocused", () => {
       watch.stop();
       root.remove();
     };
-    return { watch, fit, frame, lower };
+    return { watch, fit, frame, lower, controller, noFit: () => (fitting = null) };
   }
+
+  it("lets go of held space and fits in one step, once the pointer leaves the pane below", async () => {
+    const { fit, frame, lower, controller } = fitBench();
+    await frame();
+    lower.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 400 }));
+    fit.mockClear();
+    const release = vi.fn(() => expect(fit).not.toHaveBeenCalled());
+    controller.releaseWithFit(release);
+    await frame();
+    await frame();
+    expect(release).not.toHaveBeenCalled();
+    expect(fit).not.toHaveBeenCalled();
+    lower.closest("[data-pane]")!.parentElement!.dispatchEvent(new PointerEvent("pointerleave"));
+    await frame();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(fit).toHaveBeenCalledTimes(1);
+    await frame();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets go of held space with focus left in Needs you, even when the pane is scrolled", async () => {
+    const { watch, fit, frame, controller } = fitBench();
+    await frame();
+    const focused = screen.getByRole("button", { name: "In Needs you" });
+    focused.closest(".pane-body")!.scrollTop = 40;
+    focused.focus();
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+    const release = vi.fn();
+    controller.releaseWithFit(release);
+    await frame();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(fit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps held space while the pointer is back in Needs you", async () => {
+    const { frame, controller } = fitBench();
+    await frame();
+    screen.getByRole("button", { name: "In Needs you" }).dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 40 }));
+    const release = vi.fn();
+    const withdraw = controller.releaseWithFit(release);
+    await frame();
+    expect(release).not.toHaveBeenCalled();
+    withdraw();
+    screen.getByRole("button", { name: "In Needs you" }).closest("[data-pane]")!.parentElement!.dispatchEvent(new PointerEvent("pointerleave"));
+    await frame();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it("lets go of held space under the pointer when the pane no longer fits its cards", async () => {
+    const { frame, lower, controller, noFit, fit } = fitBench();
+    await frame();
+    lower.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 400 }));
+    const release = vi.fn();
+    controller.releaseWithFit(release);
+    await frame();
+    expect(controller.fits("needs")).toBe(true);
+    expect(controller.fits("issues")).toBe(false);
+    expect(release).not.toHaveBeenCalled();
+    noFit();
+    fit.mockClear();
+    lower.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 401 }));
+    await frame();
+    expect(controller.fits("needs")).toBe(false);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(fit).not.toHaveBeenCalled();
+  });
+
+  it("lets go of held space when the workbench stops fitting panes", async () => {
+    const { watch, frame, lower, controller } = fitBench();
+    await frame();
+    lower.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 400 }));
+    const release = vi.fn();
+    controller.releaseWithFit(release);
+    watch.stop();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(controller.fits("needs")).toBe(false);
+  });
 
   const blurWindow = () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(false);

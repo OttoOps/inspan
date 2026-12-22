@@ -800,12 +800,14 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
     await control.focus();
     const before = await top(page, "prs");
     await emit({ ...first, rev: 2, cards: [] });
-    await expect(needs.locator(".all-clear")).toBeVisible();
+    await expect(needs.locator(".nc-gone")).toHaveText(["c0 resolved", "c1 resolved"]);
     await frames(page);
     expect(await top(page, "prs")).toBe(before);
+    await expect(needs.locator(".all-clear")).toHaveCount(0);
     await expect(control).toBeFocused();
     await control.blur();
-    await expect.poll(() => top(page, "prs")).toBeLessThan(before - 100);
+    await expect(needs.locator(".all-clear")).toBeVisible();
+    expect(await top(page, "prs")).toBeLessThan(before - 100);
   });
 
   test("keeps Issues in progress still under an open row menu while asks arrive", async ({ page }) => {

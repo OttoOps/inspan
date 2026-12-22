@@ -19,6 +19,11 @@ interface Rect {
   h: number;
 }
 
+export interface PaneFitter {
+  fits(id: string): boolean;
+  request(): void;
+}
+
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
 export function groupConstraints(c: PaneConstraints) {
@@ -71,6 +76,8 @@ export class WorkbenchController {
   private readonly listeners = new Set<() => void>();
   private readonly disposables: { dispose(): void }[] = [];
   private readonly scrolls = new Map<string, number>();
+  private readonly releases = new Set<() => void>();
+  private fitter: PaneFitter | null = null;
 
   constructor(panes: readonly PaneSpec[]) {
     this.specs = new Map(panes.map((p) => [p.id, p]));
@@ -103,6 +110,37 @@ export class WorkbenchController {
       watchPointer(() => this.refresh()),
     );
     this.sync();
+  }
+
+  attachFitter(fitter: PaneFitter): () => void {
+    this.fitter = fitter;
+    return () => {
+      if (this.fitter !== fitter) return;
+      this.fitter = null;
+      this.release();
+    };
+  }
+
+  fits(id: string): boolean {
+    return this.fitter?.fits(id) ?? false;
+  }
+
+  releaseWithFit(release: () => void): () => void {
+    this.releases.add(release);
+    this.fitter?.request();
+    return () => {
+      this.releases.delete(release);
+    };
+  }
+
+  awaitsFit(): boolean {
+    return this.releases.size > 0;
+  }
+
+  release(): void {
+    const waiting = [...this.releases];
+    this.releases.clear();
+    for (const release of waiting) release();
   }
 
   private refresh(): void {

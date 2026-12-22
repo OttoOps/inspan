@@ -89,27 +89,66 @@ export function sentWord(s: Pick<Sent, "fate" | "landed">): string {
   return SENT_WORD[s.fate][s.landed ? 1 : 0];
 }
 
-function fly(from: DOMRect, to: HTMLElement) {
-  if (still() || typeof to.animate !== "function") return;
+export interface Flight {
+  x: number;
+  y: number;
+  scale: number;
+  bar?: boolean;
+}
+
+export type Flights = Map<string, Flight>;
+
+export const TAKEOFF = 1.5;
+
+function fromBar(el: HTMLElement, end: DOMRect): Flight | null {
+  const pane = el.closest(".pane");
+  if (!pane) return null;
+  const slot = pane.querySelector(":scope > .pane-bar > .pane-slot")?.getBoundingClientRect();
+  if (!slot) return { x: end.left, y: pane.getBoundingClientRect().top - end.height, scale: 1 };
+  const inset = end.left - el.parentElement!.getBoundingClientRect().left;
+  return { x: slot.left + inset, y: slot.top + (slot.height - end.height) / 2, scale: 1 };
+}
+
+function fly(seen: Flight, to: HTMLElement, row: boolean): (() => void) | null {
   const end = to.getBoundingClientRect();
-  if (!end.width || !from.width) return;
+  if (still() || typeof to.animate !== "function" || !end.width) return null;
+  const from = row && !seen.bar ? fromBar(to, end) : seen;
+  if (!from) return null;
   const ghost = to.cloneNode(true) as HTMLElement;
   ghost.classList.add("dc-ghost");
   ghost.setAttribute("aria-hidden", "true");
   document.body.append(ghost);
   ghost.style.setProperty("--x", `${end.left}px`);
   ghost.style.setProperty("--y", `${end.top}px`);
-  const x = from.left - end.left;
-  const y = from.top - end.top;
-  const flight = ghost.animate([{ transform: `translate(${x}px, ${y}px) scale(1.5)` }, { transform: "none" }], timing("slow"));
+  const flight = ghost.animate([{ transform: `translate(${from.x - end.left}px, ${from.y - end.top}px) scale(${from.scale})` }, { transform: "none" }], timing("slow"));
   to.animate([{ opacity: 0 }, { opacity: 0 }], timing("slow"));
   flight.onfinish = flight.oncancel = () => ghost.remove();
+  return () => ghost.remove();
 }
 
-function TrailItem({ sent, from }: { sent: Sent; from: DOMRect | undefined }) {
+function TrailItem({ sent, flights, row }: { sent: Sent; flights: Flights; row: boolean }) {
   const el = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
-    if (from && el.current) fly(from, el.current);
+    const { key } = sent;
+    const li = el.current!;
+    let stop: (() => void) | null = null;
+    let live = true;
+    let flown = false;
+    // The pane refits right after it lets go, so the landing spot is only final once this task ends.
+    queueMicrotask(() => {
+      if (!live) return;
+      flown = true;
+      const seen = flights.get(key);
+      flights.delete(key);
+      if (seen) stop = fly(seen, li, row);
+    });
+    return () => {
+      live = false;
+      stop?.();
+      if (!flown || row) return;
+      const at = li.getBoundingClientRect();
+      if (at.width) flights.set(key, { x: at.left, y: at.top, scale: 1, bar: !!li.closest(".pane-bar") });
+    };
   }, []);
   return (
     <li ref={el} className="dc-sent" data-fate={sent.fate} data-landed={sent.landed ? "" : undefined}>
@@ -119,13 +158,13 @@ function TrailItem({ sent, from }: { sent: Sent; from: DOMRect | undefined }) {
   );
 }
 
-export function Trail({ sent, flights }: { sent: readonly Sent[]; flights: ReadonlyMap<string, DOMRect> }) {
+export function Trail({ sent, flights, row = false }: { sent: readonly Sent[]; flights: Flights; row?: boolean }) {
   if (!sent.length) return null;
   const older = sent.slice(0, -TRAIL);
   return (
     <ol className="dc-trail" aria-label="Your answers">
       {older.length ? <li className="dc-more num" title={older.map((s) => `${sentWord(s)} ${s.what}`).join(", ")}>+{older.length}<span className="sr"> earlier: {older.map((s) => `${sentWord(s)} ${s.what}`).join(", ")}</span></li> : null}
-      {sent.slice(-TRAIL).map((s) => <TrailItem key={s.key} sent={s} from={flights.get(s.key)} />)}
+      {sent.slice(-TRAIL).map((s) => <TrailItem key={s.key} sent={s} flights={flights} row={row} />)}
     </ol>
   );
 }

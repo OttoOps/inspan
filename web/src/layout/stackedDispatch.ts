@@ -9,7 +9,7 @@ export interface Arrangement {
   adopt?(api: DockviewApi, panes: readonly PaneSpec[]): void;
   size(api: DockviewApi): void;
   fits?: string;
-  fit?(api: DockviewApi, allow: (from: number, to: number) => boolean): FitResult;
+  fit?(api: DockviewApi, allow?: (from: number, to: number) => boolean): FitResult;
 }
 
 export interface Slot {
