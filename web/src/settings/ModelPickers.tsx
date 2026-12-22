@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ModelSlot } from "../api/board";
-import { settleIn } from "../layout/grow";
+import { Exits, Layer } from "../layout/Exits";
 import { formatModelChoice } from "../launch/refs";
 import { Glyph } from "../panes/Mark";
 import { useBoard, useBoardStore } from "../store/react";
@@ -235,7 +235,6 @@ function PickerSection({
   const modeBtns = useRef<Record<PickerMode, HTMLButtonElement | null>>({ model: null, pool: null });
   const toggleBtn = useRef<HTMLButtonElement>(null);
   const saveBtn = useRef<HTMLButtonElement>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
 
   const [seenOpen, setSeenOpen] = useState(opened);
   const [seenJump, setSeenJump] = useState(jumpSeq);
@@ -285,13 +284,6 @@ function PickerSection({
     if (document.activeElement?.closest("button, input, select, textarea, a")) return;
     (cur.dirty ? saveBtn : toggleBtn).current?.focus({ preventScroll: true });
   }, [cur.dirty, busy]);
-
-  const wasExpanded = useRef(expanded);
-  useLayoutEffect(() => {
-    const justOpened = expanded && !wasExpanded.current;
-    wasExpanded.current = expanded;
-    if (justOpened) settleIn(drawerRef.current);
-  }, [expanded]);
 
   useEffect(() => {
     if (!flashed) return;
@@ -489,50 +481,69 @@ function PickerSection({
         </div>
       )}
 
-      {expanded && (
-        <div className="md-drawer" id={id("drawer")} ref={drawerRef}>
-          <div className="md-editor">
-            <p className="meta">{[readiness.job, readiness.source && `Source: ${readiness.source}.`].filter(Boolean).join(" ")}</p>
-            <PickerFields data={data} group={p.group} form={form} edit={edit} modeBtns={modeBtns} />
+      <Exits>
+        {expanded && (
+          <Layer key="drawer" className="md-drawer" id={id("drawer")}>
+            <div className="md-editor">
+              <p className="meta">{[readiness.job, readiness.source && `Source: ${readiness.source}.`].filter(Boolean).join(" ")}</p>
+              <PickerFields data={data} group={p.group} form={form} edit={edit} modeBtns={modeBtns} />
 
-            {draftLaunchErr && (
-              <p className="md-cause">
-                <Glyph state="fail" />
-                <span>{draftLaunchErr}.</span>
-              </p>
-            )}
+              {draftLaunchErr && (
+                <p className="md-cause">
+                  <Glyph state="fail" />
+                  <span>{draftLaunchErr}.</span>
+                </p>
+              )}
 
-            {held && <p className="meta" id="settings-ask-hold">Save or discard pending settings changes before saving the Ask model.</p>}
+              {held && <p className="meta" id="settings-ask-hold">Save or discard pending settings changes before saving the Ask model.</p>}
 
-            {cur.dirty ? (
-              <div className="md-diff" role="region" aria-label="Unsaved change">
-                <div className="md-diff-copy">
-                  <div className="md-diff-stack">
-                    <span className="md-diff-tag">
-                      <Glyph state="need" />
-                      <span>Unsaved</span>
-                    </span>
-                    <span className="md-diff-pair">
-                      <span className="md-diff-was">{wasText}</span>
-                      <span className="md-diff-to">
-                        <span className="md-diff-arrow" aria-hidden="true">→</span>
-                        <span className="md-diff-now">{nowText}</span>
+              {cur.dirty ? (
+                <div className="md-diff" role="region" aria-label="Unsaved change">
+                  <div className="md-diff-copy">
+                    <div className="md-diff-stack">
+                      <span className="md-diff-tag">
+                        <Glyph state="need" />
+                        <span>Unsaved</span>
                       </span>
-                    </span>
+                      <span className="md-diff-pair">
+                        <span className="md-diff-was">{wasText}</span>
+                        <span className="md-diff-to">
+                          <span className="md-diff-arrow" aria-hidden="true">→</span>
+                          <span className="md-diff-now">{nowText}</span>
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="md-acts">
+                    <button className="pbtn quiet" type="button" disabled={busy} onClick={discard}>
+                      Discard
+                    </button>
+                    {slot === "worker" && (
+                      <button className="pbtn quiet" type="button" disabled={clearOff} onClick={() => void clear()}>
+                        Use workflow default
+                      </button>
+                    )}
+                    <button
+                      ref={saveBtn}
+                      className={saveOff ? "pbtn" : "pbtn go"}
+                      type="button"
+                      disabled={saveOff}
+                      aria-describedby={held ? "settings-ask-hold" : undefined}
+                      onClick={() => void save()}
+                    >
+                      {p.save}
+                    </button>
                   </div>
                 </div>
+              ) : (
                 <div className="md-acts">
-                  <button className="pbtn quiet" type="button" disabled={busy} onClick={discard}>
-                    Discard
-                  </button>
                   {slot === "worker" && (
                     <button className="pbtn quiet" type="button" disabled={clearOff} onClick={() => void clear()}>
                       Use workflow default
                     </button>
                   )}
                   <button
-                    ref={saveBtn}
-                    className={saveOff ? "pbtn" : "pbtn go"}
+                    className="pbtn"
                     type="button"
                     disabled={saveOff}
                     aria-describedby={held ? "settings-ask-hold" : undefined}
@@ -541,32 +552,15 @@ function PickerSection({
                     {p.save}
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div className="md-acts">
-                {slot === "worker" && (
-                  <button className="pbtn quiet" type="button" disabled={clearOff} onClick={() => void clear()}>
-                    Use workflow default
-                  </button>
-                )}
-                <button
-                  className="pbtn"
-                  type="button"
-                  disabled={saveOff}
-                  aria-describedby={held ? "settings-ask-hold" : undefined}
-                  onClick={() => void save()}
-                >
-                  {p.save}
-                </button>
-              </div>
-            )}
+              )}
 
-            <span className={msg.tone ? `md-msg ${msg.tone}` : "md-msg"} aria-live="polite">
-              {msg.text}
-            </span>
-          </div>
-        </div>
-      )}
+              <span className={msg.tone ? `md-msg ${msg.tone}` : "md-msg"} aria-live="polite">
+                {msg.text}
+              </span>
+            </div>
+          </Layer>
+        )}
+      </Exits>
 
       {!expanded && msg.text && (
         <span className={msg.tone ? `md-msg md-row-msg ${msg.tone}` : "md-msg md-row-msg"} aria-live="polite">

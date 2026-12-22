@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { startsInView } from "../layout/rowNav";
@@ -12,6 +13,8 @@ function DoneToast({ notice, onDismiss, onActivity }: { notice: Notice; onDismis
   const lead = notice.lead && text.startsWith(notice.lead) ? notice.lead : text;
   const said = text.slice(lead.length).trim();
   const store = useBoardStore();
+  const box = useRef<HTMLParagraphElement>(null);
+  const exit = useExit(box);
   const hover = useRef(false);
   const focus = useRef(false);
   const hold = (h: boolean, f: boolean) => {
@@ -23,12 +26,14 @@ function DoneToast({ notice, onDismiss, onActivity }: { notice: Notice; onDismis
   useEffect(() => () => store.holdNotice(id, false), [store, id]);
   return (
     <p
+      ref={box}
       className="nc-alert nc-toast is-done"
       role="status"
       onPointerEnter={() => hold(true, focus.current)}
       onPointerLeave={() => hold(false, focus.current)}
       onFocus={() => hold(hover.current, true)}
       onBlur={(e) => hold(hover.current, e.currentTarget.contains(e.relatedTarget as Node | null))}
+      {...exit}
     >
       <span className="nc-toast-main">
         <Icon name="clear" small />
@@ -136,7 +141,6 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
       document.removeEventListener("scroll", place, { capture: true });
     };
   }, [showing, stack]);
-  if (!showing) return null;
   const dismiss = (btn: HTMLButtonElement, id: number, pointer: boolean) => {
     const next =
       btn === document.activeElement
@@ -148,10 +152,16 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     next?.focus({ preventScroll: pointer || startsInView(next) });
   };
   return (
-    <div ref={dock} className="done-dock">
+    <Exits
+      box={(toasts) => (
+        <div ref={dock} className="done-dock">
+          {toasts}
+        </div>
+      )}
+    >
       {done.map((n) => (
         <DoneToast key={n.id} notice={n} onDismiss={dismiss} onActivity={onActivity} />
       ))}
-    </div>
+    </Exits>
   );
 }
