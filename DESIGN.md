@@ -290,6 +290,8 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Bar beside Launch in Triage | Free ticket and execution slots on the machine (green healthy, amber tight, red cap full) |
 | Row of cells above the models in Launch | One cell for each ticket the board can hold: blue is open now, empty is free, and white (dark in the light theme) is what this launch takes |
 | Mark and word on a typed line in Launch | What pressing Launch does with that line: it starts, is open already, is refused, waits to be read, or is held until you fix another line |
+| Amber note on a typed line in Launch | It will start, but check this first: it may overlap a running ticket, is blocked, is closed or finished once |
+| `At once` on an Ask tile | The board answers this itself, with no thread |
 | Pins beside `merged` on a calm board | Merges (green, tall) and launches (blue, short) across the last hour in true time |
 
 ## Typography

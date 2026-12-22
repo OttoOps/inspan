@@ -1023,8 +1023,16 @@ While you type, Launch says what each line will do before you press
 the button: the issue's title when the board knows it, and whether the line
 starts now, is on the board already, is past the ticket cap and would be
 refused, or is read at launch. Below the box it lists the flow's ready issues
-and the reports in Triage. Pressing one only adds it to the box. In Ask, the
-tiles with live counts put their question in the box and send nothing.
+and the reports in Triage, each report with its age, its likely impact and any
+running ticket that may already cover it. Pressing one only adds it to the
+box. **Clear all** empties a box with several lines, and **Put them back**
+undoes that until you type again. The foot of the drawer counts the open
+tickets and busy worker slots, and how many tickets this launch adds.
+
+In Ask, the tiles with live counts put their question in the box and send
+nothing. A tile marked **At once** is one the board answers itself when
+[`decisions.ask`](config.md#local-ask-answers) is on. Every other question
+starts one thread, and the foot of the drawer says so.
 
 Launch takes GitHub, GitLab, and
   Jira issue references (`owner/repo#41`, `PROJ-123`, or an issue URL) and
@@ -6595,7 +6603,11 @@ is not authenticated.`, and the same one a launch that names the instance is
 refused with. T3 reports these per instance, so it covers every model the
 instance lists. It is an empty string when T3 gives a blank reason.
 
-`GET /api/models` also returns `launchOverrides`, the repository and project
+`GET /api/models` also returns `askLocal`, which is `true` when the board can
+answer some Ask questions without a thread
+([local Ask answers](config.md#local-ask-answers)).
+
+It returns `launchOverrides` too, the repository and project
 choices for ticket and worker launches. Its `targets` list holds one entry for
 each T3 project and one for each repository. A repository is the `origin` of a
 T3 project, or the key of a saved `repos` entry that sets a launch role. A saved

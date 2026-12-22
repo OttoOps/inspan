@@ -11061,6 +11061,7 @@ impl Wf {
                 "sharedInstanceNames": shared_names,
                 "pools": pools,
                 "projects": projects_out,
+                "askLocal": config.answers_ask_locally(),
                 "trackers": config.trackers.launch_view(),
                 "repoOverrides": repo_overrides,
                 "workerRepoOverrides": worker_repo_overrides,

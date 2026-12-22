@@ -13,6 +13,7 @@ interface Starter {
   n: number;
   word: string;
   ask: string;
+  instant?: boolean;
 }
 
 export const WORK_START = "Cut a release of ";
@@ -30,36 +31,41 @@ function useFacts(): { starters: Starter[]; reads: string } {
     const merged = board.history?.merges.total ?? 0;
     const free = board.capacity?.slotsFree ?? 0;
     const all: Starter[] = [
-      { key: "need", mark: due ? "need" : "done", n: due, word: due === 1 ? "waits on you" : "wait on you", ask: "What needs me?" },
-      { key: "ci", mark: failing ? "fail" : "done", n: failing, word: failing === 1 ? "PR failing" : "PRs failing", ask: "Which PRs have failing checks?" },
+      { key: "need", mark: due ? "need" : "done", n: due, word: due === 1 ? "waits on you" : "wait on you", ask: "What needs me?", instant: true },
+      { key: "ci", mark: failing ? "fail" : "done", n: failing, word: failing === 1 ? "PR failing" : "PRs failing", ask: "Which PRs have failing checks?", instant: true },
       { key: "run", mark: "run", n: board.capacity?.activeRunningWorkers ?? 0, word: "running", ask: "What is each worker doing now?" },
       { key: "merged", mark: "pr-merged", n: merged, word: "merged", ask: "What merged in the last hour?" },
       { key: "ready", mark: "pr-green", n: ready, word: "ready", ask: "What should start next, and why?" },
-      { key: "room", mark: "idle", n: free, word: free === 1 ? "more fits" : "more fit", ask: "How much room do I have?" },
+      { key: "room", mark: "idle", n: free, word: free === 1 ? "more fits" : "more fit", ask: "How much room do I have?", instant: true },
     ];
     const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-    return { starters: all, reads: `${count(tickets.length, "ticket")}, ${count(prs.length, "pull request")}, ${count(board.cards.length, "card")} and ${count(feedOf(board).length, "update")}` };
+    return { starters: all, reads: `${count(tickets.length, "ticket")}, ${count(prs.length, "pull request")} and ${count(feedOf(board).length, "update")}` };
   }, [board, flow, due]);
 }
 
-export function AskReads() {
+export function AskReads({ local }: { local: boolean }) {
   const { reads } = useFacts();
-  return reads ? <p className="ask-reads">Reads {reads} from this board.</p> : null;
+  return (
+    <p className="ask-reads" title={reads ? `Reads ${reads}` : undefined}>
+      {local ? "Marked questions are answered here at once. Any other starts one thread." : "Each question starts one thread that reads this board."}
+    </p>
+  );
 }
 
-export function AskStart({ onPick }: { onPick: (text: string) => void }) {
+export function AskStart({ local, onPick }: { local: boolean; onPick: (text: string) => void }) {
   const { starters } = useFacts();
   if (!starters.length) return null;
   return (
     <ul className="as" aria-label="Questions to start from">
       {starters.map((s) => (
         <li key={s.key}>
-          <button type="button" className="as-b" data-ask-start={s.key} aria-label={`${s.ask} ${s.n} ${s.word} now. Put this question in the box`} onClick={() => onPick(s.ask)}>
+          <button type="button" className="as-b" data-ask-start={s.key} aria-label={`${s.ask} ${s.n} ${s.word} now.${local && s.instant ? " Answered at once, with no thread." : ""} Put this question in the box`} onClick={() => onPick(s.ask)}>
             <span className={`as-n s-${s.mark}`}>
               <Glyph state={s.mark} />
               <Tick n={s.n} />
             </span>
             <span className="as-w">{s.word}</span>
+            {local && s.instant ? <span className="as-now">At once</span> : null}
             <span className="as-q">{s.ask}</span>
           </button>
         </li>

@@ -275,6 +275,7 @@ export interface ModelsView {
   ticket?: ModelChoice | null;
   worker?: ModelChoice | null;
   ask?: ModelChoice | null;
+  askLocal?: boolean;
   repoOverrides?: RepoOverride[] | null;
   workerRepoOverrides?: RepoOverride[] | null;
   projects?: T3Project[] | null;

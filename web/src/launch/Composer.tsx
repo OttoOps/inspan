@@ -705,6 +705,15 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     const next = all[all.indexOf(o) + 1] ?? all[all.indexOf(o) - 1];
     edit(addEntry(draft, o.ref), next ? `[data-offer="${CSS.escape(next.ref)}"]` : "", `Added ${o.label}. Nothing starts until you press Launch.`);
   };
+  const [cleared, setCleared] = useState("");
+  const clear = () => {
+    setCleared(draft);
+    edit("", "#issues", `Took all ${plan.lines.length} lines off this launch.`);
+  };
+  const restore = () => {
+    edit(cleared, "#issues", "Put the lines back.");
+    setCleared("");
+  };
   const drop = (l: Line) => {
     const next = plan.lines[l.at + 1] ? l.at + 1 : l.at;
     edit(dropEntry(draft, l.at), next ? `.mf-row:nth-child(${next}) .mf-x` : "", `Took ${l.raw} off this launch.`);
@@ -753,6 +762,15 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
             <MicButton slot={SLOTS.launch} label="Dictate issues to launch" />
             {inline !== null ? <ManifestList plan={plan} inline onDrop={drop} /> : null}
           </div>
+          {plan.lines.length > 1 ? (
+            <button type="button" className="cmp-link cmp-clear" onClick={clear}>
+              Clear all {plan.lines.length}
+            </button>
+          ) : cleared && !draft.trim() ? (
+            <button type="button" className="cmp-link cmp-clear" onClick={restore}>
+              Put them back
+            </button>
+          ) : null}
           <div ref={box}>
             <DictBox slot={SLOTS.launch} onFocusField={() => field.el.current?.focus()} />
           </div>
@@ -911,12 +929,12 @@ function AskForm({ hidden }: { hidden: boolean }) {
           </div>
         </form>
         <Answers />
-        <AskStart onPick={start} />
+        <AskStart local={!!models.data?.askLocal} onPick={start} />
       </div>
       <div className="cmp-dock">
         <div className="dock-top">
           <div className="dock-say">
-            <AskReads />
+            <AskReads local={!!models.data?.askLocal} />
             <AskModelLine parts={askModelLine(models)} />
           </div>
           <span className="dock-go">

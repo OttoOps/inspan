@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Icon } from "../layout/icons";
 import { Lead } from "../layout/Lead";
+import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { Glyph } from "../panes/Mark";
+import { age } from "../panes/needs";
 import { SeverityBars } from "../panes/TriageGlyphs";
 import "../panes/newIssues.css";
 import { verdictOf, type Line, type Offer, type Offers, type Plan } from "./manifest";
@@ -24,6 +26,11 @@ export function Seats({ plan }: { plan: Plan }) {
         <span>
           <b>{room.used}</b> of {room.cap} tickets open
         </span>
+        {room.slots ? (
+          <span className="seats-slots">
+            <b>{room.slots.used}</b> of {room.slots.cap} worker slots busy
+          </span>
+        ) : null}
         {starts ? (
           <span className="seats-yours">
             <b>+{starts}</b> with this launch, {room.free > starts ? `${room.free - starts} left` : "then full"}
@@ -59,7 +66,7 @@ function ManifestRow({ line, onDrop }: { line: Line; onDrop: (line: Line) => voi
           </span>
         ) : null}
       </p>
-      {line.notes.length ? <p className="mf-n">{line.notes.join(" · ")}</p> : null}
+      {line.notes.length ? <p className="mf-n" data-check={line.fate === "starts" || undefined}>{line.notes.join(" · ")}</p> : null}
       <button type="button" className="mf-x" aria-label={`Take ${line.raw} off this launch`} title="Take off this launch" onClick={() => onDrop(line)}>
         <Icon name="dismiss" small />
       </button>
@@ -78,10 +85,14 @@ export function ManifestList({ plan, inline, onDrop }: { plan: Plan; inline: boo
   );
 }
 
-function OfferRow({ o, onAdd }: { o: Offer; onAdd: (o: Offer) => void }) {
+function OfferRow({ o, now, onAdd }: { o: Offer; now: number; onAdd: (o: Offer) => void }) {
+  const cue = o.severity?.shortCue;
+  const filed = o.at ? age(o.at, now) : "";
+  const facts = cue || filed || o.near;
+  const said = [o.title, cue, filed ? `filed ${filed} ago` : "", o.near ? `${o.near} may already cover it` : ""].filter(Boolean).join(", ");
   return (
     <li className="nx-row" data-key={o.key}>
-      <button type="button" className="nx-b" data-offer={o.ref} aria-label={`Add ${o.label}, ${o.title}, to this launch`} onClick={() => onAdd(o)}>
+      <button type="button" className="nx-b" data-offer={o.ref} data-facts={facts ? "" : undefined} aria-label={`Add ${o.label}, ${said}, to this launch`} onClick={() => onAdd(o)}>
         {o.severity ? (
           <SeverityBars info={o.severity} />
         ) : (
@@ -91,6 +102,22 @@ function OfferRow({ o, onAdd }: { o: Offer; onAdd: (o: Offer) => void }) {
         )}
         <span className="nx-t">{o.title}</span>
         <span className="mf-ref">{o.label}</span>
+        {facts ? (
+          <span className="nx-f">
+            {filed ? <span className="num">{filed}</span> : null}
+            {cue ? (
+              <span className="ni-cue" data-topic={cue === "billing" ? "" : undefined}>
+                {cue}
+              </span>
+            ) : null}
+            {o.near ? (
+              <span className="nx-near s-run">
+                <Glyph state="run" />
+                {o.near} running
+              </span>
+            ) : null}
+          </span>
+        ) : null}
         <span className="nx-add">
           <Icon name="launch" small />
         </span>
@@ -103,6 +130,7 @@ const SHOWN = 5;
 
 function OfferGroup({ id, name, why, rows, onAdd }: { id: string; name: string; why: string; rows: Offer[]; onAdd: (o: Offer) => void }) {
   const [all, setAll] = useState(false);
+  const now = useNow(AGE_TICK_MS);
   if (!rows.length) return null;
   const more = rows.length - SHOWN;
   return (
@@ -113,7 +141,7 @@ function OfferGroup({ id, name, why, rows, onAdd }: { id: string; name: string; 
       </h4>
       <ul>
         {(all ? rows : rows.slice(0, SHOWN)).map((o) => (
-          <OfferRow key={o.key} o={o} onAdd={onAdd} />
+          <OfferRow key={o.key} o={o} now={now} onAdd={onAdd} />
         ))}
       </ul>
       {more > 0 ? (

@@ -34,6 +34,7 @@ export interface Room {
   used: number;
   cap: number;
   free: number;
+  slots: { used: number; cap: number } | null;
 }
 
 export interface Plan {
@@ -63,7 +64,7 @@ const OPEN_MARK: Readonly<Record<RowState, readonly [MarkState, string]>> = {
 };
 
 export function roomOf(c: Capacity | null | undefined): Room | null {
-  return c && c.slotsCap > 0 ? { used: c.slotsUsed, cap: c.slotsCap, free: Math.max(0, c.slotsFree) } : null;
+  return c && c.slotsCap > 0 ? { used: c.slotsUsed, cap: c.slotsCap, free: Math.max(0, c.slotsFree), slots: c.activeWorkCap > 0 ? { used: c.activeWorkUsed, cap: c.activeWorkCap } : null } : null;
 }
 
 function sameIssue(a: IssueRef, b: IssueRef): boolean {
@@ -107,7 +108,7 @@ export function planOf({ text, board, flow, models, picks }: PlanInput): Plan {
     seen.add(key);
     const ref = p ? refOf(p) : (short?.ref ?? raw);
     const base = { at, raw, key: twice ? `${key}:${at}` : key, ref, title: null, known: false, notes: [] as string[] };
-    if (!p && !short) return { ...base, fate: "read", mark: "wait", word: "Read at launch", notes: [launchShorthand(raw) ? "No single project here has that name" : "The board finds the issue, or asks you"] };
+    if (!p && !short) return { ...base, fate: "read", mark: "idle", word: "Read at launch", notes: [launchShorthand(raw) ? "No single project here has that name" : "Starts too, once the board finds its issue"] };
     const t = p ? ticketFor(p, tickets) : null;
     const same = (i: { repo: string; number: number }) => p?.tracker === "github" && p.scope.toLowerCase() === i.repo.toLowerCase() && p.key === String(i.number);
     const node = flow?.graph?.nodes.find(same) ?? null;
@@ -171,7 +172,7 @@ export function verdictOf({ lines, starts, room }: Plan): Verdict {
   const open = of("open");
   const full = of("full");
   const twice = of("twice");
-  const rest = [open ? `${open} already on the board` : "", full ? `${full} over the ticket limit` : "", twice ? `${twice} listed twice` : "", read ? `${read} read at launch` : ""].filter(Boolean);
+  const rest = [open ? `${open} already on the board` : "", full ? `${full} over the ticket limit` : "", twice ? `${twice} listed twice` : "", read ? `${read} more once read` : ""].filter(Boolean);
   if (starts) {
     return { tone: "news", focus: `${starts}`, rest: `${starts < n ? ` of ${n}` : ""} ${starts === 1 ? "starts" : "start"} now`, sub: rest.join(" · ") };
   }
@@ -210,6 +211,8 @@ export interface Offer {
   label: string;
   title: string;
   severity: SeverityInfo | null;
+  at: string | null;
+  near: string | null;
 }
 
 export interface Offers {
@@ -242,7 +245,7 @@ export function offersOf(plan: Plan, board: PlanInput["board"], flow: FlowView |
   const ready = (flow?.enabled ? flow.queue : []).flatMap((i): Offer[] => {
     const ref = `${i.repo}#${i.number}`;
     const key = free(ref);
-    return key ? [{ key, ref, label: i.label, title: taskTitle(i.title), severity: null }] : [];
+    return key ? [{ key, ref, label: i.label, title: taskTitle(i.title), severity: null, at: null, near: null }] : [];
   });
   const reports = (board?.newIssues ?? [])
     .filter((i) => newLabels(i).canLaunch)
@@ -251,7 +254,8 @@ export function offersOf(plan: Plan, board: PlanInput["board"], flow: FlowView |
     .flatMap(({ i, severity }): Offer[] => {
       const ref = explicitTargetOf(i);
       const key = ref && free(ref);
-      return ref && key ? [{ key, ref, label: i.label, title: taskTitle(i.title ?? i.label), severity }] : [];
+      const near = ref && key ? relatedWorkOf(i, tickets).find((r) => r.running)?.ticket.label ?? null : null;
+      return ref && key ? [{ key, ref, label: i.label, title: taskTitle(i.title ?? i.label), severity, at: i.at, near }] : [];
     });
   return { ready, why: flow && ready.length ? whyReady(flow, roomOf(board?.capacity)) : "", reports };
 }
