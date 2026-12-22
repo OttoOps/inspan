@@ -1,6 +1,7 @@
 import type { ComponentType, KeyboardEvent, MouseEvent } from "react";
 import type { BoardState } from "../api/generated/BoardState";
 import { Icon, type IconName } from "../layout/icons";
+import { Tick } from "../layout/Lead";
 import { SummaryView } from "../layout/PaneFrame";
 import { useBoard } from "../store/react";
 import type { PaneSpec } from "../layout/registry";
@@ -182,7 +183,7 @@ function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPi
 
       {n ? (
         <span className="vtab-n num" data-hot={v.hot ? "" : undefined}>
-          {n}
+          <Tick n={n} />
         </span>
       ) : null}
     </button>

@@ -125,7 +125,7 @@
 
 .cmp-out { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); min-width: 0; }
 .cmp-out ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.cmp-out .oh { font: 700 12px/16px var(--sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-2); }
+.cmp-out .oh { font: 700 12px/16px var(--sans); color: var(--fg-2); }
 .cmp-out li { font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .cmp-out li.good { color: var(--fg); }
 .cmp-out li.bad, .cmp-out .err { color: var(--red-text); }

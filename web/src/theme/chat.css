@@ -8,7 +8,7 @@
 .tc-turn:last-child { border-bottom: 0; padding-bottom: 0; }
 .tc-you, .tc-agent { display: flex; gap: 8px; margin: 0; overflow-wrap: anywhere; }
 .tc-agent { color: var(--fg-2); }
-.tc-who { flex: 0 0 44px; color: var(--fg-3); font: 600 11px/20px var(--sans); text-transform: uppercase; letter-spacing: 0.04em; }
+.tc-who { flex: 0 0 44px; color: var(--fg-3); font: 650 12px/20px var(--sans); }
 .tc-drafts { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 52px; }
 .tc-draft {
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px;
