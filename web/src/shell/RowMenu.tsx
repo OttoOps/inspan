@@ -80,7 +80,7 @@ function nativeMenu(t: EventTarget | null): boolean {
 }
 
 export function placeMenu(el: HTMLElement, at: At, floor = Infinity) {
-  const r = el.getBoundingClientRect();
+  const r = { width: el.offsetWidth, height: el.offsetHeight };
   const vh = window.innerHeight;
   const x = Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE));
   const fits = (limit: number) => at.y + r.height <= limit - EDGE;
