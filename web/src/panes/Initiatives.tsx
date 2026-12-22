@@ -34,7 +34,7 @@ import { projectRows, projectsOf, readProjects, type ProjectReading } from "./pr
 import { ProjectStatus } from "./ProjectStatus";
 import { minsText } from "./tickets";
 import { useDispatch, type DispatchView } from "./useDispatch";
-import "./initiatives.css";
+import { ProgressMeter } from "./ProgressMeter";
 
 interface InitView extends ProjectReading {
   source: DispatchView;
@@ -77,23 +77,6 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
   blocker: ["Blocker card open for", ""],
   stalled: ["Busy with nothing sent for", ""],
 };
-
-function ProgressMeter({ x }: { x: InitRow }) {
-  const p = x.progress;
-  return (
-    <span className="ini-prog" title={p.rest ? `${p.lead} · ${p.rest}` : undefined}>
-      {x.total ? (
-        <span className="ini-bar" aria-hidden="true">
-          <span className="g-done" style={{ transform: `scaleX(${x.done / x.total})` }} />
-        </span>
-      ) : null}
-      <span className="ini-txt num">
-        <b>{p.lead}</b>
-        {p.rest ? <span className="ini-rest sr">{` · ${p.rest}`}</span> : null}
-      </span>
-    </span>
-  );
-}
 
 interface ProjectLink {
   row: ShownRow;
