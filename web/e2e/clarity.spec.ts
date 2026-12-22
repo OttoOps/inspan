@@ -280,6 +280,48 @@ test("a phone swaps only the intervening decisions, leaving every answer ready o
   expect(await movesOf(page)).toEqual([]);
 });
 
+test("keeps the source and Ask first distinct from the answers", async ({ page, isMobile }) => {
+  await page.clock.install();
+  const c = asksFor(6).find((x) => "id" in x && x.id === "c4")!;
+  const issue = "https://github.com/acme/themes/issues/121";
+  const state = loadBoard([{
+    ...c, kind: "gate", text: 'Decide each open review finding: reply "fix it" or "ship as is", here: ' + issue,
+    options: ["fix it", "ship as is"], link: "https://t3.example.test/threads/p/t",
+  }]);
+  await open(page, state, "stacked-dispatch", isMobile ? { width: 320, height: 640 } : { width: 1440, height: 900 });
+  const writes: { url: string; data: unknown }[] = [];
+  await page.route(/\/api\/cards\/[^/]+\/(answer|discuss|dismiss)$/, route => {
+    const req = route.request();
+    writes.push({ url: req.url(), data: req.postDataJSON() });
+    return route.fulfill({ status: 200, json: { ok: true, asked: true } });
+  });
+  const tile = page.locator('.nc[data-card="c4"]');
+  const source = tile.getByRole("link", { name: "Open issue acme/themes#121" });
+  await expect(source).toHaveAttribute("href", issue);
+  await expect(source).toHaveAttribute("rel", "noopener noreferrer");
+  const tools = tile.locator(".nc-quick .icon-btn");
+  await expect(tools).toHaveCount(4);
+  const rects = await tools.evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()));
+  expect(new Set(rects.map(r => r.top)).size).toBe(1);
+  if (isMobile) {
+    for (const { width, height } of rects) expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    expect((await source.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  const ask = tile.getByRole("button", { name: /^Ask first/ });
+  if (isMobile) await ask.tap();
+  else await ask.click();
+  const box = tile.getByRole("textbox", { name: /^Ask about/ });
+  await expect(box).toBeFocused();
+  await box.fill("Show me the findings");
+  await box.press("Enter");
+  await expect(tile.locator(".nc-undo")).toBeVisible();
+  expect(writes).toEqual([]);
+  await page.clock.runFor(5500);
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]?.url).toMatch(/\/api\/cards\/c4\/discuss$/);
+  expect(writes[0]?.data).toMatchObject({ text: "Show me the findings", token: "tok-c4" });
+});
+
 test("keeps both effects visible beside their actual replies and sends only the exact answer", async ({ page, isMobile }) => {
   await page.clock.install();
   const c = asksFor(6).find((x) => "id" in x && x.id === "c4")!;
@@ -303,7 +345,7 @@ test("keeps both effects visible beside their actual replies and sends only the 
     expect(await caption.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
   }
   if (isMobile) {
-    for (const label of ["Read", "Reply", "Discuss"]) await expect(tile.getByText(label, { exact: true })).toBeVisible();
+    for (const label of ["Read", "Reply", "Ask first"]) await expect(tile.getByText(label, { exact: true })).toBeVisible();
     await no.tap();
   } else await no.click();
   await expect(tile.locator(".nc-undo")).toBeVisible();

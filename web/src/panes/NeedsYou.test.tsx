@@ -15,7 +15,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { choiceMeanings, decisionNote, parseAsk } from "./needs";
+import { choiceMeanings, decisionNote, decisionSource, parseAsk } from "./needs";
 import { pr, ticket, worker } from "../test/tickets";
 import { boardLayouts, boardState, card, exceptionCard, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
@@ -182,6 +182,26 @@ async function away(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("decision notes", () => {
+  it("links only the named issue or the exact site supplied for this action", () => {
+    const target = "issue acme/widgets#12";
+    const url = "https://github.com/acme/widgets/issues/12";
+    const site = "https://publisher.example.test/request/12";
+    const source = (href: string, text = `Review each finding, here: ${href}`, name = target) => {
+      const ask = parseAsk(card({ text }));
+      return ask.link && decisionSource(text, ask.link, name);
+    };
+    expect(source(url)).toEqual({ href: url, label: target, issue: true });
+    expect(source(url + "#issuecomment-42")?.href).toBe(url + "#issuecomment-42");
+    expect(source(site)).toEqual({ href: site, label: "publisher.example.test", issue: false });
+    expect(source(site, "An example: " + site)).toBeNull();
+    expect(source(site, `Check \`here: ${site}\``)).toBeNull();
+    expect(source(url, undefined, "issue acme/tools#12")).toBeNull();
+    expect(source(url, undefined, "issue acme/widgets#123")).toBeNull();
+    for (const href of [url + "...", url + "…", url + "/edit", url + "0", url.replace("acme", "else"), site.replace("publisher.", "name@publisher.")]) {
+      expect(source(href), href).toBeNull();
+    }
+  });
+
   it("keeps exact consequences with the corresponding answer, even if the question is repeated", () => {
     const prompt = "Use the system theme?";
     const choices = ['- "yes": follow it', '- "no": keep the saved theme'];

@@ -18,7 +18,7 @@ import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/R
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, decisionNote, decisionOf, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, decisionNote, decisionOf, decisionSource, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -1188,7 +1188,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   ];
 
   const brief = !glance && !!heading && decision.sure && !card.exception && !card.loosePr && !card.escalation;
-  const shortTools = useContext(PhoneTabsContext) && brief;
+  const shortTools = brief && !bottleneck;
+  const phoneTools = useContext(PhoneTabsContext) && shortTools;
+  const source = brief && !stale && review && review.href !== link && !decision.change && decision.target
+    ? decisionSource(card.text, review, decision.target) : null;
   const proof = brief && !parked;
   const context = brief && decision.target ? decisionNote(card, ask, decision.target, evidence) : evidence;
   const pair = proof && options.length === 2 && !waiting ? choiceMeanings(card, context, decision.target) : null;
@@ -1261,6 +1264,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                 <a className="nc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`} onClick={(e) => e.stopPropagation()}>
                   {decision.target}
                 </a>
+              ) : source?.issue ? (
+                <a className="nc-pr nc-source" href={source.href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${source.label}`} onClick={(e) => e.stopPropagation()}>
+                  {source.label}<Icon name="open" small />
+                </a>
               ) : decision.target && decision.change ? (
                 <span className="nc-pr">{decision.target}</span>
               ) : (
@@ -1270,6 +1277,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             </span>
             {decision.sure ? null : <> <span className="nc-target-see">See Full message.</span></>}
             {decision.step ? <> <span className="nc-step num">{decision.step}</span></> : null}
+            {source && !source.issue ? (
+              <span className="nc-site" onClick={(e) => e.stopPropagation()}>
+                <ThreadLink className="nc-pr nc-source" href={source.href} label={`Open ${source.label} for ${name}`}>
+                  {source.label}<Icon name="open" small />
+                </ThreadLink>
+              </span>
+            ) : null}
           </span>
           {proof ? (
             <RefTab.Provider value={-1}>
@@ -1516,8 +1530,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </p>
         ) : null}
         {group ? <CauseLine group={group} /> : null}
-        <span className="nc-quick" data-short={shortTools && !bottleneck ? "" : undefined}>
-          <IconButton icon="message" label={shortTools ? "Read" : "Full message"} name={shortTools ? "Read full message" : "Open full message"} className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
+        <span className="nc-quick" data-short={shortTools ? "" : undefined}>
+          <IconButton icon="message" label={phoneTools ? "Read" : "Full message"} name={phoneTools ? "Read full message" : "Open full message"} className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {link ? (
             <IconTip<HTMLAnchorElement> icon="open" label={shortTools ? "Thread" : threadText} name={threadName} tip={threadText} className="nc-btn nc-quiet nc-thr" render={({ "aria-label": aria, ...t }) => <ThreadLink {...t} href={link} label={aria} />} />
           ) : threadHref ? (
@@ -1537,8 +1551,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {canDiscuss ? (
             <IconButton
               icon="discuss"
-              label={shortTools ? "Discuss" : "Discuss this card"}
-              name={`Discuss ${name}`}
+              label={shortTools ? "Ask first" : "Discuss this card"}
+              name={shortTools ? `Ask first about ${name}. Keeps this card open.` : `Discuss ${name}`}
               className={`nc-btn nc-quiet nc-dis${stale || waiting ? " nc-void" : ""}`}
               disabled={stale || waiting}
               aria-hidden={stale || waiting || undefined}

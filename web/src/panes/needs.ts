@@ -1017,6 +1017,19 @@ function sameIssue(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+export function decisionSource(text: string, link: AskLink, target: string) {
+  const { href } = link;
+  if (!href.startsWith("https://") || !URL.canParse(href) || cutAt(text, href) || hereUrl(text) !== href) return null;
+  const url = new URL(href);
+  if (url.username || url.password || href.includes("\\") || !text.trimEnd().endsWith(href)) return null;
+  const at = issueRefs(url.origin + url.pathname);
+  if (at.length) {
+    if (at.length !== 1 || !/\/(issues\/\d+|browse\/[A-Z][A-Z0-9_]*-\d+)\/?$/.test(url.pathname)) return null;
+    return target.toLowerCase() === ("issue " + at[0]).toLowerCase() ? { href, issue: true, label: target } : null;
+  }
+  return link.text === "Open link" ? { href, issue: false, label: url.host } : null;
+}
+
 export function stepOf(card: Pick<PlacedCard, "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl">>, tree: readonly JsonValue[]): string | null {
   const t = ticketOf(card, tree) as TreeHolder | null;
   const workers = t?.workers ?? [];
