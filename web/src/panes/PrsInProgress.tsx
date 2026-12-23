@@ -5,7 +5,7 @@ import "../layout/peek.css";
 import { useSlotRoom } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { forgeTag } from "../forge";
-import type { PaneSummary } from "../layout/registry";
+import { tallied, type PaneSummary } from "../layout/registry";
 import { Icon } from "../layout/icons";
 import { focusStop } from "../layout/rowNav";
 import { ShortName, TaskTitle } from "../layout/TaskTitle";
@@ -49,7 +49,7 @@ interface Stand {
 }
 
 type Slot = { key: string; r: PrRow } | { key: string; gone: Stand };
-type HeldGroup = PrGroup & { slots: Slot[] };
+type HeldGroup = PrGroup & { slots: Slot[]; above?: boolean };
 
 interface Frame {
   shape: string;
@@ -124,7 +124,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories, part, threade
   const stage = prStage(r);
   const checks = prChecks(r.pr);
   const note = noteOf(r.t);
-  const said = r.pr || r.s.mark !== "need" ? cap(r.s.word) : stageWord(stage);
+  const said = r.s.word === "ready" && !r.s.card ? "CI passed" : r.pr || r.s.mark !== "need" ? cap(r.s.word) : stageWord(stage);
   const open = (from: HTMLElement) => {
     if (target) inspect(target, from);
   };
@@ -320,7 +320,7 @@ function byPriority(groups: HeldGroup[], frame: PrGroup[] | null) {
       else first[index] = { slot, group: g };
     }
     if (slots.length === g.slots.length) rest.push(g);
-    else if (slots.length) rest.push({ ...g, slots, rows: slots.flatMap((s) => "r" in s ? [s.r] : []) });
+    else if (slots.length) rest.push({ ...g, slots, above: true, rows: slots.flatMap((s) => "r" in s ? [s.r] : []) });
   }
   return { first, rest };
 }
@@ -335,10 +335,11 @@ function GoneLine({ k, s }: { k: string; s: Stand }) {
 
 function Group({ g, name, open, onToggle, now, jump, pin, stories, parts }: { parts: ReadonlyMap<string, string>; g: HeldGroup; name: string | undefined; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"]; stories: Stories }) {
   const id = useId();
-  const tally = prTally(g.rows);
+  const besides = (tally: string) => (g.above ? tally.replace(/^(\d+) PR/, "$1 more PR") : tally);
+  const tally = besides(prTally(g.rows));
   const team = buildingTogether(g.rows);
   const summary = team ?? (!open && g.rows.length === 1 ? g.rows[0] : null);
-  const shown = open ? prTally(g.rows, true) : tally;
+  const shown = open ? besides(prTally(g.rows, true)) : tally;
   const keys = open ? "" : team ? `${prBadge(team)}, ${prTitle(team)}, ${prParent(team)}` : prKeys(g.rows);
   const usual = open && !team ? usualState(g.rows) : null;
   const usualMark = g.rows.find((r) => r.s.word === usual?.word)?.s.mark;
@@ -580,7 +581,7 @@ export function PrsInProgress() {
     </button>
   ) : null;
   const { counts, workers } = frame.current ?? v;
-  const breakdown = (f: PrFilter) => prCount(counts[f], f === "merged" ? 0 : workers, true);
+  const breakdown = (f: PrFilter) => prCount(counts[f] + (f === "merged" ? 0 : workers), f === "merged" ? 0 : workers, true);
   const seg = (
     <div className="pr-seg" data-idle={mode === "active" && !filter.on && !counts.all && !groups.length && !held.length ? "" : undefined} role="group" aria-label="Which pull requests">
       {PR_FILTERS.map((f) => (
@@ -595,7 +596,7 @@ export function PrsInProgress() {
           onClick={() => setMode(f)}
         >
           {FILTER_WORD[f]}
-          {f === mode || (f === "merged" && counts.merged === 0) ? null : <span className="pr-seg-n num">{counts[f]}</span>}
+          {f === mode || (f === "merged" && counts.merged === 0) || (f === "all" && counts.all === counts[mode]) ? null : <span className="pr-seg-n num">{counts[f]}</span>}
         </button>
       ))}
     </div>
@@ -726,13 +727,16 @@ export function usePrsSummary(): PaneSummary {
   return useMemo(() => {
     if (!view) return { count: null, text: "Loading", urgency: null };
     const v = shownPrs(view, mode);
-    const workers = mode === "merged" ? 0 : v.workers;
-    const n = view.filter.count(v.counts[mode] - workers, v.totalPrs);
+    const n = view.filter.count(v.counts[mode], v.totalPrs);
     const pick = mode === "active" ? (v.active.length ? "" : "None active") : FILTER_WORD[mode];
-    const gates = v.gates ? `${v.gates} ${v.gates === 1 ? "merge gate" : "merge gates"}` : "";
-    const crew = workerCount(workers);
-    const text = [pick, gates, v.gates ? "" : crew].filter(Boolean).join(" · ");
-    const folded = v.gates && crew ? crew : undefined;
-    return { count: n, text, folded, title: folded && `${text} · ${folded}`, urgency: v.gates ? "gate" : null };
+    const crew = mode === "merged" || !v.workers ? "" : `${workerCount(v.workers)} building`;
+    if (mode === "merged") return { count: n, text: pick, urgency: null };
+    const broken = v.active.filter((r) => r.pr && r.s.kind === "blocked");
+    const every = (words: readonly string[]) => broken.every((r) => words.includes(r.s.word));
+    const told = tallied(n, [
+      { tone: "blocker", n: broken.length, word: every(["CI failing", "failing"]) ? "failing" : every(["conflict"]) ? "in conflict" : "to fix" },
+      { tone: "gate", n: v.gates, word: v.gates === 1 ? "needs you" : "need you" },
+    ], pick);
+    return crew ? { ...told, folded: crew } : told;
   }, [view, mode]);
 }

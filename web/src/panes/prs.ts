@@ -437,6 +437,8 @@ export interface PrViewOptions {
 const pick = (rows: readonly PrRow[], mode: PrFilter) =>
   mode === "active" ? rows.filter((r) => !r.merged && !r.closed) : mode === "merged" ? rows.filter((r) => r.merged) : [...rows];
 
+const changes = (rows: readonly PrRow[]) => rows.filter((r) => r.pr).length;
+
 export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter, opts: PrViewOptions = {}): PrView {
   const every = prRows(d.tickets, cards, opts.loose);
   const all = opts.keep ? every.filter(opts.keep) : every;
@@ -449,7 +451,7 @@ export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter
     merged,
     shown,
     groups: prGroups(shown, d, opts.order),
-    counts: { active: active.length, merged: merged.length, all: all.length },
+    counts: { active: changes(active), merged: merged.length, all: changes(all) },
     totalPrs: pick(every, mode).filter((r) => r.pr).length,
     workers: active.filter((r) => !r.pr).length,
     gates: active.filter((r) => r.pr && r.s.kind === "gate").length,

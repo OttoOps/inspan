@@ -186,7 +186,8 @@ describe("Workbench", () => {
 
     await emit([card(), card({ id: "c2", kind: "blocker", text: "Sign in again" })]);
     expect(within(needs).getByText("2")).toBeInTheDocument();
-    expect(within(needs).getByText("1 blocker")).toBeInTheDocument();
+    expect(within(needs).getByRole("img", { name: "1 blocker" })).toBeInTheDocument();
+    expect(within(needs).getByRole("img", { name: "1 decision" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Expand Needs you" }));
     expect(needs).not.toHaveAttribute("data-folded");

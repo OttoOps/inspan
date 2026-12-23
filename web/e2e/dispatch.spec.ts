@@ -290,7 +290,7 @@ test.describe("desktop", () => {
     await expect(widgets).toContainText("Needs you");
     await expect(widgets).toContainText("widgets#12#13");
     await expect(init.locator('tr[data-init="repo:acme/ledger"]')).toContainText("Stalled 5h");
-    await expect(page.locator('[data-pane="initiatives"] .pane-bar')).toContainText("1 needs you");
+    await expect(init.locator(".pane-bar").getByRole("img", { name: "1 needs you" })).toBeVisible();
     await widgets.getByRole("button", { name: /^Inspect / }).click();
     await expect(widgets).toHaveAttribute("data-inspected", "true");
   });
@@ -324,7 +324,7 @@ test.describe("desktop", () => {
     }
     await page.getByRole("button", { name: "Collapse Initiatives" }).click();
     await expect(init).toHaveAttribute("data-folded", "height");
-    await expect(init.locator(".pane-summary").getByText(/1 to investigate$/)).toBeVisible();
+    await expect(init.locator(".pane-summary").getByRole("img", { name: "1 stalled" })).toBeVisible();
     await page.getByRole("button", { name: "Expand Initiatives" }).click();
     const why = await item.locator(".ini-inv-why").boundingBox();
     const name = await item.locator(".ini-inv-name").boundingBox();
@@ -334,7 +334,7 @@ test.describe("desktop", () => {
   test("filters pull requests by Active, Merged and All", async ({ page }) => {
     await open(page);
     const prs = pane(page, "prs");
-    await expect(prs.locator(".pane-bar")).toContainText("1 merge gate");
+    await expect(prs.locator(".pane-bar").getByRole("img", { name: "1 needs you" })).toBeVisible();
     await expect(prs.locator('[data-key="pr:https://github.com/acme/widgets/pull/82"]').locator(".ask-link")).toHaveText("Merge?");
     await expect(prs.getByText("Recently merged")).toHaveCount(0);
     await prs.getByRole("button", { name: "Merged, 6 pull requests" }).click();
@@ -577,7 +577,7 @@ test.describe("desktop", () => {
     await open(page);
     const prs = pane(page, "prs");
     await slot(page, "prs", 380);
-    await expect(prs.locator(".pane-signal-word")).toContainText("merge gate");
+    await expect(prs.locator(".pane-signal-word").first()).toHaveText("needs you");
     const summary = await prs.locator(".pane-summary").boundingBox();
     const actions = await prs.locator(".pane-actions").boundingBox();
     expect(summary && actions && summary.x + summary.width <= actions.x + 1).toBe(true);

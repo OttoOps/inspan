@@ -205,7 +205,7 @@ test.describe("desktop", () => {
     await open(page);
     const ix = pane(page, "issues");
     await expect(ix.locator(".pane-count")).toHaveText("6");
-    await expect(ix.locator(".pane-summary")).toContainText("2 need you");
+    await expect(ix.locator(".pane-summary").getByRole("img", { name: "2 need you" })).toBeVisible();
     await expect(ix.locator(".pane-summary")).not.toContainText("open");
     await expect(head(page, "epic:acme/widgets#12")).toHaveAttribute("aria-expanded", "true");
     await expect(row(page, "th-widgets-13")).toHaveAttribute("data-rel", "child");

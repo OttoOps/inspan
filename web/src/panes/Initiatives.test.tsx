@@ -184,7 +184,7 @@ describe("Initiatives pane", () => {
     expect(r.querySelector(".ini-why")).not.toHaveClass("peek");
     expect(r.querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#12/#13) · no card");
     expect(r.querySelector(".ini-att")).toHaveClass("a-stall");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^1 \(folded: 1 to investigate\)$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1 1 stalled$/);
   });
 
   it.each([
@@ -494,7 +494,7 @@ describe("Needs investigation", () => {
     expect(why("Silent 42h")?.querySelector("[data-mark]")).toHaveAttribute("data-mark", "pause");
     expect(row("repo:acme/ledger")).toBeInTheDocument();
     expect(cells("repo:acme/ledger")[1]).toBe("Advancing");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^4 \(folded: 1 to investigate\)$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^4 1 stalled$/);
   });
 
   it("collapses when everything is clear", async () => {
@@ -756,7 +756,7 @@ describe("Needs investigation", () => {
   it("keeps the investigation count in the summary beside a decision", async () => {
     const tree = [ticket(12, { lastProgressAt: minsAgo(300) }), ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30" })];
     await mount({ tree, cards: [card({ id: "g1", kind: "gate", ticket: "th-30", label: "gizmo#30" })] })();
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 needs you gate \(folded: 1 to investigate\)$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 needs you · 1 stalled gate$/);
     expect(screen.getByRole("heading", { name: /^Needs investigation/ }).querySelector(".ini-inv-n")).toHaveTextContent(/^1$/);
     const gizmo = document.querySelector<HTMLElement>('tr[data-init="repo:acme/gizmo"]')!;
     expect(gizmo.querySelector(".ini-c-prog")).toHaveTextContent(/^1 open$/);
@@ -782,7 +782,7 @@ describe("Needs investigation", () => {
     await user.type(box, "gizmo");
     await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
     expect(items().map((x) => x[0])).toEqual(["failed:th-30"]);
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^1\/2 1 blocked blocker \(folded: 1 to investigate\)$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1\/2 1 blocked blocker$/);
   });
 });
 

@@ -58,26 +58,29 @@ const COUNT_WORDS: readonly (readonly [key: string, mark: MarkState, one: string
   ["trouble", "alert", ""],
   ["run", "run", "running"],
   ["launch", "launch", "launching"],
+  ["stalled", "pause", "stalled"],
   ["pause", "pause", "paused"],
   ["wait", "wait", "waiting"],
   ["idle", "idle", "idle"],
 ];
 
-function sortedRows(g: IssueGroup, by: TixBy): { rows: Map<string, IssueRow[]>; fix: string } {
+type Stalls = (r: IssueRow) => boolean;
+
+function sortedRows(g: IssueGroup, by: TixBy, stalls?: Stalls): { rows: Map<string, IssueRow[]>; fix: string } {
   const rows = new Map<string, IssueRow[]>();
   const words = new Set<string>();
   for (const r of g.rows) {
     if (r.watcher && by === "initiative") continue;
     const word = STATED.has(r.st) ? null : troubleOf(r);
     if (word) words.add(word);
-    const k = word ? "trouble" : r.st;
+    const k = word ? "trouble" : by !== "state" && stalls?.(r) ? "stalled" : r.st;
     rows.set(k, [...(rows.get(k) ?? []), r]);
   }
   return { rows, fix: words.size === 1 ? [...words][0]! : "to fix" };
 }
 
-export function groupCounts(g: IssueGroup, by: TixBy): GroupCount[] {
-  const { rows, fix } = sortedRows(g, by);
+export function groupCounts(g: IssueGroup, by: TixBy, stalls?: Stalls): GroupCount[] {
+  const { rows, fix } = sortedRows(g, by, stalls);
   return COUNT_WORDS.flatMap(([key, state, one, many = one]) => {
     const list = rows.get(key);
     if (!list) return [];
@@ -432,18 +435,18 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   return { by, groups, deco, live: new Set(ctx.cards.map(cardKey)) };
 }
 
-const TALLY_ORDER: readonly (OpenState | "trouble")[] = ["blocked", "need", "fail", "trouble", "run", "launch", "wait", "pause", "idle"];
+const TALLY_ORDER: readonly (OpenState | "trouble" | "stalled")[] = ["blocked", "need", "fail", "trouble", "stalled", "run", "launch", "wait", "pause", "idle"];
 const PR_PILLS: ReadonlySet<MarkState> = new Set(["pr-green", "alert", "pr-review"]);
 
-export function tixTally(g: IssueGroup, by: TixBy, open = false): string {
+export function tixTally(g: IssueGroup, by: TixBy, open = false, stalls?: Stalls): string {
   const n = g.rows.length;
   const out = [`${n} ${n === 1 ? "ticket" : "tickets"}`];
-  const { rows, fix } = sortedRows(g, by);
+  const { rows, fix } = sortedRows(g, by, stalls);
   const masked = (r: IssueRow) => !r.cards.length && PR_PILLS.has(ticketPill(r.t, r.cards, ticketState(r.t, r.cards))[0]);
   const hidden = [...rows.values()].flat().filter(masked);
   for (const k of TALLY_ORDER) {
     const m = open ? hidden.filter((r) => r.st === k).length : (rows.get(k)?.length ?? 0);
-    if (m && (by !== "state" || k === "trouble")) out.push(`${m} ${k === "trouble" ? fix : TIX_TALLY[k]}`);
+    if (m && (by !== "state" || k === "trouble")) out.push(`${m} ${k === "trouble" ? fix : k === "stalled" ? k : TIX_TALLY[k]}`);
   }
   const p = g.init?.progress;
   const runLine = open && by === "initiative" && !!g.init?.runId && g.rows.some((r) => r.watcher && !r.cards.length);

@@ -3,6 +3,12 @@ import type { IconName } from "./icons";
 
 export type Urgency = "blocker" | "gate" | "clear";
 
+export interface PaneTally {
+  tone: "blocker" | "gate" | "stalled";
+  n: number;
+  word: string;
+}
+
 export interface PaneSummary {
   count: number | string | null;
   text: string;
@@ -10,6 +16,15 @@ export interface PaneSummary {
   title?: string | undefined;
   folded?: string | undefined;
   uncounted?: boolean | undefined;
+  tallies?: readonly PaneTally[] | undefined;
+  note?: string | undefined;
+}
+
+export function tallied(count: PaneSummary["count"], given: readonly PaneTally[], note = ""): PaneSummary {
+  const tallies = given.filter((t) => t.n > 0);
+  const urgency = (["blocker", "gate"] as const).find((tone) => tallies.some((t) => t.tone === tone)) ?? null;
+  const text = [note, ...tallies.map((t) => `${t.n} ${t.word}`)].filter(Boolean).join(" · ");
+  return { count, text, urgency, tallies, note };
 }
 
 export interface PaneConstraints {

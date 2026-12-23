@@ -12,7 +12,7 @@ import "../layout/peek.css";
 import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, WorkbenchContext } from "../layout/context";
 import { Icon } from "../layout/icons";
 import { usePaneSlot } from "../layout/paneSlot";
-import type { PaneSummary } from "../layout/registry";
+import { tallied, type PaneSummary } from "../layout/registry";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import { measureFit } from "../layout/stackedDispatch";
@@ -176,9 +176,12 @@ function InvCells({ x, on, inspect, trace, project }: {
   );
 }
 
-function MoreInvestigations({ list, keys, show }: {
-  list: RefObject<HTMLUListElement | null>;
+function MoreRows({ list, rows, keys, noun, seen = .99, show }: {
+  list: RefObject<HTMLElement | null>;
+  rows: string;
   keys: string;
+  noun: string;
+  seen?: number;
   show: (row: HTMLElement) => void;
 }) {
   const [more, setMore] = useState(0);
@@ -190,26 +193,25 @@ function MoreInvestigations({ list, keys, show }: {
     const watch = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const row = e.target as HTMLElement;
-        if (e.intersectionRatio < .99) hidden.add(row);
+        if (e.intersectionRatio < seen && e.boundingClientRect.height) hidden.add(row);
         else hidden.delete(row);
       }
       setMore(hidden.size);
-    }, { root, threshold: .99 });
-    const rows = list.current.querySelectorAll("[data-inv]");
-    for (const row of rows) watch.observe(row);
+    }, { root, threshold: seen });
+    for (const row of list.current.querySelectorAll(rows)) watch.observe(row);
     return () => {
       watch.disconnect();
       hidden.clear();
     };
-  }, [keys, list]);
+  }, [keys, list, rows, seen]);
   if (!more) return null;
   const reveal = () => {
-    const next = [...(list.current?.querySelectorAll<HTMLElement>("[data-inv]") ?? [])].find(el => unseen.current.has(el));
+    const next = [...(list.current?.querySelectorAll<HTMLElement>(rows) ?? [])].find(el => unseen.current.has(el));
     if (next) show(next);
   };
   return (
-    <button type="button" className="ini-inv-more" onClick={reveal} aria-label={`Show ${more} more ${more === 1 ? "investigation" : "investigations"}`}>
-      {more} more <Icon name="chevron" small />
+    <button type="button" className="ini-inv-more" onClick={reveal} aria-label={`Show ${more} more ${noun}${more === 1 ? "" : "s"}`}>
+      {more} more{noun === "initiative" ? ` ${noun}${more === 1 ? "" : "s"}` : ""} <Icon name="chevron" small />
     </button>
   );
 }
@@ -271,7 +273,7 @@ function Investigate({
         {pinned ? null : heading ? createPortal(
           <div className="ini-inv-bar">
             {title}
-            <MoreInvestigations list={list} show={show} keys={JSON.stringify(items.filter(x => !x.gone).map(x => x.key))} />
+            <MoreRows list={list} rows="[data-inv]" noun="investigation" show={show} keys={JSON.stringify(items.filter(x => !x.gone).map(x => x.key))} />
           </div>, heading,
         ) : title}
         {asOf ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{asOf}</p> : null}
@@ -852,6 +854,13 @@ export function Initiatives() {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null) && e.target.isConnected) focusKey.current = null;
   };
   if (!newsBtn.current?.matches(":focus, :hover")) newsAt.current = slot;
+  const showRow = (row: HTMLElement) => {
+    if (!controller) return;
+    controller.maximize("initiatives");
+    requestAnimationFrame(() => {
+      if (row.isConnected) focusStop(row);
+    });
+  };
   const news = arrived.length ? (
     <button ref={newsBtn} type="button" className="ini-new" aria-label={`Show ${arrived.length} new in Initiatives`} onClick={showHeld} onBlur={bump} onPointerLeave={bump}>
       {arrived.length} new
@@ -1091,6 +1100,9 @@ export function Initiatives() {
         </table>
       )}
       {news && newsAt.current ? createPortal(news, newsAt.current) : news}
+      {!glance && !tabbed && slot
+        ? createPortal(<MoreRows list={pane} rows=":is(.ini-tab tr, .ini-inv-row)[data-init]" noun="initiative" seen={0.5} show={showRow} keys={JSON.stringify([pattern, restOpen, ...[...invSlots, ...bodySlots, ...footSlots].map((x) => x.key)])} />, slot)
+        : null}
       <Glide
         root={pane}
         rows="tr[data-init]"
@@ -1111,16 +1123,23 @@ export function useInitiativesSummary(): PaneSummary {
   const shown = useInitRows(now, portfolio);
   return useMemo(() => {
     if (!shown) return { count: null, text: "Loading", urgency: null };
-    const all = portfolio ? shown.rows : shown.rows.filter((x) => !x.foot);
-    const active = portfolio && !glance ? all.filter((x) => x.current) : all;
-    const blocked = (active.length ? active : all).filter((x) => x.mark === "fail").length;
-    const total = portfolio ? shown.all.length : shown.all.filter((x) => !x.foot).length;
-    const count = shown.filter.count(all.length, total);
-    const needing = all.filter((x) => x.mark === "need").length;
-    const folded = shown.inv.length ? `${shown.inv.length} to investigate` : undefined;
-    if (!all.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };
-    if (blocked) return { count, text: `${blocked} blocked`, urgency: "blocker", folded };
-    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: "gate", folded };
-    return { count, text: "", urgency: null, folded };
+    const counted = (x: InitRow) => (glance ? true : portfolio ? x.current : !x.foot);
+    const listed = shown.rows.filter(counted);
+    const total = shown.all.filter(counted).length;
+    const count = shown.filter.count(listed.length, total);
+    const marks = (mark: string) => listed.filter((x) => x.mark === mark).length;
+    const told = new Set(listed.filter((x) => x.mark === "fail" || x.mark === "pause").map((x) => x.id));
+    const untold = shown.inv.filter((x) => !told.has(x.init)).length;
+    const folded = untold ? `${untold} to investigate` : undefined;
+    if (!listed.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };
+    const needing = marks("need");
+    return {
+      ...tallied(count, [
+        { tone: "blocker", n: marks("fail"), word: "blocked" },
+        { tone: "gate", n: needing, word: needing === 1 ? "needs you" : "need you" },
+        { tone: "stalled", n: marks("pause"), word: "stalled" },
+      ]),
+      folded,
+    };
   }, [shown, portfolio, glance]);
 }

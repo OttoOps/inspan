@@ -74,9 +74,9 @@ describe("panes under the board filter", () => {
 
   it("reads plain totals with no filter", async () => {
     await mount();
-    expect(sum("needs")).toBe("2 1 blocker");
-    expect(sum("initiatives")).toBe("2 1 blocked");
-    expect(sum("issues")).toBe("3 2 need you");
+    expect(sum("needs")).toBe("2 1 blocker · 1 decision");
+    expect(sum("initiatives")).toBe("2 1 blocked · 1 needs you");
+    expect(sum("issues")).toBe("3 1 blocked · 1 needs you");
     expect(sum("prs")).toBe("2");
   });
 
@@ -147,7 +147,7 @@ describe("panes under the board filter", () => {
     await find("gizmo");
     expect(sum("needs")).toBe("1/2 1 blocker");
     expect(sum("initiatives")).toBe("1/2 1 blocked");
-    expect(sum("issues")).toBe("1/3 1 needs you");
+    expect(sum("issues")).toBe("1/3 1 blocked");
     expect(sum("prs")).toBe("1/2");
     expect(within(pane("needs")).getAllByRole("article").map((a) => a.dataset.card)).toEqual(["c2"]);
     expect([...pane("initiatives").querySelectorAll<HTMLElement>("tr[data-init]")].map((r) => r.dataset.init)).toEqual(["repo:acme/gizmo"]);

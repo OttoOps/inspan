@@ -6,11 +6,13 @@ import { useFilterController, useFilterState, useHiddenCards } from "../filter/F
 import { PhoneTabsContext } from "../layout/context";
 import { Icon, type IconName } from "../layout/icons";
 import { LEAVING, useLeaving } from "../layout/leaving";
+import { TallyMarks } from "../layout/PaneFrame";
 import { usePhoneSection } from "../layout/PhoneTabs";
 import type { PaneSpec } from "../layout/registry";
 import { still, timing } from "../layout/spring";
 import { DISPATCH_PANES } from "../panes";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
+import { isFail } from "../panes/needs";
 import { usePaneNews } from "../panes/paneNews";
 import { projectsOf } from "../panes/projects";
 import { useDispatch } from "../panes/useDispatch";
@@ -39,19 +41,28 @@ function Reading({ icon, tone, n, word }: { icon: IconName; tone?: string; n: nu
   );
 }
 
+const initiatives = (n: number, state: string) => (
+  <>
+    <span className="phone-unit">{n === 1 ? "initiative" : "initiatives"}</span> {state}
+  </>
+);
+
 function Readings() {
   const source = useDispatch(useNow(AGE_TICK_MS));
   if (!source) return null;
   const all = [...projectsOf(source).values()];
-  const blocked = all.filter(x => x.state === "blocked").length;
+  const blocked = all.filter(x => x.state === "blocked" && !x.asks.length).length;
   const stalled = all.filter(x => x.state === "stalled").length;
   const running = source.board.capacity.activeRunningWorkers;
   const due = source.d.attention.due.length;
+  const blockers = source.d.attention.due.filter(isFail).length;
+  const asks = due - blockers;
   return (
-    <div className="phone-readings" role="group" aria-label="Whole board" aria-description="Decisions due, initiatives blocked or stalled, workers running">
-      <Reading icon={due ? "gate" : "clear"} tone={due ? "due" : "clear"} n={due} word="due" />
-      {blocked || !stalled ? <Reading icon="blocker" tone={blocked ? "blocked" : undefined} n={blocked} word="blocked" /> : null}
-      {stalled ? <Reading icon="pause" tone="stalled" n={stalled} word="stalled" /> : null}
+    <div className="phone-readings" role="group" aria-label="Whole board" aria-description="Blockers and decisions waiting for you, initiatives blocked with nothing asked of you or stalled, workers running">
+      {blockers ? <Reading icon="blocker" tone="blocked" n={blockers} word={blockers === 1 ? "blocker" : "blockers"} /> : null}
+      {asks || !blockers ? <Reading icon={asks ? "gate" : "clear"} tone={asks ? "due" : "clear"} n={asks} word={!blockers ? "due" : asks === 1 ? "decision" : "decisions"} /> : null}
+      {blocked ? <Reading icon="blocker" tone="blocked" n={blocked} word={stalled ? "blocked" : initiatives(blocked, "blocked")} /> : null}
+      {stalled ? <Reading icon="pause" tone="stalled" n={stalled} word={blocked ? "stalled" : initiatives(stalled, "stalled")} /> : null}
       <Reading icon="resume" tone={running ? "running" : undefined} n={running} word={<>{running === 1 ? "worker" : "workers"} <span className="sr">running</span></>} />
     </div>
   );
@@ -84,10 +95,17 @@ function PhoneTab({ spec, selected, onSelect }: {
       <Icon name={spec.icon} />
       <span className="phone-tab-label">{spec.short ?? spec.title}</span>
       <span className="num">{count}</span>
-      <span className="phone-detail" data-tone={summary.urgency}>
-        {summary.urgency === "blocker" || summary.urgency === "gate" ? <Icon name={summary.urgency} small /> : null}
-        {[summary.text, news?.label].filter(Boolean).join(" · ")}
-      </span>
+      {summary.tallies?.length ? (
+        <span className="phone-detail phone-tallies">
+          <TallyMarks tallies={summary.tallies} />
+          {[summary.note, news?.label].filter(Boolean).join(" · ")}
+        </span>
+      ) : (
+        <span className="phone-detail" data-tone={summary.urgency}>
+          {summary.urgency === "blocker" || summary.urgency === "gate" ? <Icon name={summary.urgency} small /> : null}
+          {[summary.text, news?.label].filter(Boolean).join(" · ")}
+        </span>
+      )}
       {selected ? <Icon name="clear" /> : null}
     </button>
   );

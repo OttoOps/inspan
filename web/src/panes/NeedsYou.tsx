@@ -15,7 +15,7 @@ import { Icon, type IconName } from "../layout/icons";
 import { IconButton, IconTip } from "../layout/IconButton";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useOpenRun } from "../graph/RunDialog";
-import type { PaneSummary } from "../layout/registry";
+import { tallied, type PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
@@ -2958,7 +2958,13 @@ export function useNeedsYouSummary(): PaneSummary {
     const count = filter.count(cards.length, a.due.length);
     if (refused > 0) return { count, text: `${refused} to check`, urgency: "blocker", uncounted: true };
     const blockers = cards.filter(isFail).length;
-    if (blockers > 0) return { count, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
+    if (blockers > 0) {
+      const asks = cards.length - blockers;
+      return tallied(count, [
+        { tone: "blocker", n: blockers, word: blockers === 1 ? "blocker" : "blockers" },
+        { tone: "gate", n: asks, word: asks === 1 ? "decision" : "decisions" },
+      ]);
+    }
     if (cards.length > 0) return { count, text: "Waiting", urgency: "gate" };
     if (a.due.length > 0) return { count, text: "None match", urgency: null };
     const pending = a.pending.filter(filter.card).length;

@@ -274,7 +274,7 @@ for (const l of LISTS) {
     const gate = { ...gateCards(1)[0], ticket: "th-10", label: "ledger#10", text: "Merge https://github.com/acme/ledger/pull/10 at d4db97c?" };
     await emit({ ...first, rev: 2, cards: [gate], tree: [item(99), ...first.tree] });
     await expect(page.getByRole("button", { name: `Show 1 new in ${l.title}` })).toBeVisible();
-    await expect(box.locator(".pane-bar")).toContainText(l.id === "prs" ? "1 merge gate" : "1 needs you");
+    await expect(box.locator(".pane-bar").getByRole("img", { name: "1 needs you" })).toBeVisible();
     await frames(page, 5);
     expect(await list.boundingBox()).toEqual(before);
   });

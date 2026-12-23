@@ -1021,7 +1021,7 @@ describe("Needs you pane", () => {
     expect(first).toHaveAttribute("data-card", "c2");
     expect(second).toHaveAttribute("data-card", "c1");
     expect(within(first!).getByText("Escalated")).toBeInTheDocument();
-    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 blocker blocker");
+    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 blocker · 1 decision");
   });
 
   it("keeps blockers with one cause together, links each to the others, and answers each on its own", async () => {

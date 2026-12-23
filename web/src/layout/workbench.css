@@ -118,6 +118,7 @@
 .pane-signal .ico { flex: none; }
 .pane-signal.is-gate { color: var(--need); background: var(--ochre-bg); }
 .pane-signal.is-blocker { color: var(--fail); background: var(--red-bg); }
+.pane-signal.is-stalled { color: var(--pause); background: var(--violet-bg); }
 .pane-signal.is-clear { color: var(--done); background: var(--emerald-bg); }
 
 .pane-slot { flex: 1 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }
@@ -156,6 +157,21 @@
 .pane:not([data-folded]):has(.ix-seg[data-idle], .pr-seg[data-idle], .ini-empty) .pane-summary-text,
 .pane[data-folded="width"] .pane-summary-text { display: none; }
 
+@container pane (max-width: 840px) {
+  .pane:not([data-folded]) .pane-summary:has([data-tally] ~ [data-tally] ~ [data-tally]) { gap: 4px; }
+  .pane:not([data-folded]) .pane-summary:has([data-tally] ~ [data-tally] ~ [data-tally]) .pane-signal { gap: 3px; padding-inline: 5px; }
+  .pane:not([data-folded]) [data-tally] ~ [data-tally] ~ [data-tally] .pane-signal-word { display: none; }
+}
+@container pane (max-width: 740px) {
+  .pane:not([data-folded]) .pane-summary:has([data-tally] ~ [data-tally] ~ [data-tally]) [data-tally] ~ [data-tally] .pane-signal-word { display: none; }
+}
+@container pane (max-width: 710px) {
+  .pane:not([data-folded]) .pane-bar:has([data-tally] ~ [data-tally] ~ [data-tally]) { gap: 5px; }
+  .pane:not([data-folded]) .pane-summary:has([data-tally] ~ [data-tally] ~ [data-tally]) .pane-signal-word { display: none; }
+}
+@container pane (max-width: 580px) {
+  .pane:not([data-folded]) .pane-signal[data-tally] ~ .pane-signal[data-tally] .pane-signal-word { display: none; }
+}
 @container pane (max-width: 600px) {
   .pane:not([data-folded]) .pane-bar { gap: 5px; padding-left: 8px; }
   .pane-title { gap: 5px; }

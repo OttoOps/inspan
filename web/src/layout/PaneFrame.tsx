@@ -1,7 +1,7 @@
 import type { DockviewPanelApi } from "dockview-react";
 import { useContext, useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
 import { Icon, type IconName } from "./icons";
-import { countUrgency, type PaneSpec, type PaneSummary, type Urgency } from "./registry";
+import { countUrgency, type PaneSpec, type PaneSummary, type PaneTally, type Urgency } from "./registry";
 import { GlanceOverviewSlot, useWorkbench, useWorkbenchValue } from "./context";
 import { FOCUS_PANE, useTriageFocus } from "./triageFocus";
 import "dockview-react/dist/styles/dockview.css";
@@ -13,10 +13,22 @@ const KEEP_SCROLL = "[data-keep-scroll]";
 const scrolls = (el: HTMLElement) => getComputedStyle(el).overflowY !== "visible";
 const offsetIn = (el: HTMLElement, body: HTMLElement) => el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
 
-const SIGNAL: Record<Urgency, IconName> = { blocker: "blocker", gate: "gate", clear: "clear" };
+const SIGNAL: Record<Urgency | PaneTally["tone"], IconName> = { blocker: "blocker", gate: "gate", clear: "clear", stalled: "pause" };
+
+export function TallyMarks({ tallies }: { tallies: readonly PaneTally[] }) {
+  return tallies.map(({ tone, n, word }) => (
+    <span key={`${tone}:${word}`} className={`pane-signal is-${tone}`} data-tally={tone} role="img" aria-label={`${n} ${word}`} title={`${n} ${word}`}>
+      <Icon name={SIGNAL[tone]} small />
+      <span className="num">{n}</span>
+      <span className="pane-signal-word">{word}</span>
+    </span>
+  ));
+}
 
 export function SummaryView({ summary: given, folded = false, quietCount = false }: { summary: PaneSummary; folded?: boolean; quietCount?: boolean }) {
-  const text = folded && given.folded ? [given.text, given.folded].filter(Boolean).join(" · ") : given.text;
+  const tallies = given.tallies?.length ? given.tallies : null;
+  const beside = tallies ? given.note ?? "" : given.text;
+  const text = folded && given.folded ? [beside, given.folded].filter(Boolean).join(" · ") : beside;
   const summary = { ...given, text };
   return (
     <p className="pane-summary">
@@ -25,7 +37,8 @@ export function SummaryView({ summary: given, folded = false, quietCount = false
           {summary.count}
         </span>
       ) : null}
-      {summary.urgency ? (
+      {tallies ? <TallyMarks tallies={tallies} /> : null}
+      {summary.urgency && !tallies ? (
         <span className={`pane-signal is-${summary.urgency}`} title={summary.title ?? summary.text}>
           <Icon name={SIGNAL[summary.urgency]} small />
           <span className="pane-signal-word">{summary.text}</span>
