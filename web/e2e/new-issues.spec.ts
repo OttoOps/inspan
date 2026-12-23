@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, contrast, fromMenu, liveStream, openFilters, pane, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, contrast, fromMenu, holdStream, liveStream, openFilters, pane, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
 import { finger, longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -415,10 +415,150 @@ test("row context menu runs aligned actions by mouse and keyboard", async ({ pag
   await expect(page.getByRole("dialog", { name: "Document the gizmo API" })).toBeVisible();
 });
 
+async function openSwipeBoard(page: Page) {
+  const board = state();
+  await holdStream(page, board);
+  await openIssues(page, board);
+}
+
+async function issueTouch(page: Page, id: string) {
+  const item = row(page, id);
+  const title = item.locator(".ni-t");
+  await title.scrollIntoViewIfNeeded();
+  const box = (await title.boundingBox())!;
+  const y = box.y + box.height / 2;
+  return { item, y, touch: await finger(page) };
+}
+
+test("dragging a title previews Dismiss, disarms on retreat and offers Undo above the bar", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  const { item, y, touch } = await issueTouch(page, "n2");
+  await touch.down(225, y);
+  await touch.move(195, y);
+  await touch.move(154, y);
+  await expect(item.locator(".ni-swipe")).toHaveText("Dismiss");
+  await expect(item).not.toHaveAttribute("data-ready");
+  const faded = () => item.locator(".ni-body").evaluate(el => Number(getComputedStyle(el).opacity));
+  const before = await faded();
+  expect(before).toBeLessThan(1);
+  await touch.move(110, y);
+  await expect(item).toHaveAttribute("data-ready");
+  expect(await faded()).toBeLessThan(before);
+  await touch.move(166, y);
+  await expect(item).not.toHaveAttribute("data-ready");
+  await touch.up();
+  await expect(item).not.toHaveAttribute("data-swipe");
+  await expect(page.locator(".swipe-undo")).toHaveCount(0);
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  await touch.down(225, y);
+  await touch.move(183, y);
+  await touch.move(99, y);
+  await touch.up();
+  const bar = page.locator(".swipe-undo");
+  await expect(bar).toContainText("Dismissing widgets#22");
+  const rect = (await bar.boundingBox())!;
+  expect(rect.y + rect.height).toBeLessThanOrEqual((await page.locator(".phone-bar").boundingBox())!.y);
+  const undo = bar.getByRole("button", { name: /Undo/ });
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await undo.tap();
+  await expect(bar).toHaveCount(0);
+  await expect(item).toBeVisible();
+  expect(actions).toHaveLength(0);
+});
+
+test("a right swipe shows Launch and Undo still works after leaving Triage", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  const { item, y, touch } = await issueTouch(page, "n1");
+  await touch.down(94, y);
+  await touch.move(137, y);
+  await touch.move(217, y);
+  await expect(item.locator(".ni-swipe svg")).toBeVisible();
+  await expect(item.locator(".ni-swipe")).toHaveText("Launch");
+  await expect(item).toHaveAttribute("data-ready");
+  await touch.up();
+  const undo = page.locator(".swipe-undo");
+  await expect(undo).toContainText("Launching widgets#21");
+  await page.locator("#vtab-queue").tap();
+  await expect(page.locator(".ni-row")).toHaveCount(0);
+  await undo.getByRole("button", { name: /Undo/ }).tap();
+  await expect(undo).toHaveCount(0);
+  expect(actions).toHaveLength(0);
+});
+
+test("a short hold, cancellation and a right swipe on a review-only report all leave it alone", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  const { item, y, touch } = await issueTouch(page, "n2");
+  await touch.down(222, y);
+  await touch.move(163, y);
+  await expect(item.locator(".ni-swipe")).toHaveText("Dismiss");
+  await page.waitForTimeout(150);
+  await touch.up();
+  await expect(item).not.toHaveAttribute("data-swipe");
+  await touch.down(222, y);
+  await touch.move(93, y);
+  await expect(item).toHaveAttribute("data-ready");
+  await touch.cancel();
+  await expect(item).not.toHaveAttribute("data-ready");
+  await touch.down(96, y);
+  await touch.move(205, y);
+  await touch.up();
+  await expect(item).not.toHaveAttribute("data-swipe");
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".swipe-undo, .rmenu, .insp")).toHaveCount(0);
+  expect(actions).toHaveLength(0);
+});
+
+test("a dismissed report previews Restore and can be left dismissed", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issue" }).tap();
+  const { item, y, touch } = await issueTouch(page, "n4");
+  await touch.down(226, y);
+  await touch.move(180, y);
+  await touch.move(93, y);
+  await expect(item.locator(".ni-swipe")).toHaveText("Restore");
+  await touch.up();
+  const undo = page.locator(".swipe-undo");
+  await expect(undo).toContainText("Restoring ledger#3");
+  await undo.getByRole("button", { name: /Undo/ }).tap();
+  await expect(undo).toHaveCount(0);
+  await expect(item).toBeVisible();
+  expect(actions).toHaveLength(0);
+});
+
+test("a committed swipe reaches the server once, then a dismissed report can be restored", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page);
+  const board = state();
+  const emit = await liveStream(page, board);
+  await openIssues(page, board);
+  const { y, touch } = await issueTouch(page, "n3");
+  await touch.down(227, y);
+  await touch.move(157, y);
+  await touch.move(83, y);
+  await touch.up();
+  await expect(page.locator(".swipe-undo")).toContainText("Dismissing gizmo#7");
+  expect(actions).toHaveLength(0);
+  await expect.poll(() => actions.map(r => new URL(r.url()).pathname), { timeout: 10000 }).toEqual(["/api/new-issues/n3/dismiss"]);
+  const n3 = board.newIssues.find(i => i.id === "n3")!;
+  await emit(counted({ ...board, rev: 2, newIssues: board.newIssues.filter(i => i.id !== "n3"), dismissedIssues: [...board.dismissedIssues, { ...n3, dismissed: true, disposition: "dismissed" }] }));
+  const undo = page.locator(".nf-undo");
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await undo.getByRole("button", { name: /^Undo/ }).tap();
+  await expect.poll(() => actions.map(r => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n3/dismiss", "/api/new-issues/n3/restore"]);
+});
+
 test("two fingers page over Triage without acting on either row", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone views");
   const actions = await serveActions(page);
-  await openIssues(page);
+  await openSwipeBoard(page);
   const touch = await finger(page);
   const box = (await row(page, "n2").boundingBox())!;
   const y = box.y + box.height - 9;
@@ -427,14 +567,14 @@ test("two fingers page over Triage without acting on either row", async ({ page,
   await touch.move(110, y, { x: 95, y: y + 56 });
   await touch.up();
   await expect(page.locator("#vtab-queue")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".ni-row")).toHaveCount(0);
+  await expect(page.locator(".ni-row, .swipe-undo")).toHaveCount(0);
   expect(actions).toHaveLength(0);
 });
 
 test("a pinch on a report zooms the page without navigating or acting", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone zoom");
   const actions = await serveActions(page);
-  await openIssues(page);
+  await openSwipeBoard(page);
   const touch = await finger(page);
   const box = (await row(page, "n2").boundingBox())!;
   const y = box.y + box.height - 9;

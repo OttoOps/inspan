@@ -1,0 +1,31 @@
+import { Icon } from "../layout/icons";
+import { UndoCountdown } from "../layout/UndoCountdown";
+import { useBoard, useBoardStore } from "../store/react";
+
+export function SwipeUndo() {
+  const store = useBoardStore();
+  const swipes = useBoard(s => s.swipes);
+  if (!swipes.length) return null;
+  return (
+    <div className="swipe-dock" aria-label="Triage actions" role="region">
+      {swipes.map(s => "error" in s ? (
+        <div className="swipe-error" key={s.key}>
+          <span role="alert">{s.error}</span>
+          <button type="button" aria-label="Close swipe message" onClick={() => store.cancelSwipe(s.key)}><Icon name="dismiss" /></button>
+        </div>
+      ) : (
+        <div className="swipe-undo" key={s.key}>
+          <span role="status">{s.label}</span>
+          {!s.sending && (
+            <>
+              <UndoCountdown until={s.until} ms={s.ms} counting />
+              <button type="button" aria-label={"Undo " + s.label} onClick={() => store.cancelSwipe(s.key)}>
+                <Icon name="replyArrow" /> Undo
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -33,6 +33,7 @@ import { AuthScreen } from "./AuthScreen";
 import { AutoUpdateOffer } from "./AutoUpdateOffer";
 import { DoneToasts } from "./DoneToasts";
 import { PhonePager } from "./PhonePager";
+import { SwipeUndo } from "./SwipeUndo";
 import { useBackStep } from "./backStep";
 import { CardGo, GoCheck, HELD_SAID, OPT_EVENT, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
@@ -316,7 +317,8 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   const boardStore = useBoardStore();
   useEffect(() => {
     const onLeave = (e: BeforeUnloadEvent) => {
-      if (!boardStore.getState().sends.some((x) => x.phase === "waiting" || x.phase === "sending")) return;
+      const { sends, swipes } = boardStore.getState();
+      if (!swipes.some(s => "sending" in s) && !sends.some((x) => x.phase === "waiting" || x.phase === "sending")) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -859,6 +861,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
           {bucket === "phone" ? <PhonePager view={view} storage={storage} onPick={goView}>{renderView}</PhonePager> : renderView(view)}
         </main>
         {view === "dispatch" && !dashboard && !editing ? <WorkChange /> : null}
+        <SwipeUndo />
         <DoneToasts onActivity={() => (view === "activity" ? landIn(view) : goView("activity", true))} />
         <PartGuard name="Details">
           <Suspense fallback={null}>{inspectorSeen || focusOn ? <InspectorDrawer onGoToCard={goToCard} docked={focusOn} onLeave={triageFocus.leave} /> : null}</Suspense>

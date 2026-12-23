@@ -1607,6 +1607,57 @@ describe("new issue actions", () => {
     return s;
   }
 
+  it.each(["dismiss", "restore", "launch"] as const)("lets Undo prevent a swiped %s entirely", async (kind) => {
+    const board = kind === "restore" ? off(1) : open(1);
+    const { store, api } = await live({}, board);
+    const report = [...board.newIssues, ...board.dismissedIssues][0]!;
+    const result = store.swipeIssue(report, kind);
+    expect(store.getState().swipes).toMatchObject([{ key: "n3", sending: false }]);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(store.cancelSwipe("n3")).toBe(true);
+    expect(await result).toEqual({ status: "cancelled" });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(api.newIssue).not.toHaveBeenCalled();
+    expect(store.getState().swipes).toEqual([]);
+    expect(store.getState().issueBusy).toEqual([]);
+  });
+
+  it("keeps swipes independent, blocks conflicts and sends once after the configured window", async () => {
+    const a = fixtureIssue("a");
+    const b = fixtureIssue("b", "acme/widgets", 22);
+    const { store, api } = await live({}, boardState({ newIssues: [a, b], service: { ...boardState().service, undoSecs: 7 } }));
+    const result = store.swipeIssue(a, "launch");
+    expect(store.swipeIssue(a, "dismiss")).toBeNull();
+    await expect(store.issueAction({ id: a.id, kind: "dismiss" })).rejects.toThrow(/Undo/);
+    const other = store.swipeIssue(b, "dismiss");
+    expect(store.cancelSwipe("b")).toBe(true);
+    expect(await other).toEqual({ status: "cancelled" });
+    await vi.advanceTimersByTimeAsync(6999);
+    expect(api.newIssue).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toMatchObject({ status: "sent" });
+    expect(api.newIssue).toHaveBeenCalledExactlyOnceWith("a", "launch");
+    expect(store.getState().issueBusy).toEqual(["launch:a"]);
+    expect(store.cancelSwipe("a")).toBe(false);
+    expect(store.getState().swipes).toEqual([]);
+  });
+
+  it.each(["routed", "replaced", "offline", "stop"])("never launches when the report or connection changes (%s)", async reason => {
+    const board = open(1);
+    const { store, sources, api } = await live({}, board);
+    const result = store.swipeIssue(board.newIssues[0]!, "launch");
+    if (reason === "offline") store.networkLost();
+    else if (reason === "stop") store.stop();
+    else {
+      const changed = reason === "routed" ? fixtureIssue("n3", "acme/widgets", 21, { disposition: "routed", reason: "worker" }) : fixtureIssue("n3", "acme/other", 42);
+      sources.last().emit("state", boardState({ rev: 2, newIssues: [changed] }));
+    }
+    await vi.advanceTimersByTimeAsync(5100);
+    expect((await result)?.status).toBe(reason === "stop" ? "cancelled" : "skipped");
+    expect(api.newIssue).not.toHaveBeenCalled();
+    expect(store.getState().issueBusy).toEqual([]);
+  });
+
   it("keeps a step busy until a snapshot shows its result", async () => {
     let done: (v: IssueReply) => void = () => {};
     const newIssue = vi.fn(() => new Promise<IssueReply>((r) => (done = r)));

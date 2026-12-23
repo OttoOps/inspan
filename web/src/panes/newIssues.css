@@ -376,7 +376,7 @@
   border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
   cursor: pointer;
   touch-action: pan-y pinch-zoom;
-  transform: translateX(var(--swipe-x, 0px));
+
 }
 .ni-row:last-child { border-bottom: 0; }
 .ni-row:hover { background: var(--surface-hover); border-radius: var(--r-sm); }
@@ -388,8 +388,31 @@
 }
 .ni-row[data-selected="true"] { background: color-mix(in srgb, var(--blue-bg) 55%, var(--surface)); }
 .ni-row[data-failed] { box-shadow: inset 0 0 0 1px var(--red-bd); }
-.ni-row[data-swipe="launch"] { background: var(--blue-bg); }
-.ni-row[data-swipe="dismiss"] { background: var(--surface-receded); }
+.ni-row[aria-busy] { opacity: .42; }
+.ni-row[data-swipe] {
+  overflow: clip;
+  & > :is(.ni-pick, .ni-sev-col, .ni-body, .ni-acts, .ni-inline-deck), & .ni-body > :is(.ni-1, .ni-2) {
+    translate: var(--swipe-x) 0;
+    opacity: var(--swipe-fade);
+    transition: none;
+  }
+}
+.ni-swipe {
+  --action: var(--accent);
+  position: absolute; inset: 2px 0 2px auto; width: abs(var(--swipe-x));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  color: var(--action); background: color-mix(in srgb, var(--action) 12%, var(--surface));
+  border-radius: var(--r-pill); font: 650 12px/15px var(--sans); pointer-events: none;
+  overflow: clip; white-space: nowrap;
+  & svg { width: 18px; height: 18px; flex: none; }
+  & span { opacity: clamp(0, (abs(var(--swipe-x)) - 50px) / 15px, 1); }
+}
+.ni-row[data-swipe="launch"] .ni-swipe { inset-inline: 0 auto; }
+.ni-row[data-swipe="dismiss"] .ni-swipe { --action: var(--fail); }
+.ni-row[data-ready] .ni-swipe {
+  background: var(--action); color: var(--surface); border-radius: var(--r-md);
+  & svg { scale: 1.18; stroke-width: 2; }
+}
 .ni-hd:focus-visible, .ni-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .ni-pick {
@@ -1287,8 +1310,13 @@ a.nf-thread:hover { color: var(--accent); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .ni-row { transition: background-color var(--spring-tint), box-shadow var(--spring-tint), opacity var(--spring-tint); }
-  .ni-row .ni-pick,
-  .ni-row .ni-acts { transition: opacity var(--spring-tint); }
+  .ni-row:not([data-swipe]) {
+    & > :is(.ni-pick, .ni-sev-col, .ni-body, .ni-acts, .ni-inline-deck), & .ni-body > :is(.ni-1, .ni-2) {
+      transition: translate var(--spring-move), opacity var(--spring-tint);
+    }
+  }
+  .ni-swipe { transition: border-radius var(--spring-fast), background-color var(--spring-tint), color var(--spring-tint); }
+  .ni-swipe svg { transition: scale var(--spring-fast); }
   .ni-gone[data-outcome="launched"] { animation: ni-launch-send var(--spring-move); }
   .ni-gone[data-outcome="dismissed"] { animation: ni-dismiss-out var(--spring-tint); }
   .nf-body { animation: nf-deck-in var(--spring-fast); }
