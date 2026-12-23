@@ -1690,9 +1690,11 @@ it. A short pull springs back. For a reminder, open **Menu** and choose
 
 If your browser offers **Haptic feedback** there, turn it on to try a
 short vibration. The board remembers your choice in this browser. It
-starts off. A tap marks when releasing a row or sheet will act. Pull
-back for a shorter tap. A flick gets one tap on release if it skipped
-the threshold. You can also feel a change of view, a tap on a sheet
+starts off. Swipe a Triage report slowly for a light tap as the action
+appears, a stronger tap when the color fills in and a light tap when
+you release into the **Undo** countdown. Drag back to cancel and feel a
+lighter tap as you retreat. A quick flick gets one tap. You can also
+feel a change of view, the point where a sheet will close, a tap on its
 handle or a successful tap on **Undo**. The first gesture after loading
 may stay quiet until you lift your finger. The visual cues work either way.
 
