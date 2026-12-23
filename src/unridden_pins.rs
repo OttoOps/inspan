@@ -38,10 +38,6 @@ static RELEASE: std::sync::LazyLock<ReleasePin> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("sidepull_release.json")).expect("invalid compiled Sidepull release")
 });
 
-pub(crate) fn worker_manifest(archive: &str) -> Option<&'static str> {
-    RELEASE.workers.iter().find(|w| w.archive.sha256 == archive).map(|w| w.manifest_sha256.as_str())
-}
-
 #[cfg(test)]
 pub(crate) fn checksums_digest() -> &'static str {
     &RELEASE.checksums_sha256
@@ -107,6 +103,9 @@ pub struct Worker {
     pub platform: String,
     pub flavor: Flavor,
     pub artifact: Artifact,
+    /// The sha256 of the bundle's `build.json`. `None` leaves an installed worker's files unchecked, and every pinned
+    /// worker has one.
+    pub manifest_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -331,20 +330,22 @@ impl Manifest {
     pub fn pinned() -> Manifest {
         let version = &RELEASE.version;
         let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{version}");
-        let worker = |platform: &str, flavor: Flavor, size: u64, sha256: &str| {
+        let worker = |pin: &WorkerPin| {
+            let (platform, flavor) = (&pin.platform, pin.flavor);
             let name = format!("unridden-worker-{version}-{platform}-{}.tar.gz", flavor.as_str());
             let cuda = matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13);
             let license = if cuda { CUDA_WORKER_LICENSE } else { WORKER_LICENSE };
             Worker {
-                platform: platform.into(),
+                platform: platform.clone(),
                 flavor,
                 artifact: Artifact::new(
                     &format!("worker-{}", flavor.as_str()),
                     &format!("{release}/{name}"),
-                    size,
-                    sha256,
+                    pin.archive.size,
+                    &pin.archive.sha256,
                     license,
                 ),
+                manifest_sha256: Some(pin.manifest_sha256.clone()),
             }
         };
         let gguf =
@@ -386,11 +387,7 @@ impl Manifest {
                         ),
                     ),
                 ],
-                workers: RELEASE
-                    .workers
-                    .iter()
-                    .map(|pin| worker(&pin.platform, pin.flavor, pin.archive.size, &pin.archive.sha256))
-                    .collect(),
+                workers: RELEASE.workers.iter().map(worker).collect(),
             },
             models: vec![
                 Model {
@@ -528,7 +525,7 @@ mod tests {
         for (worker, name) in m.runtime.workers.iter().zip(names) {
             assert_eq!(worker.artifact.url, format!("{release}/unridden-worker-{version}-{name}.tar.gz"));
             assert!(worker.artifact.size > 0);
-            let manifest = worker_manifest(&worker.artifact.sha256).unwrap();
+            let manifest = worker.manifest_sha256.as_deref().unwrap();
             assert!(manifest.len() == 64 && manifest.bytes().all(|c| c.is_ascii_hexdigit()));
         }
         assert_eq!(m.runtime.source.url, format!("{release}/sidepull-source-{version}.tar.gz"));

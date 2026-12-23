@@ -90,21 +90,42 @@ async fn hash(path: &Path) -> Result<String> {
 }
 
 impl Manager {
-    pub(crate) async fn verify_worker(&self, runtime: &Path, archive: &str) -> Result<()> {
-        let pins = Manifest::pinned().runtime;
-        if self.manifest.runtime.commit != pins.commit {
-            return Ok(());
+    /// How the worker's files differ from the ones Inspan pins, or `None` when they match. A file that can't be read
+    /// is an error, since it may still be the right one.
+    async fn worker_mismatch(&self, runtime: &Path, archive: &str) -> Result<Option<String>> {
+        let pins = &self.manifest.runtime;
+        let worker = pins.workers.iter().find(|w| w.artifact.sha256 == archive).context("unrecognized archive")?;
+        let Some(expected) = &worker.manifest_sha256 else { return Ok(None) };
+        let differs = |what: &str| Ok(Some(format!("the worker's {what} does not match Sidepull {}", pins.version)));
+        let [manifest, executable] = WORKER_FILES.map(|file| runtime.join(file));
+        if !std::fs::symlink_metadata(&manifest)?.is_file() {
+            return differs("build metadata");
         }
-        let expected = crate::unridden_pins::worker_manifest(archive).context("unrecognized archive")?;
-        let manifest = runtime.join(WORKER_FILES[0]);
-        ensure!(hash(&manifest).await? == expected, "build metadata does not match Sidepull {}", pins.version);
-        let build: serde_json::Value = serde_json::from_slice(&tokio::fs::read(&manifest).await?)?;
-        ensure!(
-            build["executable_sha256"] == hash(&runtime.join(WORKER_FILES[1])).await?,
-            "the executable does not match Sidepull {}",
-            pins.version
-        );
-        Ok(())
+        let build = tokio::fs::read(&manifest).await?;
+        if hex(&Sha256::digest(&build)) != *expected {
+            return differs("build metadata");
+        }
+        let build: serde_json::Value = serde_json::from_slice(&build)?;
+        if !std::fs::symlink_metadata(&executable)?.is_file() || build["executable_sha256"] != hash(&executable).await?
+        {
+            return differs("executable");
+        }
+        Ok(None)
+    }
+
+    /// Checks the worker's files and, when they differ from the pinned ones, marks the runtime as rejected so the
+    /// next install builds another.
+    pub(crate) async fn verify_worker(&self, runtime: &Path, archive: &str) -> Result<()> {
+        let checked = self.worker_mismatch(runtime, archive).await;
+        let Some(why) = checked.context("could not check the Sidepull worker's files. Start Local again to retry")?
+        else {
+            return Ok(());
+        };
+        let why = format!("{why}. Choose Repair runtime in Settings to rebuild it and keep your models.");
+        if let Err(e) = std::fs::write(runtime.join(REJECTED), &why) {
+            tracing::error!("could not mark the Sidepull runtime as rejected: {e}");
+        }
+        bail!(why)
     }
 
     pub(super) fn retained_for_update(&self, dir: &str) -> bool {
@@ -152,11 +173,21 @@ impl Manager {
         let quant = self.ready_quant(&original, pin).context("the selected weights differ from the new release")?;
         let cfg = self.worker_config();
         ensure!(cfg.server.is_none_or(|s| s == cfg.effective_server()), "the selected Sidepull server is unavailable");
-        let (plan, checked) =
-            self.checked_plan(pin, Some(quant.clone()), u64::MAX).await.map_err(|e| anyhow!("{e}"))?;
+        let (mut plan, mut checked) =
+            self.checked_plan(pin, Some(quant.clone()), u64::MAX, true).await.map_err(|e| anyhow!("{e}"))?;
+        if plan.runtime.is_none()
+            && let Some(rt) = self.runtime_ready_for(&original, plan.server)
+            && let Some(why) = self.worker_mismatch(&self.runtime_dir(&rt.dir), &rt.worker).await?
+        {
+            tracing::warn!("staging another Sidepull runtime: {why}");
+            (plan, checked) =
+                self.checked_plan(pin, Some(quant.clone()), u64::MAX, false).await.map_err(|e| anyhow!("{e}"))?;
+        }
         ensure!(original == checked && !plan.fetch_model, "the selected model changed during staging");
         let replacement = self.stage_runtime(&plan, &original).await?;
-        self.verify_worker(&self.runtime_dir(&replacement.dir), &replacement.worker).await?;
+        if let Some(why) = self.worker_mismatch(&self.runtime_dir(&replacement.dir), &replacement.worker).await? {
+            bail!(why);
+        }
         self.check_install(&plan, &original, &cfg.device, cfg.effective_server()).await.map_err(anyhow::Error::msg)?;
         ensure!(self.load_record()? == original, "Local changed while preparing the update");
         let pair = Pair {

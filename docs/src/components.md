@@ -56,7 +56,9 @@ different prompts or require new calibration. An Inspan update can leave
 With an active model selected, the updater asks the verified new Inspan
 binary to prepare the matching runtime beside the existing one. It checks
 the selected model, server, platform and worker files, reuses compatible
-weights and checks for changes before switching. An incompatible model or
+weights and checks for changes before switching. If the installed worker's
+files differ from the pinned ones, it builds a new runtime instead of reusing
+that one. An incompatible model or
 missing artifact stops the update. With no active model it skips this step.
 Going back to an older release that has no such step skips it too. Repair
 the runtime there if Local doesn't start.
@@ -70,7 +72,8 @@ the runtime there if Local doesn't start.
   before changing models or installing another Inspan release. Removing
   all Local files explicitly discards the pending worker check.
 - **Local already needs repair.** An older installer or a manually replaced
-  host may have left an incompatible runtime. Open **Decisions & provider**
+  host may have left an incompatible runtime, or the worker's files changed
+  and failed the check at its last start. Open **Decisions & provider**
   and choose **Repair runtime**. A newer upstream publication alone is no
   reason to repair.
 

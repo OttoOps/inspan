@@ -159,6 +159,16 @@ impl Component {
         }
     }
 
+    fn pairing(&self, required: &str, rejected: bool) -> &'static str {
+        if rejected || self.installed.as_ref().is_some_and(|v| v != required) {
+            "Local needs repair. Open Decisions & provider to restore the worker required by Inspan."
+        } else if self.latest.as_deref().and_then(Version::parse) > Version::parse(required) {
+            "Waiting for a compatible Inspan release. The worker updates with Inspan."
+        } else {
+            "The worker version is selected by Inspan. Manage local models in Decisions & provider."
+        }
+    }
+
     fn block(&mut self, reason: &str) {
         self.action = ComponentAction::Blocked;
         self.reason = Some(reason.into());
@@ -315,16 +325,8 @@ impl Wf {
             worker.running = Some(required.clone());
         }
         if worker.action == ComponentAction::Paired {
-            worker.reason = Some(
-                if worker.installed.as_ref().is_some_and(|v| v != &required) {
-                    "Local needs repair. Open Decisions & provider to restore the worker required by Inspan."
-                } else if worker.latest.as_deref().and_then(Version::parse) > Version::parse(&required) {
-                    "Waiting for a compatible Inspan release. The worker updates with Inspan."
-                } else {
-                    "The worker version is selected by Inspan. Manage local models in Decisions & provider."
-                }
-                .into(),
-            );
+            let rejected = local.as_ref().is_some_and(|m| m.rejection().is_some());
+            worker.reason = Some(worker.pairing(&required, rejected).into());
         }
         if let Some(manager) = &local
             && manager.checking_pair()
@@ -384,5 +386,15 @@ mod tests {
             let worker = Component::from_check(ComponentId::Sidepull, check, true, installed);
             assert_eq!(worker.action, ComponentAction::Paired);
         }
+    }
+
+    #[test]
+    fn a_rejected_worker_of_the_required_version_needs_repair() {
+        let mut check = Discovery::default();
+        check.record(Version::parse("0.6.1").as_ref());
+        let worker = Component::from_check(ComponentId::Sidepull, check, true, Version::parse("0.6.1"));
+        assert!(worker.pairing("0.6.1", true).starts_with("Local needs repair."));
+        assert!(worker.pairing("0.6.1", false).starts_with("The worker version is selected"));
+        assert!(worker.pairing("0.7.0", false).starts_with("Local needs repair."));
     }
 }

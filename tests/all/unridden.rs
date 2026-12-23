@@ -309,21 +309,25 @@ impl Fixture {
                         platform: LINUX_X64.into(),
                         flavor: Flavor::Cpu,
                         artifact: art("worker-cpu", "/worker-cpu.tar.gz", &cpu),
+                        manifest_sha256: None,
                     },
                     Worker {
                         platform: LINUX_X64.into(),
                         flavor: Flavor::Cuda12,
                         artifact: art("worker-cuda12", "/worker-cuda12.tar.gz", &cuda12),
+                        manifest_sha256: None,
                     },
                     Worker {
                         platform: LINUX_X64.into(),
                         flavor: Flavor::Cuda13,
                         artifact: art("worker-cuda13", "/worker-cuda13.tar.gz", &cuda),
+                        manifest_sha256: None,
                     },
                     Worker {
                         platform: MACOS_ARM64.into(),
                         flavor: Flavor::Metal,
                         artifact: art("worker-metal", "/worker-metal.tar.gz", &metal),
+                        manifest_sha256: None,
                     },
                 ],
             },
@@ -465,6 +469,22 @@ impl Fixture {
     pub(crate) fn with_python_config(mut config: Config) -> Config {
         config.decisions.unridden.server = Some(UnriddenServer::Python);
         config
+    }
+
+    /// Publishes a CPU worker bundle whose installed files inspan checks against its `build.json`.
+    pub(crate) fn publish_checked_worker(&mut self, build: &[u8], executable: &[u8]) {
+        let files = [
+            ("build.json", build, false),
+            ("build/unridden-worker", executable, true),
+            ("runtime/libggml.so", b"so".as_slice(), false),
+        ];
+        let bundle = tarball(&files, &["build.json", "build", "runtime"]);
+        let worker = self.manifest.runtime.workers.iter_mut().find(|w| w.flavor == Flavor::Cpu).unwrap();
+        worker.artifact.url = worker.artifact.url.replace("/worker-cpu.tar.gz", "/worker-checked.tar.gz");
+        worker.artifact.size = bundle.len() as u64;
+        worker.artifact.sha256 = sha(&bundle);
+        worker.manifest_sha256 = Some(sha(build));
+        self.release.put("/worker-checked.tar.gz", bundle);
     }
 
     pub(crate) fn worker_bytes(&self, path: &str) -> Vec<u8> {

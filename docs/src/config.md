@@ -2170,6 +2170,13 @@ than these figures, and inspan doesn't check it on a Mac.
   server path, `uv` still builds the environment and can download CPython and
   packages itself unless its own cache has them. A cancelled or failed install
   leaves the last working runtime and models in place.
+- **Worker file check.** Each start compares the worker's executable and
+  build metadata with the ones this inspan pins. If they differ, inspan
+  marks the runtime as rejected with a `rejected` file in its folder and
+  won't start it, even after a restart. **Repair runtime**, installing the
+  model again or an inspan update builds a new runtime and keeps the verified
+  model files. A file that can't be read isn't a mismatch: that start fails,
+  the runtime stays installed, and the next start checks it again.
 - **Upgrades.** [Components & updates](components.md) shows the installed
   worker and the version required by Inspan. With a model selected, the
   updater stages the matching runtime, keeps compatible weights and

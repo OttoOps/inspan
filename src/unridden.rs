@@ -33,6 +33,7 @@ const DOWNLOADS: &str = "downloads";
 const STAGING: &str = "staging";
 const RUN: &str = "run";
 const WORKER: &str = "worker";
+const REJECTED: &str = "rejected";
 const MIB: u64 = 1024 * 1024;
 const ARCHIVE_ROOM: u64 = 3;
 const PYTHON_ROOM: u64 = 512 * MIB;
@@ -1029,7 +1030,7 @@ impl Manager {
         let rt = rec.runtime.clone()?;
         let pins = &self.manifest.runtime;
         let dir = self.runtime_dir(&rt.dir);
-        let current = rt.version == pins.version && rt.commit == pins.commit;
+        let current = rt.version == pins.version && rt.commit == pins.commit && !dir.join(REJECTED).exists();
         let worker_ok = WORKER_FILES.iter().all(|f| dir.join(f).is_file());
         let ready = match server {
             UnriddenServer::Linked => current && worker_runs(&dir),
@@ -1042,6 +1043,13 @@ impl Manager {
             }
         };
         ready.then_some(rt)
+    }
+
+    /// Why the runtime the active model runs on failed its file check, until an install replaces it.
+    pub(crate) fn rejection(&self) -> Option<String> {
+        let rec = self.read_record();
+        rec.active?;
+        std::fs::read_to_string(self.runtime_dir(&rec.runtime?.dir).join(REJECTED)).ok()
     }
 
     fn publishes(&self, platform: &str, server: UnriddenServer) -> bool {
@@ -1493,7 +1501,14 @@ impl Manager {
     /// Installs `quant` of `model` and makes it active when no other installed model is. Without `quant`, it keeps
     /// the quant the record names when the worker's device runs it, repairing its files if need be, or else picks one
     /// for that device. It refuses a quant that device can't run before downloading anything.
-    async fn checked_plan(&self, pin: &Model, asked: Option<Quant>, free: u64) -> Result<(Plan, Record), Refused> {
+    /// Without `reuse`, the plan builds a runtime even when the recorded one is ready.
+    async fn checked_plan(
+        &self,
+        pin: &Model,
+        asked: Option<Quant>,
+        free: u64,
+        reuse: bool,
+    ) -> Result<(Plan, Record), Refused> {
         let cfg = self.worker_config();
         let server = cfg.effective_server();
         let mut probe = self.host.probe(&self.root).await;
@@ -1549,7 +1564,11 @@ impl Manager {
                 )));
             }
         }
-        let plan = self.plan(&rec, pin, &quant, &probe, server);
+        let plan = if reuse {
+            self.plan(&rec, pin, &quant, &probe, server)
+        } else {
+            self.plan(&Record { runtime: None, ..rec.clone() }, pin, &quant, &probe, server)
+        };
         let need = self.room(&plan);
         if need > free {
             return Err(Refused::NoSpace(format!(
@@ -1588,7 +1607,7 @@ impl Manager {
             return Err(Refused::Busy);
         };
         self.changing_models()?;
-        let (plan, rec) = self.checked_plan(&pin, asked, free).await?;
+        let (plan, rec) = self.checked_plan(&pin, asked, free, true).await?;
         let job = {
             let mut slot = self.job.lock().unwrap_or_else(|e| e.into_inner());
             if slot.as_ref().is_some_and(|j| j.running()) {
