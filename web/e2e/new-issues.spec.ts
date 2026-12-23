@@ -466,6 +466,66 @@ test("dragging a title previews Dismiss, disarms on retreat and offers Undo abov
   expect(actions).toHaveLength(0);
 });
 
+for (const [action, id, x, direction] of [["Dismiss", "n1", 234, -1], ["Launch", "n1", 92, 1], ["Restore", "n4", 234, -1]] as const) {
+  test(`a slow Triage swipe gives light, full and light feedback for ${action}`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "phone rows");
+    const pulses = await recordVibrations(page, true);
+    const actions = await serveActions(page);
+    await openSwipeBoard(page);
+    if (action === "Restore") await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issue" }).tap();
+    else await page.locator(".tele").tap();
+    const { item, y, touch } = await issueTouch(page, id);
+    const move = (distance: number) => touch.move(x + direction * distance, y);
+    await touch.down(x, y);
+    await page.waitForTimeout(90);
+    await move(5);
+    expect(await pulses()).toEqual([]);
+    await move(24);
+    await expect(item.locator(".ni-swipe")).toHaveText(action);
+    await move(38);
+    expect(await pulses()).toEqual([8]);
+    await page.waitForTimeout(90);
+    await move(72);
+    await expect(item).not.toHaveAttribute("data-ready");
+    await move(84);
+    await expect(item).toHaveAttribute("data-ready");
+    expect(await pulses()).toEqual([8, 16]);
+    if (action === "Dismiss") await page.waitForTimeout(100);
+    await touch.up();
+    await expect(page.locator(".swipe-undo")).toBeVisible();
+    await expect.poll(pulses).toEqual([8, 16, 8]);
+    await page.locator(".swipe-undo button").tap();
+    expect(await pulses()).toEqual([8, 16, 8, 10]);
+    expect(actions).toHaveLength(0);
+  });
+}
+
+test("a slow swipe that returns or is interrupted gets no release tick", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const pulses = await recordVibrations(page, true);
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  await page.locator(".tele").tap();
+  const { item, y, touch } = await issueTouch(page, "n2");
+  for (const cancel of [false, true]) {
+    await touch.down(232, y);
+    await page.waitForTimeout(90);
+    await touch.move(208, y);
+    await touch.move(126, y);
+    await expect(item).toHaveAttribute("data-ready");
+    await page.waitForTimeout(90);
+    if (cancel) await touch.cancel();
+    else {
+      await touch.move(192, y);
+      await touch.up();
+    }
+    await expect(item).not.toHaveAttribute("data-swipe");
+    await expect(page.locator(".swipe-undo")).toHaveCount(0);
+  }
+  expect(await pulses()).toEqual([8, 16, 8, 8, 16]);
+  expect(actions).toHaveLength(0);
+});
+
 test("a row ticks at the visual threshold, on retreat and on successful Undo", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone rows");
   const pulses = await recordVibrations(page, true);
