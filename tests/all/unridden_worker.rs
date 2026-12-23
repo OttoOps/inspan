@@ -1250,12 +1250,17 @@ mod linked {
     }
 
     async fn checked_local() -> Local {
+        checked_local_worker("build/unridden-worker").await
+    }
+
+    async fn checked_local_worker(path: &str) -> Local {
         let (mut l, _) =
             linked_setup(r#"shift; exec "$0" "$@""#, false, "local-muse-glimmer-unridden-v1", true, false).await;
         l.f.manager.remove_all().await.unwrap();
         let executable = std::fs::read(env!("CARGO_BIN_EXE_inspan-fake-unridden")).unwrap();
-        let build = native_build(&executable, true).to_string();
-        l.f.publish_checked_worker(&build, &executable);
+        let mut build = native_build(&executable, true);
+        build["executable"] = json!(path);
+        l.f.publish_checked_worker(&build.to_string(), &executable);
         l.f.h.app.wf.set_unridden(inspan::unridden::Manager::with(l.f.root(), l.f.manifest.clone(), l.f.host.clone()));
         l.f.manager = l.f.h.app.wf.unridden().unwrap();
         assert_eq!(l.f.install("small").await.stage, JobStage::Done);
@@ -1527,17 +1532,22 @@ mod linked {
     }
 
     #[tokio::test]
-    async fn current_sidepull_bundles_launch_in_place() {
-        let (l, dir) = prepared_local().await;
-        let manifest = dir.join("build.json");
-        let mut build: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
-        build["executable"] = json!("build/sidepull-worker");
-        std::fs::rename(dir.join("build/unridden-worker"), dir.join("build/sidepull-worker")).unwrap();
-        std::fs::write(&manifest, build.to_string()).unwrap();
+    async fn current_sidepull_bundles_launch_in_place_and_require_the_pinned_path() {
+        let l = checked_local_worker("build/sidepull-worker").await;
+        let f = &l.f;
+        let dir = worker_file(f, &f.runtimes()[0], "");
+        let installed = dir.join("build/sidepull-worker");
         ready(&l).await;
         let args = argv(&native_launches(&dir)[0]);
-        assert_eq!(PathBuf::from(&args[0]), dir.join("build/sidepull-worker").canonicalize().unwrap());
-        l.f.manager.shutdown_worker().await;
+        assert_eq!(PathBuf::from(&args[0]), installed.canonicalize().unwrap());
+        f.manager.stop_worker().await;
+        std::fs::rename(installed, dir.join("build/unridden-worker")).unwrap();
+        let failed = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+        assert_eq!(failed.state, WorkerState::Unavailable);
+        assert!(failed.reason.unwrap().contains("Repair runtime"));
+        assert!(f.manager.status().await.builds_runtime);
+        assert_eq!(native_launches(&dir).len(), 1);
+        f.manager.shutdown_worker().await;
     }
 
     #[tokio::test]
