@@ -474,10 +474,13 @@ impl Manager {
             pair.save(&self.root)?;
         } else {
             let why = self.runtime.failure();
-            self.stop_worker().await;
-            pair.rollback(self)?;
             if pair.skipped {
+                self.unload_worker().await;
+                pair.rollback(self)?;
                 self.skipped_failed(&pair, why);
+            } else {
+                self.stop_worker().await;
+                pair.rollback(self)?;
             }
         }
         Ok(())

@@ -85,6 +85,20 @@ impl Skipped {
         std::fs::write(dir.join("worker/control.json"), v.to_string()).unwrap();
     }
 
+    /// The staged runtime's folder, once its check began and the service stopped.
+    async fn until_testing(&self, control: Value) -> PathBuf {
+        let f = &self.l.f;
+        let lease = hold_worker_lock(f);
+        self.serve().await;
+        until_pair(f, "prepared").await;
+        self.control_staged(control);
+        lease.unlock().unwrap();
+        pair_phase(f, "testing").await;
+        f.manager.shutdown_worker().await;
+        assert_eq!(pair(f)["phase"], "testing");
+        f.root().join("runtime").join(runtime_of(&pair(f)["replacement"]))
+    }
+
     async fn until_reason(&self, part: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -248,6 +262,7 @@ async fn repair_replaces_a_runtime_whose_check_failed() {
         assert!(Instant::now() < deadline, "the finished update left its record");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    until(f, WorkerState::Installed).await;
     s.start().await;
     s.caught_up().await;
 }
@@ -262,7 +277,7 @@ async fn a_failed_download_keeps_local_repairable_and_a_start_resumes_it() {
     assert!(reason.contains("retry resumes it") && reason.contains("tries again in a minute"), "{reason}");
     s.unchanged();
     assert_eq!(f.runtimes(), std::slice::from_ref(&s.old));
-    assert_eq!(f.manager.status().await.job.unwrap().stage, JobStage::Failed);
+    assert!(f.manager.status().await.job.is_none(), "Retry would install the runtime without a check");
     f.release.mode(BUNDLE, Mode::Normal);
     s.start().await;
     s.caught_up().await;
@@ -367,17 +382,71 @@ async fn a_restart_part_way_continues_where_it_was() {
 #[tokio::test]
 async fn a_restart_during_the_check_checks_the_new_worker_again() {
     let mut s = Skipped::with(true).await;
-    let lease = hold_worker_lock(&s.l.f);
-    s.serve().await;
-    until_pair(&s.l.f, "prepared").await;
-    s.control_staged(json!({ "delay": 1500 }));
-    lease.unlock().unwrap();
-    pair_phase(&s.l.f, "testing").await;
-    s.l.f.manager.shutdown_worker().await;
+    s.until_testing(json!({ "delay": 1500 })).await;
     assert!(s.l.f.runtimes().contains(&s.old));
     s.control_staged(json!({}));
+    let lease = hold_worker_lock(&s.l.f);
     s.restart().await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(pair(&s.l.f)["phase"], "testing", "the check waits for the other service");
+    lease.unlock().unwrap();
     s.caught_up().await;
+}
+
+#[tokio::test]
+async fn stopping_local_before_a_check_resumes_keeps_it_stopped() {
+    let mut s = Skipped::with(true).await;
+    s.until_testing(json!({ "delay": 1500 })).await;
+    let lease = hold_worker_lock(&s.l.f);
+    s.restart().await;
+    s.l.f.manager.stop_worker().await;
+    lease.unlock().unwrap();
+    pair_phase(&s.l.f, "deferred").await;
+    until(&s.l.f, WorkerState::Stopped).await;
+    s.control_staged(json!({}));
+    s.start().await;
+    s.caught_up().await;
+}
+
+#[tokio::test]
+async fn a_worker_that_is_refused_waits_for_a_start() {
+    let mut s = Skipped::with(true).await;
+    let runtime = s.until_testing(json!({ "delay": 1500 })).await;
+    std::fs::write(runtime.join("worker/build/unridden-worker"), "changed").unwrap();
+    s.restart().await;
+    pair_phase(&s.l.f, "failed").await;
+    let failed = pair(&s.l.f)["id"].clone();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!([&pair(&s.l.f)["id"], &pair(&s.l.f)["phase"]], [&failed, &json!("failed")]);
+    s.unchanged();
+    s.start().await;
+    s.caught_up().await;
+}
+
+#[tokio::test]
+async fn an_abandoned_inspan_update_does_not_block_the_preparation() {
+    let s = Skipped::with(true).await;
+    let f = &s.l.f;
+    let here = env!("CARGO_PKG_VERSION");
+    host_with(f, f.manifest.clone()).prepare_pair(true, Some(here.into()), Some(digest(&s.exe))).await.unwrap();
+    edit_pair(f, json!({ "target": "999.0.0", "binary": "0".repeat(64) }));
+    s.serve().await;
+    s.caught_up().await;
+}
+
+#[tokio::test]
+async fn moving_from_the_python_server_to_a_newer_linked_release_prepares_its_runtime() {
+    let mut l = Local::new(UnriddenRunConfig { device: "cpu".into(), ..Default::default() }).await;
+    l.f.manager.shutdown_worker().await;
+    let old = l.f.runtimes()[0].clone();
+    crate::unridden::set_server(&l.f, UnriddenServer::Linked).await;
+    let native = std::fs::read(env!("CARGO_BIN_EXE_inspan-fake-unridden")).unwrap();
+    l.f.adopt(l.f.rust_only_with(&native, &native_build(&native, false).to_string()));
+    l.f.manager.resume_pair().await.unwrap();
+    l.f.manager.catch_up(&std::env::current_exe().unwrap());
+    until_pair(&l.f, "deferred").await;
+    assert_eq!(l.f.manager.installed().unwrap().version, RUST_ONLY);
+    assert!(l.f.runtimes().contains(&old));
 }
 
 #[tokio::test]
@@ -398,14 +467,18 @@ async fn removing_local_after_a_failed_check_leaves_nothing_to_prepare() {
 
 #[tokio::test]
 async fn components_say_what_local_waits_for() {
-    let s = Skipped::with(true).await;
+    let s = Skipped::with(false).await;
     let updating = lock_updates(&s.l.f);
     s.serve().await;
     s.until_reason("waits for the running Inspan update").await;
     let b = Board::on(s.l.f).await;
-    let worker = b.send("GET", "/api/settings/components", None).await.1["components"][1].clone();
+    let row = async || b.send("GET", "/api/settings/components", None).await.1["components"][1].clone();
+    let worker = row().await;
     assert_eq!([&worker["installed"], &worker["required"]], ["0.4.0", RUST_ONLY]);
     let reason = worker["reason"].as_str().unwrap();
     assert!(reason.starts_with(&format!("Inspan is preparing Sidepull {RUST_ONLY} for Local.")), "{reason}");
     drop(updating);
+    until_pair(&b.f, "deferred").await;
+    let reason = row().await["reason"].clone();
+    assert!(reason.as_str().unwrap().ends_with("The previous runtime is kept until it answers."), "{reason}");
 }

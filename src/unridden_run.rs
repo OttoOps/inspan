@@ -891,6 +891,25 @@ impl Manager {
         self.worker()
     }
 
+    /// Launches the worker for a skipped update's check, unless Local was stopped or already runs. False while
+    /// another service's worker holds the lease.
+    pub(crate) async fn launch_check(self: &Arc<Self>) -> anyhow::Result<bool> {
+        let _ops = self.runtime().ops.lock().await;
+        let (phase, current) = self.runtime().snapshot();
+        if self.runtime().closing() || current.is_some() {
+            return Ok(true);
+        }
+        if phase == Phase::Stopped {
+            self.postpone_pair().await;
+            return Ok(true);
+        }
+        if self.take_worker_lease().await?.is_none() {
+            return Ok(false);
+        }
+        self.launch(&self.worker_config()).await;
+        Ok(true)
+    }
+
     pub(crate) fn owns_ready_worker(&self) -> bool {
         matches!(self.runtime().snapshot(), (Phase::Ready, Some(_)))
     }
@@ -2268,8 +2287,9 @@ pub(crate) fn ran_when_swapped(root: &Path, swapped: std::time::SystemTime) -> b
     for (parent, prefix) in std::iter::once((root.join(RUN), String::new())).chain(far) {
         for entry in std::fs::read_dir(&parent).into_iter().flatten().flatten() {
             let name = entry.file_name();
-            let ours = name.to_str().and_then(|n| n.strip_prefix(prefix.as_str())).and_then(launch_dir_pid).is_some();
-            let Some(meta) = entry.metadata().ok().filter(|m| ours && m.is_dir()) else { continue };
+            let named = |n: &&str| n.strip_prefix(prefix.as_str()).and_then(launch_dir_pid).is_some();
+            let Some(name) = name.to_str().filter(named) else { continue };
+            let Some(meta) = LaunchDir::open(&parent, name).ok().and_then(|_| entry.metadata().ok()) else { continue };
             let Ok(ended) = meta.modified() else { continue };
             if last.as_ref().is_none_or(|(at, ..)| ended > *at) {
                 last = Some((ended, entry.path(), meta));
