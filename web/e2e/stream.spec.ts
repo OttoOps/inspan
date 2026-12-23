@@ -264,7 +264,7 @@ test("holds the first flow read in place, then fills it without moving the lead"
   await expect(page.getByRole("tablist", { name: "Board views" })).toBeVisible();
   const plan = l.getByRole("button", { name: /^Plan work/ });
   await expect(plan).toBeVisible();
-  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("blocked issues: unknown");
+  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("waiting on other work: unknown");
 
   const graph = pane(page, "graph");
   await expect(graph.locator('.g-wait[data-read="loading"]')).toHaveText("Reading the dependency graph.");
@@ -448,12 +448,12 @@ test("keeps the focused Up next issue when the read then turns stale", async ({ 
   await expect(inspect).toBeFocused();
 });
 
-test("keeps focus on the blocked count when a good read folds the summary away", async ({ page, isMobile }) => {
+test("keeps focus on the waiting count when a good read folds the summary away", async ({ page, isMobile }) => {
   test.skip(isMobile, "a phone never folds the summary");
   const blocked = [{ ...wissue(4), blockers: [{ repo: "acme/widgets", number: 1, label: "widgets#1", url: "https://github.com/acme/widgets/issues/1" }], unresolved: [] }];
   const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2], { blocked, stale: true })), ok(flowRead([1, 2], { blocked }))]);
   await page.goto("#queue");
-  const go = qlead(page).getByRole("button", { name: /^1 blocked/ });
+  const go = qlead(page).getByRole("button", { name: /^1 waiting on other work/ });
   await go.focus();
   await push({ ...FLOW_BOARD, rev: 2 });
   await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "ready");

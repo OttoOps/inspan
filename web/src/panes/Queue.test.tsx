@@ -135,7 +135,7 @@ describe("Flow queue pane", () => {
     }));
     const flow = queueView({ blocked: [...outside, ...primary] });
     const { user, inspected } = await mountPane(<FlowQueue />, flowState(), { flow });
-    const section = screen.getByRole("region", { name: "Blocked by dependency" });
+    const section = screen.getByRole("region", { name: "Waiting on other work" });
     const read = within(section);
     const main = section.querySelectorAll<HTMLElement>(":scope > .fq-list > .fq-row");
     expect([...main].map((row) => row.dataset.key)).toEqual(["acme/widgets#9", "acme/gizmo#10", "acme/widgets#11"]);
@@ -208,7 +208,7 @@ describe("Flow queue pane", () => {
     expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("The flow limit is full: 2 of 2 flow slots are in use, so the queue launches nothing until a flow ticket finishes, is paused or stays idle for 120 minutes.");
     const note = screen.getByText(/^The flow limit is full/);
     expect(note).not.toBeVisible();
-    fireEvent.click(screen.getByText(/^Flow 2\/2/));
+    fireEvent.click(screen.getByText("Tickets and limits"));
     expect(note).toBeVisible();
   });
 
@@ -221,7 +221,7 @@ describe("Flow queue pane", () => {
     ];
     await mountPane(<FlowQueue />, flowState(), { flow: queueView({ running }) });
     await settle();
-    fireEvent.click(screen.getByText(/^Flow 1\/2/));
+    fireEvent.click(screen.getByText("Tickets and limits"));
     const said = (name: string) => within(screen.getByRole("list", { name })).getAllByRole("listitem").map((li) => li.textContent);
     expect(said("In flow slots")).toEqual(["acme/widgets#1", "acme/widgets#2"]);
     expect(said("Take no flow slot")).toEqual([
@@ -270,7 +270,7 @@ describe("Flow queue pane", () => {
       expect(pane()).toHaveTextContent("Nothing waitingMatching open issues join automatically.");
       expect(document.querySelector(".ql")).toHaveAttribute("data-empty-queue");
       expect(screen.getByRole("button", { name: "1 open run" })).toBeInTheDocument();
-      fireEvent.click(screen.getByText(/^Flow 1\/2/));
+      fireEvent.click(screen.getByText("Tickets and limits"));
       expect(screen.getByRole("list", { name: "In flow slots" })).toHaveTextContent("acme/widgets#1");
       expect(screen.getByRole("list", { name: "Take no flow slot" })).toHaveTextContent("acme/widgets#2 idle past the limit");
     });
@@ -535,7 +535,7 @@ describe("Flow queue pane", () => {
   it("folds the blocked and skipped columns", async () => {
     const { user } = await mountPane(<FlowQueue />, flowState(), { flow: queueView() });
     await settle();
-    const fold = screen.getByRole("button", { name: /Blocked by dependency/ });
+    const fold = screen.getByRole("button", { name: /Waiting on other work/ });
     expect(fold).toHaveAttribute("aria-expanded", "true");
     await user.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "false");

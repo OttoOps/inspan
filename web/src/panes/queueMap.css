@@ -141,14 +141,6 @@
   max-height: none;
   overflow: visible;
 }
-.stack:has(.qm) .fq-flow-cap {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 
 .fq-folded-bar {
   display: flex;
@@ -645,6 +637,7 @@ button.qp-node:hover { background: var(--surface-hover); }
   .qp[data-slot] { flex: 1 1 auto; }
 }
 
+@media (min-width: 641px) and (max-width: 1023px) { .ql-stats .jump-count-tail { display: none; } }
 @media (max-width: 640px) {
   .qm-head { gap: 4px 8px; }
   .qm-head-main, .qm-acts { display: contents; }
