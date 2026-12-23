@@ -1294,6 +1294,49 @@ test.describe("container reflow", () => {
     await check();
   });
 
+  test("keeps a row's tools level and in view while one card's question thread arrives, opens and leaves", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await pinFonts(page);
+    const cards = gateCards(6).map((c) => ({ ...c, label: `${c.label}: Confirm the release` }));
+    const state = boardState(cards);
+    await serveBoard(page, state);
+    const push = await liveStream(page, state);
+    await page.goto("./");
+    const pair = [card(page, "c0"), card(page, "c1")];
+    for (const tile of pair) await expect(tile).toBeVisible();
+    const apart = async (part: string) => {
+      const [a, b] = await Promise.all(pair.map(async (tile) => (await tile.locator(part).boundingBox())!));
+      return Math.abs(a!.y - b!.y);
+    };
+    const gap = () => card(page, "c1").evaluate((el) => el.getBoundingClientRect().bottom - el.querySelector(".nc-quick")!.getBoundingClientRect().bottom);
+    const level = async () => {
+      await expect.poll(() => apart(".nc-top")).toBeLessThanOrEqual(1);
+      await expect.poll(() => apart(".nc-quick")).toBeLessThanOrEqual(1);
+      for (const tile of pair) await expect(tile.locator(".nc-quick")).toBeInViewport({ ratio: 1 });
+    };
+    await level();
+    const bare = await gap();
+    const text = "The canary is still collecting boot logs on the new head, so leave it running. ".repeat(3).trim();
+    const ask = { id: "a1", text: "What does the boot log check prove?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+    const answer = { text, by: "widgets#10", at: "2026-12-01T10:25:00Z", atLocal: "" };
+    await push({ ...state, rev: 2, cards: [{ ...cards[0], asked: [{ ...ask, answer }] }, ...cards.slice(1)] });
+    await letGo(page);
+    const summary = card(page, "c0").locator(".nc-asked-sum");
+    await expect(summary).toBeVisible({ timeout: 10000 });
+    await expect.poll(gap).toBeGreaterThan(bare + 20);
+    await level();
+    for (const open of [await summary.getAttribute("aria-expanded") !== "true", await summary.getAttribute("aria-expanded") === "true"]) {
+      await summary.click();
+      await expect(summary).toHaveAttribute("aria-expanded", String(open));
+      await level();
+    }
+    await push({ ...state, rev: 3 });
+    await letGo(page);
+    await expect(summary).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(gap).toBeLessThanOrEqual(bare + 1);
+    await level();
+  });
+
   test("keeps Up next and the card tools visible beside a long PR status and target", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await pinFonts(page);

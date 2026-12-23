@@ -458,7 +458,8 @@ function roomFor(act: HTMLElement): number {
   const s = getComputedStyle(body);
   const above = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
   const tools = item.querySelector(".nc-quick");
-  const slack = tools ? parseFloat(getComputedStyle(tools).marginTop) || 0 : 0;
+  const reserve = tools?.parentElement ? parseFloat(getComputedStyle(tools.parentElement).paddingBottom) || 0 : 0;
+  const slack = reserve + (tools ? parseFloat(getComputedStyle(tools).marginTop) || 0 : 0);
   const asked = item.querySelector(".nc-asked");
   const before = asked?.previousElementSibling;
   const thread = asked && before ? asked.getBoundingClientRect().bottom - before.getBoundingClientRect().bottom : 0;
@@ -549,7 +550,13 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
   return fit;
 }
 
-function levelTargets(root: HTMLElement) {
+function heightBelowTools(tile: HTMLElement): number {
+  const body = tile.querySelector<HTMLElement>(":scope > .nc-body");
+  if (!body?.offsetHeight || !tile.lastElementChild) return 0;
+  return tile.lastElementChild.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+}
+
+function levelRows(root: HTMLElement) {
   if (!root.offsetParent) return;
   const rows = new Map<number, HTMLElement[]>();
   for (const line of root.querySelectorAll<HTMLElement>(".nc-list > .nc-item .nc-line")) {
@@ -563,9 +570,14 @@ function levelTargets(root: HTMLElement) {
       return line.getBoundingClientRect().top - tile.getBoundingClientRect().top + (parseFloat(getComputedStyle(tile).rowGap) || 0);
     });
     const tall = Math.max(...row.map((line, i) => offsets[i]! + height(line.firstElementChild)));
+    const below = row.map(line => heightBelowTools(line.parentElement!));
+    const deepest = Math.max(...below);
     for (const [i, line] of row.entries()) {
       const h = row.length > 1 ? `${tall - offsets[i]!}px` : "";
       if (line.style.minHeight !== h) line.style.minHeight = h;
+      const body = line.parentElement!.querySelector<HTMLElement>(":scope > .nc-body");
+      const reserve = deepest - below[i]! > 0.5 ? `${deepest - below[i]!}px` : "";
+      if (body && body.style.paddingBottom !== reserve) body.style.paddingBottom = reserve;
     }
   }
 }
@@ -577,7 +589,7 @@ interface Leveler {
   root: HTMLElement | null;
 }
 
-function useLevelTargets(pane: { current: HTMLElement | null }) {
+function useLevelRows(pane: { current: HTMLElement | null }) {
   const at = useRef<Leveler | null>(null);
   useLayoutEffect(() => {
     const root = pane.current;
@@ -587,7 +599,7 @@ function useLevelTargets(pane: { current: HTMLElement | null }) {
       if (!s || s.frame) return;
       s.frame = requestAnimationFrame(() => {
         s.frame = 0;
-        if (s.root) levelTargets(s.root);
+        if (s.root) levelRows(s.root);
       });
     };
     const s = (at.current ??= { watch: new ResizeObserver(soon), seen: new Set(), frame: 0, root });
@@ -597,7 +609,7 @@ function useLevelTargets(pane: { current: HTMLElement | null }) {
       s.watch.unobserve(el);
       s.seen.delete(el);
     }
-    for (const el of root.querySelectorAll(".nc-target-in, .nc-item .nc-top")) {
+    for (const el of root.querySelectorAll(".nc-target-in, .nc-item :is(.nc-top, .nc-body, .nc-clarify, .nc-asked)")) {
       if (s.seen.has(el)) continue;
       s.seen.add(el);
       s.watch.observe(el);
@@ -801,7 +813,8 @@ function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean):
       const limit = body.clientHeight - padBottom;
       const room = next.offsetHeight + (parseFloat(getComputedStyle(list).rowGap) || 0);
       const keeps = lead.flatMap((item) => [...item.querySelectorAll<HTMLElement>("[data-fit-keep], .nc-quick")]);
-      for (const item of [...lead, ...keeps]) watch.observe(item);
+      const bodies = lead.flatMap((item) => [...item.querySelectorAll<HTMLElement>(".nc-body")]);
+      for (const item of [...lead, ...keeps, ...bodies]) watch.observe(item);
       const keep = below(keeps);
       decide(below(lead) + room > limit + 0.5 && keep + room <= limit + 0.5, next.offsetHeight + (parseFloat(getComputedStyle(next).marginBottom) || 0) + PIN_COVER + padBottom);
       if (list.dataset.pin !== undefined) revealFocus(el);
@@ -2527,7 +2540,7 @@ export function NeedsYou() {
   columnsAt.current = preview ? columns : Infinity;
   const pinNext = usePinnedNext(pane, preview);
   const stripSlot = usePaneSlot(pane, STRIP_ROOM, false);
-  useLevelTargets(pane);
+  useLevelRows(pane);
   useLayoutEffect(() => {
     if (allLeaves) pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .nc-item > .nc-jump, .all-clear, .nc-none")?.focus();
   });
