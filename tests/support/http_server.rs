@@ -14,6 +14,8 @@ use axum::routing::post;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::fake_atlassian::FakeAtlassian;
+
 #[derive(Clone, Debug)]
 pub struct Seen {
     pub rpc: Option<String>,
@@ -26,6 +28,7 @@ pub struct FakeHttp {
     pub sse: AtomicBool,
     pub seen: Mutex<Vec<Seen>>,
     pub deleted: Mutex<Vec<String>>,
+    pub atlassian: Option<FakeAtlassian>,
     sessions: AtomicU64,
     current: Mutex<Option<String>>,
     waiting: Mutex<HashMap<String, oneshot::Sender<Value>>>,
@@ -34,6 +37,10 @@ pub struct FakeHttp {
 impl FakeHttp {
     pub fn with_token(token: &str) -> FakeHttp {
         FakeHttp { token: Some(token.into()), ..Default::default() }
+    }
+
+    pub fn with_atlassian(atlassian: FakeAtlassian) -> FakeHttp {
+        FakeHttp { atlassian: Some(atlassian), ..Default::default() }
     }
 
     pub fn expire_session(&self) {
@@ -131,6 +138,13 @@ async fn handle(State(fake): State<Arc<FakeHttp>>, headers: HeaderMap, body: Byt
     };
     if id.is_null() {
         return StatusCode::ACCEPTED.into_response();
+    }
+    if let Some(atlassian) = &fake.atlassian {
+        let result = match method.as_str() {
+            "tools/list" => json!({"tools": atlassian.tools()}),
+            _ => atlassian.call(msg["params"]["name"].as_str().unwrap_or_default(), &msg["params"]["arguments"]),
+        };
+        return reply(&fake, json!({"jsonrpc": "2.0", "id": id, "result": result}), None, vec![]);
     }
     match method.as_str() {
         "tools/list" => {

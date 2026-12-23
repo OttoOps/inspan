@@ -831,17 +831,7 @@ impl Wf {
                 format!("request {id} is for {site}, which is not a Jira Cloud site, and {by} names cloud id {first}");
             return Ok(Some(refused(id, "wrongSite", detail)));
         }
-        let bound = match self.store.jira_cloud_id(site)? {
-            Some(bound) => Some(bound),
-            None => {
-                let jira = self.jira.lock().unwrap().clone();
-                if let Some(fresh) = jira.tenant(site).await.as_deref().and_then(cloud_id) {
-                    self.store.jira_cloud_id_bind(site, &fresh, self.clock.now().as_millisecond())?;
-                }
-                self.store.jira_cloud_id(site)?
-            }
-        };
-        let Some(cloud) = bound else {
+        let Some(cloud) = self.site_cloud_id(site).await? else {
             let detail = format!(
                 "request {id} is for {site}, and the service couldn't learn {site}'s cloud id from {}, so it can't \
                  tell whether cloud id {first} is {site}'s; answer again later, or answer with self links on {site} \

@@ -14,9 +14,10 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::agent_github::{Yaml, yaml_tree};
 use crate::board::{Tracker, jira_site, parse_issue, parse_launch_issue, site_of_url};
 use crate::clock::iso;
-use crate::config::TrackersConfig;
+use crate::config::{Config, TrackersConfig};
 use crate::jira_connector::Asker;
 use crate::jira_search::{Backlinks, SEARCH_PAGE};
+use crate::jira_upstream::{Bridge, Seen};
 use crate::store::JiraKind;
 use crate::t3::BoxFut;
 use crate::wf::Wf;
@@ -639,6 +640,7 @@ impl JiraRead {
 pub(crate) enum Via {
     Cli,
     Connector,
+    Upstream,
 }
 
 impl Via {
@@ -646,6 +648,7 @@ impl Via {
         match self {
             Via::Cli => "the Jira CLI's account",
             Via::Connector => "the agent's Jira connector",
+            Via::Upstream => "the upstream's Jira account",
         }
     }
 
@@ -653,6 +656,14 @@ impl Via {
         match self {
             Via::Cli => "the Jira CLI failed",
             Via::Connector => "the agent's Jira connector failed",
+            Via::Upstream => "the upstream failed",
+        }
+    }
+
+    pub(crate) fn reader(self) -> (&'static str, &'static str) {
+        match self {
+            Via::Cli | Via::Connector => ("the CLI", "a CLI config"),
+            Via::Upstream => ("the upstream", "an upstream"),
         }
     }
 }
@@ -735,8 +746,12 @@ impl Wf {
             Resolved::Found(target) => target,
             Resolved::Unmapped { key, detail } => return Ok(JiraRead::unmapped(key, detail)),
         };
-        let jira = self.jira.lock().unwrap().clone();
         let site = &target.id.site;
+        if let Some(bound) = config.trackers.bound(site) {
+            let bridge = Bridge::new(self, bound, site);
+            return self.read_jira_upstream(&target, &bridge, seq, &seen).await;
+        }
+        let jira = self.jira.lock().unwrap().clone();
         let signed = match sign_in(&*jira, &config.trackers, site).await {
             Signing::Signed(signed) => signed,
             Signing::NoAccess(detail) => return self.no_jira_access(&target, detail, asker).await,
@@ -769,6 +784,59 @@ impl Wf {
         Ok(read)
     }
 
+    async fn read_jira_upstream(
+        &self,
+        target: &Target,
+        bridge: &Bridge<'_>,
+        seq: u64,
+        seen: &tokio::sync::watch::Receiver<Arc<Config>>,
+    ) -> Result<JiraRead> {
+        let via = bridge.via();
+        let viewed = bridge.view(&target.id.key).await;
+        self.forget_jira_unless(&target.id, &via);
+        let reloads = self.config_lock.lock().await;
+        let settled = !seen.has_changed().unwrap_or(true);
+        if settled {
+            self.forget_connector(JiraKind::Read, &target.id)?;
+        }
+        drop(reloads);
+        let kept = settled.then_some((via.as_str(), seq));
+        let read = match viewed {
+            Ok(Seen { issue, notes }) => {
+                let read = self.judge_jira(target, Via::Upstream, kept, Fetched::Issue(issue));
+                match read.ticket.is_some() && !notes.is_empty() {
+                    true => JiraRead { detail: Some(notes.join("; ")), ..read },
+                    false => read,
+                }
+            }
+            Err(held) => match held.why() {
+                None => target.cut(),
+                Some((Reason::Unreachable, detail)) => {
+                    self.jira_unreachable(target, kept.map(|(via, _)| via), detail, self.clock.now())
+                }
+                Some((reason, detail)) => {
+                    self.drop_cached(&target.id);
+                    target.inaccessible(reason, detail)
+                }
+            },
+        };
+        if !settled {
+            self.forget_jira_before(&target.id, seq);
+        }
+        Ok(read)
+    }
+
+    pub(crate) async fn site_cloud_id(&self, site: &str) -> Result<Option<String>> {
+        if let Some(bound) = self.store.jira_cloud_id(site)? {
+            return Ok(Some(bound));
+        }
+        let jira = self.jira.lock().unwrap().clone();
+        if let Some(fresh) = jira.tenant(site).await.as_deref().and_then(cloud_id) {
+            self.store.jira_cloud_id_bind(site, &fresh, self.clock.now().as_millisecond())?;
+        }
+        self.store.jira_cloud_id(site)
+    }
+
     pub(crate) fn judge_jira(&self, target: &Target, by: Via, via: Option<(&str, u64)>, fetched: Fetched) -> JiraRead {
         let now = self.clock.now();
         let (site, key) = (&target.id.site, &target.id.key);
@@ -796,8 +864,9 @@ impl Wf {
                     from => {
                         self.drop_cached(&target.id);
                         let from = from.unwrap_or_else(|| "an answer that names no site".into());
+                        let (reader, other) = by.reader();
                         let detail = format!(
-                            "the CLI for {site} answered from {from}; point trackers.sites.{site} at a CLI config for {site}"
+                            "{reader} for {site} answered from {from}; point trackers.sites.{site} at {other} for {site}"
                         );
                         target.inaccessible(Reason::WrongSite, detail)
                     }
@@ -902,7 +971,7 @@ pub(crate) async fn sign_in(jira: &dyn Jira, trackers: &TrackersConfig, site: &s
         ));
     };
     let config = access.config_path();
-    let to = Access { site, cli: access.cli.trim(), config: &config };
+    let to = Access { site, cli: access.cli(), config: &config };
     let snapshot = match jira.bind(to).await {
         Bound::To(snapshot) => snapshot,
         Bound::Unread => {
@@ -921,10 +990,10 @@ pub(crate) async fn sign_in(jira: &dyn Jira, trackers: &TrackersConfig, site: &s
             ));
         }
     };
-    for (other, access) in &trackers.sites {
+    for (other, access) in trackers.sites.iter().filter(|(_, access)| access.bound().is_none()) {
         let Some(other) = jira_site(other).filter(|other| other != site) else { continue };
         let path = access.config_path();
-        let theirs = Access { site: &other, cli: access.cli.trim(), config: &path };
+        let theirs = Access { site: &other, cli: access.cli(), config: &path };
         let detail = match jira.bind(theirs).await {
             Bound::To(theirs) if !theirs.same_login(&snapshot) => continue,
             Bound::To(_) => format!(
@@ -936,7 +1005,7 @@ pub(crate) async fn sign_in(jira: &dyn Jira, trackers: &TrackersConfig, site: &s
         };
         return Signing::NoAccess(detail);
     }
-    Signing::Signed(Signed { cli: access.cli.trim().to_string(), config, snapshot })
+    Signing::Signed(Signed { cli: access.cli().to_string(), config, snapshot })
 }
 
 pub(crate) fn answered_site(issue: &Value) -> Option<String> {
@@ -1054,13 +1123,13 @@ fn longest_run(text: &str, of: char) -> usize {
     text.split(|c| c != of).map(str::len).max().unwrap_or(0)
 }
 
-fn adf_code_span(text: &str, out: &mut String) {
+pub(crate) fn adf_code_span(text: &str, out: &mut String) {
     let ticks = "`".repeat(longest_run(text, '`') + 1);
     let pad = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
     out.push_str(&format!("{ticks}{pad}{text}{pad}{ticks}"));
 }
 
-fn new_line(out: &mut String) {
+pub(crate) fn new_line(out: &mut String) {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
@@ -1068,8 +1137,12 @@ fn new_line(out: &mut String) {
 
 fn adf_code_block(node: &Value, out: &mut String) {
     let code: String = adf_children(node).filter_map(|t| t["text"].as_str()).collect();
+    code_block(&code, node["attrs"]["language"].as_str(), out);
+}
+
+pub(crate) fn code_block(code: &str, language: Option<&str>, out: &mut String) {
     let code = code.trim_end_matches('\n');
-    let language = node["attrs"]["language"].as_str().map(str::trim).filter(|l| !l.is_empty() && *l != "none");
+    let language = language.map(str::trim).filter(|l| !l.is_empty() && *l != "none");
     new_line(out);
     if language.is_none() && crate::jira_flow_body::opens_flow(code) && !code.to_ascii_lowercase().contains("{noformat")
     {
@@ -1098,16 +1171,20 @@ fn adf_list(node: &Value, kind: &str, out: &mut String) {
         } else {
             adf_into(item, &mut inner);
         }
-        let pad = " ".repeat(marker.len());
-        for (i, line) in inner.trim_end_matches('\n').split('\n').enumerate() {
-            match i {
-                0 => out.push_str(&marker),
-                _ if !line.is_empty() => out.push_str(&pad),
-                _ => {}
-            }
-            out.push_str(line);
-            out.push('\n');
+        list_item(&marker, &inner, out);
+    }
+}
+
+pub(crate) fn list_item(marker: &str, inner: &str, out: &mut String) {
+    let pad = " ".repeat(marker.len());
+    for (i, line) in inner.trim_end_matches('\n').split('\n').enumerate() {
+        match i {
+            0 => out.push_str(marker),
+            _ if !line.is_empty() => out.push_str(&pad),
+            _ => {}
         }
+        out.push_str(line);
+        out.push('\n');
     }
 }
 
