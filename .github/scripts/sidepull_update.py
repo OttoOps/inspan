@@ -37,12 +37,9 @@ def validate(pins: dict[str, Any]) -> None:
         [(w["platform"], w["flavor"]) for w in workers] == list(FLAVORS),
         "worker coverage changed",
     )
-    for asset in [pins["source"], *workers]:
-        require(
-            isinstance(asset["size"], int) and asset["size"] > 0, "missing asset size"
-        )
-        require(HASH.fullmatch(asset["sha256"]), "invalid asset digest")
     for w in workers:
+        require(isinstance(w["size"], int) and w["size"] > 0, "missing asset size")
+        require(HASH.fullmatch(w["sha256"]), "invalid asset digest")
         require(HASH.fullmatch(w["manifest_sha256"]), "invalid worker manifest digest")
 
 
@@ -128,16 +125,15 @@ def prepare(root: Path, candidate: Release, cache: Path, out: Path) -> list[str]
     out.mkdir(parents=True, exist_ok=True)
     if incomplete(candidate):
         return candidate.blockers
-    pins, blockers = verify(
+    pins = verify(
         cache / candidate.version, candidate.version, candidate.commit, candidate.sums
     )
-    problems = list(dict.fromkeys(candidate.blockers + blockers))
     write_pins(root, pins, candidate.package)
     for path in FILES:
         target = out / path
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(root / path, target)
-    return problems
+    return candidate.blockers
 
 
 def restore(root: Path, proposal: Path, candidate: Release) -> None:

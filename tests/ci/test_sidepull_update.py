@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,10 +18,13 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 import sidepull_artifacts as artifacts
+import sidepull_python as python
 import sidepull_releases as releases
 import sidepull_update as updates
 
 sys.path.pop(0)
+
+GLIMMER = "Review changed prompt compiler and Glimmer calibration before adoption"
 
 
 def published(version: str, **extra: object) -> dict[str, Any]:
@@ -113,7 +117,7 @@ class SidepullReleases(unittest.TestCase):
                     releases.unchanged(ROOT, last, review["commit"], review["sums"])
                 )
 
-    def test_moved_tag_missing_python_and_prompt_changes_block_even_a_compiling_crate(
+    def test_moved_tag_missing_workers_and_prompt_changes_block_even_a_compiling_crate(
         self,
     ) -> None:
         pins = {"version": "0.6.1", "commit": "a" * 40, "checksums_sha256": "c" * 64}
@@ -129,12 +133,7 @@ class SidepullReleases(unittest.TestCase):
             patch.object(releases, "commit_for", side_effect=["a" * 40, "b" * 40]),
         ):
             (selected,) = releases.scan(ROOT, [published("0.10.0")], pins)
-            for expected in (
-                "source-0.10.0",
-                "macos-arm64-metal",
-                "uv.lock",
-                "Glimmer calibration",
-            ):
+            for expected in ("macos-arm64-metal", "Glimmer calibration"):
                 self.assertIn(expected, " ".join(selected.blockers))
         with (
             patch.object(releases, "commit_for", return_value="d" * 40),
@@ -249,3 +248,227 @@ class SidepullReleases(unittest.TestCase):
             updates.check_links(target, pins)
             with self.assertRaisesRegex(ValueError, "must advance"):
                 updates.restore(target, proposal, release)
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def archive(path: Path, files: set[str]) -> None:
+    with tarfile.open(path, "w:gz") as tar:
+        for name in sorted(files):
+            tar.addfile(tarfile.TarInfo("unridden-commit/" + name))
+
+
+def repository(root: Path, versions: dict[str, tuple[str, set[str], str]]) -> None:
+    def git(*args: str) -> None:
+        identity = ["-c", "user.name=Test", "-c", "user.email=test@example.test"]
+        unsigned = ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+        subprocess.run(
+            ["git", *identity, *unsigned, *args],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init")
+    for version, (package, files, prompt) in versions.items():
+        git("rm", "-r", "--ignore-unmatch", ".")
+        manifest = f'[package]\nname = "{package}"\nversion = "{version}"\n'
+        contents = {"Cargo.toml": manifest, releases.COMPILER: prompt}
+        for name, text in {**contents, **dict.fromkeys(files, "")}.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        git("add", ".")
+        git("commit", "-m", version)
+        git("tag", "v" + version)
+
+
+def bundles(directory: Path, version: str) -> str:
+    names = []
+    for platform, flavor in artifacts.FLAVORS:
+        name = f"unridden-worker-{version}-{platform}-{flavor}.tar.gz"
+        cuda = flavor.startswith("cuda")
+        worker(
+            directory / name,
+            platform=platform,
+            backend="cuda" if cuda else flavor,
+            cuda_architectures="80;86;89;90;100;120" if cuda else None,
+            macos_deployment_target="14.0" if flavor == "metal" else None,
+        )
+        names.append(name)
+    table = directory / "SHA256SUMS"
+    table.write_text("".join(f"{digest(directory / n)}  {n}\n" for n in names))
+    return digest(table)
+
+
+class SidepullContracts(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        attest = patch.object(artifacts, "attest")
+        self.attest = attest.start()
+        self.addCleanup(attest.stop)
+
+    def test_each_release_needs_only_what_the_linked_server_uses(self) -> None:
+        repo = self.root / "repo"
+        repo.mkdir()
+        repository(
+            repo,
+            {
+                "0.6.1": ("unridden", python.SERVER, "prompt"),
+                "0.9.0": ("sidepull", python.SERVER, "prompt"),
+                "0.10.3": ("sidepull", set(), "changed prompt"),
+            },
+        )
+        pins = {
+            "version": "0.6.1",
+            "commit": releases.commit_for(repo, "0.6.1"),
+            "checksums_sha256": "a" * 64,
+        }
+        feed = [published(version) for version in ("0.6.1", "0.9.0", "0.10.3")]
+        for release in feed:
+            release["assets"] += [
+                {
+                    "name": f"unridden-worker-{release['tag_name'][1:]}-{platform}-{flavor}.tar.gz",
+                    "digest": "sha256:" + "b" * 64,
+                }
+                for platform, flavor in artifacts.FLAVORS
+            ]
+        self.assertEqual(releases.scan(repo, feed[:1], pins), [])
+        found = releases.scan(repo, feed, pins)
+        self.assertEqual(
+            [(r.version, r.blockers) for r in found],
+            [("0.9.0", []), ("0.10.3", [GLIMMER])],
+        )
+        self.assertEqual(releases.newest(found[:1]), found[0])
+        self.assertEqual(releases.newest(found), found[1])
+
+    def test_a_candidate_is_verified_without_a_source_archive(self) -> None:
+        for version in ("0.6.1", "0.9.0", "0.10.3"):
+            with self.subTest(version):
+                self.attest.reset_mock()
+                directory = self.root / version
+                directory.mkdir()
+                checksums = bundles(directory, version)
+                pins = artifacts.verify(directory, version, "c" * 40, checksums)
+                updates.validate(pins)
+                self.assertNotIn("source", pins)
+                self.assertEqual(self.attest.call_count, len(artifacts.FLAVORS))
+
+    def frozen(
+        self, name: str, files: set[str] = python.SERVER
+    ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+        pins = json.loads((ROOT / python.PINS).read_bytes())
+        version = pins["version"]
+        directory = self.root / name
+        directory.mkdir()
+        pins["checksums_sha256"] = bundles(directory, version)
+        found = artifacts.verify(
+            directory, version, pins["commit"], pins["checksums_sha256"]
+        )
+        pins["workers"] = found["workers"]
+        source = directory / f"sidepull-source-{version}.tar.gz"
+        archive(source, files)
+        pins["source"] = {"size": source.stat().st_size, "sha256": digest(source)}
+        release = published(version)
+        release["assets"].append(
+            {"name": source.name, "digest": "sha256:" + pins["source"]["sha256"]}
+        )
+        self.attest.reset_mock()
+        return directory, pins, release
+
+    def test_the_python_set_matches_a_release_that_does_not_attest_its_source(
+        self,
+    ) -> None:
+        directory, pins, release = self.frozen("whole")
+        python.check(directory, pins, release)
+        self.assertEqual(
+            [call.args for call in self.attest.call_args_list],
+            [
+                (
+                    directory
+                    / f"unridden-worker-0.6.1-{w['platform']}-{w['flavor']}.tar.gz",
+                    w["sha256"],
+                    "0.6.1",
+                    pins["commit"],
+                )
+                for w in pins["workers"]
+            ],
+        )
+
+    def test_a_broken_python_set_fails(self) -> None:
+        def pinned(*path: str | int, value: object) -> Any:
+            def change(_directory: Path, pins: Any, _release: Any) -> None:
+                for key in path[:-1]:
+                    pins = pins[key]
+                pins[path[-1]] = value
+
+            return change
+
+        def undigested(_directory: Path, _pins: Any, release: Any) -> None:
+            release["assets"][-1]["digest"] = None
+
+        def replaced(directory: Path, pins: Any, _release: Any) -> None:
+            archive(directory / "sidepull-source-0.6.1.tar.gz", {"other"})
+
+        def dropped(_directory: Path, pins: Any, _release: Any) -> None:
+            pins["workers"].pop()
+
+        cases = {
+            "source digest": (pinned("source", "sha256", value="0" * 64), "GitHub's"),
+            "GitHub digest": (undigested, "GitHub's"),
+            "source size": (pinned("source", "size", value=1), "differs from its pin"),
+            "source bytes": (replaced, "differs from its pin"),
+            "checksums": (pinned("checksums_sha256", value="0" * 64), "digest changed"),
+            "worker digest": (
+                pinned("workers", 0, "sha256", value="0" * 64),
+                "linux-x64 cpu worker differs",
+            ),
+            "worker manifest": (
+                pinned("workers", 3, "manifest_sha256", value="0" * 64),
+                "macos-arm64 metal worker differs",
+            ),
+            "worker coverage": (dropped, "coverage"),
+            "version": (pinned("version", value="0.9.0"), "pinned release"),
+            "macOS": (pinned("macos", value=[13, 0]), "pinned hosts"),
+            "CUDA": (pinned("cuda_archs", value=[[8, 0]]), "pinned hosts"),
+        }
+        for name, (change, reason) in cases.items():
+            with self.subTest(name):
+                directory, pins, release = self.frozen(name)
+                change(directory, pins, release)
+                with self.assertRaisesRegex(ValueError, reason):
+                    python.check(directory, pins, release)
+        for missing in python.SERVER:
+            with self.subTest(missing):
+                files = python.SERVER - {missing}
+                fixture = self.frozen(missing.replace("/", "-"), files)
+                with self.assertRaisesRegex(ValueError, "requires " + missing):
+                    python.check(*fixture)
+        fixture = self.frozen("unattested")
+        self.attest.side_effect = subprocess.CalledProcessError(1, "gh")
+        with self.assertRaises(subprocess.CalledProcessError):
+            python.check(*fixture)
+
+    def test_the_workflow_runs_real_tests_and_rechecks_a_changed_python_set(
+        self,
+    ) -> None:
+        workflow = (ROOT / ".github/workflows/sidepull.yml").read_text()
+        names = re.findall(r"--ignored (.+)", workflow)
+        self.assertEqual(len(names), 2)
+        ignored = re.findall(
+            r"#\[ignore[^\n]*\n\s*async fn (\w+)",
+            (ROOT / "src/unridden.rs").read_text(),
+        )
+        run = {name for line in names for name in line.split()}
+        self.assertLessEqual(run, set(ignored))
+        self.assertIn(
+            "the_python_servers_source_and_uv_download_and_match_their_digests", run
+        )
+        self.assertIn("the_python_servers_workers_match_their_release_checksums", run)
+        keys = re.findall(r"hashFiles\((.+?)\)", workflow)
+        self.assertEqual(len(keys), 2)
+        for key in keys:
+            self.assertIn(str(python.PINS), key)

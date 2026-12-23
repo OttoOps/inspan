@@ -2,10 +2,6 @@
   "version": "0.6.1",
   "commit": "ce153f2d0e31637f65389f45e92e6204b3265935",
   "checksums_sha256": "5d2e1f58d3c9839b89056093ae47c699dc08d5c0cf60e5ea3fb55a817e244926",
-  "source": {
-    "size": 2401804,
-    "sha256": "aae687c58ec60b61a36110a9e46da082546b474a4d4a3dd9397401b60756c651"
-  },
   "workers": [
     {
       "platform": "linux-x64",

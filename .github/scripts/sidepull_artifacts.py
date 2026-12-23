@@ -24,6 +24,8 @@ FLAVORS = (
     ("linux-x64", "cuda13"),
     ("macos-arm64", "metal"),
 )
+MACOS = "14.0"
+CUDA_ARCHS = frozenset({"80", "86", "89", "90", "120"})
 STABLE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 HASH = re.compile("[0-9a-f]{64}")
 
@@ -153,13 +155,10 @@ def worker(path: Path, platform: str, flavor: str) -> str:
     )
     if flavor.startswith("cuda"):
         archs = set(str(metadata["cuda_architectures"]).split(";"))
-        require(
-            {"80", "86", "89", "90", "120"} <= archs,
-            "CUDA architecture support changed",
-        )
+        require(CUDA_ARCHS <= archs, "CUDA architecture support changed")
     if platform == "macos-arm64":
         require(
-            metadata["macos_deployment_target"] == "14.0",
+            metadata["macos_deployment_target"] == MACOS,
             "macOS deployment target changed",
         )
     libraries = metadata["runtime_sha256"]
@@ -177,13 +176,6 @@ def worker(path: Path, platform: str, flavor: str) -> str:
     return manifest
 
 
-def source_compatibility(path: Path) -> list[str]:
-    with tarfile.open(path) as tar:
-        files = {entry.name.partition("/")[2] for entry in tar if entry.isfile()}
-    required = {"uv.lock", "pyproject.toml", "unridden/api/app.py"}
-    return [f"Python server requires {name}" for name in sorted(required - files)]
-
-
 def sums(path: Path) -> dict[str, str]:
     result: dict[str, str] = {}
     for line in path.read_text().splitlines():
@@ -198,7 +190,7 @@ def sums(path: Path) -> dict[str, str]:
 
 def verify(
     directory: Path, version: str, commit: str, checksums: str
-) -> tuple[dict[str, Any], list[str]]:
+) -> dict[str, Any]:
     require(STABLE.fullmatch(version), "expected a stable release")
     require(re.fullmatch("[0-9a-f]{40}", commit), "expected an exact Git commit")
     require(HASH.fullmatch(checksums), "release lacks the SHA256SUMS digest")
@@ -217,8 +209,6 @@ def verify(
         attest(archive, listed[name], version, commit)
         return archive, {"size": archive.stat().st_size, "sha256": listed[name]}
 
-    source, source_pin = artifact(f"sidepull-source-{version}.tar.gz")
-    blockers = source_compatibility(source)
     workers: list[dict[str, Any]] = []
     for platform, flavor in FLAVORS:
         archive, pin = artifact(f"unridden-worker-{version}-{platform}-{flavor}.tar.gz")
@@ -230,9 +220,8 @@ def verify(
         "version": version,
         "commit": commit,
         "checksums_sha256": checksums,
-        "source": source_pin,
         "workers": workers,
-    }, blockers
+    }
 
 
 def main() -> None:
@@ -243,12 +232,8 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    pins, blockers = verify(args.cache, args.version, args.commit, args.checksums)
-    args.out.write_text(
-        json.dumps({"pins": pins, "blockers": blockers}, indent=2) + "\n"
-    )
-    for reason in blockers:
-        print(f"Blocked by {reason}")
+    pins = verify(args.cache, args.version, args.commit, args.checksums)
+    args.out.write_text(json.dumps(pins, indent=2) + "\n")
 
 
 if __name__ == "__main__":
