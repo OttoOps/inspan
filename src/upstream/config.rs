@@ -125,7 +125,7 @@ fn url_host(url: &str) -> Option<(bool, String)> {
         Some(r) => (true, r),
         None => (false, url.strip_prefix("http://")?),
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let host = match host_port.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or_default(),
@@ -147,7 +147,7 @@ fn check_http(h: &HttpConfig) -> Result<(), FieldError> {
     }
     check_values("http.headers", &h.headers, true)?;
     if let Some(oauth) = &h.oauth {
-        return check_oauth(h, oauth, secure || is_loopback_host(&host));
+        return check_oauth(h, oauth);
     }
     let credentials = refs.iter().any(is_reference) || h.headers.values().any(|v| has_reference(v));
     if !secure && credentials && !is_loopback_host(&host) && !h.allow_insecure {
@@ -160,7 +160,7 @@ fn check_http(h: &HttpConfig) -> Result<(), FieldError> {
 }
 
 /// The server's URL names the resource a grant is for and is sent to the authorization server, so it holds no secret.
-fn check_oauth(h: &HttpConfig, oauth: &OauthConfig, private: bool) -> Result<(), FieldError> {
+fn check_oauth(h: &HttpConfig, oauth: &OauthConfig) -> Result<(), FieldError> {
     let fail = |field: &str, msg: &str| Err((field.to_string(), msg.to_string()));
     no_reference("http.url", &h.url)?;
     let Ok(url) = reqwest::Url::parse(&h.url) else {
@@ -169,7 +169,7 @@ fn check_oauth(h: &HttpConfig, oauth: &OauthConfig, private: bool) -> Result<(),
     if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
         return fail("http.url", "must have no user name, password or fragment with http.oauth");
     }
-    if !private {
+    if url.scheme() != "https" && !is_loopback_host(url.host_str().unwrap_or_default()) {
         return fail(
             "http.url",
             "http.oauth needs https://, or http:// to a loopback host; http.allow_insecure does not change that",

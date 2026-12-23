@@ -232,13 +232,13 @@ impl Inner {
         }
     }
 
-    fn set_tools(&self, idx: usize, tools: Vec<ToolDef>) -> usize {
-        let slot = &self.slots[idx];
+    fn shown_tools(&self, idx: usize, tools: Vec<ToolDef>) -> Vec<ToolDef> {
         let r = self.redactor();
-        let tools: Vec<ToolDef> =
-            filtered(&slot.filter, tools).into_iter().map(|t| Inner::redact_tool(&r, t)).collect();
+        filtered(&self.slots[idx].filter, tools).into_iter().map(|t| Inner::redact_tool(&r, t)).collect()
+    }
+
+    fn set_tools(&self, st: &mut SlotState, tools: Vec<ToolDef>) -> usize {
         let count = tools.len();
-        let mut st = slot.lock();
         if st.tools.as_ref() != Some(&tools) {
             st.tools = Some(tools);
             self.generation.fetch_add(1, Ordering::SeqCst);
@@ -247,10 +247,7 @@ impl Inner {
     }
 
     fn install(&self, idx: usize, epoch: u64, conn: Conn, tools: Vec<ToolDef>) -> bool {
-        if self.slots[idx].lock().epoch != epoch {
-            return false;
-        }
-        let count = self.set_tools(idx, tools);
+        let tools = self.shown_tools(idx, tools);
         let r = self.redactor();
         let raw = conn.status().server;
         let described = describe(raw.as_ref(), &|s| r.apply(s));
@@ -263,6 +260,7 @@ impl Inner {
             st.connecting = None;
             return false;
         }
+        let count = self.set_tools(&mut st, tools);
         tracing::info!(upstream = %self.slots[idx].name(), tools = count, "upstream connected");
         st.conn = Some(conn);
         st.connecting = None;
@@ -538,7 +536,10 @@ impl Inner {
         match listed {
             Ok(tools) => {
                 self.note_success(idx, conn);
-                Ok(self.set_tools(idx, tools))
+                let tools = self.shown_tools(idx, tools);
+                let mut st = self.slots[idx].lock();
+                let current = st.conn.as_ref().is_some_and(|c| same(c, conn));
+                Ok(if current { self.set_tools(&mut st, tools) } else { tools.len() })
             }
             Err(e) if e.restarts_connection() => Err(self.fail_and_close(idx, Source::Conn(conn), e).await),
             Err(e @ UpstreamError::Timeout(_)) => {
@@ -771,8 +772,8 @@ impl Inner {
         let idx = self.find(name).filter(|_| slot.config.oauth().is_some());
         let (had, old) = {
             let _change = slot.lock_grant();
-            let stopped = slot.lock().signing_in.take();
             let had = self.grants.remove(name)?;
+            let stopped = slot.lock().signing_in.take();
             if let Some((_, stop)) = stopped {
                 let _ = stop.send(());
             }
