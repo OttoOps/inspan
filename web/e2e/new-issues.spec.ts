@@ -618,6 +618,28 @@ test("a pinch on a report zooms the page without navigating or acting", async ({
   }
   await touch.up();
   await expect.poll(() => page.evaluate(() => window.visualViewport!.scale)).toBeGreaterThan(1);
+  const left = () => page.evaluate(() => window.visualViewport!.offsetLeft);
+  const before = await left();
+  await touch.down(253, 410);
+  await touch.move(204, 410);
+  await touch.move(127, 410);
+  await touch.up();
+  await expect.poll(left).toBeGreaterThan(before + 5);
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-swipe], .swipe-undo")).toHaveCount(0);
+  expect(actions).toHaveLength(0);
+});
+
+test("moving two fingers in different directions cannot turn the page", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone views");
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  const { touch, y } = await issueTouch(page, "n2");
+  await touch.down(220, y, { x: 220, y: y + 110 });
+  await touch.move(210, y + 55, { x: 100, y: y + 55 });
+  await touch.move(164, y + 55, { x: 54, y: y + 55 });
+  await touch.up();
+  await expect(page.locator(".phone-view")).toHaveCount(1);
   await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("[data-swipe], .swipe-undo")).toHaveCount(0);
   expect(actions).toHaveLength(0);
