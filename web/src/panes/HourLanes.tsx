@@ -94,7 +94,7 @@ function Shape({ x, y, kind, size = 1 }: { x: number; y: number; kind: LaneKind;
   return <polygon className="hl-shape" points={`${x - r * 0.65},${y - r} ${x + r},${y} ${x - r * 0.65},${y + r}`} />;
 }
 
-function Key({ kind }: { kind: LaneKind }) {
+export function LaneKey({ kind }: { kind: LaneKind }) {
   return (
     <svg className="hl-key" data-kind={kind} viewBox="0 0 12 12" aria-hidden="true">
       <Shape x={6} y={6} kind={kind} />
@@ -265,14 +265,14 @@ export function HourLanes({ story, since, now, full, sound, steady, sig, activeT
             <Mark state="done" word="Nothing failing now" />
           </span>
         ) : null}
-        {lanes.length && story.headlineTone === "quiet" ? null : (
+        {lanes.length && story.headlineTone !== "done" ? null : (
           <span className="hl-sub num" data-tone={lanes.length ? undefined : story.headlineTone}>
             {full && story.changed ? story.headline.replace(/^\d+/, "$&+") : story.headline}
           </span>
         )}
         {waiting.map((l) => (
           <span key={l.kind} className="hl-late" data-kind={l.kind}>
-            <Key kind={l.kind} />
+            <LaneKey kind={l.kind} />
             {`${l.label} ${l.items.length}`}
           </span>
         ))}
@@ -311,7 +311,7 @@ export function HourLanes({ story, since, now, full, sound, steady, sig, activeT
                   title={lane.atLeast ? "The board's record does not cover the whole time" : state ? `Each line runs from when it began to now: ${state}` : undefined}
                   onClick={() => flip(lane.kind)}
                 >
-                  <Key kind={lane.kind} />
+                  <LaneKey kind={lane.kind} />
                   <span className="hl-word">{lane.label}</span>
                   <span className="hl-n num">{n}</span>
                 </button>
@@ -398,7 +398,7 @@ export function HourLanes({ story, since, now, full, sound, steady, sig, activeT
             <p className="hl-aim" role="status" data-kind={aimed?.lane.kind}>
               {aimed ? (
                 <>
-                  <Key kind={aimed.lane.kind} />
+                  <LaneKey kind={aimed.lane.kind} />
                   <span className="hl-aim-t">{aimed.it.title || aimed.it.ref}</span>
                   {aimed.it.title && aimed.it.ref ? <span className="hl-aim-r">{aimed.it.ref}</span> : null}
                   <span className="hl-aim-s">{aimed.it.said}</span>

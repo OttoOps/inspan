@@ -29,7 +29,8 @@ import { age, plain } from "./needs";
 import { useSense } from "./sense";
 import { buildActivityStory, ticketForFeed, transitionText, type GapNote, type StoryRowMeta } from "./story";
 import { hasFailed, ticketsOf, type Ticket } from "./tickets";
-import { HourLanes } from "./HourLanes";
+import { HourLanes, LaneKey } from "./HourLanes";
+import type { HourLane, LaneItem, LaneKind } from "./lanes";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { isBoardVirgin, offlineStamp } from "./calm";
@@ -386,6 +387,13 @@ export function Activity() {
   const n = hold.held;
   const cut = visible.findIndex((g) => !isFresh(g, since));
   const busyLanes = story.lanes.filter((l) => l.items.length);
+  const recent = cut < 0 ? visible : visible.slice(0, cut);
+  const told = new Set(recent.flatMap((g) => [g.key, ...g.rows.map(feedKey), story.rows.get(g.key)?.steps.at(-1)?.key ?? ""]));
+  const shows = (l: HourLane, it: LaneItem) => told.has(l.kind === "done" ? (it.note ?? `hist:${it.id.slice("merge:".length)}`) : (it.row ?? ""));
+  const untold = busyLanes.flatMap((l) => {
+    const items = l.items.filter((it) => !shows(l, it));
+    return items.length ? [{ kind: l.kind, word: l.label.toLowerCase(), items, more: items.length < l.items.length }] : [];
+  });
   if (!steady || headed.current === null) headed.current = board ? visible.length > 0 || busyLanes.length > 0 : null;
   const showHead = headed.current;
 
@@ -430,6 +438,7 @@ export function Activity() {
             const atCut = i > 0 && i === cut;
             return (
               <Fragment key={g.key}>
+                {i === cut ? <Untold lanes={untold} jump={jump} /> : null}
                 {atCut ? (
                   <li className="af-then" data-key="af-then">
                     <span>Earlier</span>
@@ -457,6 +466,7 @@ export function Activity() {
               </Fragment>
             );
           })}
+          {cut < 0 && visible.length ? <Untold lanes={untold} jump={jump} /> : null}
           {routine.length ? (
             <li className="af-log" data-key="af-log">
               <button
@@ -516,6 +526,40 @@ export function Activity() {
         />
       )}
     </div>
+  );
+}
+
+const UNTOLD_REFS = 3;
+
+function Untold({ lanes, jump }: { lanes: readonly { kind: LaneKind; word: string; items: readonly LaneItem[]; more: boolean }[]; jump: ReturnType<typeof useAskJump> }) {
+  if (!lanes.length) return null;
+  return (
+    <li className="af-also" data-key="af-also">
+      {lanes.map(({ kind, word, items, more }) => (
+        <span key={kind} className="af-also-k" data-kind={kind}>
+          <LaneKey kind={kind} />
+          <b className="num">{`${items.length} ${more ? "more " : ""}${word}`}</b>
+          {items.slice(0, UNTOLD_REFS).map((it) => {
+            const ref = it.ref || it.title;
+            const ask = it.card;
+            return ask ? (
+              <button key={it.id} type="button" className="num" title={it.title} aria-label={`Answer ${ref}`} onClick={(e) => jump(ask, e.currentTarget)}>
+                {ref}
+              </button>
+            ) : it.href ? (
+              <a key={it.id} className="num" href={it.href} target="_blank" rel="noopener noreferrer" title={it.title}>
+                {ref}
+              </a>
+            ) : (
+              <span key={it.id} className="num" title={it.title}>
+                {ref}
+              </span>
+            );
+          })}
+          {items.length > UNTOLD_REFS ? <span className="num">{`+${items.length - UNTOLD_REFS}`}</span> : null}
+        </span>
+      ))}
+    </li>
   );
 }
 

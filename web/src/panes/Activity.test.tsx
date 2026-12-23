@@ -139,6 +139,29 @@ describe("Activity pane", () => {
     expect(document.querySelector(".af-lead")).toHaveTextContent("2 tickets changed");
   });
 
+  it("adds the merges and starts no row tells, so the rows match the lane counts", async () => {
+    const past = (kind: "merge" | "start", n: number, mins: number, change?: number) => ({
+      id: `${kind}:${n}`,
+      kind,
+      observedAt: minsAgo(mins),
+      mergedAt: change ? minsAgo(mins) : null,
+      pr: change ? { forge: "github", repo: "acme/widgets", number: change, reference: `acme/widgets#${change}`, url: `https://github.com/acme/widgets/pull/${change}` } : null,
+      tickets: [{ thread: `th-${n}`, missing: false, label: `widgets#${n}`, issue: `acme/widgets#${n}`, part: null, initiative: null, done: false }],
+      repo: "acme/widgets",
+      project: null,
+    });
+    const events = [past("merge", 12, 1, 81), past("merge", 30, 20, 82), past("start", 9, 8), past("start", 31, 25)];
+    const count = { total: 2, shown: 2 };
+    const history = { status: "complete", windowMins: 60, from: minsAgo(60), asOf: minsAgo(0), recordedSince: minsAgo(240), observedThrough: minsAgo(0), staleAfter: minsAgo(-30), error: null, gaps: [], merges: count, starts: count, truncated: false, events };
+    await mount({ ...feed(...BASE), history } as unknown as BoardState);
+    expect([...document.querySelectorAll(".hl-name")].map((x) => x.textContent)).toEqual(["Merged2", "Started2"]);
+    expect(rows()[0]).toHaveTextContent("Merged #81");
+    const also = document.querySelector(".af-also")!;
+    expect([...also.querySelectorAll("b")].map((x) => x.textContent)).toEqual(["1 more merged", "1 more started"]);
+    expect(also).toHaveTextContent("widgets#82");
+    expect(also).not.toHaveTextContent("#81");
+  });
+
   it("keeps the impact of a failure visible in the latest update", async () => {
     const entry = ev("m8", "widgets#9", "th-9", "Import failed. The staging database is offline. Production is still serving traffic.", 1);
     await mount(feed(entry));
