@@ -693,15 +693,18 @@ test("starts a DAG triage", async ({ page }) => {
   await expect(pane(page, "graph").getByRole("region", { name: "DAG triage proposals" })).toContainText("Triaging DAG (3 open issues)...");
 });
 
-test("opens launch routing from the popover with named members and its charts", async ({ page }) => {
+test("opens launch routing from the popover with named members and its charts", async ({ page, isMobile }) => {
   const { usageWindows } = await serveQueue(page);
   await page.goto("");
   const btn = page.getByRole("button", { name: /^Launch routing/ });
   await expect(btn).toHaveText(/Claude Max 67%/);
-  await btn.hover();
+  if (isMobile) await btn.tap();
+  else await btn.hover();
   const pop = page.getByRole("group", { name: "Launch routing" });
   await expect(pop).toContainText("Claude Pro · limited · 33%");
-  await pop.getByRole("link", { name: "Launch routing panel in Queue" }).click();
+  const panel = pop.getByRole("link", { name: "Launch routing panel in Queue" });
+  if (isMobile) await panel.tap();
+  else await panel.click();
   await expect(page).toHaveURL(/#queue$/);
   await expect(page.getByRole("heading", { name: "Launch routing" })).toBeFocused();
   const p = pane(page, "routing");
