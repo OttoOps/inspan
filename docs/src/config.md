@@ -1480,7 +1480,8 @@ arguments, or requires another, isn't called.
 
 A read makes both calls. mcp-atlassian leaves out an empty field and a field it
 couldn't read alike, so the `jira_search` call checks that a missing
-description, link list or subtask list is empty in Jira. On Server and Data
+description, link list or subtask list is empty in Jira. A missing `parent`
+isn't checked, because mcp-atlassian passes that field on as Jira sent it. On Server and Data
 Center the description is the wiki markup from that search. On Cloud it is the
 HTML Jira renders, turned into the same text a CLI read gives.
 
@@ -1493,15 +1494,15 @@ no CLI and asks no agent. The read or search says why in `detail`:
 |---|---|
 | `allow` or `deny` leaves out a tool, the upstream lacks it, or its arguments are not a supported version's | `inaccessible`, `noAccess` |
 | The upstream is disabled, was added since the last restart, needs a login or can't start from its config | `inaccessible`, `noAccess` |
-| `JIRA_PROJECTS_FILTER` is set | `inaccessible`, `noAccess`, or `partial` when only the check fails |
+| `JIRA_PROJECTS_FILTER` is set | `inaccessible`, `noAccess` |
 | Jira answers 401 or 403 | `inaccessible`, `denied` |
 | Jira has no such ticket, or the account can't see it | `inaccessible`, `missing` |
 | The answer's REST URL is on another site or context path, or carries another Cloud site's cloud id | `inaccessible`, `wrongSite` |
 | The upstream is down or slow, reports another error, or answers in a format the adapter doesn't know | `stale` with an earlier read, else `inaccessible`, `unreachable` |
 | The answer breaks off | `partial`, with a `response` gap |
-| The upstream left out a field that Jira holds, or the check couldn't run | `partial`, with a gap for each field |
+| The upstream left out a field that Jira holds, or the check couldn't find or compare the ticket | `partial`, with a gap for each field |
 | The ticket changed between the two calls, twice | `partial` |
-| A Cloud description has HTML the service can't read in full, or lost an issue key or a dependency word on the way | `partial`, with a `description` gap |
+| A Cloud description has HTML the service can't read in full, has no plain text to compare, or lost an issue key or a dependency word on the way | `partial`, with a `description` gap |
 | A search didn't return the map itself, or stopped at a limit | `partial`, with a `candidates` gap |
 
 On Cloud, a code block whose language Jira doesn't know looks like one with no
