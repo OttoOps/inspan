@@ -11,7 +11,7 @@ import { PhoneTabsContext } from "../layout/context";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
-import { autoOpenGroups, groupCounts, groupHeaderMark, issueLayout } from "./issues";
+import { autoOpenGroups, groupCounts, issueLayout } from "./issues";
 import { FlowIndex } from "./needs";
 import { dispatchOf } from "./tickets";
 
@@ -1109,8 +1109,15 @@ describe("Issues in progress pane", () => {
     const alpha = L.groups.find((g) => g.id === "repo:acme/alpha")!;
     const gamma = L.groups.find((g) => g.id === "repo:acme/gamma")!;
     expect(groupCounts(alpha, "initiative").map((c) => c.label)).toEqual(["1 running"]);
-    expect(groupHeaderMark(gamma, { mark: "adv", word: "Advancing", silent: null }).mark).toBe("alert");
-    expect(groupHeaderMark(alpha, { mark: "adv", word: "Advancing", silent: null }).mark).toBe("adv");
+    expect(groupCounts(gamma, "initiative").map((c) => c.label)).toEqual(["1 CI failing"]);
+    const mixed = [
+      ticket(40, { repo: "acme/delta", issue: "acme/delta#40", label: "delta#40", status: "running", pr: pr(40, { verdict: "checksFailing" }) }),
+      ticket(41, { repo: "acme/delta", issue: "acme/delta#41", label: "delta#41", status: "running", pr: pr(41, { verdict: "conflict" }) }),
+      ticket(42, { repo: "acme/delta", issue: "acme/delta#42", label: "delta#42", status: "running" }),
+    ];
+    const countsFor = (rows: typeof mixed) => groupCounts(issueLayout(dispatchOf(rows, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW }), "initiative", { fx: new FlowIndex(null), cards: [], tree: rows }).groups[0]!, "initiative").map((c) => c.label);
+    expect(countsFor(mixed)).toEqual(["2 to fix", "1 running"]);
+    expect(countsFor(mixed.slice(1))).toEqual(["1 in conflict", "1 running"]);
     const forty = Array.from({ length: 40 }, (_, i) => ticket(100 + i, { repo: `acme/r${i % 8}`, issue: `acme/r${i % 8}#${100 + i}`, label: `r${i % 8}#${100 + i}`, status: i % 2 === 0 ? "running" : "idle" }));
     const d40 = dispatchOf(forty, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
     const L40 = issueLayout(d40, "initiative", { fx: new FlowIndex(null), cards: [], tree: forty });

@@ -1179,19 +1179,19 @@ test.describe("container reflow", () => {
   });
 
   for (const count of [1, 3]) {
-    test(`keeps ${count} card${count > 1 ? "s" : ""} at a full row's card width, left-aligned`, async ({ page }) => {
+    test(`keeps ${count} card${count > 1 ? "s at a full row's card width" : " at reading width"}, left-aligned`, async ({ page }) => {
       await page.setViewportSize({ width: 2000, height: 1250 });
       await serveCards(page, gateCards(count));
       const tiles = page.locator('[data-pane="needs"] article.nc');
       await expect(tiles).toHaveCount(count);
       const list = page.locator('[data-pane="needs"] .nc-list');
-      const grid = await list.evaluate((el) => {
+      const grid = await page.locator('[data-pane="needs"] .nc-hold').evaluate((el) => {
         const r = el.getBoundingClientRect();
-        return { x: r.left, width: el.clientWidth, gap: parseFloat(getComputedStyle(el).columnGap) };
+        return { x: r.left, width: el.clientWidth, gap: parseFloat(getComputedStyle(el.querySelector(".nc-list")!).columnGap) };
       });
       const cols = Math.floor((grid.width + grid.gap) / (340 + grid.gap));
       expect(cols).toBeGreaterThan(3);
-      const rowCard = (grid.width - grid.gap * (cols - 1)) / cols;
+      const rowCard = count === 1 ? 464 : (grid.width - grid.gap * (cols - 1)) / cols;
       const boxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height })));
       boxes.forEach((b, i) => {
         expect(b.w).toBeCloseTo(rowCard, 0);
@@ -3565,7 +3565,7 @@ for (const n of [1, 2, 6]) {
     const shown = Math.min(n, 4);
     await expect(tiles).toHaveCount(shown);
     const row = async () => {
-      const [l, boxes] = await Promise.all([list.boundingBox(), tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ y: r.y, right: r.right })))]);
+      const [l, boxes] = await Promise.all([page.locator('[data-pane="needs"] .nc-hold').boundingBox(), tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ y: r.y, right: r.right })))]);
       const first = boxes.filter((b) => Math.abs(b.y - boxes[0]!.y) < 1);
       return { right: l!.x + l!.width, last: Math.max(...first.map((b) => b.right)) };
     };

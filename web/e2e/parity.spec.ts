@@ -154,13 +154,13 @@ for (const [by, epic] of [
     };
     for (const [id, title, count, words] of SUMS) await oriented(id, title, count, words);
     const seg = pane(page, "prs").locator(".pr-seg-btn");
-    await expect(seg).toHaveText(["Active", "Merged0", "All3"]);
+    await expect(seg).toHaveText(["Active", "Merged", "All3"]);
     await pane(page, "prs").getByRole("button", { name: /^Merged,/ }).click();
     await oriented("prs", "PRs in progress", "0", "Merged · 2 merge gates");
     await expect(seg).toHaveText(["Active3", "Merged", "All3"]);
     await pane(page, "prs").getByRole("button", { name: /^All,/ }).click();
     await oriented("prs", "PRs in progress", "3", "All · 2 merge gates");
-    await expect(seg).toHaveText(["Active3", "Merged0", "All"]);
+    await expect(seg).toHaveText(["Active3", "Merged", "All"]);
     await pane(page, "prs").getByRole("button", { name: /^Active,/ }).click();
     await oriented("prs", "PRs in progress", "3", "2 merge gates");
     const home = epic ? `epic:${epic}` : "repo:acme/catalog";

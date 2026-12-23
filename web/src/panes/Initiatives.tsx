@@ -139,7 +139,7 @@ function InvCells({ x, on, inspect, trace, project }: {
       ) : <span className="ini-inv-name">{x.name}</span>}
       <span className="ini-inv-work">
         {row ? (
-          <span className="ini-inv-sub" title={hint || cause || undefined}>
+          <span className="ini-inv-sub" title={(x.kind === "silent" && project?.stallNote) || cause || undefined}>
             {x.kind !== "silent" ? <b>{why}</b> : null}
             {hint ? <span className="ini-inv-detail">{`${x.kind !== "silent" ? " · " : ""}${hint}`}</span> : null}
           </span>
