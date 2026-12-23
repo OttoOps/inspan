@@ -286,7 +286,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Token flies from a card to the title bar | Your answer was sent, and that is where the work went |
 | Card rises from Up next | The next decision takes the place of the one you answered |
 | Four dots on a line in an issue or pull request row | The stages Launch, Build, Review and Merge. Filled dots are behind it, the large dot is where it is, in its state's color, and the stage's word follows. The dot travels the distance the ticket advanced |
-| Named stops at the top of a ticket's drawer | The same four stages, with the current one in the ticket's state color |
+| Interactive stage ribbon and Now/Next deck in the inspector | Four clickable/keyboard stage tabs (`Launch`, `Build`, `Review`, `Merge`, or `Blocked`, `Ready queue`, `Launch` on a graph issue): neutral filled dot for a passed stage, green tick only when approval or merge is proven, sliding marker that travels when the ticket advances, over the stage card and a dashed `Before it can merge` deck whose conditions turn to a green tick in place when cleared and fold away once pointer and focus leave |
 | `silent` before a row's age | No progress for more than 10 minutes while launching, or an hour while building, in review or merging. Never said of work that waits on you or has failed |
 | Small glyphs and a number before a row's state | One glyph per live worker on the ticket, each in its own state |
 | Row grows a story under itself | The story belongs to that row: stage, crew, checks, latest message and actions |

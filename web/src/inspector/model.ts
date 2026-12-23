@@ -4,6 +4,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { SlotBudget } from "../api/generated/SlotBudget";
 import { cardKey, cardThread, decisionOf } from "../api/board";
 import { changeNum, forgeLabel, gitlabIssueUrl, onForge } from "../forge";
 import { feedHead, feedKey, feedOf, type FeedEntry } from "../panes/activity";
@@ -12,14 +13,29 @@ import { feedTime } from "../panes/digest";
 import { investigations, rollupGroup, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
 import { issueLayout, lastAt, markOf, noteBy, noteOf as noteText, prChip, runningAt, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
-import { prChecks, silentAt, stageWord, ticketStage } from "../panes/journey";
+import { LANDED, prChecks, silentAt, STAGES, stageWord, ticketStage } from "../panes/journey";
 import type { MarkState } from "../panes/Mark";
-import { findNew } from "../panes/newIssues";
-import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, tidy, untok, type Ask, type FlowIndex } from "../panes/needs";
+import { coversOf, findNew } from "../panes/newIssues";
+import { age, FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, tidy, untok, type Ask, type FlowIndex } from "../panes/needs";
 import { projectsOf, type Project, type ProjectSource } from "../panes/projects";
 import { livePr, prExec, prRepoName, prRows, prState, routeOf, type LivePr, type PrRow } from "../panes/prs";
-import { openPrMeta, prLinkLabel } from "../panes/queue";
+import { capacityOf, openPrMeta, prLinkLabel } from "../panes/queue";
+import { readSense } from "../panes/sense";
 import { entryTone, HOUR_MS, markToTone, stepStage, type StoryStep, type StoryTone } from "../panes/story";
+import {
+  ageShapeOf,
+  clusterSimilar,
+  launchRoomOf,
+  relatedWorkOf,
+  repoPulseOf,
+  severityOf,
+  type AgeShape,
+  type DuplicateCluster,
+  type LaunchRoom,
+  type RelatedTicket,
+  type RepoPulse,
+  type SeverityInfo,
+} from "../panes/triageJudge";
 import {
   AD_HOC,
   offersOf,
@@ -284,6 +300,7 @@ export interface TimelineEntry {
   iso: string | null;
   local: string | null;
   stage: string;
+  activity: string | null;
   text: string;
   tone: StoryTone;
   sub: string;
@@ -314,6 +331,7 @@ export function ticketStory(t: Ticket, cards: readonly PlacedCard[], settled: bo
       iso: f.iso ?? null,
       local: f.at ?? null,
       stage: stepStage(f, sub),
+      activity: f.activity ?? null,
       text: feedHead(f.head, sub),
       tone,
       sub,
@@ -339,6 +357,7 @@ export function ticketStory(t: Ticket, cards: readonly PlacedCard[], settled: bo
         iso: msg.iso ?? null,
         local: msg.at ?? null,
         stage: LAST_WORD[msg.kind ?? ""] ?? stepStage(fEntry, ""),
+        activity: null,
         text: tidy(msg.head),
         tone: entries.length === 0 ? headTone : entryTone(fEntry),
         sub: "",
@@ -361,6 +380,7 @@ export function ticketStory(t: Ticket, cards: readonly PlacedCard[], settled: bo
         iso: t.upAt ?? null,
         local: null,
         stage: "Active",
+        activity: null,
         text: "",
         tone: "move",
         sub: "",
@@ -376,6 +396,7 @@ export function ticketStory(t: Ticket, cards: readonly PlacedCard[], settled: bo
         iso: latestIso,
         local: null,
         stage: "Last report",
+        activity: null,
         text: "",
         tone: headTone,
         sub: "",
@@ -1103,4 +1124,513 @@ export function noteOf(t: Ticket): { word: string; head: string; iso: string | n
   const word = LAST_WORD[last.kind ?? ""] ?? "Latest message";
   const by = noteBy(t);
   return { word: by ? `${word} from ${by}` : word, head, iso: last.iso ?? null, at: last.at ?? null };
+}
+
+export interface NextGate {
+  key: string;
+  tone: "need" | "fail" | "run" | "pause" | "done" | "idle";
+  text: string;
+  owner?: boolean;
+}
+
+export interface RouteStop {
+  index: number;
+  label: string;
+  status: "past" | "now" | "next";
+  proven: boolean;
+  tone: MarkState;
+  summary: string;
+  duration: string | null;
+  events: TimelineEntry[];
+}
+
+export interface TicketRoute {
+  stage: number;
+  tone: MarkState;
+  elapsed: string | null;
+  stops: RouteStop[];
+  waitingOn: NextGate[];
+  clears: ReadonlyMap<string, string>;
+  unlocks: Down[];
+}
+
+function spanText(ms: number): string {
+  const mins = Math.max(0, Math.round(ms / 60_000));
+  if (mins < 1) return "<1m";
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hrs >= 24) {
+    const days = Math.floor(hrs / 24);
+    const rH = hrs % 24;
+    return rH ? `${days}d ${rH}h` : `${days}d`;
+  }
+  return hrs ? (rem ? `${hrs}h ${rem}m` : `${hrs}h`) : `${mins}m`;
+}
+
+function classifyEventStage(e: TimelineEntry, currentStage: number): number {
+  const act = (e.activity ?? "").toLowerCase();
+  if (act === "implementation" || act === "implement") return Math.min(1, currentStage);
+  if (act === "review" || act === "waiting_for_ci" || act === "addressing_feedback" || act === "testing" || act === "test") {
+    return Math.min(2, currentStage);
+  }
+  const s = `${e.stage} ${e.text}`.toLowerCase();
+  if (/\bmerged\b|\bmerge gate\b|\bready to merge\b|\bsettled\b|\blanded\b/.test(s)) return Math.min(3, currentStage);
+  if (/\bpr [2-9]\d* worker launched\b/.test(s)) return Math.min(1, currentStage);
+  if (/\b(launched|queued|started|preparing launch)\b/.test(s)) return 0;
+  if (/\b(review|ci|check|draft|changes|fix|fixes|refused|rejected|test|testing|rebased|conflict|device checks|resume check)\b/.test(s)) {
+    return Math.min(2, currentStage);
+  }
+  if (/\b(build|building|migrat|implement|split|plan)\b/.test(s)) return Math.min(1, currentStage);
+  return Math.min(currentStage, 3);
+}
+
+export function openTicketPrs(t: Ticket, fw: Worker | null, pickedUrl?: string | null): LivePr[] {
+  const seen = new Set<string>();
+  const out: LivePr[] = [];
+  const add = (raw: TreePr | null | undefined) => {
+    const p = livePr(raw);
+    if (!p || !p.url || seen.has(p.url)) return;
+    const st = prState(p);
+    if (st === "merged" || st === "closed") return;
+    seen.add(p.url);
+    out.push(p);
+  };
+  if (pickedUrl) add(pickedPr(t, pickedUrl));
+  if (fw) add(fw.pr);
+  for (const w of (t.workers ?? []) as Worker[]) {
+    if (!w.done) add(w.pr);
+  }
+  add(t.pr);
+  return out;
+}
+
+export function distinctOpenPrCount(t: Ticket): number {
+  const seen = new Set<string>();
+  for (const x of [t, ...((t.workers ?? []) as Worker[])]) {
+    const p = livePr(x.pr);
+    if (p?.url) seen.add(p.url);
+    for (const o of x.otherPrs ?? []) {
+      const op = livePr(o);
+      if (op?.url) seen.add(op.url);
+    }
+  }
+  return seen.size;
+}
+
+export function cardCoversCiFailure(cards: readonly PlacedCard[], prNum: number): boolean {
+  if (!cards.length) return false;
+  const re = new RegExp(`#${prNum}\\b`);
+  return cards.some((c) => FAIL_KINDS.has(c.kind) && (re.test(c.text) || c.kind === "blocker" || c.kind === "error"));
+}
+
+export function ticketNextGates(t: Ticket, cards: readonly PlacedCard[], settled: boolean, fw: Worker | null, pickedUrl?: string | null): NextGate[] {
+  if (settled) return [];
+  if (t.done) {
+    return [{ key: "settle", tone: "need", text: "Ready for you to settle", owner: true }];
+  }
+  const gates: NextGate[] = [];
+  if (t.paused) {
+    gates.push({ key: "paused", tone: "need", text: "Paused by you - resume to continue", owner: true });
+  }
+  const stage = ticketStage(t);
+  const openPrs = openTicketPrs(t, fw, pickedUrl);
+  for (const p of openPrs) {
+    const r = p.readiness;
+    const ref = changeNum(p);
+    if (!r) continue;
+    if (r.checks === "failing" && !cardCoversCiFailure(cards, p.number)) {
+      gates.push({ key: `cifail:${p.url}`, tone: "fail", text: `${ref} failing CI` });
+    }
+    if (r.mergeStateStatus === "DIRTY") {
+      gates.push({ key: `dirty:${p.url}`, tone: "fail", text: `${ref} has merge conflicts` });
+    }
+    if (r.reviewDecision === "CHANGES_REQUESTED") {
+      const openRc = requestedChanges(p)?.total ?? 0;
+      gates.push(
+        openRc > 0
+          ? {
+              key: `rc:${p.url}`,
+              tone: "fail",
+              text: `${openPrs.length > 1 ? `${ref}: ` : ""}${openRc} requested ${openRc === 1 ? "change" : "changes"} to fix, then a re-review`,
+            }
+          : {
+              key: `rc:${p.url}`,
+              tone: "run",
+              text: `${ref} waiting on reviewer re-review`,
+            },
+      );
+    }
+    if (r.isDraft) {
+      gates.push({ key: `draft:${p.url}`, tone: "run", text: `${ref} is still a draft` });
+    }
+    if (r.checks === "pending") {
+      gates.push({ key: `ci:${p.url}`, tone: "run", text: `${ref} still in CI` });
+    }
+    if (r.mergeStateStatus === "BEHIND") {
+      gates.push({ key: `behind:${p.url}`, tone: "run", text: `${ref} is behind base` });
+    }
+    if (r.reviewDecision === "REVIEW_REQUIRED") {
+      gates.push({ key: `rev:${p.url}`, tone: "run", text: `${ref} waiting for review approval` });
+    }
+  }
+  if (!gates.length && !cards.length) {
+    if (stage === 0) {
+      gates.push(
+        t.status === "stuck"
+          ? { key: "stuck", tone: "need", text: "Launch stalled - retry or drop to free the slot", owner: true }
+          : { key: "join", tone: "run", text: "Waiting for the ticket thread to join" },
+      );
+    } else if (stage === 1) {
+      const activeWorkers = (t.workers ?? []).filter((w) => !w.done).length;
+      if (activeWorkers > 0) {
+        gates.push({
+          key: "build",
+          tone: "run",
+          text: t.plan?.prs ? `${distinctOpenPrCount(t)} of ${t.plan.prs} PRs opened` : "Worker building - no PR open yet",
+        });
+      } else {
+        gates.push({ key: "idle-build", tone: "idle", text: "Waiting for a worker to open a PR" });
+      }
+    } else if (stage === 2) {
+      gates.push({ key: "rev-wait", tone: "idle", text: "Waiting on checks and review" });
+    } else if (stage === 3) {
+      gates.push({ key: "merge-ready", tone: "done", text: "Ready for the merge gate" });
+    }
+  }
+  return gates;
+}
+
+export function gateClears(t: Ticket, settled: boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  if (settled) out.set("settle", "Settled");
+  if (!t.paused) out.set("paused", "Resumed");
+  const stage = ticketStage(t);
+  if (stage > 0) {
+    out.set("stuck", "Launch joined");
+    out.set("join", "Thread joined");
+  }
+  const seen = new Set<string>();
+  for (const raw of [t, ...((t.workers ?? []) as Worker[])].flatMap((x) => [x.pr, ...(x.otherPrs ?? [])])) {
+    const p = livePr(raw);
+    if (!p?.url || seen.has(p.url)) continue;
+    seen.add(p.url);
+    const ref = changeNum(p);
+    const said = (on: boolean | undefined, text: string, ...kinds: string[]) => {
+      if (on) for (const kind of kinds) out.set(`${kind}:${p.url}`, text);
+    };
+    const st = prState(p);
+    if (st === "closed") continue;
+    out.set("build", `${ref} opened`);
+    out.set("idle-build", `${ref} opened`);
+    if (st === "merged") {
+      said(true, `${ref} merged`, "cifail", "dirty", "rc", "draft", "ci", "behind", "rev");
+      continue;
+    }
+    const r = p.readiness;
+    const merge = (r?.mergeStateStatus ?? "UNKNOWN").toUpperCase();
+    said(r?.checks === "passing", `${ref} CI passed`, "ci", "cifail");
+    said(r?.isDraft === false, `${ref} ready for review`, "draft");
+    said(r?.reviewDecision === "APPROVED", `${ref} review approved`, "rev", "rc");
+    said(merge !== "UNKNOWN" && merge !== "DIRTY", `${ref} conflicts resolved`, "dirty");
+    said(merge !== "UNKNOWN" && merge !== "DIRTY" && merge !== "BEHIND", `${ref} up to date`, "behind");
+  }
+  return out;
+}
+
+export function ticketRoute(
+  t: Ticket,
+  cards: readonly PlacedCard[],
+  settled: boolean,
+  story: TicketStory,
+  gn: GraphNode | null,
+  fw: Worker | null,
+  pickedUrl: string | null | undefined,
+  ctx: Ctx,
+): TicketRoute {
+  const pr = ticketPr(t, fw, pickedUrl);
+  const journey = ticketJourney(t, cards, settled, pr, ctx.now);
+  const stage = journey.stage;
+  const landed = stage >= LANDED;
+  const waitingOn = ticketNextGates(t, cards, settled, fw, pickedUrl);
+  const unlocks = gn ? downRows(gn, ctx) : [];
+
+  const earliest = story.steps[0]?.at ?? (t.upAt && Number.isFinite(Date.parse(t.upAt)) ? Date.parse(t.upAt) : 0);
+  const elapsed = earliest > 0 && ctx.now > earliest ? spanText(ctx.now - earliest) : null;
+
+  const buckets: TimelineEntry[][] = [[], [], [], []];
+  for (const e of story.entries) {
+    const idx = classifyEventStage(e, landed ? 3 : stage);
+    buckets[idx]!.push(e);
+  }
+
+  const stageStarts = buckets.map((list) => {
+    const times = list.map((e) => e.at).filter((at) => at > 0);
+    return times.length ? Math.min(...times) : null;
+  });
+
+  const durationOf = (idx: number): string | null => {
+    const start = stageStarts[idx] ?? null;
+    if (start === null) return null;
+    for (let j = idx + 1; j < stageStarts.length; j++) {
+      const nextStart = stageStarts[j] ?? null;
+      if (nextStart !== null && nextStart > start) return spanText(nextStart - start);
+    }
+    return null;
+  };
+
+  const prCount = distinctOpenPrCount(t);
+  const openPrs = openTicketPrs(t, fw, pickedUrl);
+  const directUnlocks = unlocks.filter((d) => d.direct).length;
+  const furtherUnlocks = unlocks.length - directUnlocks;
+  const unlockHint = unlocks.length
+    ? `Merging unlocks ${shortRef(unlocks[0]!.id)}${
+        directUnlocks > 1
+          ? ` and ${directUnlocks - 1} more direct`
+          : ""
+      }${furtherUnlocks > 0 ? ` (${furtherUnlocks} further downstream)` : ""}`
+    : "";
+
+  const allPrs = [t, ...((t.workers ?? []) as Worker[])].flatMap((x) => [x.pr, ...(x.otherPrs ?? [])]).filter((p): p is TreePr => !!p);
+  const reviewed = openPrs.length ? openPrs : pr ? [pr] : [];
+  const reviewProven =
+    reviewed.length > 0 && reviewed.every((p) => p.readiness?.reviewDecision === "APPROVED" && p.readiness.checks !== "failing" && p.readiness.checks !== "pending");
+  const mergeProven = settled || allPrs.some((p) => prState(p) === "merged");
+
+  const stops: RouteStop[] = STAGES.map((label, index) => {
+    const status: RouteStop["status"] = landed ? "past" : index < stage ? "past" : index === stage ? "now" : "next";
+    const tone: MarkState = status === "now" ? journey.tone : status === "past" ? "done" : "idle";
+    const proven = status === "past" && ((index === 2 && reviewProven) || (index === 3 && mergeProven));
+    const events = buckets[index] ?? [];
+    const duration = status === "past" ? durationOf(index) : null;
+    let summary = "";
+    if (status === "past") {
+      if (index === 0) {
+        summary = "";
+      } else if (index === 1) {
+        summary = prCount > 0 ? `${prCount} ${prCount === 1 ? "PR" : "PRs"}` : "";
+      } else if (index === 2) {
+        summary = duration ?? "";
+      } else {
+        summary = "";
+      }
+    } else if (status === "next") {
+      if (index === 1) summary = "Worker implements and opens a PR";
+      else if (index === 2) summary = "Checks and review";
+      else if (index === 3) {
+        const prNames = openPrs.map((p) => changeNum(p)).slice(0, 2).join(" & ");
+        const gateText = prNames ? `Merge gate once ${prNames} ${openPrs.length === 1 ? "is" : "are"} ready` : stage >= 2 ? "Merge gate after review" : "";
+        summary = [gateText, unlockHint].filter(Boolean).join(" · ");
+      }
+    }
+    return { index, label, status, proven, tone, summary, duration, events };
+  });
+
+  return { stage, tone: journey.tone, elapsed, stops, waitingOn, clears: gateClears(t, settled), unlocks };
+}
+
+export interface BlockerProgress {
+  id: string;
+  label: string;
+  title: string;
+  node: GraphNode | null;
+  kind: "blocker" | "fileConflict";
+  state: [MarkState, string];
+  files: string[];
+  live: {
+    stage: number;
+    stageLabel: string;
+    tone: MarkState;
+    age: string;
+    prs: { num: string; word: string; mark: MarkState }[];
+    note: string;
+    hasCard: boolean;
+    workerCount: number;
+  } | null;
+}
+
+export interface IssueNextStep {
+  nowTitle: string;
+  nowTone: MarkState;
+  nowDetail: string;
+  nextTitle: string;
+  nextDetail: string;
+}
+
+export function blockerProgressOf(n: GraphNode, ctx: Ctx): BlockerProgress[] {
+  const out: BlockerProgress[] = [];
+  const seen = new Set<string>();
+  const build = (id: string, kind: "blocker" | "fileConflict", files: string[] = []) => {
+    const k = refKey(id);
+    if (seen.has(k)) return;
+    seen.add(k);
+    const bn = graphNode(ctx, id);
+    if (bn && bn.state === "closed" && kind === "blocker") return;
+    const state: [MarkState, string] = bn ? graphState(bn, ctx) : ["wait", "open"];
+    const tk = bn ? graphTicket(bn, ctx) : null;
+    let live: BlockerProgress["live"] = null;
+    if (tk) {
+      const cards = ticketCards(tk, ctx, false);
+      const st = ticketState(tk, cards);
+      const tone = markOf(st, cards);
+      const stage = ticketStage(tk);
+      const at = lastAt(tk, cards);
+      const ageText = at.iso && Date.parse(at.iso) ? age(at.iso, ctx.now) : (at.local ?? "");
+      const prs = openTicketPrs(tk, null)
+        .map((p) => {
+          const ch = prChip(p);
+          return ch ? { num: changeNum(p), word: ch.word, mark: ch.mark } : null;
+        })
+        .filter((x): x is { num: string; word: string; mark: MarkState } => !!x)
+        .slice(0, 3);
+      const last = noteOf(tk);
+      live = {
+        stage,
+        stageLabel: stageWord(stage),
+        tone,
+        age: ageText,
+        prs,
+        note: last?.head ?? "",
+        hasCard: cards.length > 0,
+        workerCount: (tk.workers ?? []).filter((w) => !w.done).length,
+      };
+    }
+    out.push({
+      id,
+      label: bn?.label || shortRef(id),
+      title: bn?.title ?? "",
+      node: bn,
+      kind,
+      state,
+      files,
+      live,
+    });
+  };
+
+  for (const id of n.blockedBy) build(id, "blocker");
+  const blockedRec = (ctx.fx.view?.blocked ?? []).find((x) => refKey(`${x.repo}#${x.number}`) === refKey(n.id));
+  for (const fc of blockedRec?.fileConflicts ?? []) {
+    build(`${fc.repo}#${fc.number}`, "fileConflict", fc.files ?? []);
+  }
+  return out;
+}
+
+export function issueNextStep(n: GraphNode, blockers: readonly BlockerProgress[], ctx: Ctx): IssueNextStep {
+  const view = ctx.fx.view;
+  const room = view ? capacityOf(view) : null;
+  const qList = view?.queue ?? [];
+  const qLen = qList.length;
+  const launchMode = view?.launch ?? null;
+
+  const slotNote = (ahead: number): string => {
+    if (!view?.enabled || !room) return "";
+    if (launchMode === "off") return "Flow auto-launch is off.";
+    if (room.free > 0) {
+      const verb = launchMode === "auto" ? "starts automatically" : "offers a launch card";
+      const space =
+        room.free === room.flow.free
+          ? `${room.free} of ${room.flow.cap} flow ${room.flow.cap === 1 ? "slot" : "slots"} free`
+          : `Room for ${room.free} more ${room.free === 1 ? "ticket" : "tickets"}`;
+      return `${space} - ${verb}.`;
+    }
+    const wait = `${ahead ? `, ${ahead} ready ahead` : ""}. Waits until one frees.`;
+    const full = (name: string, b: SlotBudget) => `${name} full: ${b.used} of ${b.cap} in use${wait}`;
+    if (room.heldBy === "tickets") return full("Ticket cap", room.tickets);
+    if (room.heldBy === "execution") return full("Execution slots", room.execution);
+    return room.flow.free > 0 ? `No slot free${wait}` : full("Flow limit", room.flow);
+  };
+
+  if (n.state === "closed") {
+    return { nowTitle: "Closed", nowTone: "done", nowDetail: `Closed ${onForge(n.url)}.`, nextTitle: "Done", nextDetail: "No further work needed." };
+  }
+  if (n.ticket && isPendingNode(n)) {
+    const stuck = n.ticket.status === "stuck";
+    return {
+      nowTitle: stuck ? "Launch stalled" : "Launching",
+      nowTone: stuck ? "fail" : "launch",
+      nowDetail: pendingSaid(n.ticket),
+      nextTitle: stuck ? "Retry or drop" : "Build",
+      nextDetail: stuck ? "Retry launch or drop to free the slot." : "Starts building once the thread joins.",
+    };
+  }
+  if (n.flowList === "queue" || n.ready) {
+    const pos = qList.findIndex((q) => refKey(`${q.repo}#${q.number}`) === refKey(n.id)) + 1;
+    const nowTitle = pos > 0 ? `Ready in queue (#${pos} of ${qLen})` : "Ready in queue";
+    const nextTitle = room && room.free > 0 ? "Eligible to launch" : "Waits for a slot";
+    return {
+      nowTitle,
+      nowTone: "pr-green",
+      nowDetail: pos > 0 && qLen > 1 ? `In the ready queue, ${pos} of ${qLen}.` : "In the ready queue.",
+      nextTitle,
+      nextDetail: slotNote(Math.max(0, pos - 1)) || "Starts when a flow slot opens.",
+    };
+  }
+  if (n.flowList === "blocked" || blockers.length > 0) {
+    const openPrs = blockedOpenPrs(n, ctx);
+    const b = (view?.blocked ?? []).find((x) => refKey(`${x.repo}#${x.number}`) === refKey(n.id));
+    const detail = openPrs.length
+      ? flowSaid(n, ctx)
+      : blockers.length && blockers.every((x) => x.kind === "fileConflict")
+        ? "Held by a file conflict with a running ticket."
+        : blockers.length
+          ? `${blockers.length === 1 ? "1 open blocker" : `${blockers.length} open blockers`} must finish first.`
+          : b?.prStack?.length
+            ? "Held by a stacked PR until its base PR merges."
+            : flowSaid(n, ctx);
+    const optedOut = n.optIn ? !n.optIn.inFlow : !n.tracked;
+    return {
+      nowTitle: "Blocked",
+      nowTone: "wait",
+      nowDetail: detail,
+      nextTitle: optedOut ? "Opt in to queue" : "Joins ready queue",
+      nextDetail: optedOut
+        ? "Not opted into the flow - enable In flow below to launch automatically once unblocked."
+        : slotNote(qLen) || "Enters the flow queue once every blocker closes.",
+    };
+  }
+  if (n.flowList === "skipped") {
+    return {
+      nowTitle: "Skipped",
+      nowTone: "idle",
+      nowDetail: "Skipped on a launch card.",
+      nextTitle: "Stays out of queue",
+      nextDetail: "Returns to the queue if labels or blockers change, or launch manually.",
+    };
+  }
+  const optedOut = !n.tracked || (n.optIn && !n.optIn.inFlow);
+  return {
+    nowTitle: optedOut ? "Out of flow" : "Open issue",
+    nowTone: "idle",
+    nowDetail: flowSaid(n, ctx) || "Not currently queued.",
+    nextTitle: optedOut ? "Enable In flow to queue" : "Waiting on flow pick",
+    nextDetail: optedOut ? "Turn on In flow below or launch manually." : slotNote(qLen) || "Checked on the next reconcile.",
+  };
+}
+
+export interface ReportInsights {
+  severity: SeverityInfo;
+  senseBy: string | null;
+  ageShape: AgeShape;
+  cluster: DuplicateCluster | null;
+  siblings: NewIssueView[];
+  overlaps: RelatedTicket[];
+  pulse: RepoPulse;
+  room: LaunchRoom | null;
+}
+
+export function reportInsights(i: NewIssueView, ctx: Ctx): ReportInsights {
+  const sense = readSense(ctx.board.sense);
+  const severity = severityOf(i, sense?.reports[i.id]);
+  const when = i.dismissed ? i.dismissedAt : i.at;
+  const ageShape = ageShapeOf(when, ctx.now);
+  const allRows = ctx.board.newIssues ?? [];
+  const clusters = clusterSimilar(allRows);
+  const cluster = clusters.byIssue.get(i.id) ?? null;
+  const siblings = cluster ? cluster.members.filter((m) => m.id !== i.id) : [];
+  const covers = coversOf(i);
+  const coverThreads = new Set(covers.flatMap((c) => [c.ticketThread, c.thread]));
+  const overlaps = relatedWorkOf(i, ctx.d.tickets, ctx.board.cards).filter((r) => !r.ticket.thread || !coverThreads.has(r.ticket.thread));
+  const relatedThreads = new Set(overlaps.map((r) => r.ticket.thread).filter((t): t is string => Boolean(t)));
+  const pulse = repoPulseOf(i.repo, ctx.d.tickets, ctx.board.cards, allRows, i.id, relatedThreads);
+  const room = launchRoomOf(ctx.board.capacity);
+  return { severity, senseBy: sense?.by ?? null, ageShape, cluster, siblings, overlaps, pulse, room };
 }

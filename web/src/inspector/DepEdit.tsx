@@ -93,7 +93,7 @@ export function OptInSwitch({ n, say }: { n: GraphNode; say: (s: string) => void
   const o = n.optIn;
   if (!o) return null;
   const fb = edits.optInFeedback?.nodeId === n.id ? edits.optInFeedback : null;
-  const reason = o.locked ? `${o.locked}.` : o.on && !o.inFlow ? "Opted in by label, but the rest of flow.optIn keeps it out of the flow." : "";
+  const reason = o.locked ? `${o.locked}.` : o.on && !o.inFlow ? "Labelled for flow, but another flow rule keeps it out." : "";
   return (
     <div className="insp-optin">
       <label className="insp-optin-row" htmlFor={`${id}-sw`}>
@@ -120,14 +120,31 @@ export function OptInSwitch({ n, say }: { n: GraphNode; say: (s: string) => void
   );
 }
 
-export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) {
+export function DepEdit({
+  n,
+  say,
+  open: controlledOpen,
+  onOpenChange,
+  hideToggle = false,
+}: {
+  n: GraphNode;
+  say: (s: string) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideToggle?: boolean;
+}) {
   const edits = useEdits();
   const v = useBoard((s) => s.flow.data);
   const uid = useId();
   const box = useRef<HTMLDivElement>(null);
   const [field, setField] = usePaneMemory<FieldAsk | null>(FIELD_KEY, null);
   const [expanded, setExpanded] = useState(false);
-  const open = expanded || field?.nodeId === n.id;
+  const isControlled = controlledOpen !== undefined;
+  const open = (isControlled ? controlledOpen : expanded) || field?.nodeId === n.id;
+  const setOpen = (next: boolean) => {
+    if (isControlled) onOpenChange?.(next);
+    else setExpanded(next);
+  };
   const explicit = hasTrackLabel(n);
   const [blocker, setBlocker] = useState("");
   const [parent, setParent] = useState("");
@@ -153,10 +170,11 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
 
   useEffect(() => {
     if (!field || field.nodeId !== n.id) return;
-    setExpanded(true);
+    if (isControlled) onOpenChange?.(true);
+    else setExpanded(true);
     setField(null);
-    box.current?.querySelector<HTMLElement>(`[data-edit="${field.field}"]`)?.focus();
-  }, [field, n.id, setField]);
+    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(`[data-edit="${field.field}"]`)?.focus());
+  }, [field, n.id, setField, isControlled, onOpenChange]);
 
   const opts = useMemo(() => {
     const issues: { id: string; text: string }[] = [];
@@ -216,9 +234,11 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
           <option key={t} value={t} />
         ))}
       </datalist>
-      <Btn className="insp-tog insp-edit-toggle" expanded={open} controls={`${uid}-fields`} onClick={() => setExpanded(!open)}>
-        Edit blockers, parent, track &amp; priority
-      </Btn>
+      {hideToggle ? null : (
+        <Btn className="insp-tog insp-edit-toggle" expanded={open} controls={`${uid}-fields`} onClick={() => setOpen(!open)}>
+          Edit blockers, parent, track &amp; priority
+        </Btn>
+      )}
       <div id={`${uid}-fields`} className="insp-edit-fields" hidden={!open}>
         {row("blocker", "Add blocker", "#42 or owner/repo#42", `${uid}-issues`, blocker, setBlocker, "Add", null, () => {
           const val = blocker.trim();

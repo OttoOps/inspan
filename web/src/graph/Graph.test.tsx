@@ -561,7 +561,7 @@ describe("Dependency graph pane", () => {
     await settle();
     const dlg = screen.getByRole("dialog");
     expect(within(dlg).queryByRole("combobox", { name: "Add blocker" })).toBeNull();
-    await user.click(within(dlg).getByRole("button", { name: "Edit blockers, parent, track & priority" }));
+    await user.click(within(dlg).getByRole("button", { name: "Edit flow, links, track and priority" }));
     await user.type(within(dlg).getByRole("combobox", { name: "Add blocker" }), "acme/widgets#3");
     await user.click(within(dlg).getByRole("button", { name: "Add" }));
     await settle();
@@ -586,6 +586,7 @@ describe("Dependency graph pane", () => {
     await user.click(btn(2));
     await settle();
     const dlg = screen.getByRole("dialog");
+    await user.click(within(dlg).getByRole("button", { name: "Edit flow, links, track and priority" }));
     await user.click(within(dlg).getByRole("button", { name: "Remove GitHub link: blocked-by link with widgets#1" }));
     await settle();
     expect(editEdge).toHaveBeenCalledWith({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "blockedBy" });

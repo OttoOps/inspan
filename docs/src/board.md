@@ -4052,40 +4052,40 @@ the inspector is open brings the button back and is announced, and the
 inspector stays where it was.
 
 - **Header.** The ticket or issue as `repo#N`, the PR part such as `PR 2/5`
-  when a worker's label or `part` names one, the same issue, pull request and
-  parent chips as the row (or the worker's own when opened from a worker), and
-  the title.
-- **Pills.** The live state, the pull request pill with the same readiness word
-  as the [ticket list](#what-the-page-shows), `paused`, and the repository and
-  project when `/api/state` knows them. When a reviewer has requested changes
-  and the pull request carries `readiness.requestedChanges`, the pill splits in
-  two, here and in each worker row. The `▸` half opens the list of requested
-  changes below the pill, and `#405 changes · 3` opens the pull request on
-  GitHub. Each item shows its summary, `path:line` or `PR review`, the
-  reviewer, `replied` when the thread has a later comment, and
+  only when opened from that worker, the same issue, pull request and parent
+  chips as the row (or the worker's own when opened from a worker), the title,
+  the live state and age, and the action buttons right below it (Issue, every
+  open pull request up to three, T3 thread, and whichever of Pause or Resume,
+  Restore, Retry launch, Drop launch, Launch epic or Trace on Graph
+  apply; on a finished ticket, Settle sits beside `Ready for you to settle`). When a reviewer has requested changes and the pull request carries
+  `readiness.requestedChanges`, the pull request pill splits in two on its
+  worker row (or inside the current stage when no worker owns it). The `▸` half
+  opens the list of requested changes below the pill, and `#405 changes · 3`
+  opens the pull request on GitHub. Each item shows its summary, `path:line` or
+  `PR review`, the reviewer, `replied` when the thread has a later comment, and
   `outdated · unresolved` on an outdated thread. A click on the summary shows
   the comment excerpt and the latest reply, while `path:line` or the
   external-link icon opens the thread on GitHub. When GitHub holds more than
   the 20 items the board keeps, a footer counts the rest and links to the pull
   request. Open lists and open items stay open while the board updates, and
   they close when the inspector moves to another item.
-- **Actions.** Open issue on GitHub, Open PR on GitHub, Open T3 thread, and
-  whichever of Pause or Resume, Settle and Restore apply to the ticket. A new
-  issue offers Launch and Dismiss, or Restore once dismissed. A routed one
-  offers its route in place of Launch, and a routed or closed one offers
-  Launch anyway after Dismiss. Its disposition shows as a pill, and its `why`
-  shows under **Why it waits**, **Where its work is** or **Closed**. A new
-  issue a worker already covers lists what covers it under
-  **Already covered**, and its Launch reads Launch anyway. A plain click on
-  a row's pull request pill opens the inspector, and a Ctrl-click or
-  middle-click goes straight to GitHub.
-- **Needs you.** The ticket's open cards, each with Full message, which opens
-  [the full message](#the-full-message) over the inspector, and Go to card,
-  which focuses the card on the board. A card shown on its own has the same
-  two buttons.
-- **Latest message.** The ticket's last gate, blocker, handoff or note. When
-  the board holds only the start of it, the inspector loads the whole message
-  from `GET /api/msg/{handle}`.
+- **Needs you.** Open decision cards sit first, right under the header, each
+  with inline answer buttons, undo countdown, Full message and Go to card. A
+  card shown on its own has the same buttons.
+- **Stage ribbon and progress deck.** One interactive ribbon (`Launch`,
+  `Build`, `Review`, `Merge`) sits over the current stage's card: latest
+  message (loading the full text from `GET /api/msg/{handle}` when cut short),
+  active workers (with per-worker state, thread link, pull request pill and
+  Pause or Resume; large crews show the first five with a toggle for the rest),
+  and a `Before it can merge` section listing each unmet condition (with owner
+  waits in amber) plus what merging unlocks. Pressing any stop on the ribbon
+  (or using `ArrowLeft`/`ArrowRight`, `Home`/`End`) opens that stage's history
+  and duration where known; pressing the current stop returns to live work.
+  Past stages show a neutral filled dot unless the data proves review approval
+  or merge, which earns a green tick. When a condition clears while the drawer
+  is open, it turns to a green tick in place and folds away once pointer and
+  focus leave; when the ticket advances, the ribbon marker travels to the new
+  stop.
 - **Split plan.** The ticket's latest plan from
   [`wf.split`](globals.md#wfsplit), laid out as in
   [the full message](#the-full-message), with each launched worker under its
@@ -4094,36 +4094,23 @@ inspector stays where it was.
   Full message button, and says when the ticket has made a newer plan
   since. Otherwise it loads the plan from `GET /api/plans/{id}`, and again
   whenever a launch report is stored on it.
-- **Workers.** Each worker's state, a link to its thread, its pull request and
-  Pause or Resume. Opened from a worker, the inspector shades that worker.
-- **Dependencies.** With a `flow` block, a ticket or issue in
-  [the dependency graph](#the-dependency-graph) shows its track, such as
-  "Track: board-ux.", and on top the links that can hold it or be held by
-  it: Blocked by, Unlocks, Parent, Sub-issues, PR stack and Stacked, as chips
-  with their state. A link read from the issue text is tagged "from issue
-  text", because launch readiness counts it like a GitHub link. With
-  `flow.serializeFileConflicts` on, a file conflict with a running ticket
-  also shows on top, marked **Holds this issue**, or **Waits on this issue**
-  on the running side. Every other file overlap, every advisory code
-  dependency, each closed blocker named in the issue text, and each
-  sub-issue listed in the issue text whose primary parent is another issue
-  sits in a collapsed **Suggested links (N)** group. Its note says code
-  dependencies and links from the issue text hold nothing back from
-  launching, that a file overlap does only with serialization on, where the
-  flow queue never offers or launches the two issues together, and that a
-  sub-issue listed in the issue text still joins a run launched from the
-  epic. Opened, the group lists up to five suggestions
-  whose issue has a running ticket or is in the ready queue, with a "Show N
-  more links" button for the rest. Overlaps made only of hub files, the paths
-  in the same repository that six or more issues share, fold into one
-  "Shares N common files with M issues" line. File and code reference lists
-  open on demand, and PR stack chips include the branch, pull request or part
-  detail.
-  A chip moves the inspector to that issue, or to its ticket when it has one,
-  and leaves the board where it was. `Esc` still returns focus to the item
-  that first opened the inspector. The pills add the issue's priority and
-  milestone. An issue with no ticket shows its flow standing, such as "In the
-  ready queue", in place of the ticket sections.
+- **Reports (Triage).** A Triage report leads with why it matters (severity
+  guess), its GitHub verification check, ticket-slot capacity before `Launch`,
+  the primary actions (`Launch`, `Relaunch…` with verified-identity
+  confirmation, `Follow work`, `View PR`, `Dismiss` or `Restore`), the note
+  from the filing thread, existing coverage, possible overlapping active
+  tickets, and similar reports.
+- **Flow standing, links and settings.** A graph issue with no ticket shows a
+  flow ribbon (`Blocked`, `Ready queue`, `Launch`), live progress cards for
+  each open blocker (stage, pull requests and latest note), and what happens
+  next with flow-slot capacity. For any issue or ticket in the graph, **Links &
+  impact** unifies `Unlocks` (direct and further downstream counts) with
+  `Blocked by`, `Parent`, `Sub-issues`, `PR stack`, `Stacked`, `File conflict`,
+  `Trace on Graph` and collapsed **Suggested links (N)**. Destructive link
+  removals, the `In flow` switch and metadata edits (blockers, parent, track
+  and priority) sit quietly behind **Edit settings** at the bottom. A chip
+  moves the inspector to that issue or its ticket while `Esc` still returns
+  focus to the first opener.
 
 The inspector follows its item while the board updates. If the item leaves the
 board, the inspector says so, keeps the last details it had and disables its

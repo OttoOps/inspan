@@ -10,46 +10,40 @@ import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { sameTarget, useInspector, type InspectTarget } from "../panes/inspect";
-import { pendingActs, WORDS } from "../panes/issues";
-import { ticketStage } from "../panes/journey";
+import { pendingActs, prChip, WORDS } from "../panes/issues";
+import { prChecks, ticketStage } from "../panes/journey";
 import { Journey } from "../panes/Journey";
-import { Mark, type MarkState } from "../panes/Mark";
+import { Mark } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
 import { useAttention, wakeAt } from "../panes/attention";
 import { SplitSummary } from "../panes/SplitSummary";
 import { mdBlocks } from "../panes/markdown";
-import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
-import { CoverBadge, RouteAct } from "../panes/NewIssues";
+import { DONE_WORD, statusOf } from "../panes/newIssues";
 import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { ProgressMeter } from "../panes/ProgressMeter";
 import { ProjectStatus } from "../panes/ProjectStatus";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
-import { openPrMeta, prLinkLabel } from "../panes/queue";
 import { titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
 import { useBoard, useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
 import {
   backlogOf,
-  blockedOpenPrs,
   blockerChains,
+  cardCoversCiFailure,
   cardLabel,
   cardView,
-  BODY_TITLE,
   cardLeftSaid,
   ctxOf,
   isTargetCard,
-  depsOf,
   downRows,
   downWhere,
   externalThreads,
   find,
   flowNodeOf,
-  flowMode,
-  flowSaid,
   goneSaid,
   goneText,
   graphNode,
@@ -68,6 +62,7 @@ import {
   joinedTarget,
   LAST_WORD,
   nodeOfHit,
+  openTicketPrs,
   partTag,
   pendingSaid,
   pendingTicket,
@@ -80,6 +75,7 @@ import {
   ticketCards,
   ticketIds,
   ticketJourney,
+  ticketRoute,
   ticketStory,
   noteOf,
   prExact,
@@ -97,21 +93,18 @@ import {
   zoomName,
   zoomPrs,
   zoomTickets,
-  type DepEntry,
   type InitAskItem,
-  type Suggested,
   type Ctx,
   type Hit,
   type Last,
   type Worker,
 } from "./model";
 import { epicRef } from "../graph/model";
-import { useOpenRun } from "../graph/RunDialog";
 import { useTraceOnGraph } from "../graph/trace";
 import { DecisionCard, FullMsgBtn } from "./DecisionPanel";
-import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
+import { IssueDetailBody, LinksAndSettings, NewReportBody, RunBtn, TraceBtn as IssueTraceBtn, type PanelEnv } from "./IssuePanels";
 import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, RefuseContext, Sec, T3Link, type Disclosure } from "./parts";
-import { FlowArrow, JourneyStrip, StoryTimeline } from "./StoryTrack";
+import { RouteView } from "./StoryTrack";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { LEAVING, Leaving, useLeaving } from "../layout/leaving";
@@ -141,22 +134,17 @@ interface Rc {
 const EXTERNAL_TIP = "Blocked from outside: labelled blocked: external, or every open blocker is outside the covered repos";
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const MSG_CAP = 64;
+const CREW_PREVIEW = 5;
 
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-interface Env {
-  uid: string;
-  ctx: Ctx;
+interface Env extends PanelEnv {
   dis: Disclosure;
   busy: ReadonlySet<string>;
-  go(target: InspectTarget): void;
   act(action: TicketAction, said: string): void;
-  issue(i: NewIssueView, step: IssueStep, said: string, confirm?: IssueLaunchConfirm): void;
-  issueBusy: readonly string[];
   goCard(id: string): void;
   msg(handle: string): Msg | undefined;
-  say(text: string): void;
 }
 
 function actionKey(a: TicketAction): string {
@@ -184,62 +172,6 @@ function Meta({ parts }: { parts: ReactNode[] }) {
         </span>
       ))}
     </p>
-  );
-}
-
-function Pills({
-  mark,
-  word,
-  pr,
-  owner,
-  paused,
-  ext,
-  place,
-  node,
-  env,
-}: {
-  mark: MarkState;
-  word: string;
-  pr: Ticket["pr"];
-  owner: string;
-  paused: boolean;
-  ext: boolean;
-  place: { repo: string; project: string };
-  node: GraphNode | null;
-  env: Env;
-}) {
-  const ms = node?.milestone?.title ? node.milestone : null;
-  return (
-    <div className="insp-pills">
-      <Mark state={mark} word={word} pill />
-      <PrPill pr={pr} owner={owner} scope="top" panel={`${env.uid}-rc-top`} dis={env.dis} />
-      {paused ? <Mark state="pause" word="paused" pill /> : null}
-      {ext ? (
-        <span title={EXTERNAL_TIP}>
-          <Mark state="external" word="external" pill />
-        </span>
-      ) : null}
-      {place.repo ? (
-        <span className="insp-chip" title={`Repository ${place.repo}`}>
-          {place.repo}
-        </span>
-      ) : null}
-      {place.project ? (
-        <span className="insp-chip" title={`Project ${place.project}`}>
-          {place.project}
-        </span>
-      ) : null}
-      {node?.priority ? (
-        <span className="insp-chip" title="Priority from its priority: label">
-          {`priority: ${node.priority}`}
-        </span>
-      ) : null}
-      {ms ? (
-        <span className="insp-chip" title={`Milestone ${ms.title}${ms.dueOn ? `, due ${ms.dueOn.slice(0, 10)}` : ""}`}>
-          {ms.title}
-        </span>
-      ) : null}
-    </div>
   );
 }
 
@@ -375,201 +307,6 @@ function msgSaid(m: Msg | undefined): string {
   return "";
 }
 
-const HOLD_WORD = { holds: "Holds this issue", waits: "Waits on this issue" } as const;
-const HOLD_TITLE = {
-  holds: "File-conflict serialization is on and the other ticket is running, so this issue waits until it finishes.",
-  waits: "File-conflict serialization is on and this issue's ticket is running, so the other issue waits until it finishes.",
-} as const;
-
-const plural = (k: number, one: string) => `${k} ${k === 1 ? one : `${one}s`}`;
-
-function Tog({ open, set, controls, label, children }: { open: boolean; set: (v: boolean) => void; controls: string; label?: string; children: ReactNode }) {
-  return (
-    <button type="button" className="insp-tog" aria-expanded={open} aria-controls={controls} aria-label={label} onClick={() => set(!open)}>
-      {children}
-    </button>
-  );
-}
-
-function Items({ e }: { e: DepEntry }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  if (!e.items.length) return null;
-  return (
-    <>
-      <Tog open={open} set={setOpen} controls={id} label={`${open ? "Hide" : "Show"} ${plural(e.items.length, e.noun)} shared with ${e.label}`}>
-        {plural(e.items.length, e.noun)}
-      </Tog>
-      <span id={id} className="insp-detail" hidden={!open}>
-        {open ? e.items.join(", ") : null}
-      </span>
-    </>
-  );
-}
-
-function DepItem({ n, e, env }: { n: GraphNode; e: DepEntry; env: Env }) {
-  return (
-    <>
-      {e.why ? <span className="insp-why">{e.why}</span> : null}
-      {e.node ? (
-        <Btn
-          className="insp-link insp-depbtn"
-          label={`Inspect ${e.label}${e.title ? `: ${e.title}` : ""}${e.state ? `, ${e.state[1]}` : ""}`}
-          title={e.label}
-          onClick={() => env.go(graphTarget(e.node as GraphNode, env.ctx))}
-        >
-          <span className="insp-chip">{e.label}</span>
-        </Btn>
-      ) : (
-        <span className="insp-chip insp-gone-dep" title={e.label}>
-          {e.label}
-        </span>
-      )}
-      {e.state ? <Mark state={e.state[0]} word={e.state[1]} pill /> : null}
-      {e.hold ? (
-        <span className="insp-hold" data-hold={e.hold} title={HOLD_TITLE[e.hold]}>
-          {HOLD_WORD[e.hold]}
-        </span>
-      ) : null}
-      {e.tag ? (
-        <span className="insp-tag" title={BODY_TITLE}>
-          {e.tag}
-        </span>
-      ) : null}
-      {e.detail ? (
-        <span className="insp-detail" title={e.detail}>
-          {e.detail}
-        </span>
-      ) : null}
-      <Items e={e} />
-      <EdgeActs n={n} rowKey={e.act} otherId={e.id} src={e.src} label={e.label} say={env.say} />
-    </>
-  );
-}
-
-function SugList({ n, list, env }: { n: GraphNode; list: readonly DepEntry[]; env: Env }) {
-  return (
-    <ul className="insp-sug-list">
-      {list.map((e) => (
-        <li key={`${e.act}|${e.id}`} data-dep={e.act}>
-          <DepItem n={n} e={e} env={env} />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function SuggestedLinks({ n, s, env }: { n: GraphNode; s: Suggested; env: Env }) {
-  const [open, setOpen] = useState(false);
-  const [all, setAll] = useState(false);
-  const [hub, setHub] = useState(false);
-  const id = useId();
-  if (!s.total) return null;
-  return (
-    <div className="insp-sug" data-sug="">
-      <Tog open={open} set={setOpen} controls={`${id}-body`}>
-        {`Suggested links (${s.total})`}
-      </Tog>
-      <div id={`${id}-body`} className="insp-sug-body" role="group" aria-label={`Suggested links, ${plural(s.total, "link")}`} hidden={!open}>
-        {open ? (
-          <>
-            <p className="insp-meta">{s.said}</p>
-            {s.shown.length ? <SugList n={n} list={s.shown} env={env} /> : null}
-            {s.rest.length ? (
-              <>
-                <Tog open={all} set={setAll} controls={`${id}-rest`}>
-                  {`${all ? "Hide" : "Show"} ${plural(s.rest.length, "more link")}`}
-                </Tog>
-                <div id={`${id}-rest`} hidden={!all}>
-                  {all ? <SugList n={n} list={s.rest} env={env} /> : null}
-                </div>
-              </>
-            ) : null}
-            {s.hub ? (
-              <>
-                <Tog open={hub} set={setHub} controls={`${id}-hub`}>
-                  {`Shares ${plural(s.hub.files.length, "common file")} with ${plural(s.hub.list.length, "issue")}`}
-                </Tog>
-                <div id={`${id}-hub`} hidden={!hub}>
-                  {hub ? (
-                    <>
-                      <p className="insp-detail">{s.hub.files.join(", ")}</p>
-                      <SugList n={n} list={s.hub.list} env={env} />
-                    </>
-                  ) : null}
-                </div>
-              </>
-            ) : null}
-          </>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function DepsSec({ n, env, extra }: { n: GraphNode; env: Env; extra?: ReactNode }) {
-  const deps = depsOf(n, env.ctx);
-  const canEdit = !!(n.repo && typeof n.number === "number" && (env.ctx.fx.view?.graph?.nodes.length ?? 0) > 0);
-  const quietEmpty = !deps.rows.length && !deps.warnings.length && !deps.suggested.total && !deps.lane;
-  return (
-    <Sec uid={env.uid} name="deps" title="Dependencies" quietHead={quietEmpty}>
-      {deps.lane ? <p className="insp-lane">{deps.lane}</p> : null}
-      {deps.warnings.length ? (
-        <div className="insp-warns" role="status">
-          <ul>
-            {deps.warnings.map((w, i) => (
-              <li key={i} data-kind={w.kind}>
-                {w.message}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {deps.rows.length || deps.suggested.total ? (
-        <div className="insp-deps">
-          {deps.rows.map((r) => (
-            <div key={r.key} className="insp-dep" data-dep={r.key} role="group" aria-label={`${r.name}, ${plural(r.list.length, "issue")}`}>
-              <span className="insp-dep-k">
-                {r.key === "blockedBy" || r.key === "parent" || r.key === "prStack" || r.key === "fileConflict" ? (
-                  <FlowArrow dir="in" />
-                ) : (
-                  <FlowArrow dir="out" />
-                )}
-                <span>{r.name}</span>
-              </span>
-              <ul>
-                {r.list.map((e) => (
-                  <li key={`${e.id}|${e.detail}`}>
-                    <DepItem n={n} e={e} env={env} />
-                  </li>
-                ))}
-                {r.more && deps.moreUrl ? (
-                  <li>
-                    <ExtLink href={deps.moreUrl}>{`and more ${onForge(deps.moreUrl)}`}</ExtLink>
-                  </li>
-                ) : null}
-              </ul>
-            </div>
-          ))}
-          <SuggestedLinks key={n.id} n={n} s={deps.suggested} env={env} />
-        </div>
-      ) : null}
-      {quietEmpty ? (
-        <div className="insp-deps-foot">
-          <p className="insp-meta">No dependencies</p>
-          {extra}
-          {canEdit ? <DepEdit key={n.id} n={n} say={env.say} /> : null}
-        </div>
-      ) : (
-        <>
-          {extra}
-          {canEdit ? <DepEdit key={n.id} n={n} say={env.say} /> : null}
-        </>
-      )}
-    </Sec>
-  );
-}
-
 function DownSec({ n, env }: { n: GraphNode | null; env: Env }) {
   const rows = n ? downRows(n, env.ctx) : [];
   if (!rows.length) return null;
@@ -606,33 +343,117 @@ function DownSec({ n, env }: { n: GraphNode | null; env: Env }) {
   );
 }
 
-function TicketHead({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; env: Env }) {
+function HeadBar({ hit, sub, env }: { hit: Hit; sub: InspectTarget; env: Env }) {
   const { ctx } = env;
-  const cards = ticketCards(t, ctx, settled);
-  const workers = sortedWorkers(t, cards);
-  const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
-  const pr = ticketPr(t, fw, sub.pr);
-  const journey = ticketJourney(t, cards, settled, pr, ctx.now);
-  const ext = !settled && !t.done && !!t.thread && externalThreads(ctx).has(t.thread);
-  const paused = !settled && !t.done && !!t.paused;
-  const prPill = !cards.length || requestedChanges(pr);
-  const prInline = prPill || paused || ext ? (
-    <>
-      {prPill ? <PrPill pr={pr} owner={t.label} scope="top" panel={`${env.uid}-rc-top`} dis={env.dis} /> : null}
-      {paused ? <Mark state="pause" word="paused" pill /> : null}
-      {ext ? (
-        <span title={EXTERNAL_TIP}>
-          <Mark state="external" word="external" pill />
-        </span>
-      ) : null}
-    </>
-  ) : null;
-  return (
-    <div className="insp-head-station">
-      <JourneyStrip journey={journey} prSlot={prInline} now={ctx.now} hasDecision={cards.length > 0} />
-      <RcPanel pr={pr} scope="top" id={`${env.uid}-rc-top`} dis={env.dis} />
-    </div>
-  );
+  if (hit.kind === "ticket" && sub.kind === "ticket") {
+    const { t, settled } = hit;
+    const cards = ticketCards(t, ctx, settled);
+    const workers = sortedWorkers(t, cards);
+    const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
+    const pr = ticketPr(t, fw, sub.pr);
+    const prl = livePr(pr);
+    const openPrs = openTicketPrs(t, fw, sub.pr);
+    const prButtons = openPrs.length ? openPrs.slice(0, 3) : prl ? [prl] : [];
+    const journey = ticketJourney(t, cards, settled, pr, ctx.now);
+    const ext = !settled && !t.done && !!t.thread && externalThreads(ctx).has(t.thread);
+    const paused = !settled && !t.done && !!t.paused;
+    const ageText = journey.ageIso && Date.parse(journey.ageIso) ? age(journey.ageIso, ctx.now) : (journey.ageLocal ?? "");
+    const gh = ticketIssueUrl(t);
+    const link = safeUrl(t.link);
+    const hasStatus = cards.length === 0 || paused || ext;
+    return (
+      <div className="insp-head-bar">
+        <div className="insp-head-status" aria-hidden={!hasStatus || undefined}>
+          {hasStatus ? (
+            <>
+              <div className="insp-pills">
+                {cards.length > 0 ? null : <Mark state={journey.tone} word={journey.word} mins={journey.mins} pill />}
+                {paused ? <Mark state="pause" word="paused" pill /> : null}
+                {ext ? (
+                  <span title={EXTERNAL_TIP}>
+                    <Mark state="external" word="external" pill />
+                  </span>
+                ) : null}
+              </div>
+              {ageText && cards.length === 0 ? (
+                <span className="insp-journey-age num">
+                  {journey.silent ? <span className="insp-silent">silent</span> : null}
+                  <span>{ageText}</span>
+                </span>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+        <div className="insp-acts insp-head-acts" role="group" aria-label="Actions">
+          {gh ? <IssueLink href={gh} label={t.label} tracker={t.tracker} /> : null}
+          {prButtons.map((p) => (
+            <ExtLink key={p.url} className="insp-btn" href={p.url} label={`Open ${changeRef(p)} for ${t.label} ${onForge(p.url)}`} title={`${changeRef(p)} ${onForge(p.url)}`}>
+              {changeRef(p) + forgeTag(p.url)}
+              <Icon name="open" small />
+            </ExtLink>
+          ))}
+          {link ? (
+            <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${t.label}`}>
+              T3 thread
+              <Icon name="open" small />
+            </T3Link>
+          ) : null}
+          {!settled && !t.done && t.thread && t.joined !== false ? <PauseBtn thread={t.thread} paused={!!t.paused} label={t.label} env={env} /> : null}
+          {!settled ? <LaunchBtns t={t} label={t.label} env={env} /> : null}
+          {settled && t.thread ? <ActBtn action={{ kind: "restore", thread: t.thread }} text="Restore" label={`Restore ${t.label}`} env={env} /> : null}
+        </div>
+      </div>
+    );
+  }
+  if (hit.kind === "issue") {
+    const n = hit.n;
+    const [mk, word] = graphState(n, ctx);
+    const ext = n.external && mk !== "external";
+    const label = n.label || n.id;
+    const pt = pendingTicket(n, ctx);
+    const gh = safeUrl(n.url);
+    const t3 = safeUrl(n.ticket?.link);
+    const ep = epicRef(n, (id) => graphNode(ctx, id), !!ctx.fx.view?.enabled);
+    const inGraph = !n.id.startsWith("pending:") && !n.id.startsWith("t:");
+    return (
+      <div className="insp-head-bar">
+        <div className="insp-head-status">
+          <div className="insp-pills">
+            <Mark state={mk} word={word} pill />
+            {ext ? (
+              <span title={EXTERNAL_TIP}>
+                <Mark state="external" word="external" pill />
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <div className="insp-acts insp-head-acts" role="group" aria-label="Actions">
+          {gh ? <IssueLink href={gh} label={label} /> : null}
+          {pt ? <LaunchBtns t={pt} label={label} env={env} /> : null}
+          {t3 ? (
+            <T3Link className="insp-btn" href={t3} label={`Open the T3 thread for ${label}`}>
+              T3 thread
+              <Icon name="open" small />
+            </T3Link>
+          ) : null}
+          {ep ? <RunBtn epic={ep} label={label} /> : null}
+          {inGraph ? <IssueTraceBtn id={n.id} /> : null}
+        </div>
+      </div>
+    );
+  }
+  if (hit.kind === "new") {
+    const st = statusOf(hit.i);
+    if (st.word === "open" && !hit.i.dismissed) return null;
+    return (
+      <div className="insp-status-row">
+        <div className="insp-pills">
+          <Mark state={st.mark} word={st.word} pill />
+        </div>
+      </div>
+    );
+  }
+  return null;
 }
 
 const layoutHeight = (el: Element | null | undefined) => (el ? parseFloat(getComputedStyle(el).height) || 0 : 0);
@@ -662,6 +483,75 @@ function useHeldHeight(filled: boolean, held: boolean) {
   return slot;
 }
 
+function CrewList({
+  workers,
+  t,
+  cards,
+  focusedKey,
+  env,
+}: {
+  workers: readonly Worker[];
+  t: Ticket;
+  cards: readonly PlacedCard[];
+  focusedKey: string | null;
+  env: Env;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const moreId = useId();
+  if (!workers.length) return null;
+
+  const ordered = focusedKey
+    ? [...workers].sort((a, b) => Number(workerKey(b) === focusedKey) - Number(workerKey(a) === focusedKey))
+    : workers;
+  const overflow = ordered.length > CREW_PREVIEW;
+  const visible = overflow && !showAll ? ordered.slice(0, CREW_PREVIEW) : ordered;
+  const hiddenCount = ordered.length - CREW_PREVIEW;
+
+  const alertTally = useMemo(() => {
+    if (ordered.length <= 1) return "";
+    let failed = 0;
+    let needed = 0;
+    let paused = 0;
+    for (const w of ordered) {
+      const st = workerState(w, cards);
+      if (st === "fail") failed += 1;
+      else if (st === "need") needed += 1;
+      else if (st === "pause") paused += 1;
+    }
+    return [failed ? `${failed} failed` : "", needed ? `${needed} needs you` : "", paused ? `${paused} paused` : ""].filter(Boolean).join(" · ");
+  }, [ordered, cards]);
+
+  return (
+    <div className="insp-stop-crew" role="region" aria-label={`Workers ${ordered.length}`}>
+      {ordered.length > 1 ? (
+        <div className="insp-crew-h">
+          <span>{`Workers (${ordered.length})`}</span>
+          {alertTally ? <span className="insp-crew-tally num">{alertTally}</span> : null}
+        </div>
+      ) : null}
+      <ul className="insp-list insp-crew" id={moreId}>
+        {visible.map((w, i) => (
+          <WorkerItem
+            key={workerKey(w) || i}
+            w={w}
+            t={t}
+            cards={cards}
+            inspected={!!focusedKey && focusedKey === workerKey(w)}
+            alone={ordered.length === 1}
+            panel={`${env.uid}-rc-w${i}`}
+            env={env}
+          />
+        ))}
+      </ul>
+      {overflow ? (
+        <button type="button" className="insp-crew-more" aria-expanded={showAll} aria-controls={moreId} onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Show fewer workers" : `Show ${hiddenCount} more ${hiddenCount === 1 ? "worker" : "workers"}`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; left: string; env: Env }) {
   const { ctx } = env;
   const cards = ticketCards(t, ctx, settled);
@@ -669,84 +559,92 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
   const workers = sortedWorkers(t, cards);
   const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
   const pr = ticketPr(t, fw, sub.pr);
+  const openPrs = openTicketPrs(t, fw, sub.pr);
+  const journey = ticketJourney(t, cards, settled, pr, ctx.now);
+  const headerAge = cards.length === 0 ? (journey.ageIso && Date.parse(journey.ageIso) ? age(journey.ageIso, ctx.now) : (journey.ageLocal ?? "")) : "";
   const story = ticketStory(t, cards, settled, ctx);
   const gn = flowNodeOf({ kind: "ticket", t, settled }, ctx);
+  const route = ticketRoute(t, cards, settled, story, gn, fw, sub.pr, ctx);
   const prl = livePr(pr);
-  const gh = ticketIssueUrl(t);
-  const link = safeUrl(t.link);
   const last = t.last as Last | null | undefined;
   const latest = (t.latest && t.latest !== t.last ? t.latest : null) as Last | null;
   const primaryMsg = latest?.head ? latest : last;
   const cut = isCut(primaryMsg);
   const handle = cut ? (primaryMsg?.handle ?? null) : null;
-  const lastWord = primaryMsg
-    ? (LAST_WORD[primaryMsg.kind ?? ""] ?? "Latest message") +
-      (primaryMsg.kind === "gate" && (primaryMsg.dismissed || primaryMsg.answered) ? (primaryMsg.dismissed ? ", dismissed" : ", answered") : "")
-    : "Activity";
-  const hasStory = story.steps.length > 0 || !!primaryMsg;
   const grp = hitGroup({ kind: "ticket", t, settled }, ctx);
   const grpRow = grp ? initRowOf({ kind: "init", g: grp }, ctx) : null;
 
-  const actionsBar = (
-    <div className="insp-acts" role="group" aria-label="Actions">
-      {gh ? <IssueLink href={gh} label={t.label} tracker={t.tracker} /> : null}
-      {prl ? (
-        <ExtLink className="insp-btn" href={prl.url} label={`Open ${changeRef(prl)} for ${t.label} ${onForge(prl.url)}`} title={`${changeRef(prl)} ${onForge(prl.url)}`}>
-          {changeRef(prl) + forgeTag(prl.url)}
-          <Icon name="open" small />
-        </ExtLink>
-      ) : null}
-      {link ? (
-        <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${t.label}`}>
-          T3 thread
-          <Icon name="open" small />
-        </T3Link>
-      ) : null}
-      {!settled && !t.done && t.thread && t.joined !== false ? <PauseBtn thread={t.thread} paused={!!t.paused} label={t.label} env={env} /> : null}
-      {!settled ? <LaunchBtns t={t} label={t.label} env={env} /> : null}
-      {!settled && t.done && t.thread ? <ActBtn action={{ kind: "settle", thread: t.thread }} text="Settle" label={`Settle ${t.label}`} env={env} /> : null}
-      {settled && t.thread ? <ActBtn action={{ kind: "restore", thread: t.thread }} text="Restore" label={`Restore ${t.label}`} env={env} /> : null}
-    </div>
-  );
+  const primaryAge = primaryMsg ? (primaryMsg.iso && Date.parse(primaryMsg.iso) ? age(primaryMsg.iso, ctx.now) : (primaryMsg.at ?? "")) : "";
+  const entryAge = story.entries[0] ? (story.entries[0].iso && Date.parse(story.entries[0].iso) ? age(story.entries[0].iso, ctx.now) : (story.entries[0].local ?? "")) : "";
 
-  const workersSec = workers.length ? (
-    <Sec uid={env.uid} name="workers" title="Workers" n={workers.length}>
-      <ul className="insp-list insp-crew">
-        {workers.map((w, i) => (
-          <WorkerItem key={workerKey(w) || i} w={w} t={t} cards={cards} inspected={!!sub.worker && sub.worker === workerKey(w)} alone={workers.length === 1} panel={`${env.uid}-rc-w${i}`} env={env} />
-        ))}
-      </ul>
-    </Sec>
+  const latestLabel = primaryMsg
+    ? (LAST_WORD[primaryMsg.kind ?? ""] ?? "Latest note")
+    : story.entries[0]?.text
+      ? "Latest report"
+      : undefined;
+
+  const latestBody = primaryMsg ? (
+    <MsgBody head={primaryMsg.head ?? ""} handle={handle} at={primaryMsg.iso} env={env} />
+  ) : story.entries[0]?.text ? (
+    <MsgBody head={story.entries[0].text} handle={null} at={story.entries[0].iso} env={env} />
   ) : null;
 
-  const timelineSec = hasStory ? (
-    <Sec uid={env.uid} name="latest" title={primaryMsg ? lastWord : "Timeline"} n={story.steps.length > 1 ? story.steps.length : undefined}>
-      <StoryTimeline
-        story={story}
-        now={ctx.now}
-        latestBody={
-          primaryMsg ? (
-            <MsgBody head={primaryMsg.head ?? ""} handle={handle} at={primaryMsg.iso} env={env} />
-          ) : story.entries[0]?.text ? (
-            <MsgBody head={story.entries[0].text} handle={null} at={story.entries[0].iso} env={env} />
-          ) : null
-        }
-        latestMeta={
-          primaryMsg ? (
-            <Meta parts={[<Age key="a" iso={primaryMsg.iso} local={primaryMsg.at} now={ctx.now} />, msgSaid(handle ? env.msg(handle) : undefined)]} />
-          ) : story.entries[0] ? (
-            <Meta
-              parts={[
-                story.entries[0].stage,
-                <Age key="a" iso={story.entries[0].iso} local={story.entries[0].local} now={ctx.now} />,
-                t.activeSlots && t.activeSlots > 1 ? `${t.activeSlots} slots` : null,
-              ]}
-            />
-          ) : null
-        }
-      />
-    </Sec>
+  const workerPrUrls = new Set(workers.map((w) => livePr(w.pr)?.url).filter((u): u is string => !!u));
+  const showExtraPr = !!prl && !workerPrUrls.has(prl.url) && !(t.done && latestBody);
+  const shownPillWords = new Set<string>();
+  const recordPrPill = (p: Ticket["pr"]) => {
+    const lp = livePr(p);
+    if (!lp) return;
+    if (requestedChanges(lp)) shownPillWords.add("Changes requested");
+    const ch = prChip(lp);
+    if (ch?.word === "draft") shownPillWords.add("Draft");
+    if (ch?.word === "CI failing") shownPillWords.add("Checks failing");
+    if (ch?.word === "CI") shownPillWords.add("Checks running");
+  };
+  for (const w of workers) recordPrPill(w.pr);
+  if (showExtraPr) recordPrPill(pr);
+  const extraChecks = cards.length > 0 || !pr || t.done ? [] : prChecks(pr).filter(([, word]) => !shownPillWords.has(word));
+
+  const latestMeta = primaryMsg ? (
+    <Meta
+      parts={[
+        primaryMsg.kind && primaryMsg.kind !== "note"
+          ? (LAST_WORD[primaryMsg.kind] ?? primaryMsg.kind) +
+            (primaryMsg.kind === "gate" && (primaryMsg.dismissed || primaryMsg.answered) ? (primaryMsg.dismissed ? ", dismissed" : ", answered") : "")
+          : null,
+        primaryAge && primaryAge !== headerAge ? <Age key="a" iso={primaryMsg.iso} local={primaryMsg.at} now={ctx.now} /> : null,
+        msgSaid(handle ? env.msg(handle) : undefined),
+      ]}
+    />
+  ) : story.entries[0] && (latestBody || cards.length === 0) ? (
+    <Meta
+      parts={[
+        t.done && latestBody
+          ? null
+          : story.entries[0].text && story.entries[0].text.toLowerCase().startsWith(story.entries[0].stage.toLowerCase())
+            ? null
+            : story.entries[0].stage,
+        entryAge && entryAge !== headerAge ? <Age key="a" iso={story.entries[0].iso} local={story.entries[0].local} now={ctx.now} /> : null,
+        t.activeSlots && t.activeSlots > 1 ? `${t.activeSlots} slots` : null,
+      ]}
+    />
   ) : null;
+
+  const extraPrSlot = showExtraPr ? (
+    <>
+      <PrPill pr={pr} owner={t.label} scope="top" panel={`${env.uid}-rc-top`} dis={env.dis} />
+      <RcPanel pr={pr} scope="top" id={`${env.uid}-rc-top`} dis={env.dis} />
+    </>
+  ) : null;
+
+  const crewSlot = <CrewList workers={workers} t={t} cards={cards} focusedKey={sub.worker ?? null} env={env} />;
+
+  const sparseHint =
+    !workers.length && !prl && !settled && !t.done && !latestBody && !latestMeta && !route.waitingOn.length
+      ? "No active worker or PR open yet."
+      : undefined;
+
+  const settleSlot = !settled && t.done && t.thread ? <ActBtn action={{ kind: "settle", thread: t.thread }} text="Settle" label={`Settle ${t.label}`} env={env} /> : null;
 
   return (
     <>
@@ -765,12 +663,24 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
         </div>
       ) : null}
 
-      {actionsBar}
+      <RouteView
+        key={t.thread || t.label}
+        route={route}
+        story={story}
+        openPrs={openPrs}
+        now={ctx.now}
+        hasDecision={cards.length > 0}
+        latestLabel={latestLabel}
+        latestBody={latestBody}
+        latestMeta={latestMeta}
+        crewSlot={crewSlot}
+        extraPrSlot={extraPrSlot}
+        extraChecks={extraChecks}
+        sparseHint={sparseHint}
+        actionSlot={settleSlot}
+      />
 
       {t.plan?.id || cards.some((c) => c.plan) ? <PlanSec brief={t.plan?.id ? t.plan : null} cards={cards} label={t.label} env={env} /> : null}
-
-      {fw ? workersSec : timelineSec}
-      {fw ? timelineSec : workersSec}
 
       {!cards.length && grp && grpRow ? (
         <div className="insp-ctx-bar">
@@ -781,8 +691,11 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
         </div>
       ) : null}
 
-      <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
-      {gn ? <DepsSec n={gn} env={env} extra={!settled ? <OptInSwitch n={gn} say={env.say} /> : null} /> : null}
+      {gn ? (
+        <LinksAndSettings n={gn} env={env} showOptIn={!settled} />
+      ) : (
+        <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
+      )}
     </>
   );
 }
@@ -794,6 +707,8 @@ function WorkerItem({ w, t, cards, inspected, alone, panel, env }: { w: Worker; 
   const link = safeUrl(w.link);
   const scope = `w:${workerKey(w)}`;
   const up = w.upAt && Date.parse(w.upAt) ? age(w.upAt, env.ctx.now) : (w.lastUp ?? "");
+  const lp = livePr(w.pr);
+  const quietFailPr = !!lp && !requestedChanges(lp) && prChip(lp)?.word === "CI failing" && cardCoversCiFailure(cards, lp.number);
   return (
     <li className="insp-w" data-worker={workerKey(w)} data-inspected={inspected ? "true" : undefined} data-state={st}>
       <Mark state={st} word={WORDS[st]} mins={mins} pill />
@@ -809,7 +724,13 @@ function WorkerItem({ w, t, cards, inspected, alone, panel, env }: { w: Worker; 
         {up ? <span className="insp-w-age num">{up}</span> : null}
       </span>
       <span className="insp-wa">
-        <PrPill pr={w.pr} owner={w.label ?? name} scope={scope} panel={panel} dis={env.dis} />
+        {quietFailPr ? (
+          <ExtLink className="insp-chip insp-stage-prl" href={lp.url} label={`Open ${changeRef(lp)} for ${w.label ?? name} ${onForge(lp.url)}`}>
+            {changeNum(lp)}
+          </ExtLink>
+        ) : (
+          <PrPill pr={w.pr} owner={w.label ?? name} scope={scope} panel={panel} dis={env.dis} />
+        )}
         {w.thread && w.joined !== false && !w.done ? <PauseBtn thread={w.thread} paused={!!w.paused} label={w.label ?? name} env={env} worker /> : null}
       </span>
       <RcPanel pr={w.pr} scope={scope} id={panel} dis={env.dis} />
@@ -824,7 +745,6 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
   const href = l ? safeUrl(l.href) : null;
   return (
     <>
-      <Pills mark={k.mark} word={k.word} pr={null} owner={c.label ?? c.id} paused={false} ext={false} place={placeOf(c.repo, c.project)} node={null} env={env} />
       <DecisionCard c={c} standalone ctx={env.ctx} goCard={env.goCard} say={env.say} />
       <div className="insp-acts" role="group" aria-label="Actions">
         {l && href ? (
@@ -852,306 +772,12 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
   );
 }
 
-function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
-  const { ctx } = env;
-  const [mk, word] = graphState(n, ctx);
-  const label = n.label || n.id;
-  const pt = pendingTicket(n, ctx);
-  const openPrs = blockedOpenPrs(n, ctx);
-  const said = flowSaid(n, ctx);
-  const t3 = safeUrl(n.ticket?.link);
-  const gh = safeUrl(n.url);
-  const ep = epicRef(n, (id) => graphNode(ctx, id), !!ctx.fx.view?.enabled);
-  return (
-    <>
-      <Pills
-        mark={mk}
-        word={word}
-        pr={null}
-        owner={label}
-        paused={false}
-        ext={n.external && mk !== "external"}
-        place={placeOf(n.repo || pt?.repo || "", pt?.project)}
-        node={n}
-        env={env}
-      />
-      <div className="insp-acts" role="group" aria-label="Actions">
-        {gh ? <IssueLink href={gh} label={label} /> : null}
-        {pt ? <LaunchBtns t={pt} label={label} env={env} /> : null}
-        {t3 ? (
-          <T3Link className="insp-btn" href={t3} label={`Open the T3 thread for ${label}`}>
-            T3 thread
-            <Icon name="open" small />
-          </T3Link>
-        ) : null}
-        {ep ? <RunBtn epic={ep} label={label} /> : null}
-      </div>
-      <OptInSwitch n={n} say={env.say} />
-      <DownSec n={n} env={env} />
-      {said || openPrs.length ? (
-        <Sec uid={env.uid} name="note" title={isPendingNode(n) && !flowMode(ctx) ? "Ticket" : "Flow"}>
-          {said ? <p className="insp-meta">{said}</p> : null}
-          {openPrs.length ? (
-            <ul className="insp-list" aria-label="Holding open pull requests">
-              {openPrs.map((p) => {
-                const prLabel = prLinkLabel(p, n.repo);
-                const meta = openPrMeta(p);
-                const href = safeUrl(p.url);
-                return (
-                  <li key={`${p.repo}#${p.number}`}>
-                    {href ? (
-                      <ExtLink className="insp-link" href={href} label={`Open ${prLabel} (${meta}) ${onForge(href)}`}>
-                        {prLabel}
-                      </ExtLink>
-                    ) : (
-                      <span>{prLabel}</span>
-                    )}{" "}
-                    <span className="insp-meta">{`(${meta})`}</span>
-                    {p.title ? <span className="insp-detail">{` ${p.title}`}</span> : null}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : null}
-        </Sec>
-      ) : null}
-      <DepsSec n={n} env={env} />
-    </>
-  );
-}
-
-function RunBtn({ epic, label }: { epic: string; label: string }) {
-  const openRun = useOpenRun();
-  const gone = useContext(GoneContext);
-  return (
-    <button
-      type="button"
-      className="insp-btn"
-      aria-label={`Launch epic ${label} as a flow run`}
-      aria-disabled={gone || undefined}
-      onClick={(e) => {
-        if (!gone) openRun({ kind: "epic", epic }, e.currentTarget);
-      }}
-    >
-      Launch epic…
-    </button>
-  );
-}
-
 function TraceBtn({ id }: { id: string }) {
   const trace = useTraceOnGraph();
   return (
     <Btn label={`Trace ${shortRef(id)} on the dependency graph`} onClick={() => trace(id)}>
       Trace on Graph
     </Btn>
-  );
-}
-
-const WHY_TITLE: Readonly<Record<NewIssueView["disposition"], string>> = { triage: "Why it waits", routed: "Where its work is", closed: "Closed", dismissed: "Dismissed" };
-
-interface PreparedRelaunch {
-  id: string;
-  target: string;
-  nodeId: string | null;
-  stoppedWhy: string | null;
-}
-
-function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
-  const gone = useContext(GoneContext);
-  const L = newLabels(i);
-  const st = statusOf(i);
-  const covers = coversOf(i);
-  const gh = safeUrl(i.url);
-  const th = safeUrl(i.threadLink);
-  const who = i.threadTitle || "an unknown thread";
-  const disposition = i.dismissed ? "dismissed" : i.disposition;
-  const launching = env.issueBusy.includes(actKey(i.id, "launch"));
-  const [prep, setPrep] = useState<PreparedRelaunch | null>(null);
-  const relaunchBtn = useRef<HTMLButtonElement>(null);
-  const confirmBtn = useRef<HTMLButtonElement>(null);
-  const nodeId = i.github?.nodeId ?? null;
-  const activePrep = prep && prep.id === i.id ? prep : null;
-  const liveValid =
-    !gone &&
-    activePrep !== null &&
-    L.canRelaunch &&
-    L.relaunchTarget === activePrep.target &&
-    nodeId === activePrep.nodeId;
-  const liveStopWhy =
-    activePrep === null || liveValid
-      ? null
-      : gone
-        ? `${activePrep.target} is no longer in Triage.`
-        : disposition === "closed"
-          ? `${activePrep.target} was confirmed closed on GitHub.`
-          : disposition === "dismissed"
-            ? `${activePrep.target} was dismissed.`
-            : disposition === "routed"
-              ? `${activePrep.target} is already covered by active work.`
-              : nodeId !== activePrep.nodeId
-                ? `${activePrep.target} no longer matches the verified GitHub issue identity.`
-                : L.relaunchTarget !== activePrep.target
-                  ? `The verified target changed from ${activePrep.target} to ${L.relaunchTarget ?? "unknown"}.`
-                  : (L.relaunchBlocked ?? "GitHub no longer confirms a current open state.");
-  const prepStopWhy = activePrep?.stoppedWhy ?? liveStopWhy;
-  const prepValid = activePrep !== null && !prepStopWhy;
-  const prepStopped = activePrep !== null && prepStopWhy !== null;
-  useEffect(() => {
-    if (activePrep && !activePrep.stoppedWhy && liveStopWhy) {
-      setPrep((prev) => (prev && prev.id === activePrep.id ? { ...prev, stoppedWhy: liveStopWhy } : prev));
-    }
-  }, [activePrep, liveStopWhy]);
-  const ghState = i.github?.state ?? "unknown";
-  const ghParts: ReactNode[] = [
-    `GitHub: ${ghState}`,
-    i.github?.checkedAt ? (
-      <>
-        checked <Age iso={i.github.checkedAt} local={i.checkedAtLocal} now={env.ctx.now} />
-      </>
-    ) : null,
-    disposition === "closed" && i.github?.closedAt ? (
-      <>
-        closed <Age iso={i.github.closedAt} now={env.ctx.now} />
-      </>
-    ) : null,
-    i.github?.stale ? (
-      <>
-        stale ({i.github.stale.reason}) since <Age iso={i.github.stale.since} now={env.ctx.now} />
-      </>
-    ) : null,
-  ];
-  return (
-    <>
-      <Pills mark={st.mark} word={st.word} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
-      <div className="insp-acts" role="group" aria-label="Actions">
-        {gh ? <IssueLink href={gh} label={i.label} /> : null}
-        {th ? (
-          <T3Link className="insp-btn" href={th} label={`Open the thread that filed ${i.label}`}>
-            Filing thread
-            <Icon name="open" small />
-          </T3Link>
-        ) : null}
-        {L.route ? <RouteAct i={i} route={L.route} className="insp-btn" /> : null}
-        {L.canLaunch ? (
-          <Btn label={L.launchSaid} busy={launching} onClick={() => env.issue(i, "launch", L.launchSaid)}>
-            {launching ? "Launching..." : L.launch}
-          </Btn>
-        ) : null}
-        {L.canRelaunch && L.relaunchTarget ? (
-          <button
-            ref={relaunchBtn}
-            type="button"
-            className="insp-btn"
-            aria-disabled={gone || undefined}
-            aria-expanded={prepValid}
-            aria-label={`Relaunch ${L.relaunchTarget}`}
-            title={`Confirm relaunch for explicit target ${L.relaunchTarget}`}
-            onClick={() => {
-              if (gone || !L.canRelaunch || !L.relaunchTarget) return;
-              if (prepValid) {
-                setPrep(null);
-              } else {
-                setPrep({ id: i.id, target: L.relaunchTarget, nodeId, stoppedWhy: null });
-                requestAnimationFrame(() => confirmBtn.current?.focus());
-              }
-            }}
-          >
-            Relaunch…
-          </button>
-        ) : null}
-        <Btn label={L.flipSaid} busy={env.issueBusy.includes(actKey(i.id, L.flipStep))} onClick={() => env.issue(i, L.flipStep, L.flipSaid)}>
-          {L.flip}
-        </Btn>
-      </div>
-      {prepValid ? (
-        <div className="insp-relaunch" role="region" aria-label={`Confirm relaunch of ${activePrep.target}`}>
-          <p className="insp-meta">
-            Relaunch verified open issue <span className="insp-chip">{activePrep.target}</span> as a new ticket?
-            {activePrep.nodeId ? " GitHub issue identity is rechecked before dispatch." : ""}
-          </p>
-          <div className="insp-acts">
-            <button
-              ref={confirmBtn}
-              type="button"
-              className="insp-btn insp-primary"
-              aria-disabled={launching || undefined}
-              aria-busy={launching || undefined}
-              onClick={() => {
-                if (gone || launching || !prepValid || !L.canRelaunch || L.relaunchTarget !== activePrep.target) return;
-                env.issue(i, "launch", `Relaunch ${activePrep.target}`, {
-                  target: activePrep.target,
-                  nodeId: activePrep.nodeId,
-                  relaunch: true,
-                });
-              }}
-            >
-              {launching ? "Relaunching..." : `Confirm relaunch ${activePrep.target}`}
-            </button>
-            <button
-              type="button"
-              className="insp-btn"
-              disabled={launching}
-              onClick={(e) => {
-                (relaunchBtn.current ?? e.currentTarget.closest<HTMLElement>(".insp")?.querySelector<HTMLElement>("h2"))?.focus();
-                setPrep(null);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : prepStopped ? (
-        <div className="insp-relaunch insp-relaunch-stopped" role="status">
-          <p className="insp-meta">Relaunch stopped: {prepStopWhy}</p>
-          <div className="insp-acts">
-            <button
-              type="button"
-              className="insp-btn"
-              onClick={(e) => {
-                (relaunchBtn.current ?? e.currentTarget.closest<HTMLElement>(".insp")?.querySelector<HTMLElement>("h2"))?.focus();
-                setPrep(null);
-              }}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      ) : null}
-      {i.why || i.github ? (
-        <Sec uid={env.uid} name="why" title={WHY_TITLE[disposition]}>
-          {i.why ? <p className="insp-meta">{i.why}</p> : null}
-          {!i.dismissed ? <Meta parts={ghParts} /> : null}
-          {L.canRelaunch && L.relaunchTarget ? (
-            <p className="insp-meta">
-              Verified open on GitHub as <span className="insp-chip">{L.relaunchTarget}</span>. Relaunch starts a new ticket for that explicit target after confirmation.
-            </p>
-          ) : L.relaunchBlocked ? (
-            <p className="insp-meta">{L.relaunchBlocked}</p>
-          ) : null}
-        </Sec>
-      ) : null}
-      {covers.length ? (
-        <Sec uid={env.uid} name="cover" title={disposition === "routed" ? "Covered by" : "Previous coverage"} n={covers.length}>
-          <ul className="insp-list insp-cover">
-            {covers.map((c) => (
-              <li key={`${c.kind}:${c.thread}:${coverPr(c)?.number ?? ""}`} className="insp-w">
-                <CoverBadge c={c} label={i.label} />
-                <span className="insp-meta">{coverOf(c)?.said}</span>
-              </li>
-            ))}
-          </ul>
-        </Sec>
-      ) : null}
-      <Sec uid={env.uid} name="note" title={i.note ? "Note from the filing thread" : "Filed"}>
-        {i.note ? <Markdown blocks={mdBlocks(i.note)} className="md insp-text" /> : null}
-        <Meta
-          parts={[
-            i.dismissed ? "Dismissed" : `Filed by ${who}`,
-            <Age key="a" iso={i.dismissed ? i.dismissedAt : i.at} local={i.dismissed ? i.dismissedAtLocal : i.atLocal} now={env.ctx.now} />,
-          ]}
-        />
-      </Sec>
-    </>
   );
 }
 
@@ -1244,7 +870,6 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
   );
 }
 
-
 function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const { ctx } = env;
   const g = hit.g;
@@ -1293,7 +918,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
         <Sec uid={env.uid} name="zdeps" title={graphStale ? "Last known dependencies" : "What’s blocking this"}>
           <p className="insp-meta">{x.dependency.issue.id} · {x.dependency.issue.title || x.name}</p>
           <ul className="insp-list">
-            {x.dependency.requirements.map(requirement => {
+            {x.dependency.requirements.map((requirement) => {
               const { id } = requirement;
               const node = graphNode(ctx, id);
               const label = requirementLabel(requirement);
@@ -1548,12 +1173,35 @@ function headParts(hit: Hit, sub: InspectTarget, ctx: Ctx): { id: string; tag: s
     pr: url || ids.pr?.url === linked?.url ? null : ids.pr,
     parent: ids.parent,
   };
-  return { id: t.label, tag: partTag(t, fw), ids: extra };
+  return { id: t.label, tag: fw ? partTag(t, fw) : "", ids: extra };
 }
 
 function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {
   if (hit.kind === "issue" && isPendingNode(hit.n) && hit.n.ticket) return `${hit.n.label || hit.n.id}: ${pendingSaid(hit.n.ticket)}`;
   return `${sub.kind === "init" ? "Initiative opened: " : "Details opened: "}${headOf(hit, ctx)}.`;
+}
+
+function headMetaFacts(hit: Hit, ctx: Ctx): { repo: string; project: string; priority: string | null; ms: GraphNode["milestone"]; ageText: string } {
+  if (hit.kind === "ticket") {
+    const pl = placeOf(hit.t.repo, hit.t.project);
+    const gn = flowNodeOf(hit, ctx);
+    const ms = gn?.milestone?.title ? gn.milestone : null;
+    return { repo: pl.repo, project: pl.project, priority: gn?.priority ?? null, ms, ageText: "" };
+  }
+  if (hit.kind === "issue") {
+    const pt = pendingTicket(hit.n, ctx);
+    const pl = placeOf(hit.n.repo || pt?.repo || "", pt?.project);
+    const ms = hit.n.milestone?.title ? hit.n.milestone : null;
+    return { repo: pl.repo, project: pl.project, priority: hit.n.priority ?? null, ms, ageText: "" };
+  }
+  if (hit.kind === "new") {
+    return { repo: hit.i.repo || "", project: "", priority: null, ms: null, ageText: "" };
+  }
+  if (hit.kind === "card") {
+    const pl = placeOf(hit.c.repo, hit.c.project);
+    return { repo: pl.repo, project: pl.project, priority: null, ms: null, ageText: "" };
+  }
+  return { repo: "", project: "", priority: null, ms: null, ageText: "" };
 }
 
 export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: InspectorDrawerProps) {
@@ -1630,10 +1278,10 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   }, [current, ctx, sub, shown, close]);
 
   useEffect(() => {
-    const was = lastNotice.current;
+    const wasMsg = lastNotice.current;
     lastNotice.current = notice;
     if (notice) setSaid(notice);
-    else if (was) setSaid((s) => (s === was ? "" : s));
+    else if (wasMsg) setSaid((s) => (s === wasMsg ? "" : s));
   }, [notice]);
 
   const shownHit = shown?.hit ?? null;
@@ -1665,9 +1313,9 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const dueIds = (attention?.due ?? []).filter(filter.card).map((c) => c.id).join("\n");
   const seenDue = useRef(dueIds);
   useEffect(() => {
-    const was = new Set(seenDue.current.split("\n"));
+    const prevDue = new Set(seenDue.current.split("\n"));
     seenDue.current = dueIds;
-    const n = dueIds ? dueIds.split("\n").filter((k) => !was.has(k)).length : 0;
+    const n = dueIds ? dueIds.split("\n").filter((k) => !prevDue.has(k)).length : 0;
     if (current && !docked && n) setSaid(`Needs you ${needs}: ${n === 1 ? "a new ask is" : `${n} new asks are`} due.`);
   }, [dueIds, needs, current, docked]);
 
@@ -1701,7 +1349,8 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
     return () => document.removeEventListener("focusin", trap);
   }, [current, docked]);
 
-  const handle = shownHit?.kind === "ticket" && isCut(shownHit.t.last as Last | null) ? ((shownHit.t.last as Last).handle ?? null) : null;
+  const primaryLast = shownHit?.kind === "ticket" ? (((shownHit.t.latest as Last | null)?.head ? shownHit.t.latest : shownHit.t.last) as Last | null) : null;
+  const handle = primaryLast && isCut(primaryLast) ? (primaryLast.handle ?? null) : null;
 
   useEffect(() => {
     if (!handle || msgs.current.has(handle)) return;
@@ -1855,6 +1504,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const env: Env = { uid, ctx: shownCtx, dis, busy, go, act, issue, issueBusy, goCard, msg: (h) => msgs.current.get(h), say: setSaid };
   const head = headParts(shownHit, sub, shownCtx);
   const heading = headOf(shownHit, shownCtx);
+  const facts = headMetaFacts(shownHit, shownCtx);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -1878,16 +1528,6 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
       firstEl.focus();
     }
   };
-
-  const ticketMeta =
-    shownHit.kind === "ticket"
-      ? (() => {
-          const pl = placeOf(shownHit.t.repo, shownHit.t.project);
-          const gn = flowNodeOf(shownHit, shownCtx);
-          const ms = gn?.milestone?.title ? gn.milestone : null;
-          return { pl, priority: gn?.priority ?? null, ms };
-        })()
-      : null;
 
   drawn.current = (
     <div
@@ -1932,42 +1572,39 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
             </span>
             {head.tag ? <span className="insp-tag">{head.tag}</span> : null}
             <IdChips ids={head.ids} owner={head.id} repo={shownHit.kind === "ticket" ? shownHit.t.repo : null} />
-            {ticketMeta ? (
+            {facts.repo || facts.project || facts.priority || facts.ms || facts.ageText ? (
               <span className="insp-facts">
-                {ticketMeta.pl.repo ? (
-                  <span className="insp-fact" title={`Repository ${ticketMeta.pl.repo}`}>
-                    {ticketMeta.pl.repo}
+                {facts.repo ? (
+                  <span className="insp-fact" title={`Repository ${facts.repo}`}>
+                    {facts.repo}
                   </span>
                 ) : null}
-                {ticketMeta.pl.project ? (
-                  <span className="insp-fact" title={`Project ${ticketMeta.pl.project}`}>
-                    {ticketMeta.pl.project}
+                {facts.project ? (
+                  <span className="insp-fact" title={`Project ${facts.project}`}>
+                    {facts.project}
                   </span>
                 ) : null}
-                {ticketMeta.priority ? (
+                {facts.priority ? (
                   <span className="insp-fact" title="Priority from its priority: label">
-                    {`priority: ${ticketMeta.priority}`}
+                    {`priority: ${facts.priority}`}
                   </span>
                 ) : null}
-                {ticketMeta.ms ? (
-                  <span className="insp-fact" title={`Milestone ${ticketMeta.ms.title}${ticketMeta.ms.dueOn ? `, due ${ticketMeta.ms.dueOn.slice(0, 10)}` : ""}`}>
-                    {ticketMeta.ms.title}
+                {facts.ms ? (
+                  <span className="insp-fact" title={`Milestone ${facts.ms.title}${facts.ms.dueOn ? `, due ${facts.ms.dueOn.slice(0, 10)}` : ""}`}>
+                    {facts.ms.title}
                   </span>
                 ) : null}
+                {facts.ageText ? <span className="insp-fact num">{facts.ageText}</span> : null}
               </span>
             ) : null}
           </p>
           <h2 id={titleId} ref={title} tabIndex={-1}>
             {heading}
           </h2>
-          {shownHit.kind === "ticket" && sub.kind === "ticket" ? (
-            <TicketHead t={shownHit.t} settled={shownHit.settled} sub={sub} env={env} />
-          ) : null}
+          <HeadBar hit={shownHit} sub={sub} env={env} />
         </div>
         <div ref={body} className="insp-body">
-          {gone ? (
-            <p className="insp-gone">{notice}</p>
-          ) : null}
+          {gone ? <p className="insp-gone">{notice}</p> : null}
           {shownHit.kind === "init" ? (
             <InitBody hit={shownHit} env={env} />
           ) : shownHit.kind === "ticket" && sub.kind === "ticket" ? (
@@ -1975,9 +1612,13 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
           ) : shownHit.kind === "card" ? (
             <CardBody c={shownHit.c} env={env} />
           ) : shownHit.kind === "issue" ? (
-            <IssueBody n={shownHit.n} env={env} />
+            <IssueDetailBody n={shownHit.n} env={env} />
           ) : shownHit.kind === "new" ? (
-            <NewBody i={shownHit.i} env={env} />
+            <NewReportBody
+              i={shownHit.i}
+              env={env}
+              issueLink={safeUrl(shownHit.i.url) ? <IssueLink href={safeUrl(shownHit.i.url)!} label={shownHit.i.label} /> : null}
+            />
           ) : null}
         </div>
         {docked ? <p className="insp-queue">{needs === 0 ? queueText : ""}</p> : null}
