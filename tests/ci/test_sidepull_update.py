@@ -434,6 +434,7 @@ class SidepullContracts(unittest.TestCase):
             "version": (pinned("version", value="0.9.0"), "pinned release"),
             "macOS": (pinned("macos", value=[13, 0]), "pinned hosts"),
             "CUDA": (pinned("cuda_archs", value=[[8, 0]]), "pinned hosts"),
+            "CUDA pair": (pinned("cuda_archs", 4, value=[1, 20]), "pinned hosts"),
         }
         for name, (change, reason) in cases.items():
             with self.subTest(name):
@@ -472,3 +473,4 @@ class SidepullContracts(unittest.TestCase):
         self.assertEqual(len(keys), 2)
         for key in keys:
             self.assertIn(str(python.PINS), key)
+        self.assertIn("sidepull-python-${{ steps.release.outputs.key }}-", workflow)

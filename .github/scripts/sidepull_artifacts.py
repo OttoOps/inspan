@@ -25,7 +25,7 @@ FLAVORS = (
     ("macos-arm64", "metal"),
 )
 MACOS = "14.0"
-CUDA_ARCHS = frozenset({"80", "86", "89", "90", "120"})
+CUDA_ARCHS = ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0))
 STABLE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 HASH = re.compile("[0-9a-f]{64}")
 
@@ -155,7 +155,10 @@ def worker(path: Path, platform: str, flavor: str) -> str:
     )
     if flavor.startswith("cuda"):
         archs = set(str(metadata["cuda_architectures"]).split(";"))
-        require(CUDA_ARCHS <= archs, "CUDA architecture support changed")
+        require(
+            {f"{major}{minor}" for major, minor in CUDA_ARCHS} <= archs,
+            "CUDA architecture support changed",
+        )
     if platform == "macos-arm64":
         require(
             metadata["macos_deployment_target"] == MACOS,
