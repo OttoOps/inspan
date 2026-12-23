@@ -520,7 +520,12 @@ async fn saving_automatic_updates_answers_the_offer_and_a_failed_save_does_not()
 async fn component_checks_obey_consent_and_do_not_start_updates() {
     let launcher = Arc::new(FakeLauncher::default());
     let s = start(H::build(vec![], Config { update_check: false, ..Config::default() })).await;
-    with_updater(&s.h, state_dir(&s.h), launcher.clone());
+    s.h.app.wf.set_updater(Updater::new(
+        state_dir(&s.h),
+        PORT,
+        PathBuf::from(env!("CARGO_BIN_EXE_inspan")),
+        launcher.clone(),
+    ));
     let route = "/api/settings/components";
     let view = s.get(route).await;
     assert_eq!(view["checksEnabled"], false);
@@ -598,4 +603,22 @@ async fn an_invalid_or_stale_restart_window_cannot_launch_an_update() {
         assert_eq!(s.post(path, body, Some(&s.csrf()), None).await.status(), 400);
     }
     assert!(launcher.jobs().is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_installed_host_is_distinct_from_the_running_version() {
+    let s = start(H::build(vec![], Config { update_check: false, ..Config::default() })).await;
+    let dir = state_dir(&s.h);
+    s.h.app.wf.set_updater(Updater::new(
+        dir.clone(),
+        PORT,
+        dir.join("missing-inspan"),
+        Arc::new(FakeLauncher::default()),
+    ));
+    let view = s.get("/api/settings/components").await;
+    let host = &view["components"][0];
+    assert!(host["installed"].is_null());
+    assert_eq!(host["running"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(host["action"], "blocked");
+    assert!(host["reason"].as_str().unwrap().contains("missing"));
 }
