@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REVIEWS = Path(__file__).with_name("sidepull_reviews.json")
 ACCEPTED = Path(__file__).with_name("sidepull_accepted.json")
 COMPILER = "rust/src/compiler.rs"
+RUNTIME = ("rust/src", "unridden/api/native", "native")
 EVIDENCE = re.compile(r"docs/(?:[a-z0-9-]+/)*[a-z0-9.-]+\.md")
 CHANGED = "Review changed prompt compiler and Glimmer calibration before adoption"
 
@@ -153,8 +154,7 @@ def unchanged(repo: Path, previous: Release, commit: str, checksums: str) -> str
             previous.commit,
             commit,
             "--",
-            "rust/src",
-            "unridden/api/native",
+            *RUNTIME,
         )
         if not changed:
             return (

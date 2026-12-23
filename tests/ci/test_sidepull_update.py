@@ -340,6 +340,41 @@ class SidepullContracts(unittest.TestCase):
         self.assertEqual(releases.newest(found[:1]), found[0])
         self.assertEqual(releases.newest(found), found[1])
 
+    def test_a_review_never_covers_a_release_that_changed_the_worker(self) -> None:
+        for path, covered in (
+            ("docs/guide.md", True),
+            ("rust/src/lib.rs", False),
+            ("unridden/api/native/worker.cpp", False),
+            ("native/worker.cpp", False),
+            ("native/snapshots/snapshot-worker.cpp", False),
+        ):
+            with self.subTest(path):
+                repo = self.root / path.replace("/", "-")
+                repo.mkdir()
+                repository(
+                    repo,
+                    {
+                        "1.0.0": ("sidepull", set(), "prompt"),
+                        "1.0.1": ("sidepull", {path}, "prompt"),
+                    },
+                )
+                before, after = (
+                    releases.commit_for(repo, version) for version in ("1.0.0", "1.0.1")
+                )
+                reviews = self.root / "reviews.json"
+                entry = {
+                    "previous": before,
+                    "previous_sums": SUMS,
+                    "commit": after,
+                    "sums": SUMS,
+                    "reason": "Docs only",
+                }
+                reviews.write_text(json.dumps([entry]))
+                last = releases.Release("1.0.0", before, SUMS, "sidepull", None, [])
+                with patch.object(releases, "REVIEWS", reviews):
+                    skip = releases.unchanged(repo, last, after, SUMS)
+                self.assertEqual(skip is not None, covered)
+
     def test_a_candidate_is_verified_without_a_source_archive(self) -> None:
         for version in ("0.6.1", "0.9.0", "0.10.3"):
             with self.subTest(version):
