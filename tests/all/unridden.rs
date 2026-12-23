@@ -128,7 +128,7 @@ async fn release_host() -> (Arc<Release>, String) {
 
 pub(crate) struct FakeHost {
     probe: Mutex<Probe>,
-    worker_limit: Mutex<Option<u64>>,
+    pub(crate) worker_limit: Mutex<Option<u64>>,
     pub(crate) gpus: Mutex<Option<Vec<inspan::unridden_run::Gpu>>>,
     hold: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }

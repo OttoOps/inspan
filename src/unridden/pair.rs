@@ -252,7 +252,16 @@ impl Manager {
         Ok(())
     }
 
+    /// After an error the caller exits, and the release it goes back to may have no cleanup of its own.
     pub async fn resume_pair(self: &Arc<Self>) -> Result<()> {
+        let resumed = self.resume_or_roll_back().await;
+        if resumed.is_err() {
+            self.clear_unused_runtimes().await;
+        }
+        resumed
+    }
+
+    async fn resume_or_roll_back(self: &Arc<Self>) -> Result<()> {
         let Some(mut pair) = Pair::read(&self.root)? else { return Ok(()) };
         let here = env!("CARGO_PKG_VERSION");
         if pair.previous.as_deref() == Some(here) && pair.target != here {
