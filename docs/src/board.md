@@ -943,6 +943,20 @@ the pointer on the row. A grey dot marks a report filed in the last 24 hours. Th
 point at the row or start selecting.
 [Triage](#triage) covers what each button does.
 
+On a touch screen, drag a report left to **Dismiss** it, or left in the
+dismissed list to **Restore** it. Drag right to **Launch** when the report
+offers Launch. The icon and name appear as you drag. Release when the action
+fills with color, or flick in that direction. To cancel, drag back until
+the color recedes and let go. Links, action buttons and selection mode keep
+their usual controls.
+
+Each swipe gives you **Undo** above the bottom bar, even if you switch views.
+The board waits at least five seconds before sending the action, longer if
+you set a longer `board.undoSecs`. Undo during that countdown prevents the
+request, including a launch. Once a dismissal goes through, choose
+**Dismissed** and then **Restore** to put the report back. Dismissing it
+leaves GitHub alone.
+
 **Queue & Graph** opens on the flow slots and a short **Up next** summary
 above its panels. They fit the first screen at every window size, phone
 included, however many issues, initiatives or runs the board holds:
@@ -1663,6 +1677,14 @@ each with its count and what stands out in it. While a filter is on, a section
 shows how many of its rows match. The Workspace sidebar and Edit layout are not offered there, and the desktop
 layout, sidebar and preferences come back as they were when the window
 widens again.
+
+Swipe left or right through the middle of the screen to move between
+Dispatch, Triage, Queue and Activity in bar order. The screen edges stay
+free for the phone's Back gesture. Over a Triage report, use two fingers
+moving together to change views. You can still pinch to zoom or tap a tab
+directly. Tap the handle at the top of a sheet or pull it down to close
+it. A short pull springs back. For a reminder, open **Menu** and choose
+**Keyboard shortcuts**. **Touch gestures** comes first on a phone.
 
 The top of the screen keeps only the telemetry
 line, in one row: a dot for a live board, or the connection problem in
