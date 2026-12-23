@@ -57,15 +57,14 @@ const details = () => screen.queryByRole("group", { name: "Capacity details" });
 const row = (term: string) => within(details() as HTMLElement).getByText(term, { selector: "dt" }).closest(".cap-row") as HTMLElement;
 
 describe("Telemetry strip", () => {
-  it("names the execution slots and running workers apart from the ticket cap", async () => {
+  it("names the running workers and how many issues are open under the cap", async () => {
     const { emit } = renderStrip();
     await emit({ flowMaxTickets: 3 });
-    expect(slots()).toHaveTextContent(/^Capacity: 1\/4 execution slots · 1 worker running$/);
-    expect(slots()).toHaveAccessibleName("Capacity: 1/4 execution slots · 1 worker running");
+    expect(slots()).toHaveTextContent(/^Capacity: 1 worker running · 1 issue in progress · room for 1$/);
+    expect(slots()).toHaveAccessibleName("Capacity: 1 worker running · 1 issue in progress · room for 1");
     expect(slots()).toHaveAccessibleDescription("Capacity: 1 of 4 execution slots used, 1 worker running");
     expect(slots()).toHaveAttribute("aria-expanded", "false");
-    expect(slots()).not.toHaveTextContent(/open|ticket/);
-    expect([...slots().querySelectorAll(".t-long")].map((el) => el.textContent)).toEqual(["execution"]);
+    expect(slots()).not.toHaveTextContent(/slot/);
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "info");
     expect(details()).toBeNull();
   });
@@ -73,7 +72,7 @@ describe("Telemetry strip", () => {
   it("surfaces a full execution budget while collapsed", async () => {
     const { emit } = renderStrip();
     await emit({ capacity: { ...capacity, activeWorkUsed: 4, activeWorkFree: 0, activeRunningWorkers: 3 } });
-    expect(slots()).toHaveAccessibleName("Capacity: 4/4 execution slots full · 3 workers running");
+    expect(slots()).toHaveAccessibleName("Capacity: 3 workers running · 1 issue in progress · slots full");
     expect(slots()).toHaveAccessibleDescription("Capacity: 4 of 4 execution slots used, full, 3 workers running");
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "warn");
   });
@@ -81,7 +80,7 @@ describe("Telemetry strip", () => {
   it("surfaces a full ticket cap with execution slots to spare", async () => {
     const { emit } = renderStrip();
     await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 } });
-    expect(slots()).toHaveAccessibleName("Capacity: 1/4 execution slots · 1 worker running · ticket cap full");
+    expect(slots()).toHaveAccessibleName("Capacity: 1 worker running · 2 issues in progress · cap full");
     expect(slots()).toHaveAccessibleDescription("Capacity: 1 of 4 execution slots used, 1 worker running, ticket cap full at 2 of 2 open tickets");
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "warn");
   });
@@ -139,7 +138,7 @@ describe("Telemetry strip", () => {
     });
     await user.click(slots());
     const pop = within(details() as HTMLElement);
-    expect(pop.getByRole("heading", { name: "Room for 2 more tickets" })).toBeVisible();
+    expect(pop.getByRole("heading", { name: "You can launch 2 more issues" })).toBeVisible();
     expect(pop.getByText("The flow is full. The next issue starts when a flow slot frees up.")).toBeVisible();
     const use = pop.getByRole("region", { name: "Who is using the slots" });
     expect(within(use).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["1 needs you", "2 running", "1 other"]);
@@ -157,7 +156,7 @@ describe("Telemetry strip", () => {
     await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 } });
     await user.click(slots());
     const pop = within(details() as HTMLElement);
-    expect(pop.getByRole("heading", { name: "No room for a new ticket" })).toBeVisible();
+    expect(pop.getByRole("heading", { name: "No room for a new issue" })).toBeVisible();
     expect(pop.getByText("The ticket cap is full, so new launches are refused.")).toBeVisible();
   });
 
@@ -481,7 +480,7 @@ describe("Telemetry strip", () => {
     await act(async () => sources.last().fail());
     expect(screen.getByRole("status")).toHaveTextContent("Offline, reconnecting");
     expect(screen.getByText("Stale")).toBeInTheDocument();
-    expect(slots()).toHaveTextContent("4/4 execution slots full");
+    expect(slots()).toHaveTextContent("slots full");
   });
 
   it("shows the watcher detail with the connection", async () => {

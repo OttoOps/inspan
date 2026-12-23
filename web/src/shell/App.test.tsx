@@ -63,7 +63,7 @@ describe("App shell", () => {
     await act(async () => sources.last().emit("state", boardState()));
     expect(screen.getByText("No decisions due.")).toBeInTheDocument();
     expect(screen.getByText("Live")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Capacity:/ })).toHaveTextContent("1/4 execution slots · 1 worker running");
+    expect(screen.getByRole("button", { name: /^Capacity:/ })).toHaveTextContent("1 worker running · 1 issue in progress · room for 1");
   });
 
   it("renders waiting cards with their human headline", async () => {
