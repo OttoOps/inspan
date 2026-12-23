@@ -557,6 +557,20 @@ test.describe("phone header", () => {
     });
   }
 
+  test("keeps the search handle and Done under the finger as the query takes effect", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Search and filters", exact: true }).tap();
+    const sheet = page.getByRole("dialog", { name: "Search and filters" });
+    await sheet.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+    const done = sheet.getByRole("button", { name: "Done" });
+    const before = await box(done);
+    await sheet.getByRole("searchbox").fill("widgets#10");
+    await expect(sheet.getByRole("button", { name: /^Clear filters/ })).toBeVisible();
+    expect(await box(done)).toEqual(before);
+    await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2);
+    await expect(sheet).toBeHidden();
+  });
+
   test("folds search and filters behind one button and keeps an active search or filter in view", async ({ page }) => {
     await open(page);
     const search = page.getByRole("searchbox", { name: "Search the board" });
