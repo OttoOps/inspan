@@ -146,7 +146,8 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
   & :is(.fb-find, .fb-q) { font-size: 16px; }
   & .fb-facet > .fb-btn { background: var(--surface-2); padding-inline: 9px; }
   & .fb-pop { position: static; width: 100%; box-shadow: none; max-height: min(40dvh, var(--phone-height, 100dvh) * .55); }
-  & .fb-facets { min-width: 0; max-width: 100%; gap: 6px; }
+  & .fb-facets { order: 1; flex-basis: 100%; min-width: 0; max-width: 100%; gap: 6px; }
+  & .fb-ctx:not(:has(.fb-pop:not([hidden]))) { flex: 1 1 0; }
   & .fb-facet:has(.fb-pop:not([hidden])) { flex-basis: 100%; }
   &:has(.fb-pop:not([hidden], [data-leaving])) .fb-pop[data-leaving] { display: none; }
 }
