@@ -1,0 +1,426 @@
+use serde_json::{Map, Value, json};
+
+use crate::board::jira_origin;
+use crate::config::JiraAdapter;
+use crate::jira::{Reason, answered_site, cloud_id, jira_key};
+use crate::jira_connector::{ATLASSIAN_GATEWAY, cloud_site};
+use crate::jira_html::{carries, html_text};
+use crate::jira_search::Backlinks;
+use crate::upstream::UpstreamError;
+use crate::wf::Wf;
+
+const GET_ISSUE: &str = "jira_get_issue";
+const SEARCH: &str = "jira_search";
+const READ_FIELDS: &str = "summary,description,status,parent,subtasks,issuelinks,updated,url";
+const CHECK_FIELDS: &str = "description,updated,url";
+const FOUND_FIELDS: &str = "summary,status,url";
+pub const UPSTREAM_PAGE: usize = 50;
+
+#[derive(Debug)]
+pub(crate) enum Held {
+    Cut,
+    No(Reason, String),
+    Refused(String),
+}
+
+impl Held {
+    pub(crate) fn why(self) -> Option<(Reason, String)> {
+        match self {
+            Held::Cut => None,
+            Held::No(reason, detail) => Some((reason, detail)),
+            Held::Refused(detail) => Some((Reason::Unreachable, detail)),
+        }
+    }
+}
+
+pub(crate) struct Seen {
+    pub(crate) issue: Value,
+    pub(crate) notes: Vec<String>,
+}
+
+pub(crate) struct Page {
+    pub(crate) issues: Vec<Value>,
+    pub(crate) last: bool,
+}
+
+struct Answered {
+    issues: Vec<Value>,
+    last: bool,
+    cloud: bool,
+}
+
+struct Proof {
+    description: Option<String>,
+    cloud: bool,
+    alone: bool,
+}
+
+enum Checked {
+    Proven(Proof),
+    Raced,
+    Unproven(String),
+}
+
+pub(crate) struct Bridge<'a> {
+    wf: &'a Wf,
+    name: &'a str,
+    adapter: JiraAdapter,
+    site: &'a str,
+}
+
+impl<'a> Bridge<'a> {
+    pub(crate) fn new(wf: &'a Wf, (name, adapter): (&'a str, JiraAdapter), site: &'a str) -> Self {
+        Bridge { wf, name, adapter, site }
+    }
+
+    pub(crate) fn via(&self) -> String {
+        format!("upstream\0{}\0{}", self.name, self.adapter.name())
+    }
+
+    pub(crate) async fn view(&self, key: &str) -> Result<Seen, Held> {
+        let (seen, raced) = self.view_once(key).await?;
+        if raced { self.view_once(key).await.map(|(seen, _)| seen) } else { Ok(seen) }
+    }
+
+    async fn view_once(&self, key: &str) -> Result<(Seen, bool), Held> {
+        let args = json!({
+            "issue_key": key,
+            "fields": READ_FIELDS,
+            "expand": "renderedFields",
+            "comment_limit": 0,
+            "update_history": false,
+        });
+        let got = self.call(GET_ISSUE, args, key).await?;
+        let (Some(answered), Some(id)) = (got["key"].as_str(), got["id"].as_str().filter(|id| is_id(id))) else {
+            return Err(self.unknown_answer(GET_ISSUE));
+        };
+        let link = self.self_link(&got).await?;
+        let found = Seen { issue: json!({"id": id, "key": answered, "self": link}), notes: Vec::new() };
+        if !answered.eq_ignore_ascii_case(key) || answered_site(&found.issue).as_deref() != Some(self.site) {
+            return Ok((found, false));
+        }
+        let checked = self.check(&got, id, answered).await?;
+        let raced = matches!(checked, Checked::Raced);
+        let (fields, notes) = self.fields(&got, answered, checked);
+        let mut issue = found.issue;
+        issue["fields"] = fields;
+        Ok((Seen { issue, notes }, raced))
+    }
+
+    async fn check(&self, got: &Value, id: &str, key: &str) -> Result<Checked, Held> {
+        let mut jql = match described(got) {
+            true => format!("id = {id}"),
+            false => format!("(id = {id} AND description is EMPTY)"),
+        };
+        if !filled(&got["issuelinks"]) {
+            jql.push_str(&format!(r#" OR issue in linkedIssues("{key}")"#));
+        }
+        if !filled(&got["subtasks"]) {
+            jql.push_str(&format!(r#" OR (parent = "{key}" AND issuetype in subTaskIssueTypes())"#));
+        }
+        let answer = match self.find(&jql, CHECK_FIELDS, key).await {
+            Ok(answer) => answer,
+            Err(Held::Refused(detail) | Held::No(Reason::Missing | Reason::NoAccess, detail)) => {
+                return Ok(Checked::Unproven(format!(
+                    "the search that checks {key} for fields left out failed: {detail}"
+                )));
+            }
+            Err(held) => return Err(held),
+        };
+        let Some(own) = answer.issues.iter().find(|i| i["id"] == id && i["key"] == got["key"]) else {
+            return Ok(Checked::Unproven(format!(
+                "the search that checks {key} for fields left out did not find it as the read showed it"
+            )));
+        };
+        if own["updated"] != got["updated"] || !got["updated"].is_string() {
+            return Ok(Checked::Raced);
+        }
+        Ok(Checked::Proven(Proof {
+            description: own["description"].as_str().map(String::from),
+            cloud: answer.cloud,
+            alone: answer.last && answer.issues.len() == 1,
+        }))
+    }
+
+    fn fields(&self, got: &Value, key: &str, checked: Checked) -> (Value, Vec<String>) {
+        let mut fields = Map::new();
+        let mut notes = Vec::new();
+        for name in ["summary", "status"] {
+            if let Some(value) = got.get(name) {
+                fields.insert(name.into(), if name == "status" { status(value) } else { value.clone() });
+            }
+        }
+        let proof = match checked {
+            Checked::Proven(proof) => proof,
+            Checked::Raced => {
+                fields.insert("parent".into(), json!({}));
+                notes.push(format!("{key} changed while the service read it; read it again"));
+                return (Value::Object(fields), notes);
+            }
+            Checked::Unproven(why) => {
+                fields.insert("parent".into(), json!({}));
+                notes.push(why);
+                return (Value::Object(fields), notes);
+            }
+        };
+        match self.description(got, key, &proof) {
+            Ok(description) => {
+                fields.insert("description".into(), description);
+            }
+            Err(why) => notes.push(why),
+        }
+        if let Some(parent) = got.get("parent").filter(|p| !p.is_null()) {
+            fields.insert("parent".into(), related(parent));
+        }
+        let mut left_out = Vec::new();
+        for (name, shown, each) in [
+            ("subtasks", "subtasks", related as fn(&Value) -> Value),
+            ("issuelinks", "links", link as fn(&Value) -> Value),
+        ] {
+            if filled(&got[name]) {
+                let items = got[name].as_array().into_iter().flatten().map(each).collect();
+                fields.insert(name.into(), Value::Array(items));
+            } else if proof.alone && got.get(name).is_none_or(|v| v.is_null() || v.is_array()) {
+                fields.insert(name.into(), json!([]));
+            } else {
+                left_out.push(shown);
+            }
+        }
+        if !left_out.is_empty() {
+            notes.push(format!(
+                "the upstream {} left out {} that Jira holds for {key}",
+                self.name,
+                left_out.join(" or ")
+            ));
+        }
+        (Value::Object(fields), notes)
+    }
+
+    fn description(&self, got: &Value, key: &str, proof: &Proof) -> Result<Value, String> {
+        if !described(got) {
+            return Ok(Value::Null);
+        }
+        if !proof.cloud {
+            let raw = proof.description.clone().map(Value::String);
+            return raw.ok_or_else(|| format!("the upstream {} left the wiki description out of {key}", self.name));
+        }
+        let html = got["rendered_fields"]["description"].as_str();
+        let html =
+            html.ok_or_else(|| format!("the upstream {} left the rendered description out of {key}", self.name))?;
+        let text = html_text(html)
+            .ok_or_else(|| format!("the rendered description of {key} holds HTML the service can't read in full"))?;
+        if !carries(&text, proof.description.as_deref().unwrap_or_default()) {
+            return Err(format!("the rendered description of {key} lost an issue key or a dependency word"));
+        }
+        Ok(json!({"type": "doc", "content": [{"type": "text", "text": text}]}))
+    }
+
+    pub(crate) async fn search(&self, query: &Backlinks, after: Option<&str>) -> Result<Page, Held> {
+        let bound = match after {
+            None => String::new(),
+            Some(after) => format!(r#" AND key > "{after}""#),
+        };
+        let (project, key) = (&query.project, &query.key);
+        let jql = format!(
+            r#"project = "{project}" AND (description ~ "\"{key}\"" OR key = "{key}"){bound} ORDER BY key ASC"#
+        );
+        let answer = self.find(&jql, FOUND_FIELDS, key).await?;
+        let mut issues = Vec::new();
+        for issue in &answer.issues {
+            let link = self.self_link(issue).await?;
+            let fields = json!({"summary": issue["summary"], "status": status(&issue["status"])});
+            issues.push(json!({"id": issue["id"], "key": issue["key"], "self": link, "fields": fields}));
+        }
+        Ok(Page { issues, last: answer.last })
+    }
+
+    async fn find(&self, jql: &str, fields: &str, key: &str) -> Result<Answered, Held> {
+        let args = json!({"jql": jql, "fields": fields, "limit": UPSTREAM_PAGE});
+        let mut got = self.call(SEARCH, args, key).await?;
+        let Value::Array(issues) = got["issues"].take() else { return Err(self.unknown_answer(SEARCH)) };
+        let (total, start, shown) = (got["total"].as_i64(), got["start_at"].as_i64(), issues.len());
+        let more = got.get("next_page_token").is_some_and(|t| !t.is_null());
+        let whole = |total: i64| usize::try_from(total).ok().filter(|total| *total >= shown);
+        let (last, cloud) = match (total, start) {
+            (Some(-1), Some(0)) if got["max_results"].as_u64() == Some(UPSTREAM_PAGE as u64) => (!more, true),
+            (Some(total), Some(0)) if !more => match whole(total) {
+                Some(total) => (total == shown, false),
+                None => return Err(self.unknown_answer(SEARCH)),
+            },
+            _ => return Err(self.unknown_answer(SEARCH)),
+        };
+        if shown > UPSTREAM_PAGE || !issues.iter().all(Value::is_object) {
+            return Err(self.unknown_answer(SEARCH));
+        }
+        Ok(Answered { issues, last, cloud })
+    }
+
+    async fn self_link(&self, issue: &Value) -> Result<Value, Held> {
+        let Some(url) = issue["url"].as_str() else { return Ok(Value::Null) };
+        let named = json!({"self": url});
+        let id = url.rsplit('/').next().unwrap_or_default();
+        if issue["id"] != id && issue["key"] != id {
+            return Ok(Value::Null);
+        }
+        let from = answered_site(&named);
+        let gateway = from.as_deref().and_then(|from| from.strip_prefix(ATLASSIAN_GATEWAY)).and_then(cloud_id);
+        let Some(gateway) = gateway.filter(|_| cloud_site(self.site)) else { return Ok(Value::String(url.into())) };
+        let bound = self.wf.site_cloud_id(self.site).await.map_err(|e| Held::Refused(format!("{e:#}")))?;
+        match bound {
+            Some(bound) if bound == gateway => {
+                let origin = jira_origin(self.site).unwrap_or_default();
+                Ok(Value::String(format!("{origin}/rest/api/3/issue/{id}")))
+            }
+            Some(_) => Ok(Value::String(url.into())),
+            None => Err(Held::Refused(format!(
+                "the upstream {} answered through Atlassian's cloud API gateway, and the service couldn't learn the cloud id of {} from {} to check it",
+                self.name,
+                self.site,
+                crate::jira::tenant_url(self.site)
+            ))),
+        }
+    }
+
+    async fn call(&self, tool: &str, args: Value, key: &str) -> Result<Value, Held> {
+        let upstreams = &self.wf.upstreams;
+        let def = upstreams.tool(self.name, tool).await.map_err(|e| self.failed(tool, key, &e))?;
+        if !takes(&def.input_schema, &args) {
+            return Err(Held::No(
+                Reason::NoAccess,
+                format!(
+                    "the {tool} tool of upstream {} does not take the arguments the {} adapter sends, so it is not a supported version",
+                    self.name,
+                    self.adapter.name()
+                ),
+            ));
+        }
+        let answer = upstreams.call(self.name, tool, args).await.map_err(|e| self.failed(tool, key, &e))?;
+        let text = match &answer {
+            Value::String(text) => text,
+            Value::Object(fields) => match fields.get("result") {
+                Some(Value::String(text)) if fields.len() == 1 => text,
+                _ => return Ok(answer),
+            },
+            _ => return Err(self.unknown_answer(tool)),
+        };
+        match serde_json::from_str::<Value>(text) {
+            Ok(answer @ Value::Object(_)) => Ok(answer),
+            Err(e) if e.is_eof() && !text.trim().is_empty() => Err(Held::Cut),
+            _ => Err(self.unknown_answer(tool)),
+        }
+    }
+
+    fn unknown_answer(&self, tool: &str) -> Held {
+        Held::Refused(format!(
+            "the {tool} tool of upstream {} answered in a format the {} adapter does not know",
+            self.name,
+            self.adapter.name()
+        ))
+    }
+
+    fn failed(&self, tool: &str, key: &str, error: &UpstreamError) -> Held {
+        let (name, site) = (self.name, self.site);
+        let barred = |why: String| Held::No(Reason::NoAccess, why);
+        match error {
+            UpstreamError::Denied(_) => barred(format!(
+                "the allow and deny lists of upstream {name} leave out {tool}, which reading {site} needs"
+            )),
+            UpstreamError::UnknownTool(_) => barred(format!(
+                "upstream {name} offers no {tool} tool, which the {} adapter needs",
+                self.adapter.name()
+            )),
+            UpstreamError::UnknownNamespace(_) => barred(format!(
+                "upstream {name}, which trackers.sites names for {site}, is not running; enable it and restart inspan"
+            )),
+            UpstreamError::Config(_) => barred(format!("upstream {name} can't start from its config")),
+            UpstreamError::NeedsAuth(_) => barred(format!("upstream {name} needs a login")),
+            UpstreamError::Unavailable(_) => Held::No(Reason::Unreachable, format!("upstream {name} is unavailable")),
+            UpstreamError::Timeout(_) => {
+                Held::No(Reason::Unreachable, format!("upstream {name} did not answer {tool} in time"))
+            }
+            UpstreamError::Tool(text) => self.refused(tool, key, text),
+        }
+    }
+
+    fn refused(&self, tool: &str, key: &str, text: &str) -> Held {
+        let (name, site) = (self.name, self.site);
+        if text.contains("JIRA_PROJECTS_FILTER") {
+            return Held::No(
+                Reason::NoAccess,
+                format!(
+                    "upstream {name} runs with JIRA_PROJECTS_FILTER, which hides references to other projects; unset it"
+                ),
+            );
+        }
+        for code in [401, 403] {
+            if text.contains(&format!("({code})")) {
+                let detail = format!("the Jira account of upstream {name} may not read {key} on {site} (HTTP {code})");
+                return Held::No(Reason::Denied, detail);
+            }
+        }
+        let gone = ["does not exist", "Does Not Exist", "(404)"];
+        if gone.iter().any(|g| text.contains(g)) || text.contains(&format!("{key} not found")) {
+            let detail = format!("{site} has no {key}, or the Jira account of upstream {name} cannot see it");
+            return Held::No(Reason::Missing, detail);
+        }
+        Held::Refused(format!("the {tool} tool of upstream {name} answered with an error"))
+    }
+}
+
+fn is_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn filled(value: &Value) -> bool {
+    value.as_array().is_some_and(|items| !items.is_empty())
+}
+
+fn described(got: &Value) -> bool {
+    let some = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    some(&got["description"]) || some(&got["rendered_fields"]["description"])
+}
+
+fn takes(schema: &Value, args: &Value) -> bool {
+    let (Some(known), Some(args)) = (schema["properties"].as_object(), args.as_object()) else { return false };
+    let mut required = schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    args.keys().all(|name| known.contains_key(name)) && required.all(|name| args.contains_key(name))
+}
+
+fn status(raw: &Value) -> Value {
+    if raw["statusCategory"].is_object() {
+        return raw.clone();
+    }
+    let by_name = match raw["category"].as_str().unwrap_or_default() {
+        "To Do" => Some("new"),
+        "In Progress" => Some("indeterminate"),
+        "Done" => Some("done"),
+        "No Category" => Some("undefined"),
+        _ => None,
+    };
+    let by_color = match raw["color"].as_str().unwrap_or_default() {
+        "blue-gray" => Some("new"),
+        "yellow" | "inprogress" => Some("indeterminate"),
+        "green" | "success" => Some("done"),
+        _ => None,
+    };
+    let category = match (by_name, by_color) {
+        (Some(name), Some(color)) if name != color => None,
+        (name, color) => name.or(color),
+    };
+    json!({"name": raw["name"], "statusCategory": {"key": category}})
+}
+
+fn related(raw: &Value) -> Value {
+    let key = raw["key"].as_str().and_then(jira_key);
+    json!({"key": key, "fields": {"summary": raw["fields"]["summary"], "status": status(&raw["fields"]["status"])}})
+}
+
+fn link(raw: &Value) -> Value {
+    let mut link = Map::from_iter([("type".to_string(), raw["type"].clone())]);
+    for (from, to) in [("inward_issue", "inwardIssue"), ("outward_issue", "outwardIssue")] {
+        if raw[from].is_object() {
+            link.insert(to.into(), related(&raw[from]));
+        }
+    }
+    Value::Object(link)
+}

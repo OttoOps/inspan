@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
+mod fake_atlassian;
+use fake_atlassian::FakeAtlassian;
+
 const PAGE_ONE: &[&str] = &["client_info", "echo", "text_json", "plain", "image", "fail", "rpc_error", "sleep"];
 const PAGE_TWO: &[&str] = &["crash", "env", "fail_with_env", "notify_changed", "ping_first"];
 const SECOND_CURSOR: &str = "page-2";
@@ -21,6 +24,7 @@ struct Fake {
     version: Option<String>,
     cancelled: Mutex<Vec<Value>>,
     repeat_cursor: bool,
+    atlassian: Option<FakeAtlassian>,
 }
 
 fn tool_def(name: &str) -> Value {
@@ -112,6 +116,9 @@ impl Fake {
         if !self.initialized.load(Ordering::SeqCst) {
             return Err((-32002, "tools/list before notifications/initialized".into()));
         }
+        if let Some(atlassian) = &self.atlassian {
+            return Ok(json!({"tools": atlassian.tools()}));
+        }
         match params["cursor"].as_str() {
             None => Ok(
                 json!({"tools": PAGE_ONE.iter().map(|n| tool_def(n)).collect::<Vec<_>>(), "nextCursor": SECOND_CURSOR}),
@@ -126,6 +133,9 @@ impl Fake {
 
     async fn call(&self, params: &Value) -> Result<Value, (i64, String)> {
         let args = &params["arguments"];
+        if let Some(atlassian) = &self.atlassian {
+            return Ok(atlassian.call(params["name"].as_str().unwrap_or_default(), args));
+        }
         match params["name"].as_str().unwrap_or_default() {
             "client_info" => Ok(json!({"structuredContent": self.client.lock().unwrap().clone(), "content": []})),
             "echo" => {
@@ -290,6 +300,7 @@ async fn main() {
         version: std::env::var("FAKE_MCP_VERSION").ok(),
         cancelled: Mutex::new(Vec::new()),
         repeat_cursor: std::env::var("FAKE_MCP_REPEAT_CURSOR").is_ok(),
+        atlassian: std::env::var("FAKE_ATLASSIAN_WORLD").ok().map(FakeAtlassian::at),
     });
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {

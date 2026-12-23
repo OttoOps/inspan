@@ -656,17 +656,74 @@ impl JiraKey {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JiraSite {
-    #[serde(default = "jira_cli")]
-    pub cli: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<JiraAdapter>,
 }
 
-fn jira_cli() -> String {
-    "jira".into()
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JiraAdapter {
+    #[serde(rename = "mcp-atlassian")]
+    McpAtlassian,
+}
+
+impl JiraAdapter {
+    pub fn name(self) -> &'static str {
+        match self {
+            JiraAdapter::McpAtlassian => "mcp-atlassian",
+        }
+    }
 }
 
 impl JiraSite {
+    pub fn cli(&self) -> &str {
+        self.cli.as_deref().map_or("jira", str::trim)
+    }
+
+    pub fn bound(&self) -> Option<(&str, JiraAdapter)> {
+        Some((self.upstream.as_deref()?, self.adapter?))
+    }
+
+    fn validate(&self, site: &str) -> Result<()> {
+        let at = field::display(&["sites", site]);
+        let name = format!("sites.{}", field::segment(site));
+        if self.upstream.is_some() || self.adapter.is_some() {
+            if self.cli.is_some() || self.config.is_some() {
+                return Err(invalid(
+                    at,
+                    format!("{name} can't set cli or config next to upstream and adapter: a site has one reader"),
+                ));
+            }
+            if self.adapter.is_none() {
+                return Err(invalid(
+                    format!("{at}.adapter"),
+                    format!("{name}.adapter must name how to read the upstream's answers, such as \"mcp-atlassian\""),
+                ));
+            }
+            if self.upstream.as_deref().is_none_or(|u| u.trim().is_empty()) {
+                return Err(invalid(
+                    format!("{at}.upstream"),
+                    format!("{name}.upstream must name an entry of upstreams"),
+                ));
+            }
+        }
+        if self.cli.as_deref().is_some_and(|c| c.trim().is_empty()) {
+            return Err(invalid(format!("{at}.cli"), format!("{name}.cli must name the CLI to run")));
+        }
+        if self.config.as_ref().is_some_and(|c| c.as_os_str().is_empty()) {
+            return Err(invalid(
+                format!("{at}.config"),
+                format!("{name}.config must name the CLI's config file, or be left out"),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn config_path(&self) -> PathBuf {
         match self.config.as_ref().map(|path| path.strip_prefix("~").map_err(|_| path)) {
             Some(Ok(rest)) => crate::platform::home().join(rest),
@@ -781,18 +838,7 @@ impl TrackersConfig {
                     format!("sites lists both {other:?} and {site:?}, which are the same Jira site"),
                 ));
             }
-            if access.cli.trim().is_empty() {
-                return Err(invalid(
-                    format!("{at}.cli"),
-                    format!("sites.{}.cli must name the CLI to run", field::segment(site)),
-                ));
-            }
-            if access.config.as_ref().is_some_and(|c| c.as_os_str().is_empty()) {
-                return Err(invalid(
-                    format!("{at}.config"),
-                    format!("sites.{}.config must name the CLI's config file, or be left out", field::segment(site)),
-                ));
-            }
+            access.validate(site)?;
         }
         Ok(())
     }
@@ -834,6 +880,10 @@ impl TrackersConfig {
 
     pub fn site_access(&self, site: &str) -> Option<&JiraSite> {
         self.sites.iter().find(|(k, _)| jira_site(k).as_deref() == Some(site)).map(|(_, v)| v)
+    }
+
+    pub fn bound(&self, site: &str) -> Option<(&str, JiraAdapter)> {
+        self.site_access(site)?.bound()
     }
 
     pub fn launch_view(&self) -> Value {
@@ -1300,6 +1350,19 @@ impl Config {
             }
         }
         self.trackers.validate().map_err(|e| within(e, "trackers", "trackers"))?;
+        for (site, access) in &self.trackers.sites {
+            if let Some((name, _)) = access.bound()
+                && !self.upstreams.iter().any(|u| u.name == name)
+            {
+                return Err(invalid(
+                    format!("{}.upstream", field::display(&["trackers", "sites", site])),
+                    format!(
+                        "trackers.sites.{}.upstream names {name:?}, which is not in upstreams",
+                        field::segment(site)
+                    ),
+                ));
+            }
+        }
         validate_forges(&self.forges)?;
         if let Some(app) = &self.github_app {
             app.validate()?;

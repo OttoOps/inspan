@@ -575,7 +575,7 @@ impl Inner {
         self.slots[idx].lock().tools.as_ref().is_some_and(|ts| ts.iter().any(|t| t.name == tool))
     }
 
-    async fn call(self: &Arc<Inner>, ns: &str, tool: &str, args: Value) -> Result<Value, UpstreamError> {
+    async fn ready(self: &Arc<Inner>, ns: &str, tool: &str) -> Result<(usize, Conn), UpstreamError> {
         let Some(idx) = self.find(ns) else {
             let mut names = vec![T3_NAMESPACE.to_string()];
             names.extend(self.enabled().map(|(_, s)| s.name().to_string()));
@@ -584,9 +584,8 @@ impl Inner {
                 names.join(", ")
             )));
         };
-        let slot = &self.slots[idx];
         let name = qualified(ns, tool);
-        if !slot.filter.allows(tool) {
+        if !self.slots[idx].filter.allows(tool) {
             return Err(UpstreamError::Denied(format!(
                 "{name} is not allowed by the inspan config for upstream {ns}; do not retry it"
             )));
@@ -598,6 +597,19 @@ impl Inner {
                 "unknown tool {name}; use the search tool to find the right name"
             )));
         }
+        Ok((idx, conn))
+    }
+
+    async fn tool(self: &Arc<Inner>, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
+        let (idx, _) = self.ready(ns, tool).await?;
+        let st = self.slots[idx].lock();
+        let known = st.tools.iter().flatten().find(|t| t.name == tool).cloned();
+        known.ok_or_else(|| UpstreamError::UnknownTool(format!("unknown tool {}", qualified(ns, tool))))
+    }
+
+    async fn call(self: &Arc<Inner>, ns: &str, tool: &str, args: Value) -> Result<Value, UpstreamError> {
+        let (idx, conn) = self.ready(ns, tool).await?;
+        let (slot, name) = (&self.slots[idx], qualified(ns, tool));
         let limit = Duration::from_millis(slot.config.timeout_ms) + BACKSTOP_GRACE;
         let result = match tokio::time::timeout(limit, conn.call(tool, args)).await {
             Ok(r) => r,
@@ -950,6 +962,10 @@ impl UpstreamManager {
 
     pub async fn call(&self, ns: &str, tool: &str, args: Value) -> Result<Value, UpstreamError> {
         self.inner.call(ns, tool, args).await
+    }
+
+    pub async fn tool(&self, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
+        self.inner.tool(ns, tool).await
     }
 
     /// Runs one browser sign-in for an OAuth upstream, then connects it. `announce` gets the URL to open. Dropping

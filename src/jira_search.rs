@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use jiff::Timestamp;
@@ -7,11 +8,13 @@ use serde_json::Value;
 
 use crate::board::{Tracker, jira_origin, jira_site, parse_launch_issue};
 use crate::clock::iso;
+use crate::config::Config;
 use crate::jira::{
     Bound, Fetched, Gap, JiraRef, MAX_RELATED, NO_TOKEN, Reason, Related, Signing, Target, Verdict, Via, answered_site,
     browse_url, jira_key, related, sign_in,
 };
 use crate::jira_connector::Asker;
+use crate::jira_upstream::{Bridge, UPSTREAM_PAGE};
 use crate::store::JiraKind;
 use crate::wf::Wf;
 
@@ -169,12 +172,14 @@ impl<'a> Gather<'a> {
         self.pages += 1;
         let mut fresh = 0;
         for issue in issues {
-            if self.by == Via::Cli && issue.get("self").is_some_and(|s| !s.is_null()) {
+            let named = issue.get("self").is_some_and(|s| !s.is_null());
+            if self.by == Via::Upstream || (self.by == Via::Cli && named) {
                 let from = answered_site(issue);
                 if from.as_deref() != Some(site.as_str()) {
                     let from = from.unwrap_or_else(|| "a self link that names no Jira REST issue".into());
+                    let (reader, other) = self.by.reader();
                     return Err(format!(
-                        "the CLI for {site} answered the search from {from}; point trackers.sites.{site} at a CLI config for {site}"
+                        "{reader} for {site} answered the search from {from}; point trackers.sites.{site} at {other} for {site}"
                     ));
                 }
             }
@@ -220,7 +225,7 @@ impl<'a> Gather<'a> {
                 reason = Some(why);
                 gaps.push(Gap::truncated("candidates"));
                 let at = match self.by {
-                    Via::Cli => format!("on page {}", self.pages + 1),
+                    Via::Cli | Via::Upstream => format!("on page {}", self.pages + 1),
                     Via::Connector => "on a later page".into(),
                 };
                 details.push(format!("{detail} {at}"));
@@ -264,8 +269,11 @@ impl Wf {
         let scope = Scope::of(map)?;
         let mut seen = self.config.subscribe();
         let config = seen.borrow_and_update().clone();
-        let jira = self.jira.lock().unwrap().clone();
         let site = &scope.target.id.site;
+        if let Some(bound) = config.trackers.bound(site) {
+            return self.search_jira_upstream(&scope, &Bridge::new(self, bound, site), &seen).await;
+        }
+        let jira = self.jira.lock().unwrap().clone();
         let signed = match sign_in(&*jira, &config.trackers, site).await {
             Signing::Signed(signed) => signed,
             Signing::NoAccess(detail) => return self.no_jira_search_access(&scope, detail, asker).await,
@@ -337,6 +345,71 @@ impl Wf {
         }
         let end = end.unwrap_or_else(|| {
             End::Stopped(format!("it stopped after {MAX_SEARCH_PAGES} pages of up to {SEARCH_PAGE} issues"))
+        });
+        Ok(gather.finish(end, self.clock.now()))
+    }
+
+    async fn search_jira_upstream(
+        &self,
+        scope: &Scope,
+        bridge: &Bridge<'_>,
+        seen: &tokio::sync::watch::Receiver<Arc<Config>>,
+    ) -> Result<JiraSearch> {
+        let map = scope.target.id.key.as_str();
+        let mut gather = Gather::new(scope, Via::Upstream);
+        let (mut end, mut after, mut found_map) = (None, None, false);
+        for page in 0..MAX_SEARCH_PAGES {
+            let fetched = bridge.search(&scope.query, after.as_deref()).await;
+            let reloads = self.config_lock.lock().await;
+            let held = !seen.has_changed().unwrap_or(true);
+            if page == 0 && held {
+                self.forget_connector(JiraKind::Search, &scope.target.id)?;
+            }
+            drop(reloads);
+            let found = match fetched {
+                Ok(found) => found,
+                Err(why) => {
+                    end = Some(why.why().map_or(End::Cut, |(reason, detail)| End::Broke(reason, detail)));
+                    break;
+                }
+            };
+            let fresh = match gather.take(&found.issues) {
+                Ok(fresh) => fresh,
+                Err(detail) => return Ok(scope.inaccessible(Reason::WrongSite, detail)),
+            };
+            found_map |= found.issues.iter().any(|issue| issue["key"] == map);
+            if !held {
+                let why = format!("the tracker config changed during page {}, so it stopped there", page + 1);
+                end = Some(End::Stopped(why));
+                break;
+            }
+            if found.last {
+                end = Some(if found_map {
+                    End::Last
+                } else {
+                    End::Stopped(format!(
+                        "it did not find {map} itself, which it asks for to check that the upstream searches all of project {}",
+                        scope.query.project
+                    ))
+                });
+                break;
+            }
+            if gather.over() {
+                end = Some(End::Capped);
+                break;
+            }
+            after = scope.query.last_of(&found.issues).filter(|_| fresh > 0);
+            if after.is_none() {
+                end = Some(End::Stopped(format!(
+                    "the upstream answered page {} with no new issue in project {}, so it can't page past it",
+                    page + 1,
+                    scope.query.project
+                )));
+                break;
+            }
+        }
+        let end = end.unwrap_or_else(|| {
+            End::Stopped(format!("it stopped after {MAX_SEARCH_PAGES} pages of up to {UPSTREAM_PAGE} issues"))
         });
         Ok(gather.finish(end, self.clock.now()))
     }

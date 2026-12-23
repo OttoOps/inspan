@@ -969,8 +969,10 @@ fn missing_map_reader(site: &str, key: &str) -> String {
 
 fn map_launch_failure(map: &JiraRef, read: &Reading, trackers: &TrackersConfig) -> String {
     let (site, key) = (&map.site, &map.key);
+    let bound = trackers.bound(site).and(read.detail.as_deref());
     match read.reason {
         Some(Reason::NoAccess) if trackers.site_access(site).is_none() => missing_map_reader(site, key),
+        Some(Reason::NoAccess | Reason::WrongSite) if let Some(why) = bound => why.to_string(),
         Some(Reason::NoAccess | Reason::WrongSite) => {
             format!(
                 "Inspan could not use the Jira CLI for {key} on {site}. Check that its config names this site \

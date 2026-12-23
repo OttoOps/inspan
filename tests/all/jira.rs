@@ -63,8 +63,8 @@ fn trackers_map_jira_keys_to_sites_and_sites_to_their_cli() {
     assert_eq!(c.trackers.jira_project("proj"), Some(("PROJ", "p-widgets")));
     assert_eq!(c.trackers.jira_project("DOCS"), None);
     assert_eq!(c.trackers.jira_key("docs").unwrap().1.site().as_deref(), Some(SITE));
-    assert_eq!(c.trackers.site_access(SITE).unwrap().cli, "jira");
-    assert_eq!(c.trackers.site_access("jira.acme.example:8443").unwrap().cli, "jira-8443");
+    assert_eq!(c.trackers.site_access(SITE).unwrap().cli(), "jira");
+    assert_eq!(c.trackers.site_access("jira.acme.example:8443").unwrap().cli(), "jira-8443");
     assert_eq!(jira_site("https://Jira.acme.example:443/jira/").as_deref(), Some(SITE));
     assert_eq!(jira_site("http://jira.acme.example:80/jira").as_deref(), Some("http://jira.acme.example/jira"));
     assert_eq!(jira_site("HTTP://jira.acme.example:8080/jira").as_deref(), Some("http://jira.acme.example:8080/jira"));

@@ -1,5 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../support/fake_atlassian.rs"]
+mod fake_atlassian;
 #[path = "../support/http_server.rs"]
 mod http_server;
 #[path = "../support/oauth_server.rs"]
@@ -33,6 +35,7 @@ mod harness;
 mod issues;
 mod jira;
 mod jira_connector;
+mod jira_upstream;
 mod launch_overrides;
 mod launch_request;
 mod launch_suggest;
