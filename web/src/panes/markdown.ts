@@ -211,7 +211,7 @@ function fences(lines: readonly string[], open: boolean): (FenceLine | null)[] {
         cur = null;
         return { is: "close" };
       }
-      if (!line || ind >= cur.floor) return { is: "code", text: dedent(line, cur.at) };
+      if (!line || ind >= cur.floor) return { is: "code", text: dedent(raw, cur.at) };
       cur = null;
     }
     if (line) while (items.length && ind < (items[items.length - 1] ?? 0)) items.pop();
@@ -258,8 +258,8 @@ export function mdBlocks(src: string, cut = false, depth = 0): Block[] {
     const line = mark?.item || raw.trimEnd();
     let m: RegExpExecArray | null;
     const ind = indent(raw);
-    if (depth < QUOTE_DEPTH && (m = QUOTE.exec(line))) {
-      (quote ??= []).push(line.slice(m[0].length));
+    if (depth < QUOTE_DEPTH && (m = QUOTE.exec(raw))) {
+      (quote ??= []).push(raw.slice(m[0].length));
       cur = top = null;
       return;
     }
