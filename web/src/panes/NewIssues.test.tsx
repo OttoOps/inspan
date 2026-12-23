@@ -135,7 +135,7 @@ describe("Triage pane", () => {
     expect(row("n2")).toHaveTextContent("review status");
     expect(row("n2")).toHaveTextContent("Export work");
     expect(within(row("n2")).queryByRole("link", { name: /filed/ })).toBeNull();
-    expect(within(row("n2")).getByRole("link", { name: "Fixed by PR #88 from widgets#22 PR 1/1" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/88");
+    expect(within(row("n2")).getByRole("link", { name: "PR #88 merged from widgets#22 PR 1/1" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/88");
     expect(within(row("n2")).getByRole("button", { name: "Review status of widgets#22" })).toHaveTextContent("Review status");
     expect(within(row("n2")).queryByRole("button", { name: /^Launch/ })).toBeNull();
     expect(screen.getByTestId("summary")).toHaveTextContent("3 3 to triage");
@@ -215,12 +215,15 @@ describe("Triage pane", () => {
     expect(document.activeElement).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("explains a clear inbox zero state and offers quick links to dismissed and other states", async () => {
-    const { user } = await mount(issues({ newIssues: [] }));
-    expect(screen.getByText("No reports to triage.")).toBeInTheDocument();
+  it("explains a clear inbox zero state and shows dismissed reports with inline restore", async () => {
+    const { user, api } = await mount(issues({ newIssues: [] }), async () => ({ ok: true }));
+    expect(screen.getByText("0 to triage")).toBeInTheDocument();
+    expect(screen.getByText("None need a second look")).toBeInTheDocument();
     expect(screen.getByTestId("summary")).toHaveTextContent("0 Triage clear");
-    await user.click(document.querySelector<HTMLElement>(".ni-empty .ni-route")!);
-    expect(row("n4")).toBeInTheDocument();
+    expect(screen.getByText("Ledger cleanup")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Restore ledger#3" }));
+    await settle();
+    expect(api.newIssue).toHaveBeenCalledWith("n4", "restore");
   });
 
   it("holds the rows while focus is in the pane and keeps a placeholder for a row that left", async () => {
@@ -372,7 +375,7 @@ describe("Triage pane", () => {
 
   it("inspects the covering ticket when it is on the board", async () => {
     const { user, inspected } = await mount(issues({ tree: [ticket(22)] }));
-    await user.click(screen.getByRole("button", { name: "Fixed by PR #88 from widgets#22 PR 1/1. Follow work for widgets#22" }));
+    await user.click(screen.getByRole("button", { name: "PR #88 merged from widgets#22 PR 1/1. Follow work for widgets#22" }));
     expect(inspected).toEqual([{ kind: "ticket", key: "th-22", worker: "w-22" }]);
   });
 
@@ -655,12 +658,91 @@ describe("Triage pane", () => {
       expect(document.querySelector(".ni-scope")).toHaveTextContent("Showing 1 of 2 to triage matching filter (5 reports total)");
     });
 
-    it("shows Triage clear with quick links when routed and closed reports remain", async () => {
-      const { user } = await mount(handled({ newIssues: handled().newIssues.filter((i) => i.disposition !== "triage") }));
-      expect(screen.getByText("No reports to triage.")).toBeInTheDocument();
+    const sortedOnly = (over: Partial<BoardState> = {}) => handled({ newIssues: handled().newIssues.filter((i) => i.disposition !== "triage"), ...over });
+    const lead = () => document.querySelector(".st-lead");
+    const place = (name: RegExp) => screen.getByRole("region", { name });
+    const report = (id: string) => document.querySelector<HTMLElement>(`.st-row[data-key="${id}"]`)!;
+
+    it("lists where every report went once nothing is left to triage", async () => {
+      const { user } = await mount(sortedOnly());
+      expect(lead()).toHaveTextContent("0 to triageNone need a second look");
       expect(screen.getByTestId("summary")).toHaveTextContent("0 Triage clear");
-      await user.click(within(document.querySelector<HTMLElement>(".ni-empty")!).getByRole("button", { name: /Routed/ }));
+      const covered = within(place(/^Covered on the board, 1 report$/));
+      expect(covered.getByText("Open PR")).toBeInTheDocument();
+      expect(covered.getByRole("link", { name: "View PR #90 for widgets#22 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
+      const closed = place(/^Closed on GitHub, 2 reports$/);
+      expect(closed).toHaveTextContent("1 with a merged PR");
+      expect(closed).not.toHaveTextContent(/fixed/i);
+      expect(within(report("n3")).queryByRole("button", { name: /Follow|View|Review/ })).toBeNull();
+      expect(report("n11")).toHaveTextContent("PR #88 merged");
+      expect(within(place(/^Dismissed here, 1 report$/)).getByText("Ledger cleanup")).toBeInTheDocument();
+      expect(document.querySelector('.st-place[data-place="look"]')).toBeNull();
+      await user.click(seg(/^Routed/));
+      expect(document.querySelector(".st-board")).toBeNull();
       expect(shown()).toEqual(["n2"]);
+    });
+
+    it("puts reports that need a second look first, and only counts a failed GitHub check", async () => {
+      const flagged = sortedOnly().newIssues.map((i) =>
+        i.id === "n2"
+          ? { ...i, route: route({ kind: "card", label: "widgets#22", id: "c1" }), reason: "card" as const, why: "Card c1 in Needs you asks about it." }
+          : i.id === "n3"
+            ? { ...i, github: { ...i.github, checkedAt: "2026-12-01T08:30:00Z", stale: { since: "2026-12-01T10:00:00Z", last: "2026-12-01T10:20:00Z", reason: "failed" as const } } }
+            : i,
+      );
+      await mount(handled({ newIssues: flagged }));
+      expect(lead()).toHaveTextContent("1 needs a second look · 1 not rechecked on GitHub");
+      const look = place(/^Needs a second look, 1 report$/);
+      expect(within(look).getByText("Needs you")).toBeInTheDocument();
+      expect(within(look).getByRole("button", { name: "Answer the card about widgets#22 in Needs you, card c1" })).toHaveTextContent("Answer");
+      expect(document.querySelector(".st-place")).toBe(look);
+      expect(place(/^Closed on GitHub/)).toContainElement(report("n3"));
+      expect(report("n3")).toHaveTextContent("GitHub check failed, last read 2h ago");
+    });
+
+    it("restores a dismissed report from the sorted list and keeps its row while the list is in use", async () => {
+      const { user, emit, api } = await mount(sortedOnly());
+      fireEvent.pointerEnter(paneRoot());
+      await user.click(within(report("n4")).getByRole("button", { name: /^Restore ledger#3/ }));
+      expect(api.newIssue).toHaveBeenCalledWith("n4", "restore");
+      const back = sortedOnly().dismissedIssues.map((i) => ({ ...i, dismissed: false, dismissedAt: null, disposition: "triage" as const, reason: "open" as const, github: ghOpen("acme/ledger", 3) }));
+      await emit(handled({ newIssues: [...sortedOnly().newIssues, ...back], dismissedIssues: [] }));
+      expect(report("n4")).toHaveAttribute("data-left");
+      expect(within(report("n4")).queryByRole("button", { name: /^Restore/ })).toBeNull();
+    });
+
+    it("keeps a held route from sending you somewhere it no longer goes", async () => {
+      const { user, emit } = await mount(sortedOnly());
+      fireEvent.pointerEnter(paneRoot());
+      await emit(sortedOnly({ newIssues: sortedOnly().newIssues.map((i) => (i.id === "n2" ? { ...i, route: route({ label: "PR #91", url: "https://github.com/acme/widgets/pull/91" }) } : i)) }));
+      const old = within(report("n2")).getByRole("link", { name: /^View PR #90 for widgets#22 on GitHub\. It changed/ });
+      expect(old).toHaveAttribute("aria-disabled", "true");
+      expect(old).not.toHaveAttribute("href");
+      await user.unhover(paneRoot());
+      fireEvent.pointerLeave(paneRoot());
+      await settle();
+      expect(within(report("n2")).getByRole("link", { name: "View PR #91 for widgets#22 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/91");
+    });
+
+    it("folds a long group and opens it on request", async () => {
+      const many = Array.from({ length: 14 }, (_, k) =>
+        newIssue(`c${k}`, "acme/widgets", 100 + k, { title: `Closed ${k}`, disposition: "closed", reason: "closed", why: "Closed on GitHub.", github: { ...newIssue("x").github, state: "closed", closedAt: `2026-12-01T08:${String(k).padStart(2, "0")}:00Z` } }),
+      );
+      const { user } = await mount(handled({ newIssues: many, dismissedIssues: [] }));
+      const rowsIn = () => [...place(/^Closed on GitHub, 14 reports$/).querySelectorAll<HTMLElement>(".st-row")].map((r) => r.dataset.key);
+      expect(rowsIn()).toEqual(["c13", "c12", "c11", "c10", "c9", "c8", "c7", "c6", "c5", "c4"]);
+      expect(place(/^Closed on GitHub/)).toHaveTextContent("None with a merged PR");
+      await user.click(screen.getByRole("button", { name: "Show 4 earlier" }));
+      expect(rowsIn()).toHaveLength(14);
+      await user.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(rowsIn()).toHaveLength(10);
+    });
+
+    it("says what lands in Triage while the board has no reports", async () => {
+      await mount(handled({ newIssues: [], dismissedIssues: [] }));
+      expect(lead()).toHaveTextContent("0 to triageNo reports on the list");
+      expect(screen.getByText("Issues filed by workers or watchdogs land here for review.")).toBeInTheDocument();
+      expect(document.querySelector(".st-board")).toBeNull();
     });
 
     it("never puts Launch anyway in routed or closed context menus", async () => {
@@ -898,7 +980,7 @@ describe("Triage pane", () => {
       expect(goCard).toHaveBeenCalledWith("b7");
       await user.click(within(row("n9")).getByRole("button", { name: "Follow widgets#34 in flow run run-3 for epic widgets#100" }));
       expect(reveal).toHaveBeenCalledWith("runs");
-      await user.click(within(row("n10")).getByRole("button", { name: "Follow widgets#35 in the flow queue" }));
+      await user.click(within(row("n10")).getByRole("button", { name: "View queue: follow widgets#35 in the flow queue" }));
       expect(reveal).toHaveBeenCalledWith("flow");
     });
 

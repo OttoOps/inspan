@@ -10,6 +10,7 @@ export type MarkState =
   | "pause"
   | "idle"
   | "done"
+  | "closed"
   | "adv"
   | "pr-open"
   | "pr-queued"
@@ -53,6 +54,12 @@ const SHAPES: Record<MarkState, ReactNode> = {
   pause: <path d="M3.75 2v8M8.25 2v8" {...S} strokeWidth="2.4" {...round} />,
   idle: <circle cx="6" cy="6" r="4.4" {...S} strokeWidth="1.4" />,
   done: <path d="M1.5 6.5l3 3 6-7" {...S} strokeWidth="2" {...round} />,
+  closed: (
+    <g {...S} strokeWidth="1.4">
+      <circle cx="6" cy="6" r="4.6" />
+      <path d="M3.8 6h4.4" {...round} />
+    </g>
+  ),
   adv: <circle cx="6" cy="6" r="3" fill="currentColor" />,
   "pr-open": PR_BRANCH,
   "pr-queued": PR_BRANCH,

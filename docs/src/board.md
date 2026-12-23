@@ -928,8 +928,8 @@ GitHub, a status pill (such as `open`, `reopened`, `review status`,
 `unverified`, `unchecked`, `open PR`, `in progress`, `queued` or `closed`),
 a `Live` badge on reports that arrived during this session, its title, how
 long ago it was filed, the thread that filed it, and the reason behind its
-action. Routed and covered rows offer Follow work, View PR or Review status
-in place of routine duplicate launches, and confirmed closed rows never offer
+action. Routed and covered rows offer Follow work, View PR, View queue,
+Answer or Review status in place of routine duplicate launches, and confirmed closed rows never offer
 a launch action. A deliberate relaunch of an open issue whose prior coverage
 ended lives in [the inspector](#the-inspector) and requires a current open
 GitHub check and an explicit `owner/repo#n` target. Explicitly reviewed
@@ -4346,7 +4346,7 @@ worker or standalone pull request whose `issue` is that issue, best first:
 
 | `kind` | Means |
 |---|---|
-| `merged` | the worker's or standalone thread's pull request merged (`Fixed by PR #N`) |
+| `merged` | the worker's or standalone thread's pull request merged (`PR #N merged`) |
 | `pr` | the worker's or standalone thread's pull request (`PR #N open` while open or queued, `PR #N closed` when a standalone pull request closed unmerged, or `PR #N ended` when it is no longer tracked as open, according to `pr.state`) |
 | `worker` | the worker is still open and has no pull request yet |
 
@@ -4419,7 +4419,7 @@ the list, since its open-issue card asks about it. Showing the page reads only w
 `github` of its last read, or `unknown` if no read has run.
 
 A covered entry's row carries a badge for each worker in `coveredBy`, with a
-mark, a word and a color: Fixed by PR #N in green for `merged`, PR #N open in
+mark, a word and a color: PR #N merged in green for `merged`, PR #N open in
 blue for `pr`, and Running in its worker in blue for `worker`. Routed entries
 offer View PR or Follow work in place of Launch, entries with ended coverage
 or unverified reads offer Review status, and confirmed closed entries never
@@ -4438,9 +4438,27 @@ disposition, reason, route or action changes keeps its place, with its
 primary action turned off and drawn as it was until you move away, and the
 filter buttons and Show dismissed stay as they were until then too.
 
-When no reports need a decision, To triage says "Triage is clear." and offers
-quick links to Routed, Closed or Dismissed reports when any exist. When
-filtered, empty states and counts distinguish filtered matches from global
+When no reports need a decision, To triage lists where each report went
+instead of an empty page. The heading says "0 to triage" and how many reports
+need a second look, and the groups below each carry their count:
+
+| Group | Reports in it |
+|---|---|
+| Needs a second look | An open Needs you card asks about it, the ticket, worker or pull request that covers it needs you, is blocked or failed, its issue closed while work on it is still open, or GitHub no longer finds the issue or shows another one at its address |
+| Covered on the board | A pull request, worker, ticket, flow run or the Flow queue holds it, with that work's own state |
+| Dismissed here | Dismissed on this board, with Restore |
+| Closed on GitHub | Closed there, latest first. A merged pull request that covered it shows as "PR #N merged", and the heading counts those reports |
+
+Needs a second look comes first, in amber, and is left out when it is empty.
+A group of more than 11 shows its first 10 behind a "Show N earlier" button,
+except Needs a second look, which always shows every report. A closed report
+carries a neutral mark, since inspan does not know who closed the issue or
+whether it was fixed. A failed GitHub check moves no report: its row says when
+GitHub was last read, and the heading counts such reports as "not rechecked on
+GitHub". A row's title opens the report in [the inspector](#the-inspector).
+The list holds still under the pointer or focus as the other views do. On a
+board with no reports at all, Triage says what lands there and offers
+**Launch an issue**. When filtered, empty states and counts distinguish filtered matches from global
 totals. When dismissed entries exist and `counts.newIssues` is zero, the
 Finished search bar in Activity & Settled carries a Dismissed issues button
 that opens Triage on the dismissed list, and Show triage closes it again.
@@ -4588,7 +4606,9 @@ action rules:
 | Clean uncovered `triage` (`open`, `reopened`, `unchecked`) | Launch | starts a ticket for the report |
 | `triage` with `coverageEnded`, `coveredBy` evidence, `unverified` or stale check | Review status | opens the inspector; if GitHub confirms current open state and an explicit `owner/repo#n` target, the inspector offers an inline `Relaunch…` confirmation bound to the report and its verified GitHub issue identity, which stops if the issue closes or changes before dispatch |
 | `routed` (`pr`) or `closed` with a PR cover | View PR #N | the pull request on GitHub |
-| `routed` (`worker`, `ticket`, `card`, `run`, `queue`) | Follow work | the ticket in the inspector, worker thread in T3, Needs you card, Flow run or Flow queue |
+| `routed` (`worker`, `ticket`, `run`) | Follow work | the ticket in the inspector, worker thread in T3 or Flow run |
+| `routed` (`card`) | Answer | the Needs you card |
+| `routed` (`queue`) | View queue | the Flow queue |
 | `closed` without a PR or worker cover | *(none)* | Dismiss is the only row action; never offers Launch |
 
 A route with no link to follow shows its `label` as text. When the search

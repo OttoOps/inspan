@@ -1,0 +1,123 @@
+.st-lead .lead-h { display: inline-flex; align-items: center; gap: 7px; }
+.st-lead .lead-h .ico { color: var(--done); }
+.st-lead[data-look] .lead-h .ico,
+.st-lead[data-look] .lead-s b { color: var(--need); }
+.st-lead .lead-s b { font-weight: 600; }
+
+.st-board {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 880px);
+  align-content: start;
+  gap: 22px 32px;
+  min-width: 0;
+  min-height: 0;
+  padding-block: 2px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.st-board[data-split] { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.st-board > .st-place { grid-column: 1 / -1; }
+.st-col { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+
+.st-place { min-width: 0; }
+.st-place[data-place="look"] {
+  padding: 8px 12px 2px;
+  border: 1px solid var(--ochre-bd);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--ochre-bg) 42%, var(--surface));
+}
+.st-hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding: 0 6px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.st-hd h4 { margin: 0; color: var(--fg); font: 650 13px/18px var(--sans); }
+.st-n { color: var(--fg-2); font: 600 12.5px/18px var(--sans); }
+.st-note { margin-inline-start: auto; color: var(--fg-2); font: 450 12px/18px var(--sans); }
+
+.st-place ul { list-style: none; margin: 0; padding: 0; }
+.st-row {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 54px;
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--hairline);
+  cursor: pointer;
+}
+.st-row:last-child { border-bottom: 0; }
+.st-row:hover { background: var(--surface-hover); }
+.st-row[data-live] { background: color-mix(in srgb, var(--emerald-bg) 35%, transparent); }
+.st-row[data-left] .st-title { color: var(--fg-2); }
+
+.st-state { align-self: start; min-width: 0; padding-top: 2px; }
+.st-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.st-title {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: 500 13.5px/19px var(--sans);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.st-title:hover { text-decoration: underline; text-underline-offset: 2px; }
+.st-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+.st-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 10px;
+  min-width: 0;
+  color: var(--fg-2);
+  font: 450 12px/18px var(--sans);
+}
+.st-ref { font: 600 11.5px/18px var(--mono); }
+.st-ref a { color: inherit; }
+.st-ref a:hover { color: var(--fg); text-decoration: underline; }
+.st-thread { display: inline-flex; flex: 1 1 0; align-items: center; gap: 3px; min-width: 0; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-left { color: var(--fg-2); font: 500 12px/18px var(--sans); }
+.st-more { margin: 8px 6px 0; }
+
+.st-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  max-width: 620px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.st-start p { flex: 1 1 240px; margin: 0; color: var(--fg-2); font: 400 13.5px/19px var(--sans); }
+
+@container pane (max-width: 980px) {
+  .st-board[data-split] { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container pane (max-width: 640px) {
+  .st-board { gap: 16px; padding-bottom: 18px; }
+  .st-col { gap: 16px; }
+  .st-row { grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; padding-inline: 4px; }
+  .st-hd { padding-inline: 4px; }
+  .st-state { grid-column: 1; }
+  .st-main { grid-column: 1; }
+  .st-acts { grid-column: 2; grid-row: 1 / span 2; }
+  .st-place[data-place="closed"] .st-main { grid-column: 1 / -1; }
+  .st-start { padding: 14px; }
+  .solo-pane .ni-lead .st-lead[data-look] .lead-s { flex-basis: 100%; visibility: visible; }
+  .st-row .ni-btn, .st-more, .st-start .ni-btn { min-height: 44px; }
+}
+
+@media (pointer: coarse) {
+  .st-row .ni-btn, .st-more, .st-start .ni-btn { min-height: 44px; }
+}

@@ -93,7 +93,7 @@ describe("newGroups", () => {
 describe("coverage", () => {
   it("words each kind of cover", () => {
     expect(coverOf(cover())).toEqual({ mark: "pr-review", word: "PR #90 open", said: "PR #90 is open from widgets#22 PR 1/1" });
-    expect(coverOf(cover({ kind: "merged" }))?.word).toBe("Fixed by PR #90");
+    expect(coverOf(cover({ kind: "merged" }))?.word).toBe("PR #90 merged");
     expect(coverOf(cover({ kind: "worker", pr: null }))?.said).toBe("A worker is on it: widgets#22 PR 1/1 under widgets#22");
     expect(coverOf(cover({ kind: "pr", pr: null }))).toBeNull();
   });
@@ -166,17 +166,17 @@ describe("disposition and safe actions", () => {
     expect(statusOf(ended)).toEqual({ mark: "need", word: "review status" });
     expect(rowWhy(ended)).toBe(ended.why);
     expect(statusOf(routed())).toEqual({ mark: "pr-review", word: "open PR" });
-    expect(statusOf(closed)).toEqual({ mark: "done", word: "closed" });
+    expect(statusOf(closed)).toEqual({ mark: "closed", word: "closed" });
     expect(rowWhy({ ...ended, disposition: "dismissed", reason: "dismissed", dismissed: true })).toBeNull();
   });
 
-  it("routes each kind to View PR or Follow work", () => {
+  it("routes each kind to its PR, its work, its card or the queue", () => {
     expect(routeOf(routed())).toMatchObject({ kind: "pr", word: "View PR #90", said: "View PR #90 for widgets#23 on GitHub", href: "https://github.com/acme/widgets/pull/90" });
     expect(routeOf(routed({ kind: "worker", label: "widgets#23 PR 1/1", url: null }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 in worker widgets#23 PR 1/1", href: null, t3: "https://app.t3.codes/threads/p/w-9" });
     expect(routeOf(routed({ kind: "ticket", label: "widgets#20", url: null, thread: "th-20" }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 under ticket widgets#20", thread: "th-20" });
-    expect(routeOf(routed({ kind: "card", label: "widgets#23", url: null, id: "b7" }))).toMatchObject({ word: "Follow work", said: "Answer the card about widgets#23 in Needs you, card b7", id: "b7" });
+    expect(routeOf(routed({ kind: "card", label: "widgets#23", url: null, id: "b7" }))).toMatchObject({ word: "Answer", said: "Answer the card about widgets#23 in Needs you, card b7", id: "b7" });
     expect(routeOf(routed({ kind: "run", label: "epic widgets#100", url: null, link: null, thread: null, id: "run-3" }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 in flow run run-3 for epic widgets#100" });
-    expect(routeOf(routed({ kind: "queue", label: "Flow queue", url: null, link: null, thread: null }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 in the flow queue" });
+    expect(routeOf(routed({ kind: "queue", label: "Flow queue", url: null, link: null, thread: null }))).toMatchObject({ word: "View queue", said: "View queue: follow widgets#23 in the flow queue" });
     expect(routeOf(routed({ url: "javascript:alert(1)", link: "javascript:alert(1)" }))).toMatchObject({ href: null, t3: null });
     expect(routeOf(closed)).toBeNull();
     expect(evidenceRouteOf(closed)).toBeNull();

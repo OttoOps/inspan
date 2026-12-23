@@ -303,8 +303,10 @@ test("offers the dismissed list from Triage zero state and from Activity when tr
   await serveBoard(page, closedOnly);
   await page.goto("#issues");
   const p = pane(page, "newIssues");
-  await expect(p.getByText("No reports to triage.")).toBeVisible();
-  await p.locator(".ni-empty .ni-route").click();
+  await expect(p.locator(".st-lead")).toHaveText("0 to triageNone need a second look");
+  await expect(p.getByRole("region", { name: "Closed on GitHub, 1 report" }).locator(".st-row")).toHaveCount(1);
+  await expect(p.getByRole("region", { name: "Dismissed here, 1 report" }).getByRole("button", { name: /^Restore/ })).toBeVisible();
+  await p.getByRole("button", { name: "Show 1 dismissed issue" }).click();
   await expect(row(page, "n4")).toBeVisible();
 
   await page.goto("#activity");
@@ -1036,13 +1038,13 @@ test("a report waiting behind a hold on an empty list never covers the controls"
     await expect(more, `${width}px`).toBeVisible();
     const pill = (await more.boundingBox())!;
     expect(pill.x + pill.width, `${width}px`).toBeLessThanOrEqual(width);
-    const controls = await p.locator(".ni-seg-btn, .ni-flip, .lead-h, .ni-empty, .ni-empty button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+    const controls = await p.locator(".ni-seg-btn, .ni-flip, .lead-h, .ni-empty, .ni-empty button, .st-hd, .st-row .ni-btn").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
     expect(controls.filter((c) => c.left < pill.x + pill.width && c.right > pill.x && c.top < pill.y + pill.height && c.bottom > pill.y), `${width}px`).toEqual([]);
   }
 });
 
 const missedTaps = (p: Locator) =>
-  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .ni-more:not([data-off]), .nf-btn, .nf-icon, .nf-mini, .ni-empty button").evaluateAll(async (els) => {
+  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .ni-more:not([data-off]), .nf-btn, .nf-icon, .nf-mini, .ni-empty button, .st-row .ni-btn").evaluateAll(async (els) => {
     const settling = document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime));
     await Promise.allSettled(settling.map((a) => a.finished));
     return els

@@ -33,6 +33,7 @@ export function TriageLead({
   room,
   showRoom = false,
   onLane,
+  clear,
   right,
 }: {
   groups: readonly NewGroup[];
@@ -43,6 +44,7 @@ export function TriageLead({
   room?: LaunchRoom | null;
   showRoom?: boolean;
   onLane: (to: LaneTo, calm: boolean) => void;
+  clear?: ReactNode;
   right?: ReactNode;
 }) {
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
@@ -61,11 +63,13 @@ export function TriageLead({
   const lastAge = last ? age((last.dismissed ? last.dismissedAt : last.at) ?? "", now) : "";
   const oldest = times.length ? age(new Date(Math.min(...times)).toISOString(), now) : "";
 
-  if (!n && !right) return null;
+  if (!n && !clear && !right) return null;
 
   return (
     <div className="ni-lead">
-      {n > 0 ? (
+      {clear ? (
+        <div className="ni-lead-main">{clear}</div>
+      ) : n > 0 ? (
         <div className="ni-lead-main">
           <Lead
             tone={tone}

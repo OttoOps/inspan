@@ -46,7 +46,7 @@ import { ThreadLink } from "./NeedsYou";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { useAttention } from "./attention";
-import { isBoardVirgin, offlineStamp } from "./calm";
+import { offlineStamp } from "./calm";
 import {
   actKey,
   coverHref,
@@ -101,6 +101,8 @@ import {
   type SeverityInfo,
 } from "./triageJudge";
 import { TriageLead, type LaneTo } from "./TriageLead";
+import { SortedLead, SortedTriage, TriageStart } from "./SortedTriage";
+import { sortedReports } from "./sortedTriage";
 import "./newIssues.css";
 
 function storedBy(): NewBy | null {
@@ -819,6 +821,10 @@ interface ShownGroup {
 interface Held {
   key: string;
   groups: NewGroup[];
+  open: readonly NewIssueView[];
+  dismissed: readonly NewIssueView[];
+  tickets: readonly Ticket[];
+  cards: readonly PlacedCard[];
   counts: Record<NewShow, number>;
   globalCounts: Record<NewShow, number>;
   frozen: ReadonlyMap<string, FrozenRow>;
@@ -1001,9 +1007,13 @@ export function NewIssues() {
   const snap = (): Held => ({
     key: shapeKey,
     groups,
+    open,
+    dismissed: gone,
+    tickets,
+    cards,
     counts,
     globalCounts,
-    frozen: new Map(groups.flatMap((g) => g.rows.map((i) => [i.id, freezeRow(i)] as const))),
+    frozen: new Map((groups.length ? groups.flatMap((g) => g.rows) : open).map((i) => [i.id, freezeRow(i)] as const)),
     flip: gone.length > 0 || dismissed,
     gone: gone.length,
     at: now,
@@ -1564,9 +1574,7 @@ export function NewIssues() {
   useGlide({ root: pane, rows: ".ni-row[data-key]", signature: `${shapeKey}|${shown.map((g) => `${g.id}:${g.rows.map((r) => r.i.id).join()}`).join("|")}`, paused: holding || regrouped });
   const offline = useBoard((s) => s.connection !== "live");
   const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
-  const flowData = useBoard((s) => s.flow.data);
   const composer = useOptionalComposer();
-  const reveal = useRevealPane();
   const clearFilter = useClearFilterAction();
 
   if (!board) return <p className="pane-note">Loading the board.</p>;
@@ -1713,8 +1721,19 @@ export function NewIssues() {
         : `No ${word} reports.`;
 
   const clearShortcuts = !dismissed && show === "triage" && !filter.on && !shown.some((g) => g.rows.length);
-  const virgin = isBoardVirgin(board, flowData);
-  const hasSortedHistory = globalCounts.routed > 0 || globalCounts.closed > 0 || gone.length > 0 || !virgin;
+  const reports = clearShortcuts ? sortedReports(hold.open, hold.dismissed, hold.tickets, hold.cards) : null;
+  const listed = !!reports && (["look", "covered", "closed", "dismissed"] as const).some((p) => reports[p].length > 0);
+  const leftWord = (i: NewIssueView): string | null => {
+    if (i.dismissed) return goneById.has(i.id) ? null : "Restored";
+    const cur = openById.get(i.id);
+    if (cur) return cur.disposition === "triage" ? "Back to triage" : null;
+    return goneById.has(i.id) ? "Dismissed" : "Left the list";
+  };
+  const frozenRoute = (i: NewIssueView): RouteShape | null => {
+    const was = hold.frozen.get(i.id)?.route ?? null;
+    const cur = openById.get(i.id);
+    return isHeld && was && cur && (cur.disposition !== i.disposition || JSON.stringify(shapeFor(cur)) !== JSON.stringify(was)) ? was : null;
+  };
 
   const activeItem = resolvedActive?.i ?? null;
   lately.current = { active: activeItem?.id ?? null, visible: new Set(visibleRows.map((r) => r.id)) };
@@ -1820,7 +1839,7 @@ export function NewIssues() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} now={now} room={room} showRoom={narrow && !activeItem} onLane={toLane} right={topControls} />
+      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} now={now} room={room} showRoom={narrow && !activeItem} onLane={toLane} clear={reports ? <SortedLead reports={reports} /> : null} right={topControls} />
       {hasBars || heldBarsH.current > 0 ? (
         <div ref={barsRef} className="ni-bars">
           {scopeLine ? (
@@ -2146,50 +2165,10 @@ export function NewIssues() {
           title={empty}
           action={clearFilter}
         />
-      ) : clearShortcuts ? (
-        <CalmPlate
-          kind={hasSortedHistory ? "clear" : "empty"}
-          size="compact"
-          icon="newIssues"
-          className="ni-empty"
-          title={empty}
-          titleData={{ "data-sorted": hasSortedHistory ? "" : undefined }}
-          detail={
-            hasSortedHistory
-              ? board.capacity?.activeRunningWorkers
-                ? `${board.capacity.activeRunningWorkers} running on Dispatch.`
-                : undefined
-              : "Issues filed by workers or watchdogs land here for review."
-          }
-          action={
-            !hasSortedHistory && composer
-              ? { label: "Launch an issue", onClick: (el) => composer.show("launch", el) }
-              : hasSortedHistory && (board.openTickets > 0 || board.cards.length > 0)
-                ? { label: "Open Dispatch", onClick: () => reveal("needs") }
-                : null
-          }
-          secondary={
-            globalCounts.routed || globalCounts.closed || gone.length ? (
-              <>
-                {globalCounts.routed ? (
-                  <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("routed")}>
-                    Routed <span className="num">{globalCounts.routed}</span>
-                  </button>
-                ) : null}
-                {globalCounts.closed ? (
-                  <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("closed")}>
-                    Closed <span className="num">{globalCounts.closed}</span>
-                  </button>
-                ) : null}
-                {gone.length ? (
-                  <button type="button" className="ni-btn ni-route" data-quiet="" aria-label={`Show ${plural(gone.length, "dismissed issue")}`} onClick={() => flip(true)}>
-                    Dismissed issues <span className="num">{gone.length}</span>
-                  </button>
-                ) : null}
-              </>
-            ) : null
-          }
-        />
+      ) : reports && listed ? (
+        <SortedTriage reports={reports} live={{ now, busy, liveIds, leftWord, frozen: frozenRoute, onAct: act, onInspect: openInspect }} />
+      ) : reports ? (
+        <TriageStart onLaunch={composer ? (from) => composer.show("launch", from) : null} />
       ) : (
         <CalmPlate
           kind="empty"
