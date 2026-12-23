@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0](https://github.com/OttoOps/inspan/compare/v1.16.0...v1.17.0) - 2026-12-23
+
+### Added
+
+- read Jira through a bound MCP upstream
+
+### Fixed
+
+- drop agent requests for an upstream site
+- check the site before naming a moved ticket
+- report a sign-in that forbids a Jira tool
+
+### Other
+
+- record Jira reads through an upstream
+
 ## [1.16.0](https://github.com/OttoOps/inspan/compare/v1.15.0...v1.16.0) - 2026-12-23
 
 ### Added
