@@ -58,10 +58,13 @@ binary to prepare the matching runtime beside the existing one. It checks
 the selected model, server, platform and worker files, reuses compatible
 weights and checks for changes before switching. An incompatible model or
 missing artifact stops the update. With no active model it skips this step.
+Going back to an older release that has no such step skips it too. Repair
+the runtime there if Local doesn't start.
 
 - **Local was running.** The new worker must answer a local test decision.
   A failed check restores the previous runtime and Inspan executable.
-  Stopping Local before it answers leaves the check for its next start.
+  Stopping Local before it answers leaves the check for its next start, and
+  so does another worker that still holds the installation.
 - **Local was stopped.** It stays stopped. The first requested start checks
   the new worker. Keep `inspan.old` until that succeeds. Finish the check
   before changing models or installing another Inspan release. Removing

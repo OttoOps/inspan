@@ -2179,8 +2179,9 @@ than these figures, and inspan doesn't check it on a Mac.
 - **Downgrades.** To return to an Inspan release that uses Sidepull 0.5.0,
   first select an installed Gemma model. Remove `preparedActivity` and `server`
   from `decisions.unridden` even if they hold their defaults. Older versions
-  reject those keys. After switching versions, run **Repair runtime** in
-  Settings so the older release provisions its Python runtime.
+  reject those keys. An older release that can't prepare the runtime itself
+  installs without that step. After switching versions, run **Repair
+  runtime** in Settings so the older release provisions its Python runtime.
 - **Active model.** You can install all three models. The first becomes
   active. Installing another keeps the current selection while it is usable.
   `PUT /api/settings/unridden/active` switches it. If the active model's file is gone, changed or behind a newer pin, no model is

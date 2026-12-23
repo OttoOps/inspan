@@ -2035,7 +2035,11 @@ async fn pause_for_pair(o: &Opts, id: &str, progress: Option<&Reporter>, want: &
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            MayRestart::Cancel => bail!("Local update cancelled"),
+            MayRestart::Cancel => {
+                let p = progress.filter(|p| p.automatic()).context("Local update cancelled")?;
+                turned_off(o, p, want)?;
+                return Ok(false);
+            }
         }
     }
 }
@@ -2083,10 +2087,15 @@ async fn may_restart(o: &Opts, automatic: Option<&Reporter>, want: &Version) -> 
     if quiet_to_restart(o.port, p, want).await? {
         return Ok(true);
     }
+    turned_off(o, p, want)?;
+    Ok(false)
+}
+
+fn turned_off(o: &Opts, automatic: &Reporter, want: &Version) -> Result<()> {
     auto_update::forget(&o.state_dir, want)?;
     println!("Automatic updates were turned off; nothing was installed.");
-    p.cancel("automatic updates were turned off");
-    Ok(false)
+    automatic.cancel("automatic updates were turned off");
+    Ok(())
 }
 
 fn leave_unverified(o: &Opts, automatic: &Reporter, want: &Version, why: &str) -> Result<()> {
@@ -2327,7 +2336,14 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     {
         return Ok(());
     }
-    let handoff = if local {
+    let handoff = if local && want < current && !pair::can_stage(&new).await? {
+        pair::clear_for_downgrade(&o.state_dir)?;
+        println!(
+            "inspan {want} is too old to prepare Local before the switch. If Local does not start on it, \
+             choose Repair runtime in Settings. Your models stay in place."
+        );
+        None
+    } else if local {
         if let Some(p) = progress {
             p.note("Preparing the matching Sidepull worker. Your current model stays available.");
             p.stage(UpdateStage::Downloading, &want);
@@ -2700,6 +2716,35 @@ pub async fn launch_detached(job: &UpdateJob) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_automatic_update_called_off_while_local_starts_is_not_an_attempt() {
+        let state = tempfile::tempdir().unwrap();
+        let called_off = || async { axum::Json(serde_json::json!({ "answer": "cancel" })) };
+        let app = axum::Router::new().route("/update/pair", axum::routing::post(called_off));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let o = Opts {
+            check: false,
+            tag: None,
+            port,
+            restart: true,
+            state_dir: state.path().to_path_buf(),
+            progress: None,
+            strict_provenance: true,
+        };
+        let want = Version::parse("9.9.9").unwrap();
+        let mut p = crate::board_update::UpdateProgress::new(UpdateStage::Restarting, None);
+        p.automatic = true;
+        crate::board_update::write_progress(state.path(), &p).unwrap();
+        auto_update::mark_tried(state.path(), &want).unwrap();
+        let reporter = Reporter::new(state.path().to_path_buf(), p.id.clone());
+        assert!(!pause_for_pair(&o, "handoff", Some(&reporter), &want).await.unwrap());
+        let ended = crate::board_update::read_progress(state.path()).unwrap();
+        assert_eq!(ended.stage, UpdateStage::Cancelled);
+        assert!(!auto_update::was_tried(state.path(), &want).unwrap());
+    }
 
     #[test]
     fn archives_are_named_like_the_release_workflow_names_them() {

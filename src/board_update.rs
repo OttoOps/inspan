@@ -94,7 +94,7 @@ pub struct UpdateRefused {
 }
 
 impl UpdateProgress {
-    fn new(stage: UpdateStage, to: Option<String>) -> UpdateProgress {
+    pub(crate) fn new(stage: UpdateStage, to: Option<String>) -> UpdateProgress {
         UpdateProgress {
             id: crate::board::random_id(),
             stage,

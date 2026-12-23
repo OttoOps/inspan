@@ -120,7 +120,7 @@ fn child_wrote(dir: &Path, stage: UpdateStage, error: Option<&str>) {
     write_progress(dir, &p).unwrap();
 }
 
-fn progress_at(stage: UpdateStage, at: jiff::Timestamp, error: Option<&str>) -> UpdateProgress {
+pub(crate) fn progress_at(stage: UpdateStage, at: jiff::Timestamp, error: Option<&str>) -> UpdateProgress {
     UpdateProgress {
         id: "earlier".into(),
         stage,

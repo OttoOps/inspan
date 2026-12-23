@@ -2270,6 +2270,35 @@ async fn a_deferred_start_blocked_by_another_worker_keeps_the_new_pair() {
 }
 
 #[tokio::test]
+async fn a_restart_while_another_worker_runs_keeps_the_new_pair() {
+    for active in [true, false] {
+        let l = Local::new(UnriddenRunConfig::default()).await;
+        let next = paired_target(&l, active, false).await;
+        let lease = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(l.f.root().join(".worker.inspan-lock"))
+            .unwrap();
+        lease.lock().unwrap();
+        next.resume_pair().await.unwrap();
+        assert_eq!(pair(&l.f)["phase"], "deferred", "active: {active}");
+        let restarted = paired_host(&l.f);
+        restarted.resume_pair().await.unwrap();
+        assert_eq!(pair(&l.f)["phase"], "deferred", "active: {active}");
+        lease.unlock().unwrap();
+        starts_healthy(&l, &restarted).await;
+    }
+}
+
+#[tokio::test]
+async fn the_health_check_waits_as_long_as_local_may_take_to_start() {
+    let l = Local::new(UnriddenRunConfig { startup_timeout_secs: 900, ..Default::default() }).await;
+    paired_target(&l, true, false).await;
+    assert_eq!(pair(&l.f)["healthTimeoutSecs"], 900 + 30 + 60);
+}
+
+#[tokio::test]
 async fn another_release_drops_an_update_it_cannot_finish() {
     let l = Local::new(UnriddenRunConfig::default()).await;
     let next = paired_target(&l, false, false).await;
@@ -2305,5 +2334,41 @@ async fn an_update_waiting_for_local_to_start_keeps_the_service_answering() {
     let (_, answer) = b.send("POST", "/update/pair", Some(json!({ "id": id }))).await;
     assert_eq!(answer["answer"], "go");
     assert!(drain.admit().is_none());
+    b.f.manager.shutdown_worker().await;
+}
+
+async fn set_auto_update(f: &Fixture, on: bool) {
+    let wf = &f.h.app.wf;
+    let file = f.h.dir.path().join("inspan-config.json");
+    let config = json!({ "decisions": wf.config().decisions, "autoUpdate": on });
+    std::fs::write(&file, config.to_string()).unwrap();
+    wf.set_config_path(file);
+    wf.reload_config().await.unwrap();
+}
+
+#[tokio::test]
+async fn turning_automatic_updates_off_while_local_starts_calls_the_update_off() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    set_auto_update(&l.f, true).await;
+    paired_target(&l, false, false).await;
+    let id = edit_pair(&l.f, json!({ "previous": env!("CARGO_PKG_VERSION") }))["id"].clone();
+    control(&l.f, json!({ "startupMs": 60_000 }));
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    let state = l.f.h.dir.path().to_path_buf();
+    crate::board_update::with_updater(&l.f.h, state.clone(), Default::default());
+    let updating = std::fs::File::create(state.join("update.lock")).unwrap();
+    updating.lock().unwrap();
+    let waiting = inspan::board_update::UpdateStage::Waiting;
+    let mut progress = crate::board_update::progress_at(waiting, jiff::Timestamp::now(), None);
+    progress.automatic = true;
+    inspan::board_update::write_progress(&state, &progress).unwrap();
+    let b = Board::on(l.f).await;
+    let (_, answer) = b.send("POST", "/update/pair", Some(json!({ "id": id }))).await;
+    assert_eq!(answer["answer"], "wait");
+    assert!(b.f.h.app.drain.hold_if_quiet());
+    set_auto_update(&b.f, false).await;
+    let (_, answer) = b.send("POST", "/update/pair", Some(json!({ "id": id }))).await;
+    assert_eq!(answer["answer"], "cancel");
+    assert!(b.f.h.app.drain.admit().is_some(), "calls run again once the update is called off");
     b.f.manager.shutdown_worker().await;
 }
