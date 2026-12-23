@@ -45,6 +45,7 @@
 .nc-jump-kind[data-tone="fail"] { color: var(--fail); }
 .nc-jump-about { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .nc-jump-target[data-with] { color: var(--fg-2); font-size: 13px; font-weight: 500; }
+.nc-jump-target[data-exception] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nc-jump-age, .nc-jump-gone, .nc-jump > .ico { color: var(--fg-2); font-size: 13px; font-weight: 500; }
 .nc-jump-gone { grid-template-columns: 1fr; }
 .nc-jump > .ico { transform: rotate(-90deg); }
@@ -617,6 +618,10 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .nc-issue .nc-repo { margin-inline-start: 4px; }
 .nc[data-brief] .nc-target { line-height: 19px; }
 .nc-list:has(.nc[data-brief]) > .nc-item { align-self: stretch; }
+.nc[data-kind="exception"] .nc-target {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.nc[data-kind="exception"] .dc-top { flex-wrap: wrap; }
 .nc[data-brief] .nc-btn.nc-answer { background: color-mix(in srgb, var(--fg) 9%, var(--surface-2)); color: var(--fg); border-color: color-mix(in srgb, var(--fg) 50%, var(--surface-2)); }
 .nc[data-brief] .nc-btn:is([data-answer="merge"], [data-answer="hold"], [data-answer="retry"]) .nc-opt-text::first-letter { text-transform: uppercase; }
 .nc[data-brief] .nc-btn.nc-answer:hover { color: var(--surface); background: var(--fg); border-color: var(--fg); }

@@ -4,6 +4,34 @@ import type { ExceptionCard } from "../api/generated/ExceptionCard";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardStore } from "../store/react";
 
+export function exceptionAction({ scope }: ExceptionCard) {
+  return scope.kind === "githubPush" ? `Push ${scope.branch} as @${scope.login}?` : scope.action;
+}
+
+export function ReviewException({ request, disabled, onReview, inspector = false }: {
+  request: ExceptionCard;
+  disabled: boolean;
+  onReview: (from: HTMLButtonElement) => void;
+  inspector?: boolean;
+}) {
+  const choices = request.scope.kind === "githubPush" ? "Push once or deny" : "Approve once or deny";
+  return (
+    <button
+      type="button"
+      className={inspector ? "insp-ans" : "nc-btn nc-answer"}
+      disabled={disabled}
+      data-meaning=""
+      aria-label="Review exception"
+      aria-description={choices}
+      aria-haspopup="dialog"
+      onClick={(e) => onReview(e.currentTarget)}
+    >
+      <span className="nc-opt-text">Review exception</span>
+      <span className={inspector ? "insp-ans-sub" : "nc-meaning"}>{choices}</span>
+    </button>
+  );
+}
+
 interface Props {
   card: PlacedCard;
   request: ExceptionCard;
@@ -74,6 +102,9 @@ export function ExceptionDecision({ card, request, now, blocked }: Props) {
           ? "Inspan checks the default branch before pushing. Git locks only the branch tip. Keep branch protection on. See Activity for the result. The agent gets no account access."
           : "Only the requesting thread can claim this decision, once within one hour. It gets no account access. The usual rules still apply to every other action."}
       </p>
+      {!result && !busy ? (
+        <p className="nc-dlg-meta">Deny closes the request and asks the thread to follow the usual rules. Close leaves it pending.</p>
+      ) : null}
       <div className="nc-exception-choices">
         <button type="button" className="nc-btn nc-quiet" disabled={disabled} onClick={() => void decide("deny")}>Deny</button>
         <button type="button" className="nc-btn nc-answer" disabled={disabled || !!unavailable()} onClick={() => void decide(push ? "push" : "approve")}>

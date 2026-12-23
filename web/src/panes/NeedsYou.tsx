@@ -23,6 +23,7 @@ import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
+import { exceptionAction, ReviewException } from "./ExceptionDecision";
 import { BottleneckBadge } from "./BottleneckBadge";
 import { prIdentity, prVerdict } from "./prs";
 import { ticketsOf } from "./tickets";
@@ -82,6 +83,12 @@ type Slot = { key: string; card: PlacedCard; stale: boolean } | { key: string; g
 
 const quote = (s: string) => `“${s}”`;
 
+const fullMessageLabel = (card: PlacedCard) => card.exception ? "Review exception" : "Full message";
+
+function previewTarget(card: PlacedCard, text: string) {
+  return card.exception?.scope.kind === "process" ? text.replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/gi, "$1…") : text;
+}
+
 export interface TileText {
   heading: string;
   lead: string;
@@ -91,9 +98,8 @@ export interface TileText {
 
 export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
   if (card.exception) {
-    const scope = card.exception.scope;
-    const action = scope.kind === "githubPush" ? `Push ${scope.branch} as @${scope.login}?` : scope.action;
-    return { heading: "One-time exception", lead: action, rest: scope.reason, said: action };
+    const action = exceptionAction(card.exception);
+    return { heading: "One-time exception", lead: action, rest: card.exception.scope.reason, said: action };
   }
   const loose = looseTileSummary(card);
   if (loose) {
@@ -636,8 +642,10 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
   const sense = useSense();
   const sensed = sense?.asks[card.id];
   const reviewing = card.kind === "gate" && /\bopen review findings?\b/i.test(card.text);
-  const known = tileKind(card) ?? (isMergeGate(card) ? "Merge" : sensed ? ASK_VERB[sensed] : reviewing ? "Review" : card.options.length > 1 ? "Choose" : "Reply");
-  const about = tileText(card, parseAsk(card, true), title).heading;
+  const known = card.exception
+    ? "Review exception"
+    : tileKind(card) ?? (isMergeGate(card) ? "Merge" : sensed ? ASK_VERB[sensed] : reviewing ? "Review" : card.options.length > 1 ? "Choose" : "Reply");
+  const about = card.exception ? exceptionAction(card.exception) : tileText(card, parseAsk(card, true), title).heading;
   const target = decision.target ?? `Check target · ${card.label || card.id}`;
   const glance = useGlance();
   const tree = useBoard((s) => (glance ? null : s.board?.tree));
@@ -661,8 +669,8 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
           <TaskTitle text={plain(about)} />
         </span>
       ) : null}
-      <span className="nc-jump-target" data-with={about ? "" : undefined} aria-hidden="true">
-        {about && decision.sure ? target.replace(/^issue /, "") : target}
+      <span className="nc-jump-target" data-with={about ? "" : undefined} data-exception={card.exception ? "" : undefined} aria-hidden="true">
+        {card.exception ? previewTarget(card, target) : about && decision.sure ? target.replace(/^issue /, "") : target}
       </span>
       <span className="nc-jump-age num">{age(card.at, now)}</span>
       <Icon name="chevron" small />
@@ -1211,6 +1219,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
   const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${card.id}` : `${send.kind === "discuss" ? "question" : "reply"} ${quote(send.text)} to ${card.id}`;
 
+  const fullLabel = fullMessageLabel(card);
   const items: MenuItem[] = [
     ...over.map((o): MenuItem =>
       opensThread(card, o) && link
@@ -1218,7 +1227,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         : { key: `opt:${o}`, label: o, icon: "reply", aria: `${o}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
     ),
     ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: runAria(card.run, card.label), disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun(runTarget(card.run), from, runOpts(card)) }] : []),
-    { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
+    { key: "full", label: fullLabel, icon: "message", aria: `${fullLabel} for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
     ...(link ? [{ key: "thread", label: threadText, icon: "open" as const, aria: threadName, href: link }] : []),
     ...(replyable(card) ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
@@ -1228,12 +1237,12 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     ...(dismissable(card) ? [{ key: "dismiss", label: "Dismiss", icon: "dismiss" as const, aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") }] : []),
   ];
 
-  const board = useBoard((s) => (glance ? null : s.board?.tree));
+  const board = useBoard((s) => (glance && !card.exception ? null : s.board?.tree));
   const facts = useMemo(() => (board ? factsOf(card, decision.url, board) : null), [board, card, decision.url]);
-  const brief = !glance && !!heading && decision.sure && !card.exception && !card.loosePr && !card.escalation;
+  const brief = !!card.exception || (!glance && !!heading && decision.sure && !card.loosePr && !card.escalation);
   const shortTools = brief && !bottleneck;
   const phoneTools = useContext(PhoneTabsContext) && shortTools;
-  const source = brief && !stale && review && review.href !== link && !decision.change && decision.target
+  const source = brief && !card.exception && !stale && review && review.href !== link && !decision.change && decision.target
     ? decisionSource(card.text, review, decision.target) : null;
   const proof = brief && !parked;
   const context = brief && decision.target ? decisionNote(card, ask, decision.target, evidence) : evidence;
@@ -1250,7 +1259,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
   const parent = brief && tkey?.repo && typeof card.repo === "string"
     && decision.parentIssue === `${card.repo}${tkey.num}` && card.repo.split("/").at(-1) === tkey.repo;
-  const subject = !request || heading ? (
+  const subject = card.exception ? (
+    <span className="nc-title nc-open" title={lead} dir="auto">{lead}</span>
+  ) : !request || heading ? (
     <RefTab.Provider value={-1}>
       <span className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={brief ? undefined : openDetails}>
         {cut ? <span className="sr">{lead.slice(0, cut)}</span> : null}
@@ -1286,7 +1297,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       ) : null}
       <p className="nc-top nc-open" onClick={openDetails}>
         {reviewPrompt ? <span className="nc-title">{reviewPrompt.question}</span> : brief ? subject : null}
-        {parent && tkey ? (
+        {card.exception ? null : parent && tkey ? (
           <span className="nc-key nc-issue" title={decision.parentIssue ?? undefined}>
             Issue <span className="nc-repo">{tkey.repo}</span><span className="nc-num num">{tkey.num}</span>
           </span>
@@ -1315,7 +1326,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       </p>
       <p className="nc-line nc-open" data-fit-keep="" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
         <span className="nc-target-in">
-          <span className="nc-target" data-sure={decision.sure ? undefined : "false"}>
+          <span className="nc-target" data-sure={decision.sure ? undefined : "false"} title={card.exception ? decision.target ?? undefined : undefined}>
             {request ? (
               <RefTab.Provider value={-1}>
                 <span className="nc-request" title={plain(card.text)}><RefText text={request} /></span>
@@ -1335,7 +1346,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               ) : decision.target && decision.change ? (
                 <span className="nc-pr">{decision.target}</span>
               ) : (
-                decision.target
+                decision.target && previewTarget(card, decision.target)
               )}
               {request && decision.sure ? null : decision.post}
             </span>
@@ -1349,14 +1360,14 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               </span>
             ) : null}
           </span>
-          {proof ? (
+          {proof && !card.exception ? (
             <RefTab.Provider value={-1}>
               <span className="nc-q nc-open" data-head={head ? "" : undefined} data-input={primary ? "" : undefined} title={note ? plain(card.text) : undefined}>
                 {note ? <RefText text={note} /> : null}
               </span>
             </RefTab.Provider>
           ) : null}
-          {facts && (verdict || card.exception) ? <Checks checks={facts.checks} /> : null}
+          {verdict && facts ? <Checks checks={facts.checks} /> : null}
         </span>
       </p>
       {waiting && send ? (
@@ -1392,9 +1403,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         <div className="nc-act" data-compare={reviewPrompt ? "" : undefined} data-fit-keep="" ref={actBox}>
           {card.exception ? (
             <span className="nc-opts">
-              <button type="button" className="nc-btn nc-answer" disabled={stale} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
-                <span className="nc-opt-text">Review exception</span>
-              </button>
+              <ReviewException request={card.exception} disabled={stale} onReview={(from) => openFull(card, from)} />
             </span>
           ) : options.length || primary || showDismiss ? (
             <span className="nc-opts">
@@ -1600,7 +1609,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ) : null}
         {group ? <CauseLine group={group} /> : null}
         <span className="nc-quick" data-short={shortTools ? "" : undefined}>
-          {behind && brief ? <BehindLine behind={behind} broken={isFail(card)} /> : null}
+          {behind && brief && !card.exception ? <BehindLine behind={behind} broken={isFail(card)} /> : null}
           <IconButton icon="message" label={phoneTools ? "Read" : "Full message"} name={phoneTools ? "Read full message" : "Open full message"} className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {link ? (
             <IconTip<HTMLAnchorElement> icon="open" label={shortTools ? "Thread" : threadText} name={threadName} tip={threadText} className="nc-btn nc-quiet nc-thr" render={({ "aria-label": aria, ...t }) => <ThreadLink {...t} href={link} label={aria} />} />
@@ -2150,6 +2159,7 @@ export function NeedsYou() {
     const send = sends.find((x) => x.id === card.id && x.inst === cardInstance(card)) ?? null;
     const waiting = send !== null && send.phase !== "failed";
     const acts = tileActs.get(key)?.current;
+    const fullLabel = fullMessageLabel(card);
     const inspectItem = { id: "inspect", label: "Inspect", name: `Inspect card ${name}`, run: () => inspect({ kind: "card", key: card.id }, row) };
     if (waiting) return { label: `Actions for card ${name}`, items: [ctlItem(row, ".nc-undo", "Undo", "undo"), "sep", inspectItem] };
     const opts = [...row.querySelectorAll<HTMLElement>(".nc-opts button[data-opt]")].map((b) => ctlItem(row, `.nc-opts button[data-opt="${b.dataset.opt}"]`, undefined, `opt:${b.dataset.opt}`));
@@ -2168,7 +2178,7 @@ export function NeedsYou() {
         "sep",
         inspectItem,
         thread && ticketGo && t && !t.done ? { id: "tickets", label: "Show in Tickets", name: `Show ${who} in Tickets, card ${card.id}`, run: () => ticketGo(thread, who, "issues") } : null,
-        { id: "full", label: "Full message", name: `Full message for ${name}`, run: () => openFull(card, row) },
+        { id: "full", label: fullLabel, name: `${fullLabel} for ${name}`, run: () => openFull(card, row) },
         review ? { id: "review", label: review.text, name: `${review.text} for ${name}`, href: review.href } : null,
         link ? { id: "thread", label: "Open thread", name: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link, thread: true } : null,
       ],

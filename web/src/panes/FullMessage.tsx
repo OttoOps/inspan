@@ -383,7 +383,12 @@ function FullMessage({
   const nothingMore = bare && thread.state !== "loading";
 
   const isSplit = !card.exception && hasDetails && msg.state !== "error" && !bare;
-  const showTools = !card.exception && (canReply || canDiscuss || (!!link && !options.some((o) => opensThread(card, o))));
+  const threadLink = link && !options.some((o) => opensThread(card, o)) ? (
+    <ThreadLink href={link} label={`Open the thread for ${name}`} className="nc-btn nc-quiet fm-tool">
+      <Icon name="open" small />
+      {card.worker ? `Open ${card.worker.label}` : "Open the thread"}
+    </ThreadLink>
+  ) : null;
   const verdictTone = isFail(card) ? "fail" : tone === "report" ? "report" : "need";
   const displayHeadline =
     card.exception?.scope.kind === "githubPush"
@@ -523,6 +528,7 @@ function FullMessage({
             {card.exception ? (
               <div className="fm-dock fm-dock-exc">
                 <ExceptionDecision key={card.exception.request} card={card} request={card.exception} blocked={blocked !== null} now={now} />
+                {threadLink ? <div className="fm-tool-row">{threadLink}</div> : null}
               </div>
             ) : (
               <aside className="fm-dock" data-tone={verdictTone} data-ready={facts.verdict.ready ? "" : undefined}>
@@ -663,7 +669,7 @@ function FullMessage({
                   </div>
                 ) : null}
 
-                {showTools ? (
+                {canReply || canDiscuss || threadLink ? (
                   <div className="fm-tool-row">
                     {canReply ? (
                       <button type="button" className="nc-btn nc-quiet fm-tool" aria-label={`Reply in your own words to ${name}`} onClick={() => onWrite("reply")}>
@@ -677,12 +683,7 @@ function FullMessage({
                         {draft && store.draftMode(key) === "discuss" ? "Finish your question" : "Ask first"}
                       </button>
                     ) : null}
-                    {link && !options.some((o) => opensThread(card, o)) ? (
-                      <ThreadLink href={link} label={`Open the thread for ${name}`} className="nc-btn nc-quiet fm-tool">
-                        <Icon name="open" small />
-                        {card.worker ? `Open ${card.worker.label}` : "Open the thread"}
-                      </ThreadLink>
-                    ) : null}
+                    {threadLink}
                   </div>
                 ) : null}
               </aside>

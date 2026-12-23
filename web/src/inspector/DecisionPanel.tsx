@@ -9,6 +9,7 @@ import { IconButton } from "../layout/IconButton";
 import { useAnswerDetail, useAnswerWhy } from "../panes/AnswerDetail";
 import { BehindLine, Checks, FateGlyph, VerdictMark } from "../panes/Decision";
 import { behindOf, factsOf, fateOf } from "../panes/decisionFacts";
+import { exceptionAction, ReviewException } from "../panes/ExceptionDecision";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { useInspector } from "../panes/inspect";
 import {
@@ -98,7 +99,7 @@ export function FullMsgBtn({ c }: { c: PlacedCard }) {
   const live = useBoard((s) => !!s.board?.cards.some((x) => cardKey(x) === key));
   const gone = useContext(GoneContext);
   const refuse = useContext(RefuseContext);
-  if (!live && !refuse) return null;
+  if (c.exception || (!live && !refuse)) return null;
   return (
     <IconButton
       icon="message"
@@ -244,7 +245,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
   const cleanAsk = untok(asked);
   const vague = decision.pre === "Your call on " && !!cleanAsk;
   const useChangeTarget = !review && !vague && decision.sure && decision.change && !!decision.target;
-  const headline = review?.question ?? (cleanAsk || (decision.sure ? decision.text : c.label || c.id));
+  const headline = c.exception ? exceptionAction(c.exception) : review?.question ?? (cleanAsk || (decision.sure ? decision.text : c.label || c.id));
 
   return (
     <RefTime at={c.at}>
@@ -293,7 +294,13 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
               </span>
             </p>
           )}
-          {why ? (
+          {c.exception ? (
+            <>
+              <p className="insp-dc-why"><strong>Target</strong> <bdi>{decision.target}</bdi></p>
+              {c.exception.scope.kind === "githubPush" ? <p className="insp-dc-why"><strong>Commit</strong> <code>{c.exception.scope.head}</code></p> : null}
+              <p className="insp-dc-why"><strong>Why now</strong> <bdi>{c.exception.scope.reason}</bdi></p>
+            </>
+          ) : why ? (
             <p className="insp-dc-why">
               <RefText text={why} />
             </p>
@@ -316,19 +323,16 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
           </div>
         ) : c.exception ? (
           <div className="insp-dc-opts">
-            <button
-              type="button"
-              className="insp-ans"
+            <ReviewException
+              inspector
+              request={c.exception}
               disabled={stale}
-              aria-haspopup="dialog"
-              onClick={(e) => {
-                if (canShowModal()) return openFull(key, e.currentTarget);
+              onReview={(from) => {
+                if (canShowModal()) return openFull(key, from);
                 close(false);
                 openFull(key, null);
               }}
-            >
-              <span className="nc-opt-text">Review exception</span>
-            </button>
+            />
           </div>
         ) : options.length || showDismiss ? (
           <div className="insp-dc-opts" role="group" aria-label={`Answers for ${name}`}>
