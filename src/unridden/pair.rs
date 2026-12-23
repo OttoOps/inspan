@@ -121,11 +121,18 @@ impl Manager {
         else {
             return Ok(());
         };
-        let why = format!("{why}. Choose Repair runtime in Settings to rebuild it and keep your models.");
-        if let Err(e) = std::fs::write(runtime.join(REJECTED), &why) {
-            tracing::error!("could not mark the Sidepull runtime as rejected: {e}");
+        let marker = runtime.join(REJECTED);
+        let repair = format!("{why}. {REPAIR}");
+        if let Err(e) = std::fs::write(&marker, &repair)
+            && !marker.exists()
+        {
+            bail!(
+                "{why}, and inspan could not mark the runtime for repair: {e}. Check the free disk space and the \
+                 permissions of {}, then start Local again",
+                runtime.display()
+            );
         }
-        bail!(why)
+        bail!(repair)
     }
 
     pub(super) fn retained_for_update(&self, dir: &str) -> bool {

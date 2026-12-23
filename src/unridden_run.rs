@@ -961,7 +961,7 @@ impl Manager {
                 break result;
             }
             if retried {
-                break Spawned::Changed;
+                break self.rejection().map_or(Spawned::Changed, Spawned::Refused);
             }
             cfg = self.worker_config();
             retried = true;
