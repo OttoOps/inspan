@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FakeLayouts, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { FakeLayouts, liveStream, pane, pinFonts, serveBoard, serveLayouts, watchCsp } from "./board";
 import { ASKS_BY_COUNT, BLOCKER, evidenceBoard, TARGETS } from "./evidence";
 import { contrastMisses, setPrefs } from "./parity";
 
@@ -123,18 +123,23 @@ test.describe("the prototype's two representative asks", () => {
   }
 
   for (const zoom of [125, 150]) {
-    test(`keep both targets and the first answer readable, the rest in the +N menu, at ${zoom} percent zoom of 1440 by 900`, async ({ page }) => {
+    test(`keep both targets readable and put only overflow answers in +N at ${zoom} percent zoom of 1440 by 900`, async ({ page }) => {
+      await pinFonts(page);
       await open(page, { width: 1440, height: 900, zoom });
       await expect.poll(() => contrastMisses(page, ".nc")).toEqual([]);
-      await expect
-        .poll(async () =>
-          (await unreadTargets(page)).map(({ id, line, shown, over, scrolls, more }) => ({ id, line, shown, over, more, scrolls })),
-        )
-        .toEqual(TARGETS.map(({ id, line, answers }) => ({ id, line, shown: answers.slice(0, 1), over: answers.slice(1), more: true, scrolls: false })));
+      const expected = TARGETS.map(({ id, line, answers }) => {
+        const count = zoom === 125 && id === "c1" ? 2 : 1;
+        const over = answers.slice(count);
+        return { id, line, shown: answers.slice(0, count), over, more: over.length > 0, scrolls: false };
+      });
+      await expect.poll(() => unreadTargets(page)).toEqual(expected);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await shoot(page, `overview-1440x900-2-asks-zoom-${zoom}`);
-      for (const { id, over } of await unreadTargets(page)) {
-        await pane(page, "needs").locator(`article.nc[data-card="${id}"] .nc-plus`).click();
+      for (const { id, shown, over } of expected) {
+        const tile = pane(page, "needs").locator(`article.nc[data-card="${id}"]`);
+        for (const answer of shown) await tile.getByRole("button", { name: `${answer}, reply to` }).click({ trial: true });
+        if (!over.length) continue;
+        await tile.locator(".nc-plus").click();
         const items = page.getByRole("menuitem");
         await expect(items.first()).toBeVisible();
         const lead = await items.evaluateAll(
