@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from sidepull_artifacts import FLAVORS, HASH, STABLE, require
+from sidepull_artifacts import FLAVORS, HASH, STABLE, require, worker_name
 
 REVIEWS = Path(__file__).with_name("sidepull_reviews.json")
 COMPILER = "rust/src/compiler.rs"
@@ -139,8 +139,9 @@ def scan(
         problems = []
         if not HASH.fullmatch(checksums):
             problems.append("Missing published SHA256SUMS digest")
+        binary = worker_name(assets, tag)
         for os, flavor in FLAVORS:
-            name = f"unridden-worker-{tag}-{os}-{flavor}.tar.gz"
+            name = f"{binary}-{tag}-{os}-{flavor}.tar.gz"
             if not HASH.fullmatch(assets.get(name, "")):
                 problems.append("Missing release asset or digest for " + name)
         skip = None if problems else unchanged(repo, last, commit, checksums)

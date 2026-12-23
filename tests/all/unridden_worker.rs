@@ -214,6 +214,13 @@ async fn a_local_decision_runs_on_the_worker_with_no_hosted_request_and_no_t3_tu
     assert_eq!(&argv[1..5], ["-m", "unridden.api.cli", "serve", "--uds"]);
     assert_eq!(at("--model-sha256"), Some(weights.as_str()));
     assert_eq!(at("--threads"), Some("2"));
+    assert!(PathBuf::from(at("--worker").unwrap()).ends_with("sidepull-worker"));
+    let manifest = PathBuf::from(at("--manifest").unwrap());
+    let build: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(
+        manifest.parent().unwrap().join(build["executable"].as_str().unwrap()),
+        PathBuf::from(at("--worker").unwrap())
+    );
     assert!(!argv.contains(&"--gpu"), "the CPU worker runs without --gpu");
     let socket = PathBuf::from(at("--uds").unwrap());
     assert!(socket.as_os_str().len() <= 100, "{socket:?}");
@@ -1483,10 +1490,53 @@ mod linked {
 
     #[tokio::test]
     async fn linked_worker_starts_with_a_small_cpu_budget() {
+        use std::os::unix::fs::MetadataExt;
         let (l, dir) = prepared_local().await;
+        let original = std::fs::read(dir.join("build.json")).unwrap();
+        ready(&l).await;
+        let launches = native_launches(&dir);
+        let args = argv(&launches[0]);
+        assert!(args.windows(2).any(|pair| pair == ["--threads", "2"]));
+        let path = PathBuf::from(&args[0]);
+        assert!(path.ends_with("sidepull-worker"), "{path:?}");
+        assert_eq!(std::fs::read(dir.join("build.json")).unwrap(), original);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().ino(),
+            std::fs::metadata(dir.join("build/unridden-worker")).unwrap().ino()
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let pid = launches[0]["pid"].as_u64().unwrap();
+            assert_eq!(std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap().trim(), "sidepull-worker");
+        }
+        l.f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn an_unknown_worker_path_is_refused_before_launch() {
+        let (l, dir) = prepared_local().await;
+        let manifest = dir.join("build.json");
+        let mut build: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        build["executable"] = json!("other/sidepull-worker");
+        std::fs::write(&manifest, build.to_string()).unwrap();
+        l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+        let view = until(&l.f, WorkerState::Unavailable).await;
+        assert!(view.reason.unwrap().contains("unexpected Sidepull worker layout"));
+        assert!(native_launches(&dir).is_empty());
+        l.f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn current_sidepull_bundles_launch_in_place() {
+        let (l, dir) = prepared_local().await;
+        let manifest = dir.join("build.json");
+        let mut build: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        build["executable"] = json!("build/sidepull-worker");
+        std::fs::rename(dir.join("build/unridden-worker"), dir.join("build/sidepull-worker")).unwrap();
+        std::fs::write(&manifest, build.to_string()).unwrap();
         ready(&l).await;
         let args = argv(&native_launches(&dir)[0]);
-        assert!(args.windows(2).any(|pair| pair == ["--threads", "2"]));
+        assert_eq!(PathBuf::from(&args[0]), dir.join("build/sidepull-worker").canonicalize().unwrap());
         l.f.manager.shutdown_worker().await;
     }
 

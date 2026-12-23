@@ -613,10 +613,13 @@ reads board questions, so inspan limits who can reach it and what it can see.
   the digest the worker reports on its first answer and on every answer after
   it. A mismatch stops the worker.
 - **What runs.** On the default `linked` path, inspan spawns its own
-  `inspan unridden-worker` subcommand in the runtime's `worker` folder with no
+  `inspan sidepull-worker` subcommand in the runtime's `worker` folder with no
   `PYTHON*` environment variables. That child verifies the worker manifest,
   executable and shared libraries against their SHA-256 digests before starting
-  the native `unridden-worker` binary. On the legacy `python` path, inspan runs
+  the native `sidepull-worker` binary. For older bundles, inspan verifies the
+  original files first. It creates a private hard link named `sidepull-worker`
+  and a temporary copy of the manifest that points to that link. Both go away
+  on a normal shutdown. On the legacy `python` path, inspan runs
   `venv/bin/python -m unridden.api.cli serve` in `source` at log level
   `warning`.
 - **No content in diagnostics.** The worker's state, inspan's logs, the

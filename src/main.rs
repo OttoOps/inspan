@@ -75,8 +75,8 @@ enum Cmd {
         command: ComponentWorker,
     },
     #[cfg(all(unix, feature = "unridden"))]
-    #[command(hide = true)]
-    UnriddenWorker(inspan::unridden_prepared::Worker),
+    #[command(hide = true, alias = "unridden-worker")]
+    SidepullWorker(inspan::unridden_prepared::Worker),
     /// Serve MCP over HTTP on 127.0.0.1, with the link watcher
     Serve {
         #[command(flatten)]
@@ -1628,7 +1628,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
 async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
         #[cfg(all(unix, feature = "unridden"))]
-        Cmd::UnriddenWorker(worker) => {
+        Cmd::SidepullWorker(worker) => {
             worker.serve().await?;
         }
         Cmd::ComponentWorker {
@@ -2056,7 +2056,10 @@ fn finish_runtime(rt: tokio::runtime::Runtime, grace: std::time::Duration) {
 fn main() -> ExitCode {
     platform::adopt_legacy_env();
     #[cfg(all(unix, feature = "unridden"))]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("unridden-worker")) {
+    if matches!(
+        std::env::args_os().nth(1).as_deref().and_then(std::ffi::OsStr::to_str),
+        Some("sidepull-worker" | "unridden-worker")
+    ) {
         // SAFETY: before Tokio starts, this child is single-threaded. The template must use the board's system date.
         unsafe { std::env::remove_var("TZ") };
     }
@@ -2115,6 +2118,34 @@ async fn cli_main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
+
+    #[cfg(all(unix, feature = "unridden"))]
+    #[test]
+    fn both_worker_spellings_start_the_same_server() {
+        use clap::Parser;
+        for name in ["sidepull-worker", "unridden-worker"] {
+            let parsed = super::Cli::try_parse_from([
+                "inspan",
+                name,
+                "--uds",
+                "socket",
+                "--manifest",
+                "manifest",
+                "--worker",
+                "worker",
+                "--model-path",
+                "model",
+                "--model-sha256",
+                "digest",
+                "--request-timeout",
+                "30",
+                "--startup-timeout",
+                "600",
+            ])
+            .unwrap();
+            assert!(matches!(parsed.cmd, super::Cmd::SidepullWorker(_)));
+        }
+    }
 
     #[test]
     fn finishing_the_runtime_does_not_wait_out_blocking_work() {

@@ -89,37 +89,61 @@ async fn hash(path: &Path) -> Result<String> {
     Ok(actual)
 }
 
+enum WorkerCheck {
+    Matched(serde_json::Value),
+    Mismatch(String),
+}
+
 impl Manager {
-    /// How the worker's files differ from the ones Inspan pins for `server`, or `None` when they match. A file that
-    /// can't be read is an error, since it may still be the right one.
-    async fn worker_mismatch(&self, server: UnriddenServer, runtime: &Path, archive: &str) -> Result<Option<String>> {
+    /// How the worker's files compare with the ones Inspan pins for `server`. A file that can't be read is an error,
+    /// since it may still be the right one.
+    async fn check_worker(&self, server: UnriddenServer, runtime: &Path, archive: &str) -> Result<WorkerCheck> {
         let pins = self.manifest.runtime(server);
         let worker = pins.workers.iter().find(|w| w.artifact.sha256 == archive).context("unrecognized archive")?;
-        let Some(expected) = &worker.manifest_sha256 else { return Ok(None) };
-        let differs = |what: &str| Ok(Some(format!("the worker's {what} does not match Sidepull {}", pins.version)));
-        let [manifest, executable] = WORKER_FILES.map(|file| runtime.join(file));
-        if !std::fs::symlink_metadata(&manifest)?.is_file() {
+        let differs = |what: &str| {
+            Ok(WorkerCheck::Mismatch(format!("the worker's {what} does not match Sidepull {}", pins.version)))
+        };
+        let manifest = runtime.join(WORKER_MANIFEST);
+        let meta = tokio::fs::symlink_metadata(&manifest).await?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
             return differs("build metadata");
         }
-        let build = tokio::fs::read(&manifest).await?;
-        if hex(&Sha256::digest(&build)) != *expected {
-            return differs("build metadata");
-        }
-        let build: serde_json::Value = serde_json::from_slice(&build)?;
-        if !std::fs::symlink_metadata(&executable)?.is_file() || build["executable_sha256"] != hash(&executable).await?
+        let bytes = tokio::fs::read(&manifest).await?;
+        if let Some(expected) = &worker.manifest_sha256
+            && hex(&Sha256::digest(&bytes)) != *expected
         {
+            return differs("build metadata");
+        }
+        let build: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let executable = match build["executable"].as_str() {
+            Some(name @ (NATIVE_WORKER | LEGACY_WORKER)) if build["schema_version"] == 2 => {
+                runtime.join("worker").join(name)
+            }
+            _ => return Ok(WorkerCheck::Mismatch("unexpected Sidepull worker layout".into())),
+        };
+        match tokio::fs::symlink_metadata(&executable).await {
+            Ok(file) if file.is_file() => {}
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => return differs("executable"),
+        }
+        if worker.manifest_sha256.is_some() && build["executable_sha256"] != hash(&executable).await? {
             return differs("executable");
         }
-        Ok(None)
+        Ok(WorkerCheck::Matched(build))
     }
 
     /// Checks the worker's files and, when they differ from the pinned ones, marks the runtime as rejected so the
     /// next install builds another.
-    pub(crate) async fn verify_worker(&self, server: UnriddenServer, runtime: &Path, archive: &str) -> Result<()> {
-        let checked = self.worker_mismatch(server, runtime, archive).await;
-        let Some(why) = checked.context("could not check the Sidepull worker's files. Start Local again to retry")?
-        else {
-            return Ok(());
+    pub(crate) async fn verify_worker(
+        &self,
+        server: UnriddenServer,
+        runtime: &Path,
+        archive: &str,
+    ) -> Result<serde_json::Value> {
+        let checked = self.check_worker(server, runtime, archive).await;
+        let why = match checked.context("could not check the Sidepull worker's files. Start Local again to retry")? {
+            WorkerCheck::Matched(build) => return Ok(build),
+            WorkerCheck::Mismatch(why) => why,
         };
         let marker = runtime.join(REJECTED);
         let repair = format!("{why}. {REPAIR}");
@@ -185,7 +209,8 @@ impl Manager {
             self.checked_plan(pin, Some(quant.clone()), u64::MAX, true).await.map_err(|e| anyhow!("{e}"))?;
         if plan.runtime.is_none()
             && let Some(rt) = self.runtime_ready_for(&original, plan.server)
-            && let Some(why) = self.worker_mismatch(plan.server, &self.runtime_dir(&rt.dir), &rt.worker).await?
+            && let WorkerCheck::Mismatch(why) =
+                self.check_worker(plan.server, &self.runtime_dir(&rt.dir), &rt.worker).await?
         {
             tracing::warn!("staging another Sidepull runtime: {why}");
             (plan, checked) =
@@ -194,8 +219,8 @@ impl Manager {
         ensure!(original == checked && !plan.fetch_model, "the selected model changed during staging");
         let replacement = self.stage_runtime(&plan, &original).await?;
         let staged = async {
-            if let Some(why) =
-                self.worker_mismatch(plan.server, &self.runtime_dir(&replacement.dir), &replacement.worker).await?
+            if let WorkerCheck::Mismatch(why) =
+                self.check_worker(plan.server, &self.runtime_dir(&replacement.dir), &replacement.worker).await?
             {
                 bail!(why);
             }

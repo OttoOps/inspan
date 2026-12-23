@@ -28,6 +28,14 @@ MACOS = "14.0"
 CUDA_ARCHS = ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0))
 STABLE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 HASH = re.compile("[0-9a-f]{64}")
+WORKER_NAMES = ("sidepull-worker", "unridden-worker")
+
+
+def worker_name(assets: dict[str, str], version: str) -> str:
+    for name in WORKER_NAMES:
+        if any(file.startswith(f"{name}-{version}-") for file in assets):
+            return name
+    return WORKER_NAMES[0]
 
 
 def require(ok: object, reason: str) -> None:
@@ -95,7 +103,9 @@ def attest(
     )
 
 
-def worker(path: Path, platform: str, flavor: str) -> str:
+def worker(path: Path, platform: str, flavor: str, binary: str) -> str:
+    require(binary in WORKER_NAMES, "invalid Sidepull worker name")
+    executable = f"build/{binary}"
     with tarfile.open(path, "r|gz") as tar:
         metadata: dict[str, Any] | None = None
         manifest = ""
@@ -122,7 +132,7 @@ def worker(path: Path, platform: str, flavor: str) -> str:
                     "unexpected archive entry",
                 )
                 continue
-            if name == "build/unridden-worker":
+            if name == executable:
                 require(entry.mode & 0o111, "worker lacks executable permissions")
             content = tar.extractfile(entry)
             if content is None:
@@ -145,14 +155,13 @@ def worker(path: Path, platform: str, flavor: str) -> str:
         "execution_mode": "full",
         "generated_tokens": 0,
         "callbacks_enabled": False,
-        "executable": "build/unridden-worker",
+        "executable": executable,
         "runtime_dir": "runtime",
     }
     for field, value in expected.items():
         require(metadata.get(field) == value, f"{path.name} changed {field}")
     require(
-        "build/unridden-worker" in hashes
-        and hashes["build/unridden-worker"] == metadata["executable_sha256"],
+        executable in hashes and hashes[executable] == metadata["executable_sha256"],
         "worker executable changed",
     )
     if flavor.startswith("cuda"):
@@ -214,10 +223,11 @@ def verify(
         attest(archive, listed[name], version, commit, builder)
         return archive, {"size": archive.stat().st_size, "sha256": listed[name]}
 
+    binary = worker_name(listed, version)
     workers: list[dict[str, Any]] = []
     for platform, flavor in FLAVORS:
-        archive, pin = artifact(f"unridden-worker-{version}-{platform}-{flavor}.tar.gz")
-        manifest = worker(archive, platform, flavor)
+        archive, pin = artifact(f"{binary}-{version}-{platform}-{flavor}.tar.gz")
+        manifest = worker(archive, platform, flavor, binary)
         workers.append(
             {"platform": platform, "flavor": flavor, **pin, "manifest_sha256": manifest}
         )
@@ -225,6 +235,7 @@ def verify(
         "version": version,
         "commit": commit,
         "checksums_sha256": checksums,
+        "worker_name": binary,
         "workers": workers,
     }
 

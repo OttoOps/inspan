@@ -28,8 +28,27 @@ struct WorkerPin {
     manifest_sha256: String,
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum WorkerName {
+    SidepullWorker,
+    #[default]
+    UnriddenWorker,
+}
+
+impl WorkerName {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::SidepullWorker => "sidepull-worker",
+            Self::UnriddenWorker => "unridden-worker",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct ReleasePin {
+    #[serde(default)]
+    worker_name: WorkerName,
     version: String,
     commit: String,
     #[cfg(test)]
@@ -45,7 +64,7 @@ impl ReleasePin {
     fn workers(&self) -> Vec<Worker> {
         let worker = |pin: &WorkerPin| {
             let flavor = pin.flavor.as_str();
-            let name = format!("unridden-worker-{}-{}-{flavor}.tar.gz", self.version, pin.platform);
+            let name = format!("{}-{}-{}-{flavor}.tar.gz", self.worker_name.as_str(), self.version, pin.platform);
             let cuda = matches!(pin.flavor, Flavor::Cuda12 | Flavor::Cuda13);
             Worker {
                 platform: pin.platform.clone(),
@@ -108,9 +127,9 @@ pub(crate) fn checksums_digest(server: UnriddenServer) -> &'static str {
 }
 
 const UV_RELEASES: &str = "https://github.com/astral-sh/uv/releases/download";
-const WORKER_LICENSE: &str = "Apache-2.0 (Unridden), with llama.cpp (MIT)";
+const WORKER_LICENSE: &str = "Apache-2.0 (Sidepull), with llama.cpp (MIT)";
 const CUDA_WORKER_LICENSE: &str =
-    "Apache-2.0 (Unridden), with llama.cpp (MIT) and NVIDIA CUDA runtime libraries (NVIDIA CUDA EULA)";
+    "Apache-2.0 (Sidepull), with llama.cpp (MIT) and NVIDIA CUDA runtime libraries (NVIDIA CUDA EULA)";
 const INTEL_MAC_REFUSED: &str = "Sidepull publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan \
                                  cannot install local board decisions on an Intel Mac. On an Apple Silicon Mac this \
                                  means inspan itself runs under Rosetta: install the aarch64-apple-darwin build of \
@@ -572,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn every_platform_pins_the_same_unridden_release() {
+    fn every_platform_pins_the_same_sidepull_release() {
         let m = Manifest::pinned();
         let version = &m.linked.version;
         published_whole(&m, UnriddenServer::Linked);
@@ -586,11 +605,16 @@ mod tests {
     fn published_whole(m: &Manifest, server: UnriddenServer) {
         let runtime = m.runtime(server);
         let version = &runtime.version;
+        let prefix = match server {
+            UnriddenServer::Linked => RELEASE.worker_name,
+            UnriddenServer::Python => PYTHON.release.worker_name,
+        }
+        .as_str();
         let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{version}");
         let names = ["linux-x64-cpu", "linux-x64-cuda12", "linux-x64-cuda13", "macos-arm64-metal"];
         assert_eq!(runtime.workers.len(), names.len());
         for (worker, name) in runtime.workers.iter().zip(names) {
-            assert_eq!(worker.artifact.url, format!("{release}/unridden-worker-{version}-{name}.tar.gz"));
+            assert_eq!(worker.artifact.url, format!("{release}/{prefix}-{version}-{name}.tar.gz"));
             let manifest = worker.manifest_sha256.as_deref().expect("every compiled worker checks its build.json");
             assert!(manifest.len() == 64 && manifest.bytes().all(|c| c.is_ascii_hexdigit()));
         }

@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from sidepull_artifacts import FLAVORS, HASH, REPO, require, verify
+from sidepull_artifacts import FLAVORS, HASH, REPO, WORKER_NAMES, require, verify
 from sidepull_releases import (
     Release,
     describe,
@@ -32,6 +32,10 @@ def validate(pins: dict[str, Any]) -> None:
     version_tuple(pins["version"])
     require(re.fullmatch("[a-f0-9]{40}", pins["commit"]), "invalid commit")
     require(HASH.fullmatch(pins["checksums_sha256"]), "invalid release digest")
+    require(
+        pins.get("worker_name", "unridden-worker") in WORKER_NAMES,
+        "invalid Sidepull worker name",
+    )
     workers = pins["workers"]
     require(
         [(w["platform"], w["flavor"]) for w in workers] == list(FLAVORS),

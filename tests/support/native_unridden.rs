@@ -32,6 +32,7 @@ pub fn run(args: &[String]) {
         "{}",
         json!({
             "argv": args,
+            "pid": std::process::id(),
             "cwd": std::env::current_dir().ok().map(|p| p.display().to_string()),
             "path": std::env::var("PATH").ok(),
             "pythonEnv": python_env,
