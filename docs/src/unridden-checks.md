@@ -1,7 +1,81 @@
 # Local model install checks
 
-These checks ran while [Sidepull](https://github.com/OttoOps/sidepull) was
+The install checks ran while [Sidepull](https://github.com/OttoOps/sidepull) was
 called Unridden, so they use the old name.
+
+## Compare a Sidepull release
+
+Sidepull turns Inspan's questions into the prompt the model reads. When a
+release changes how, this check shows whether Inspan would still make the same
+decisions. It asks two releases the same examples and compares what Inspan
+would do with each answer.
+
+It covers Ask intents and thread activity, with the questions, worker process
+and limits Inspan ships. Activity runs both as an ordinary decision and, for a
+model that supports it, as the prepared one. The examples are in
+`tests/fixtures/decision-check.json`, which says where they come from. Each one
+lists the decisions Inspan may act on, and whether it may leave the example
+undecided. Don't change a prompt or a limit to make an example pass.
+
+### Record both releases
+
+A recording installs the Sidepull release this checkout pins into a folder of
+its own and loads the real model, so it needs the model's disk space and
+memory. Run it from a checkout of the pinned release, then from one with the
+candidate's pin. Use the same model, quant and device for both.
+
+```sh
+INSPAN_DECISIONS_ROOT=/path/to/a/new/folder \
+INSPAN_DECISIONS_MODEL=glimmer-1.5-30b INSPAN_DECISIONS_QUANT=ud-q4-k-xl \
+INSPAN_DECISIONS_DEVICE=cpu INSPAN_DECISIONS_OUT=/path/to/0.6.1.json \
+  cargo test --locked --test all -- --ignored --exact --nocapture \
+  unridden_worker::linked::decisions::record_the_pinned_release
+```
+
+The folder must be new or left by an earlier recording. Reuse it for the second
+release to keep the downloaded model. `INSPAN_DECISIONS_DEVICE` takes the same
+values as [`decisions.unridden.device`](config.md#installing-sidepull).
+
+Each record holds every example's decision, confidence, top probability, margin
+and probabilities from two passes, with the release, model, weights and device.
+
+### Compare them
+
+```sh
+INSPAN_DECISIONS_BASELINE=/path/to/0.6.1.json \
+INSPAN_DECISIONS_CANDIDATE=/path/to/candidate.json \
+  cargo test --locked --test all -- --ignored --exact --nocapture \
+  unridden_worker::linked::decisions::compare_two_recorded_releases
+```
+
+The comparison fails when the candidate does either of these:
+
+- It leaves an example undecided that it had to decide, or acts where Inspan
+  mustn't, and the pinned release did better.
+- It makes a wrong decision that the pinned release didn't.
+
+It also refuses two records with different examples, questions, limits, models
+or devices. The report lists allowed changes, examples within 0.1 of a limit
+and the largest change in any probability. Read those too, since a passing
+release can still have moved closer to a limit.
+
+### Accept the release
+
+A code owner accepts a reviewed release in
+`.github/scripts/sidepull_accepted.json`. It holds `null` while nothing is
+accepted.
+
+| Field | Value |
+| --- | --- |
+| `version` | The release, such as `1.2.3` |
+| `commit` | The full commit its tag names |
+| `sums` | The SHA-256 of its `SHA256SUMS` file |
+| `compiler` | The output of `git show v1.2.3:rust/src/compiler.rs \| sha256sum` in a Sidepull clone, without the file name |
+| `evidence` | The path of the review in this repository |
+
+The release scan passes that one release and holds every other one that changed
+the prompt compiler. [ADR 0114](https://github.com/OttoOps/inspan/blob/main/docs/adr/0114-accept-a-changed-sidepull-prompt-by-its-exact-profile.md)
+explains why.
 
 ## Glimmer and Unridden 0.6.1
 
