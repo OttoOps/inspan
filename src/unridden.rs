@@ -1453,9 +1453,12 @@ impl Manager {
         let server = cfg.effective_server();
         let runtime = self.runtime_ready_for(&rec, server);
         let installed = runtime.as_ref().map(|rt| rt.flavor);
+        let mut refused = self.refusal(&probe, &device, server).await;
         let selected = self.install_capabilities(&mut probe, &device, installed, server).await;
         let flavor = self.flavor(&probe, server);
-        let mut refused = self.refusal(&probe, &device, server).await.or_else(|| selected.as_ref().err().cloned());
+        if refused.is_none() {
+            refused = selected.as_ref().err().cloned();
+        }
         if refused.is_none() {
             refused = self.no_worker(installed, &probe, &device, server).await;
         }
