@@ -723,7 +723,8 @@ mod tests {
         plain.decisions.provider = Some(DecisionProvider::Unridden);
         let mut prepared = plain.clone();
         prepared.decisions.unridden.prepared_activity = true;
-        assert_ne!(configured_spec(&prepared, RUBRIC), configured_spec(&plain, RUBRIC));
+        let differs = configured_spec(&prepared, RUBRIC) != configured_spec(&plain, RUBRIC);
+        assert_eq!(differs, crate::unridden_run::UnriddenServer::linked_available());
         assert_eq!(wait_spec(&prepared), configured_spec(&plain, RUBRIC));
     }
 
