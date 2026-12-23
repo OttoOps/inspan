@@ -346,6 +346,29 @@ describe("Sidepull settings", () => {
     expect(screen.queryByText(/Start the worker and wait/)).toBeNull();
   });
 
+  it("points to the server setting when only the other server runs here", async () => {
+    const refused = 'Sidepull 0.10.3 publishes no worker bundle for linux-x64, so inspan cannot install local board decisions on this machine. Nothing was downloaded, and no hosted model is used in its place. The Python server runs here on Sidepull 0.6.1. Set decisions.unridden.server to "python" to use it.';
+    setup(st({ version: "0.10.3", supported: false, buildsRuntime: false, refused, models: [model("e4b", { installed: true, active: true }), model("26b-a4b")] }));
+    expect(await screen.findByText(refused)).toBeVisible();
+    expect(state()).toBe("Check the Sidepull server setting.");
+    expect(screen.getByText(/Change the server in inspan's config file.*Installed models stay\./)).toBeVisible();
+    expect(screen.queryByText(/Pick Hosted or Off/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Repair the runtime for Gemma 4 E4B" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download and install Gemma 4 26B-A4B" })).toBeDisabled();
+  });
+
+  it.each([
+    ["linked", "0.10.3"],
+    ["python", "0.6.1"],
+  ] as const)("says what a repair fetches for the %s server when its runtime isn't ready", async (server, version) => {
+    setup(st({ server, version, flavor: "cuda12", removable: true, active: "e4b", models: [model("e4b", { installed: true, active: true }), model("26b-a4b")] }));
+    expect(await screen.findByRole("button", { name: "Repair the runtime for Gemma 4 E4B" })).toBeEnabled();
+    const name = server === "python" ? "Python" : "linked";
+    expect(document.getElementById("unridden-runtime")?.textContent).toBe(
+      `Runtime: Not ready for the ${name} server. Repair runtime fetches Sidepull ${version} with its CUDA 12 worker and keeps the installed models.`,
+    );
+  });
+
   it("refuses an unsupported platform before anything downloads, and never offers a hosted fallback", async () => {
     const api = setup(st({ machine: "acme-mac", platform: "macos-x64", supported: false, refused: INTEL_MAC, flavor: null, models: [model("e4b", { required: 0, downloads: [] }), model("26b-a4b", { required: 0, downloads: [] })] }));
     await waitFor(() => expect(state()).toBe("This machine can't run a local model."));

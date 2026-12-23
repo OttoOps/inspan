@@ -90,7 +90,26 @@ export function isDeviceRefusal(refused: string | null): boolean {
   return refused?.includes("decisions.unridden.device") ?? false;
 }
 
+export function isServerRefusal(refused: string | null): boolean {
+  return refused?.includes("decisions.unridden.server") ?? false;
+}
+
+export function unsupportedHeadline(refused: string | null): string {
+  if (isServerRefusal(refused)) return "Check the Sidepull server setting.";
+  if (isDeviceRefusal(refused)) return "Check the Sidepull device setting.";
+  return "This machine can't run a local model.";
+}
+
+export function runtimeLine(s: UnriddenStatus): string {
+  if (s.runtime) return `Sidepull ${s.runtime.version}, ${flavorName(s.runtime.flavor)} worker, is installed.`;
+  if (!s.supported) return "Not installed.";
+  const fetched = `Sidepull ${s.version}${s.flavor ? ` with its ${flavorName(s.flavor)} worker` : ""}`;
+  if (!s.models.some((m) => m.installed)) return `Not installed yet. The first install also fetches ${fetched}.`;
+  return `Not ready for the ${s.server === "python" ? "Python" : "linked"} server. Repair runtime fetches ${fetched} and keeps the installed models.`;
+}
+
 export function refusalHint(refused: string): string {
+  if (isServerRefusal(refused)) return "Change the server in inspan's config file, then reopen Settings and install or repair the runtime. Installed models stay.";
   if (isDeviceRefusal(refused)) {
     const hint = 'Set decisions.unridden.device to "auto" or "cpu".';
     return refused.includes("nvidia-smi") ? `${hint} To select a specific GPU, use a supported index or UUID from nvidia-smi.` : hint;

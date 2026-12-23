@@ -6,7 +6,6 @@ import { useBoardStore } from "../store/react";
 import {
   downloadLine,
   failureHint,
-  flavorName,
   forQuant,
   installedAny,
   isDeviceRefusal,
@@ -20,9 +19,11 @@ import {
   removeLine,
   room,
   running,
+  runtimeLine,
   short,
   size,
   testLine,
+  unsupportedHeadline,
   workerLine,
   type Line,
 } from "./unridden";
@@ -278,7 +279,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
   const deviceRefused = isDeviceRefusal(status.refused);
   const startBlocked = deviceRefused || status.models.some((m) => m.active && !installedQuantRuns(m));
   const headline: Line = !status.supported
-    ? { text: deviceRefused ? "Check the Sidepull device setting." : "This machine can't run a local model.", tone: "bad" }
+    ? { text: unsupportedHeadline(status.refused), tone: "bad" }
     : installing
       ? { text: `Installing ${modelName(status, job.model)}.`, tone: "" }
       : !status.models.some((m) => m.installed)
@@ -286,11 +287,6 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
         : worker
           ? workerLine(worker, status)
           : { text: "", tone: "" };
-  const runtime = status.runtime
-    ? `Sidepull ${status.runtime.version}, ${flavorName(status.runtime.flavor)} worker, is installed.`
-    : status.supported
-      ? `Not installed yet. The first install also fetches Sidepull ${status.version}${status.flavor ? ` with its ${flavorName(status.flavor)} worker` : ""}.`
-      : "Not installed.";
   const w = worker?.state;
   const shownJob = job && !(job.stage === "done" && !status.models.some((m) => m.id === job.model && m.installed)) ? job : null;
   const shownTest = tested && (tested.by === null || (worker && tested.by === workerKey(worker))) ? tested : null;
@@ -315,7 +311,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
         </div>
       ) : null}
       <p className="meta" id="unridden-runtime">
-        Runtime: {runtime}
+        Runtime: {runtimeLine(status)}
       </p>
       {shownJob ? (
         <div className="ud-job" id="unridden-job">
