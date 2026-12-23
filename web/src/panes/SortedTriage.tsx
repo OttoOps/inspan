@@ -33,9 +33,10 @@ const merged = (i: NewIssueView) => coversOf(i).some((c) => c.kind === "merged")
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function noteOf(place: SortedPlace, rows: readonly SortedReport[]): string {
-  if (place !== "closed") return "";
-  return `${rows.filter((r) => merged(r.i)).length || "None"} with a merged PR`;
+function noteOf(place: SortedPlace, rows: readonly SortedReport[], above: number): string {
+  const more = above ? `+${above} above` : "";
+  const landed = place === "closed" ? `${rows.filter((r) => merged(r.i)).length || "None"} with a merged PR` : "";
+  return [more, landed].filter(Boolean).join(" · ");
 }
 
 export interface SortedLive {
@@ -148,7 +149,7 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
   );
 }
 
-function Place({ place, rows, live }: { place: SortedPlace; rows: readonly SortedReport[]; live: SortedLive }) {
+function Place({ place, rows, above = 0, live }: { place: SortedPlace; rows: readonly SortedReport[]; above?: number; live: SortedLive }) {
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<readonly string[]>([]);
   const folds = place !== "look" && rows.length > FOLD_AT + 1;
@@ -159,7 +160,7 @@ function Place({ place, rows, live }: { place: SortedPlace; rows: readonly Sorte
   if (!rows.length) return null;
   const shown = folds && !all ? rows.slice(0, FOLD_AT) : rows;
   const more = rows.length - shown.length;
-  const note = noteOf(place, rows);
+  const note = noteOf(place, rows, above);
   return (
     <section className="st-place" data-place={place} aria-label={`${TITLE[place]}, ${plural(rows.length, "report", "reports")}`}>
       <header className="st-hd">
@@ -181,7 +182,7 @@ function Place({ place, rows, live }: { place: SortedPlace; rows: readonly Sorte
   );
 }
 
-export function SortedLead({ reports }: { reports: SortedReports }) {
+export function SortedLead({ reports, unverified }: { reports: SortedReports; unverified: number }) {
   const n = reports.look.length;
   const any = n + reports.covered.length + reports.closed.length + reports.dismissed.length > 0;
   return (
@@ -192,7 +193,7 @@ export function SortedLead({ reports }: { reports: SortedReports }) {
       </h3>
       <p className="lead-s">
         {!any ? "No reports on the list" : n ? <b>{`${n} ${n === 1 ? "needs" : "need"} a second look`}</b> : "None need a second look"}
-        {reports.unread ? ` · ${reports.unread} not rechecked on GitHub` : null}
+        {unverified ? ` · ${unverified} unverified` : null}
       </p>
     </div>
   );
@@ -201,18 +202,19 @@ export function SortedLead({ reports }: { reports: SortedReports }) {
 export function SortedTriage({ reports, live }: { reports: SortedReports; live: SortedLive }) {
   const { look, covered, closed, dismissed } = reports;
   const board = covered.length + dismissed.length > 0;
+  const above = (disposition: string) => look.filter((r) => r.i.disposition === disposition).length;
   return (
     <div className="st-board" data-split={board && closed.length ? "" : undefined} {...live.menu}>
       <Place place="look" rows={look} live={live} />
       {board ? (
         <div className="st-col">
-          <Place place="covered" rows={covered} live={live} />
+          <Place place="covered" rows={covered} above={above("routed")} live={live} />
           <Place place="dismissed" rows={dismissed} live={live} />
         </div>
       ) : null}
       {closed.length ? (
         <div className="st-col">
-          <Place place="closed" rows={closed} live={live} />
+          <Place place="closed" rows={closed} above={above("closed")} live={live} />
         </div>
       ) : null}
     </div>

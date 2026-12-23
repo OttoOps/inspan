@@ -17,7 +17,7 @@ export const NEW_BY_LABEL: Readonly<Record<NewBy, string>> = { kind: "Kind", rep
 export const NEW_BY_WORD: Readonly<Record<NewBy, string>> = { kind: "kind", repo: "repository", thread: "filing thread", newest: "newest first" };
 export const NEW_BY_KEY = "t3board.newBy";
 
-export const NEW_SHOWS = ["triage", "unverified", "routed", "closed", "all"] as const;
+export const NEW_SHOWS = ["triage", "routed", "closed", "all", "unverified"] as const;
 export type NewShow = (typeof NEW_SHOWS)[number];
 export const NEW_SHOW_LABEL: Readonly<Record<NewShow, string>> = {
   triage: "To triage",

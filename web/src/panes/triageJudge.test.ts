@@ -219,10 +219,10 @@ describe("triageJudge", () => {
   it("answers whether a launch has room from the ticket cap alone, the only cap a launch from the board checks", () => {
     const cap = (slotsUsed: number, activeWorkFree = 16) =>
       launchRoomOf({ slotsUsed, slotsCap: 30, slotsFree: Math.max(0, 30 - slotsUsed), activeWorkUsed: 40 - activeWorkFree, activeWorkCap: 40, activeWorkFree, activeRunningWorkers: 10, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 });
-    expect(cap(23)).toMatchObject({ free: 7, tone: "ok", verdict: "Room to start now", short: "7 ticket slots free" });
-    expect(cap(23, 0)).toMatchObject({ free: 7, tone: "ok", verdict: "Room to start now" });
-    expect(cap(29)).toMatchObject({ free: 1, tone: "tight", verdict: "Tight: room for 1 more now", short: "1 ticket slot free" });
-    expect(cap(30)).toMatchObject({ free: 0, tone: "full", verdict: "Ticket cap full - launch refused", short: "30/30 open tickets" });
+    expect(cap(23)).toMatchObject({ free: 7, tone: "ok", verdict: "Room for 7 more tickets", short: "23 of 30 open" });
+    expect(cap(23, 0)).toMatchObject({ free: 7, tone: "ok", verdict: "Room for 7 more tickets" });
+    expect(cap(29)).toMatchObject({ free: 1, tone: "tight", verdict: "Room for 1 more ticket", short: "29 of 30 open" });
+    expect(cap(30)).toMatchObject({ free: 0, tone: "full", verdict: "Ticket cap full - launch refused", short: "30 of 30 open" });
     expect(cap(31)).toMatchObject({ free: 0, tone: "full" });
   });
 });

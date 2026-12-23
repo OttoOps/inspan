@@ -699,12 +699,12 @@ export function launchRoomOf(c: Capacity | null | undefined): LaunchRoom | null 
     cap: c.slotsCap,
     free,
     tone,
-    verdict: tone === "full" ? "Ticket cap full - launch refused" : tone === "tight" ? `Tight: room for ${free} more now` : "Room to start now",
-    short: free === 0 ? `${c.slotsUsed}/${c.slotsCap} open tickets` : `${free} ticket slot${free === 1 ? "" : "s"} free`,
+    verdict: tone === "full" ? "Ticket cap full - launch refused" : `Room for ${free} more ${free === 1 ? "ticket" : "tickets"}`,
+    short: `${c.slotsUsed} of ${c.slotsCap} open`,
     detail:
       free === 0
         ? `Open tickets ${c.slotsUsed}/${c.slotsCap}. The board refuses a new launch until one closes.`
-        : `Open tickets ${c.slotsUsed}/${c.slotsCap}. Each cell is a ticket slot: blue is open now, the bright one is this launch. Launching here does not wait for an execution slot (${c.activeWorkFree} of ${c.activeWorkCap} free).`,
+        : `Open tickets ${c.slotsUsed}/${c.slotsCap}. Each cell is one ticket: blue is open now, the bright one is this launch. Launching here does not wait for an execution slot (${c.activeWorkFree} of ${c.activeWorkCap} free).`,
   };
 }
 
