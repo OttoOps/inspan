@@ -380,27 +380,30 @@ function NeedsJump({ onNeedsJump }: { onNeedsJump: () => void }) {
 }
 
 const FOLDS = ["words", "route", "wait", "facts", "room"] as const;
+const WRAPPED_FOLDS = ["words", "room"] as const;
 
 function useFold(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const group = ref.current;
     const bar = group?.parentElement;
     if (!group || !bar) return;
+    let steps: readonly string[] = FOLDS;
     const fold = (n: number, tight = false) => {
-      if (n) group.dataset.fold = FOLDS.slice(0, n).join(" ");
+      if (n) group.dataset.fold = steps.slice(0, n).join(" ");
       else group.removeAttribute("data-fold");
       bar.toggleAttribute("data-tight", tight);
       return bar.offsetHeight;
     };
     const fit = () => {
-      if (getComputedStyle(bar).flexWrap !== "nowrap") return void fold(0);
+      const wraps = getComputedStyle(bar).flexWrap !== "nowrap";
+      steps = wraps ? WRAPPED_FOLDS : FOLDS;
       let best = 0;
       let low = fold(0);
-      for (let n = 1; n <= FOLDS.length; n += 1) {
+      for (let n = 1; n <= steps.length; n += 1) {
         const h = fold(n);
         if (h < low) [best, low] = [n, h];
       }
-      if (fold(FOLDS.length, true) < low && !cramped(bar)) return;
+      if (!wraps && fold(steps.length, true) < low && !cramped(bar)) return;
       fold(best);
     };
     fit();
