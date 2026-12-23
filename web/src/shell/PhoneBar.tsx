@@ -50,7 +50,7 @@ const initiatives = (n: number, state: string) => (
 function Readings() {
   const source = useDispatch(useNow(AGE_TICK_MS));
   if (!source) return null;
-  const all = [...projectsOf(source).values()];
+  const all = [...projectsOf(source).values()].filter((x) => !x.foot);
   const blocked = all.filter(x => x.state === "blocked" && !x.asks.some(({ card }) => isFail(card))).length;
   const stalled = all.filter(x => x.state === "stalled").length;
   const running = source.board.capacity.activeRunningWorkers;

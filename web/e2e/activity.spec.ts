@@ -140,6 +140,22 @@ test("links the latest entry to its one pending decision by thread and returns t
   await expect(from).toBeFocused();
 });
 
+test("returns from an answer to its link in the last hour, with the folded ones still open", async ({ page }) => {
+  const cards = Array.from({ length: 5 }, (_, i) => ({ ...gateCards(1)[0], id: `q${i}`, ticket: `th-${30 + i}`, label: `widgets#${30 + i}`, kind: "question", text: "Which format?", at: ago(5 + i) }));
+  await serveBoard(page, state({ cards }));
+  await openActivity(page);
+  const feed = pane(page, "activity");
+  await feed.getByRole("button", { name: "Show 2 more waiting" }).click();
+  const answers = feed.locator(".af-also").getByRole("button", { name: /^Answer widgets#/ });
+  await expect(answers).toHaveCount(5);
+  const label = (await answers.last().getAttribute("aria-label"))!;
+  await answers.last().click();
+  await expect(page.locator(`[data-card="q${Number(label.slice(-2)) - 30}"]`)).toBeFocused();
+  await page.goBack();
+  await expect(feed.getByRole("button", { name: label })).toBeFocused();
+  await expect(answers).toHaveCount(5);
+});
+
 test("names both choices only for an exact pair and opens the card without answering", async ({ page }) => {
   const cards = gateCards(2).map((card, i) => i
     ? { ...card, ticket: "th-9", label: "widgets#9", kind: "blocker", text: "Build failed.", options: ["retry", "drop"] }
@@ -172,7 +188,7 @@ test("never picks a decision for a thread with more than one pending request", a
   const cards = gateCards(2).map((card) => ({ ...card, ticket: "th-9", label: "widgets#9" }));
   await serveBoard(page, state({ cards }));
   await openActivity(page);
-  await expect(pane(page, "activity").locator("[data-ask]")).toHaveCount(0);
+  await expect(pane(page, "activity").locator(".af-row [data-ask]")).toHaveCount(0);
 });
 
 test.describe("Activity and Finished window sizes", () => {

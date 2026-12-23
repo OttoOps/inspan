@@ -214,7 +214,8 @@ been silent past the stall threshold with nothing to explain it: not while it
 waits on checks, a snoozed card or a card on its way out, nor when T3 Code cannot
 confirm its state. `need you` means the same everywhere: an open
 decision of yours. Needs you splits its own count into blockers and decisions
-when it holds both. PRs in progress counts pull requests only. The workers
+when it holds both, and says `1 to check` beside them while an answer the board
+refused waits for you to read it. PRs in progress counts pull requests only. The workers
 still building one show on their own rows, and in the header of a pane folded to
 its title bar as `2 workers building`. Its Active,
 Merged and All buttons give the count of the other lists, and no number where
@@ -223,11 +224,12 @@ narrower, its tallies drop their words from the last one back and keep the mark
 and number. The phone's list of sections and the
 Workspace sidebar count the same way. The phone's Initiatives list
 folds the ones with no active work into one line, such as
-`15 with no active work · 4 blocked`. In Dispatch, Initiatives lists the
+`15 with no active work · 4 blocked`. Its header counts the rows on show, so
+opening that line adds them to the count and the tallies. In Dispatch, Initiatives lists the
 blocked ones first, since the cards in Needs you already name what waits on
-you. The phone's Issues section opens with up to two lines of **Moving** work, which
-leave out an issue that has stalled.
-Tap one to go to its ticket. A folded pane's header also says what its hidden body would
+you. The phone's Issues section opens with a line such as `9 issues moving`, which
+leaves out an issue that has stalled. Tap it for their names, then tap one to
+go to its ticket. A folded pane's header also says what its hidden body would
 have shown and no tally counts, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. When more initiatives sit below the
 edge of the pane, its header links to them, such as `2 more initiatives`, which

@@ -205,9 +205,12 @@ describe("Activity pane", () => {
     expect(also()).toHaveTextContent("1 startedwidgets#9");
     fireEvent.click(within(also()!).getByRole("link", { name: "Open widgets#9" }));
     expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/th-9");
-    await emit(at("Launched in T3"));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(6000)));
-    expect(also()).toBeNull();
+    for (const said of ["CI started for worker branch", "Test runner launched on remote"]) {
+      await emit(at(said));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(6000)));
+      expect(rows()[0]).toHaveTextContent(said);
+      expect(also()).toHaveTextContent("1 startedwidgets#9");
+    }
   });
 
   it("keeps the open refs and the focus when the first row arrives and later passes the last look", async () => {

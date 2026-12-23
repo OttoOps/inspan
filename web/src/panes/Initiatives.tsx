@@ -673,6 +673,8 @@ function useWideStack(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
   return wide;
 }
 
+const REST_OPEN = "initiatives:rest";
+
 function rowHeight(el: HTMLElement) {
   const next = el.nextElementSibling;
   const end = next?.matches(".ini-details") ? next : el;
@@ -689,7 +691,7 @@ export function Initiatives() {
   const tabbed = useContext(PhoneTabsContext);
   const portfolio = tabbed || !!glance;
   const shown = useInitRows(now, portfolio);
-  const [restOpen, setRestOpen] = useState(false);
+  const [restOpen, setRestOpen] = usePaneMemory(REST_OPEN, false);
   const restId = useId();
   const [chosen, choose] = useState<GlanceScope | null>(null);
   const [pick, select] = useState<GlanceList>("all");
@@ -1126,9 +1128,10 @@ export function useInitiativesSummary(): PaneSummary {
   const glance = useContext(GlanceContext);
   const portfolio = useContext(PhoneTabsContext) || !!glance;
   const shown = useInitRows(now, portfolio);
+  const [restOpen] = usePaneMemory(REST_OPEN, false);
   return useMemo(() => {
     if (!shown) return { count: null, text: "Loading", urgency: null };
-    const folds = portfolio && !glance && !shown.filter.on && shown.rows.some((x) => x.current);
+    const folds = portfolio && !glance && !restOpen && !shown.filter.on && shown.rows.some((x) => x.current);
     const counted = (x: InitRow) => (portfolio ? !folds || x.current : !x.foot);
     const listed = shown.rows.filter(counted);
     const total = shown.all.filter(counted).length;
@@ -1149,5 +1152,5 @@ export function useInitiativesSummary(): PaneSummary {
       ]),
       folded,
     };
-  }, [shown, portfolio, glance]);
+  }, [shown, portfolio, glance, restOpen]);
 }

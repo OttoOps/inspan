@@ -1,19 +1,30 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FakeLayouts, holdStream, pane, phoneSection, pinFonts, sectionSheet, serveBoard, showEveryDecision } from "./board";
-import { asksFor, loadBoard, loadFlow, URGENT } from "./load";
+import { asksFor, loadBoard, loadFlow, loadTree, MERGE_LEDGER, URGENT } from "./load";
 
 type Counts = Record<string, number>;
 
 const ASKS = asksFor(6, [URGENT]) as { id: string; kind: string }[];
 const BOARD = loadBoard(ASKS);
-const BLOCKERS = ASKS.filter((c) => ["blocker", "error", "escalate"].includes(c.kind)).map((c) => c.id);
 
-async function open(page: Page) {
+function mixedBoard() {
+  const tree = loadTree();
+  const change = (n: number, readiness: object, verdict = "open") => Object.assign(tree.flatMap((t) => t.workers).find((w) => w.pr?.number === n)!.pr!, { readiness, verdict });
+  change(810, { isDraft: false, mergeStateStatus: "BLOCKED", reviewDecision: null, checks: "failing" }, "checksFailing");
+  change(990, { isDraft: false, mergeStateStatus: "DIRTY", reviewDecision: null, checks: "passing" }, "conflict");
+  change(131, { isDraft: false, mergeStateStatus: "BLOCKED", reviewDecision: "CHANGES_REQUESTED", checks: "passing" }, "changesRequested");
+  const early = { ...MERGE_LEDGER, id: "early", repo: "acme/storefront", label: "storefront#201", ticket: "th-storefront-201", token: "tok-early", text: MERGE_LEDGER.text.replaceAll("152", "810").replaceAll("acme/ledger", "acme/storefront") };
+  return loadBoard([...ASKS, early], tree);
+}
+
+const isBlocker = (c: { kind: string }) => ["blocker", "error", "escalate"].includes(c.kind);
+
+async function open(page: Page, board = BOARD) {
   await page.clock.setFixedTime(new Date());
   await pinFonts(page);
-  await serveBoard(page, BOARD, new FakeLayouts("stacked-dispatch"));
+  await serveBoard(page, board, new FakeLayouts("stacked-dispatch"));
   await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: loadFlow() }));
-  await holdStream(page, BOARD);
+  await holdStream(page, board);
   await page.goto("./#dispatch");
   await expect(page.locator("main")).toBeVisible();
 }
@@ -79,9 +90,12 @@ async function unfold(root: Locator, head: string) {
   await expect(folded).toHaveCount(0);
 }
 
-test("counts each kind of work once, the same in every header and in the rows below it", async ({ page, isMobile }) => {
+for (const [name, board, broken] of [
+  ["", BOARD, "failing"],
+  [", with one pull request both failing and up for a decision", mixedBoard(), "to fix"],
+] as const) test(`counts each kind of work once, the same in every header and in the rows below it${name}`, async ({ page, isMobile }) => {
   if (!isMobile) await page.setViewportSize({ width: 1440, height: 3000 });
-  await open(page);
+  await open(page, board);
   const heads = await (isMobile ? phoneHeads(page) : desktopHeads(page));
   const show = async (id: PaneId) => (isMobile ? phoneSection(page, new RegExp(`^${PANES[id]}`)) : undefined);
 
@@ -89,7 +103,8 @@ test("counts each kind of work once, the same in every header and in the rows be
   await showEveryDecision(page);
   const cards = pane(page, "needs").locator("[data-card]:not(.nc-snz)");
   await expect(cards).toHaveCount(heads.needs.n);
-  const urgent = await cards.evaluateAll((els, ids) => els.filter((el) => ids.includes((el as HTMLElement).dataset.card!)).length, BLOCKERS);
+  const blockers = (board.cards as { id: string; kind: string }[]).filter(isBlocker).map((c) => c.id);
+  const urgent = await cards.evaluateAll((els, ids) => els.filter((el) => ids.includes((el as HTMLElement).dataset.card!)).length, blockers);
   expect(heads.needs.tallies).toEqual({ blocker: urgent, decision: heads.needs.n - urgent });
   expect(urgent).toBeGreaterThan(0);
 
@@ -112,7 +127,11 @@ test("counts each kind of work once, the same in every header and in the rows be
   await unfold(prs, ".pr-hd");
   const rows = prs.locator('.pr-row[data-key^="pr:"]');
   await expect(rows).toHaveCount(heads.prs.n);
-  expect(heads.prs.tallies).toEqual(await marked(rows, { failing: '.pr-stage.s-alert, .pr-stage.s-fail', "need you": ".pr-ask" }));
+  const kinds = await rows.evaluateAll((els) => els.map((el) => (el.querySelector(".pr-ask") ? "ask" : el.querySelector(".pr-stage.s-alert, .pr-stage.s-fail") ? "red" : "")));
+  const of = (kind: string) => kinds.filter((k) => k === kind).length;
+  expect(of("red")).toBeGreaterThan(0);
+  expect(heads.prs.tallies).toEqual({ [broken]: of("red"), "need you": of("ask") });
+  if (board !== BOARD) await expect(rows.filter({ has: page.locator(".pr-ask") }).filter({ has: page.locator(".pr-stage.s-alert") })).toHaveCount(1);
   await expect(prs.getByRole("button", { name: /^All,/ }).locator(".pr-seg-n")).toHaveCount(0);
 });
 
@@ -146,33 +165,49 @@ test("links to as many more initiatives as the pane hides, Standalone left out",
   expect(Math.max(...seen)).toBeGreaterThan(0);
 });
 
-test("keeps the filters in the title bar beside the counts at common desktop widths", async ({ page, isMobile }) => {
+const HEADERS = {
+  needs: { tallies: 2, filters: 0, row: "[data-card]", rows: 3 },
+  initiatives: { tallies: 3, filters: 0, row: "[data-init]", rows: 3 },
+  issues: { tallies: 3, filters: 4, row: ".ix-row[data-key]", rows: 2 },
+  prs: { tallies: 2, filters: 3, row: ".pr-row[data-key]", rows: 2 },
+} as const;
+
+test("keeps the filters, every tally and the first rows whole at common desktop widths", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop headers");
   await open(page);
   for (const width of [1280, 1366, 1440]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const [id, filters] of [["issues", ".ix-ctl"], ["prs", ".pr-ctl"]] as const) {
-      await expect(pane(page, id).locator(`.pane-bar ${filters}`), `${id} at ${width}`).toBeVisible();
-    }
     for (const id of Object.keys(PANES) as PaneId[]) {
-      const cut = () =>
-        pane(page, id).evaluate((el) => {
+      const want = HEADERS[id];
+      const look = () =>
+        pane(page, id).evaluate((el, row) => {
+          const box = (x: Element) => x.getBoundingClientRect();
           const bar = el.querySelector(".pane-bar")!;
-          const body = el.querySelector(".pane-body")!.getBoundingClientRect();
-          const rooms = [bar, el.querySelector(".pane-summary")!].map((x) => x.getBoundingClientRect());
-          const parts = [...bar.querySelectorAll(".pane-count, [data-tally] .ico, [data-tally] .num, .pane-slot button, .pane-actions button")];
-          const row = el.querySelector("[data-card], [data-init], .ix-row, .pr-row, .ix-hd, .pr-hd")!.getBoundingClientRect();
-          return [
-            ...parts.filter((x) => {
-              const at = x.getBoundingClientRect();
-              const room = x.closest(".pane-summary") ? rooms[1]! : rooms[0]!;
-              return at.width > 0 && (at.left < room.left - 1 || at.right > room.right + 1 || at.bottom > rooms[0]!.bottom + 1);
-            }).map((x) => x.getAttribute("aria-label") ?? x.textContent),
-            ...(rooms[0]!.height > 46 ? [`bar is ${rooms[0]!.height} px`] : []),
-            ...(row.height && row.top >= body.top - 1 && row.bottom <= body.bottom + 1 ? [] : ["first row is cut"]),
-          ];
-        });
-      await expect.poll(cut, { message: `${id} at ${width}` }).toEqual([]);
+          const [inBar, inSummary, body] = [bar, el.querySelector(".pane-summary")!, el.querySelector(".pane-body")!].map(box) as [DOMRect, DOMRect, DOMRect];
+          const whole = (x: Element | null) => {
+            if (!x) return false;
+            const [at, room] = [box(x), x.closest(".pane-summary") ? inSummary : inBar];
+            return at.width > 0 && at.height > 0 && at.left >= room.left - 1 && at.right <= room.right + 1 && at.top >= inBar.top - 1 && at.bottom <= inBar.bottom + 1;
+          };
+          const tallies = [...bar.querySelectorAll("[data-tally]")];
+          const seen = [...el.querySelectorAll(row)].filter((x) => {
+            const at = box(x);
+            return at.height > 0 && at.top >= body.top - 1 && at.bottom <= body.bottom + 1;
+          });
+          return {
+            count: whole(bar.querySelector(".pane-count")),
+            tallies: tallies.filter((x) => whole(x.querySelector(".ico")) && whole(x.querySelector(".num"))).length,
+            filters: [...bar.querySelectorAll(".ix-ctl button, .pr-ctl button")].filter(whole).length,
+            actions: [...bar.querySelectorAll(".pane-actions button")].filter(whole).length >= 2,
+            oneLine: inBar.height <= 46,
+            rows: seen.length,
+          };
+        }, want.row);
+      const seen = async () => {
+        const { rows, ...bar } = await look();
+        return { ...bar, rows: Math.min(rows, want.rows) };
+      };
+      await expect.poll(seen, { message: `${id} at ${width}` }).toEqual({ count: true, tallies: want.tallies, filters: want.filters, actions: true, oneLine: true, rows: want.rows });
     }
   }
 });
