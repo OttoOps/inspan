@@ -2950,19 +2950,43 @@ async fn manage_drawbar(State(web): State<Web>, raw: Bytes) -> Response {
 
 async fn update_inspan_component(State(web): State<Web>, raw: Bytes) -> Response {
     #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
     struct Requested {
         version: String,
+        window_start: Option<String>,
     }
-    let Some(version) =
-        serde_json::from_slice::<Requested>(&raw).ok().and_then(|b| crate::release::Version::parse(&b.version))
-    else {
+    let Ok(request) = serde_json::from_slice::<Requested>(&raw) else {
         return error(StatusCode::BAD_REQUEST, "Choose an Inspan release.");
+    };
+    let Some(version) = crate::release::Version::parse(&request.version) else {
+        return error(StatusCode::BAD_REQUEST, "Choose an Inspan release.");
+    };
+    let now = jiff::Timestamp::now();
+    let window = match request.window_start.as_deref().map(str::parse::<jiff::Timestamp>) {
+        None => now,
+        Some(Ok(t)) if t >= now && t.duration_since(now).as_secs() <= 86400 => t,
+        _ => return error(StatusCode::BAD_REQUEST, "Choose a restart window in the next 24 hours."),
     };
     if !web.app.wf.component_offered(&version) {
         return error(StatusCode::CONFLICT, "Check again and review the current release.");
     }
-    update_response(&web, web.app.wf.start_selected(&version).await)
+    update_response(&web, web.app.wf.start_selected(&version, window).await)
+}
+
+async fn cancel_inspan_component(State(web): State<Web>, raw: Bytes) -> Response {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Cancellation {
+        id: String,
+    }
+    let Ok(request) = serde_json::from_slice::<Cancellation>(&raw) else {
+        return error(StatusCode::BAD_REQUEST, "Choose the update to cancel.");
+    };
+    match web.app.wf.cancel_selected(&request.id) {
+        Ok(true) => json_ok(StatusCode::OK, json!({})),
+        Ok(false) => error(StatusCode::CONFLICT, "That update can no longer be cancelled. Check its progress."),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the cancellation. Check its progress."),
+    }
 }
 
 async fn post_update(State(web): State<Web>) -> Response {
@@ -3019,6 +3043,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/components", get(get_components))
         .route("/api/settings/components/check", post(check_components))
         .route("/api/settings/components/inspan", post(update_inspan_component))
+        .route("/api/settings/components/inspan/cancel", post(cancel_inspan_component))
         .route("/api/settings/components/drawbar", post(manage_drawbar))
         .route("/api/update", post(post_update))
         .route("/api/update/check", post(post_update_check))

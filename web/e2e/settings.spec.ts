@@ -1172,3 +1172,51 @@ test("Drawbar changes require a review, a matching request and host approval", a
   expect(sent).toEqual([]);
   expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
 });
+
+test("Components binds the maintenance window and cancellation to the reviewed update", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  const item = { id: "inspan", installed: "1.7.0", running: "1.7.0", latest: "1.8.0",
+    required: null, automatic: false, action: "update", reason: null, error: null, checkedAt: null };
+  const view = { machine: "lab-box", user: "tester", checksEnabled: true, components: [item], routes: [],
+    drawbar: { capable: false, result: null, busy: false } };
+  const path = "/api/settings/components/inspan";
+  await page.route("**/api/settings/components", (route) => route.fulfill({ json: view }));
+  await page.route("**" + path, (route) => {
+    const request = route.request();
+    record(sent, request);
+    return route.fulfill({ status: 202, json: { progress: {
+      id: "only-this-job", stage: "waiting", from: item.running, to: item.latest, at: new Date().toISOString(),
+      windowStart: request.postDataJSON().windowStart, automatic: false, error: null, note: "Waiting for the window.",
+    } } });
+  });
+  await page.route("**" + path + "/cancel", (route) => {
+    record(sent, route.request());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  await section(page, isMobile, "Components & updates", "components");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Review update" }).click();
+  const windowInput = dialog.getByLabel("Restart window starts");
+  await windowInput.fill("2000-01-01T12:00");
+  const install = dialog.getByRole("button", { name: "Update Inspan to 1.8.0" });
+  await install.click();
+  await expect(dialog.getByText(/Choose a start in the next 24 hours/)).toBeVisible();
+  expect(sent).toEqual([]);
+  const time = await page.evaluate(() => {
+    const start = new Date(Date.now() + 3 * 3600000);
+    const local = new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    return { local, instant: new Date(local).toISOString() };
+  });
+  await windowInput.fill(time.local);
+  await install.click();
+  await expect(dialog.getByText(/Waiting for the window/)).toBeVisible();
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await dialog.getByRole("button", { name: "Cancel update" }).click();
+  await expect(dialog.getByText(/Cancelled before installation/)).toBeVisible();
+  expect(sent).toEqual([
+    { method: "POST", path, body: { version: "1.8.0", windowStart: time.instant } },
+    { method: "POST", path: path + "/cancel", body: { id: "only-this-job" } },
+  ]);
+});

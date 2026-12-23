@@ -402,7 +402,11 @@ fn recorded(env: &Env) -> inspan::board_update::UpdateProgress {
 }
 
 fn board_started(env: &Env, id: &str) {
-    let p = inspan::board_update::UpdateProgress {
+    inspan::board_update::write_progress(&env.state(), &board_progress(id)).unwrap();
+}
+
+fn board_progress(id: &str) -> inspan::board_update::UpdateProgress {
+    inspan::board_update::UpdateProgress {
         id: id.into(),
         stage: inspan::board_update::UpdateStage::Started,
         from: env!("CARGO_PKG_VERSION").into(),
@@ -412,8 +416,8 @@ fn board_started(env: &Env, id: &str) {
         at: jiff::Timestamp::now().to_string(),
         automatic: false,
         notes: None,
-    };
-    inspan::board_update::write_progress(&env.state(), &p).unwrap();
+        window_start: None,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1021,6 +1025,45 @@ esac
         assert_eq!(p.to.as_deref(), Some(NEW), "{p:?}");
         assert!(std::fs::read(&svc.env.bin).unwrap() == before);
         assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn strict_provenance_authenticates_the_selected_release_and_workflow() {
+        let svc = installed(STUB, None).await;
+        write_gh(
+            &svc.env,
+            r#"test "$2" = verify && test -f "$3" && shift 3 &&
+            test "$*" = "-R OttoOps/inspan --source-ref refs/tags/v9.9.9 --signer-workflow OttoOps/inspan/.github/workflows/release.yml" &&
+            echo verified > "$HOME/verified" && exit 0
+            exit 1"#,
+        );
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            let state = svc.fake().join("state");
+            let mut p = board_progress("selected");
+            p.to = Some(NEW.to_owned());
+            p.window_start = Some(p.at.clone());
+            inspan::board_update::write_progress(&state, &p).unwrap();
+            let args = [
+                "update",
+                "--state-dir",
+                state.to_str().unwrap(),
+                "--port",
+                &svc.port.to_string(),
+                "--version",
+                NEW,
+                "--progress",
+                "selected",
+                "--strict-provenance",
+            ];
+            (svc.env.inspan(&args), svc)
+        })
+        .await
+        .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(svc.env.dir.path().join("verified").is_file());
+        let completed = inspan::board_update::read_progress(&svc.fake().join("state")).unwrap();
+        assert_eq!(completed.stage, inspan::board_update::UpdateStage::Done);
+        assert!(svc.serves(NEW));
     }
 
     #[tokio::test(flavor = "multi_thread")]

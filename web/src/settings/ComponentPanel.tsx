@@ -4,7 +4,9 @@ import type { DrawbarReview } from "../api/generated/DrawbarReview";
 import type { Component } from "../api/generated/Component";
 import type { Components } from "../api/generated/Components";
 import { Icon } from "../layout/icons";
-import { useBoardStore } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
+import { updateFinished, updateProgress } from "../shell/service";
+import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import type { Section } from "./conf";
 import "./components.css";
 
@@ -123,6 +125,13 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
   const [view, setView] = useState<Components | null>(null);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<string | null>(null);
+  const [start, setStart] = useState("");
+  const [requested, setRequested] = useState<UpdateProgress | null>(null);
+  const live = updateProgress(useBoard((s) => s.board?.service?.update));
+  const activeRequest = requested && (!live || (live.id === requested.id && updateFinished(requested)) || Date.parse(live.at) < Date.parse(requested.at));
+  const progress = activeRequest ? requested : live;
+  const updating = progress && !updateFinished(progress);
+  const selected = progress?.windowStart ? progress : null;
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -153,12 +162,33 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
   }, [load]);
 
   async function install(version: string) {
+    const windowStart = start ? new Date(start) : null;
+    const delay = windowStart ? windowStart.getTime() - Date.now() : 0;
+    if (!Number.isFinite(delay) || delay < 0 || delay > 86400000) {
+      setProblem("Choose a start in the next 24 hours or clear the field to begin now.");
+      return;
+    }
     setBusy(true);
     setProblem("");
-    setReview(null);
+    setNotice("");
     try {
-      const { progress } = await store.settings.updateInspan(version);
-      setNotice(`Updating Inspan to ${progress.to}. Follow progress from the board's update menu.`);
+      const { progress } = await store.settings.updateInspan(version, windowStart?.toISOString());
+      setRequested(progress);
+      setReview(null);
+      setStart("");
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(job: UpdateProgress) {
+    setBusy(true);
+    setProblem("");
+    try {
+      await store.settings.cancelInspan(job.id);
+      setRequested({ ...job, stage: "cancelled", note: "Cancelled before installation." });
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     } finally {
@@ -184,13 +214,25 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
               {item.id === "inspan" && <>
                 <div className="component-actions">
                   <button type="button" className="pbtn" onClick={() => choose("runtime")}>Automatic updates · {item.automatic ? "On" : "Off"}</button>
-                  {item.action === "update" && item.latest && !review &&
+                  {item.action === "update" && item.latest && !updating && !review &&
                     <button type="button" className="pbtn" disabled={busy} onClick={() => setReview(item.latest)}>Review update</button>}
                 </div>
-                {review && <div className="component-review">
+                {selected && <div className="component-review">
+                  <p role="status">Inspan {selected.to} · {selected.stage}. {selected.error || selected.note}</p>
+                  {updating && selected.windowStart && <p>One-hour restart window from {new Date(selected.windowStart).toLocaleString()} in your time zone.</p>}
+                  {updating && selected.stage !== "restarting" && <div className="component-actions">
+                    <button type="button" className="pbtn" disabled={busy} onClick={() => void cancel(selected)}>Cancel update</button>
+                  </div>}
+                </div>}
+                {review && !updating && <div className="component-review">
                   <p>Update Inspan to {review} and restart the service on <bdi>{view.machine}</bdi>? If the release changes the local worker, Inspan will prepare it first. Drawbar stays unchanged.</p>
+                  <label className="component-window">
+                    Restart window starts
+                    <input type="datetime-local" value={start} disabled={busy} onChange={(e) => setStart(e.target.value)} />
+                  </label>
+                  <p>Leave blank to start now or choose a time in the next 24 hours in your time zone. Inspan prepares the update now and waits up to one hour from that start for work to finish. If still busy, it cancels the update.</p>
                   <div className="component-actions">
-                    <button type="button" className="pbtn" onClick={() => setReview(null)}>Cancel</button>
+                    <button type="button" className="pbtn" disabled={busy} onClick={() => { setReview(null); setStart(""); }}>Cancel</button>
                     <button type="button" className="pbtn primary" disabled={busy} onClick={() => void install(review)}>Update Inspan to {review}</button>
                   </div>
                 </div>}

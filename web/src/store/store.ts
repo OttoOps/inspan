@@ -380,7 +380,8 @@ export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoM
   components(signal?: AbortSignal): Promise<Components>;
   checkComponents(signal?: AbortSignal): Promise<Components>;
   manageDrawbar(request: DrawbarRequest): Promise<DrawbarReview | null>;
-  updateInspan(version: string): Promise<UpdateStarted>;
+  updateInspan(version: string, windowStart?: string): Promise<UpdateStarted>;
+  cancelInspan(id: string): Promise<unknown>;
   unridden(signal?: AbortSignal): Promise<UnriddenStatus>;
   installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
   cancelUnridden(job: string): Promise<UnriddenStatus>;
@@ -1391,7 +1392,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       components: (signal) => owner(() => options.api.components(signalOf(signal))),
       checkComponents: (signal) => owner(() => options.api.checkComponents(signalOf(signal))),
       manageDrawbar: (body) => owner(() => options.api.manageDrawbar(body)),
-      updateInspan: (version) => owner(() => options.api.updateInspan(version)),
+      updateInspan: (version, windowStart) => owner(() => options.api.updateInspan(version, windowStart)),
+      cancelInspan: (id) => owner(() => options.api.cancelInspan(id)),
       unridden: (signal) => owner(() => options.api.unridden(signalOf(signal))),
       installUnridden: (model, quant) => owner(() => options.api.installUnridden(model, quant)),
       cancelUnridden: (job) => owner(() => options.api.cancelUnridden(job)),
