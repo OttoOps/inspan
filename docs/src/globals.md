@@ -1567,7 +1567,10 @@ nothing is asked.
 async () => wf.flow.discover({ epic: "https://jira.acme.example/jira/browse/PROJ-1" })
 ```
 
-The service reads what it can itself. Each read or search it has no access
+The service reads what it can itself. On a site
+[bound to an upstream](config.md#reading-through-an-mcp-upstream) that is the
+whole map: `asked` stays empty, one call is enough, and each call reads Jira
+again, so `retry` changes nothing. Each read or search it has no access
 for becomes a [`wf.jira.answer`](#wfjiraanswer) request to the calling thread,
 or the open request that already covers it. Discovery starts no run, launches
 no child, puts no card on the board and writes nothing to Jira. It returns:
@@ -1586,14 +1589,14 @@ Each entry in `asked`, `failed` and `read` has `key`, `url` and `part`: `map`,
 `backlinks` (the search for issues that name the map) or `candidate` (an issue
 that may be a child).
 
-Discovery takes several calls. The first asks for the map. The next asks for
+Through a connector, discovery takes several calls. The first asks for the map. The next asks for
 the backlink search and the children the map lists, and a third for any child
 only the search found. Answer the requests, then call again until `status` is
 `complete`, and call `wf.flow.preview`. For the same data the preview is the
 one a Jira CLI read gives.
 
-A failed, refused or partial answer is served for 5 minutes like any other, so
-calling again only reports it. `retry: true` asks again for those answers and
+A failed, refused or partial connector answer is served for 5 minutes like any
+other, so calling again only reports it. `retry: true` asks again for those answers and
 for nothing that was read in full.
 
 An approval can take longer than the 5 minutes an answer is served for, and
@@ -1876,7 +1879,12 @@ pick and a launch card take the same path, because both launch through
   write since, and it read the epic as it is now, the preview uses that read
   instead. A
   preview that takes more than 6 seconds or fails launches the epic as a
-  plain ticket. `wf.flow.preview` and starting a run read the whole flow.
+  plain ticket. A Jira map has the same 6 seconds, or 12 on a site
+  [bound to an upstream](config.md#reading-through-an-mcp-upstream), where
+  each read takes two calls
+  ([ADR 0118](https://github.com/OttoOps/inspan/blob/main/docs/adr/0118-give-a-bound-jira-map-twice-launchs-limit.md)).
+  A map that runs over keeps the children it read, and the brief or the
+  preview's `missing` says what timed out. `wf.flow.preview` and starting a run read the whole flow.
   `wf.flow.preview` reuses a whole-flow read under 20 seconds old when no
   flow write came after it. Starting a run always reads the flow again.
 
