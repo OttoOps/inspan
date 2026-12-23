@@ -1,6 +1,7 @@
 const EDGE = 28;
 const LOCK = 12;
 const FLICK_MS = 100;
+export const FLICK_PX_PER_MS = .65;
 
 export function insideScreen(x: number): boolean {
   return x >= EDGE && x <= innerWidth - EDGE && (window.visualViewport?.scale ?? 1) === 1;
@@ -34,6 +35,6 @@ export class Swipe {
     const recent = this.samples.find(s => time - s.time <= FLICK_MS);
     if (!recent || Math.abs(this.dx) < 40 || this.peak >= distance || this.peak - Math.abs(this.dx) > 4) return false;
     const travel = Math.sign(this.dx) * (this.dx - recent.dx);
-    return travel >= 24 && travel >= .65 * (time - recent.time);
+    return travel >= 24 && travel >= FLICK_PX_PER_MS * (time - recent.time);
   }
 }

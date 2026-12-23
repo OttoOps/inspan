@@ -1,8 +1,9 @@
 import { createContext, useMemo, useState } from "react";
 import type { PrefStorage } from "../theme/prefs";
+import { FLICK_PX_PER_MS } from "./swipe";
 
 const KEY = "t3board.haptics";
-const MS = { ready: 16, retreat: 8, select: 10 };
+const MS = { light: 8, ready: 16, retreat: 8, select: 10 };
 const RETREAT_PX = 12;
 const MIN_GAP_MS = 80;
 
@@ -10,8 +11,24 @@ function active() {
   return !document.hidden && navigator.userActivation?.hasBeenActive !== false;
 }
 
-function pulse(cue: keyof typeof MS) {
+function pulse(cue: keyof typeof MS, delay = 0) {
   if (!active()) return;
+  if (delay > 0) {
+    const stop = new AbortController();
+    const timer = window.setTimeout(() => {
+      stop.abort();
+      pulse(cue);
+    }, delay);
+    const cancel = () => {
+      window.clearTimeout(timer);
+      stop.abort();
+    };
+    window.addEventListener("blur", cancel, { signal: stop.signal });
+    for (const event of ["pointerdown", "keydown", "visibilitychange"]) {
+      window.addEventListener(event, cancel, { capture: true, signal: stop.signal });
+    }
+    return;
+  }
   try {
     navigator.vibrate(MS[cue]);
   } catch {
@@ -51,20 +68,28 @@ export function useHapticPreference(storage: PrefStorage | null): Haptics | null
 export class SnapFeedback {
   private side = 0;
   private last = -Infinity;
+  private slowRow = false;
 
-  constructor(private play: typeof pulse) {}
+  constructor(private play: typeof pulse, private rowDownAt?: number) {}
 
   move(offset: number, threshold: number, time: number) {
-    if (time - this.last < MIN_GAP_MS) return;
+    if (time - this.last < MIN_GAP_MS || !active()) return;
     const distance = Math.abs(offset);
+    if (this.rowDownAt !== undefined) {
+      this.slowRow = distance < threshold / 2 && distance < FLICK_PX_PER_MS * (time - this.rowDownAt);
+      this.rowDownAt = undefined;
+      if (this.slowRow) this.play("light");
+    }
     const next = distance >= threshold ? Math.sign(offset) : 0;
-    if (this.side === next || (!next && distance > threshold - RETREAT_PX) || !active()) return;
+    if (this.side === next || (!next && distance > threshold - RETREAT_PX)) return;
     this.side = next;
     this.last = time;
     this.play(next ? "ready" : "retreat");
   }
 
   commit(time: number) {
-    if (!this.side && time - this.last >= MIN_GAP_MS) this.play("ready");
+    const gap = time - this.last;
+    if (!this.side && gap >= MIN_GAP_MS) this.play("ready");
+    if (this.side && this.slowRow) this.play("light", Math.max(0, MIN_GAP_MS - gap));
   }
 }

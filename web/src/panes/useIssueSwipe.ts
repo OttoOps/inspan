@@ -44,7 +44,7 @@ export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: 
     if ((e.target as Element).closest("a, button:not(.ni-t), input, label, .nf-deck, .ni-pane[data-picking]")) return;
     drag.current = {
       id: e.pointerId, row: e.currentTarget, swipe: new Swipe(e.clientX, e.clientY, e.timeStamp),
-      feedback: play && new SnapFeedback(play),
+      feedback: play && new SnapFeedback(play, e.timeStamp),
     };
     window.addEventListener("pointerdown", reset, true);
     window.addEventListener("blur", reset);
