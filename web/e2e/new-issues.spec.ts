@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { boardState, contrast, fromMenu, holdStream, liveStream, openFilters, pane, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
-import { finger, longPress } from "./touch";
+import { finger, longPress, recordVibrations } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -466,6 +466,47 @@ test("dragging a title previews Dismiss, disarms on retreat and offers Undo abov
   expect(actions).toHaveLength(0);
 });
 
+test("a row ticks at the visual threshold, on retreat and on successful Undo", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const pulses = await recordVibrations(page, true);
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  await page.locator(".tele").tap();
+  const { item, y, touch } = await issueTouch(page, "n2");
+  await touch.startSwipe(245, 181, y);
+  await expect(item).not.toHaveAttribute("data-ready");
+  expect(await pulses()).toEqual([]);
+  await touch.move(135, y);
+  await expect(item).toHaveAttribute("data-ready");
+  expect(await pulses()).toEqual([16]);
+  await touch.move(113, y);
+  await page.waitForTimeout(110);
+  await touch.move(203, y);
+  await expect(item).not.toHaveAttribute("data-ready");
+  await touch.up();
+  expect(await pulses()).toEqual([16, 8]);
+  await touch.startSwipe(245, 133, y);
+  await touch.up();
+  await page.locator(".swipe-undo button").tap();
+  expect(await pulses()).toEqual([16, 8, 16, 10]);
+  expect(actions).toHaveLength(0);
+});
+
+test("a vibration rejection never prevents Undo or launches a report", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const pulses = await recordVibrations(page, true, true);
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  await page.locator(".tele").tap();
+  const { y, touch } = await issueTouch(page, "n1");
+  await touch.startSwipe(92, 199, y);
+  await touch.up();
+  await page.locator(".swipe-undo button").tap();
+  await expect(page.locator(".swipe-undo")).toHaveCount(0);
+  expect(await pulses()).toEqual([16, 10]);
+  expect(actions).toHaveLength(0);
+});
+
 test("a right swipe shows Launch and Undo still works after leaving Triage", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone rows");
   const actions = await serveActions(page);
@@ -598,8 +639,10 @@ test("a committed swipe reaches the server once, then a dismissed report can be 
 
 test("two fingers page over Triage without acting on either row", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone views");
+  const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
+  await page.locator(".tele").tap();
   const touch = await finger(page);
   const box = (await row(page, "n2").boundingBox())!;
   const y = box.y + box.height - 9;
@@ -609,6 +652,7 @@ test("two fingers page over Triage without acting on either row", async ({ page,
   await touch.up();
   await expect(page.locator("#vtab-queue")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".ni-row, .swipe-undo")).toHaveCount(0);
+  expect(await pulses()).toEqual([10]);
   expect(actions).toHaveLength(0);
 });
 
@@ -629,8 +673,10 @@ test("adding a second finger to an armed row cancels it without changing pages",
 
 test("a pinch on a report zooms the page without navigating or acting", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone zoom");
+  const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
+  await page.locator(".tele").tap();
   const touch = await finger(page);
   const box = (await row(page, "n2").boundingBox())!;
   const y = box.y + box.height - 9;
@@ -647,6 +693,7 @@ test("a pinch on a report zooms the page without navigating or acting", async ({
   await touch.move(127, 410);
   await touch.up();
   await expect.poll(left).toBeGreaterThan(before + 5);
+  expect(await pulses()).toEqual([]);
   await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("[data-swipe], .swipe-undo")).toHaveCount(0);
   expect(actions).toHaveLength(0);

@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { HapticsContext } from "../layout/haptics";
 import { Icon } from "../layout/icons";
 import { UndoCountdown } from "../layout/UndoCountdown";
 import { useBoard, useBoardStore } from "../store/react";
@@ -8,6 +10,7 @@ function reveal(action: HTMLDivElement | null) {
 
 export function SwipeUndo() {
   const store = useBoardStore();
+  const haptics = useContext(HapticsContext);
   const swipes = useBoard(s => s.swipes);
   if (!swipes.length) return null;
   const newest = swipes.findLast(s => "sending" in s && !s.sending);
@@ -24,7 +27,9 @@ export function SwipeUndo() {
           {!s.sending && (
             <>
               <UndoCountdown until={s.until} ms={s.ms} counting />
-              <button type="button" aria-label={"Undo " + s.label} onClick={() => store.cancelSwipe(s.key)}>
+              <button type="button" aria-label={"Undo " + s.label} onClick={e => {
+                if (store.cancelSwipe(s.key) && (e.nativeEvent as PointerEvent).pointerType === "touch") haptics?.play?.("select");
+              }}>
                 <Icon name="replyArrow" /> Undo
               </button>
             </>

@@ -1,5 +1,6 @@
 import { useContext, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { PreviewContext } from "../layout/context";
+import { HapticsContext } from "../layout/haptics";
 import { PaneNavHostContext } from "../layout/nav";
 import { usePhoneSection } from "../layout/PhoneTabs";
 import { still, timing } from "../layout/spring";
@@ -54,6 +55,7 @@ interface PagerProps {
 
 export function PhonePager({ view, onPick, storage, children }: PagerProps) {
   const { active } = usePhoneSection(storage);
+  const haptics = useContext(HapticsContext);
   const [positions] = useState(() => new Map<string, number>());
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Pull | null>(null);
@@ -155,6 +157,7 @@ export function PhonePager({ view, onPick, storage, children }: PagerProps) {
     if (!pull?.to || Math.sign(pull.swipe.dx) !== Math.sign(index(view) - index(pull.to))) return cancel();
     if (!pull.swipe.commit(Math.min(96, e.currentTarget.clientWidth * .24), e.timeStamp) || !onPick(pull.to)) return cancel();
     drag.current = null;
+    haptics?.play?.("select");
   };
 
   return (

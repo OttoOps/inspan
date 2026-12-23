@@ -5,6 +5,7 @@ import { FilterProvider } from "../filter/FilterProvider";
 import { RunProvider, useRunAsk } from "../graph/RunDialog";
 import { PlanProvider, usePlan } from "../panes/PlanWork";
 import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
+import { HapticsContext, useHapticPreference } from "../layout/haptics";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/rowNav";
 import { useRowNav } from "../layout/useRowNav";
@@ -254,6 +255,7 @@ function prefsSaid(patch: PrefsPatch): string {
 
 function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, canReveal, view, setView, leave }: ShellProps) {
   const [prefs, storePrefs] = usePrefs(initialPrefs, storage);
+  const haptics = useHapticPreference(storage);
   const [said, setSaid] = useState("");
   const setPrefs = useCallback(
     (patch: PrefsPatch) => {
@@ -805,6 +807,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
       <GoCheck.Provider value={canReveal}>
       <TicketGo.Provider value={goToTicket}>
       <TriageFocusContext.Provider value={triageFocus}>
+      <HapticsContext.Provider value={bucket === "phone" ? haptics : null}>
       <FullProvider backRef={fullBack}>
       <div
         className="app"
@@ -878,6 +881,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
         <ShortcutsDialog open={keysOpen} phone={bucket === "phone"} onClose={() => setKeysOpen(false)} />
       </div>
       </FullProvider>
+      </HapticsContext.Provider>
       </TriageFocusContext.Provider>
       </TicketGo.Provider>
       </GoCheck.Provider>

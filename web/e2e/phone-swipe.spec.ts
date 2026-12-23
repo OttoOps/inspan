@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { finger } from "./touch";
+import { finger, recordVibrations } from "./touch";
 import { boardState, gateCards, holdStream, serveBoard, watchCsp } from "./board";
 
 async function open(page: Page, state: object = boardState(gateCards(1))) {
@@ -108,7 +108,42 @@ for (const [name, button] of [["Dispatch", "#vtab-dispatch"], ["Search and filte
   });
 }
 
+test("drawer feedback follows the close threshold and only ticks once for a tap or pull", async ({ page }) => {
+  const pulses = await recordVibrations(page, true);
+  await open(page);
+  const touch = await finger(page);
+  const sheet = page.getByRole("dialog", { name: "Dispatch" });
+  const show = async () => {
+    await page.locator("#vtab-dispatch").tap();
+    await expect(sheet).toBeVisible();
+    await sheet.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+    return (await sheet.locator(".phone-grip").boundingBox())!.y + 8;
+  };
+  const y = await show();
+  await touch.down(195, y);
+  await touch.move(195, y + 40);
+  expect(await pulses()).toEqual([]);
+  await touch.move(195, y + 115);
+  await touch.move(195, y + 132);
+  expect(await pulses()).toEqual([16]);
+  await page.waitForTimeout(110);
+  await touch.move(195, y + 12);
+  await touch.up();
+  await expect(sheet).toBeVisible();
+  expect(await pulses()).toEqual([16, 8]);
+  await page.touchscreen.tap(195, y);
+  await expect(sheet).toBeHidden();
+  expect(await pulses()).toEqual([16, 8, 10]);
+  const again = await show();
+  await touch.down(195, again);
+  await touch.move(195, again + 128);
+  await touch.up();
+  await expect(sheet).toBeHidden();
+  expect(await pulses()).toEqual([16, 8, 10, 16]);
+});
+
 test("a vertical drag scrolls and the Dispatch preview restores that position", async ({ page }) => {
+  const pulses = await recordVibrations(page, true);
   await open(page, boardState(gateCards(12)));
   const body = page.locator("#phone-panel-needs .pane-body");
   await body.getByRole("button", { name: "Show all 12" }).tap();
@@ -122,6 +157,7 @@ test("a vertical drag scrolls and the Dispatch preview restores that position", 
   await page.waitForTimeout(180);
   await touch.up();
   await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  expect(await pulses()).toEqual([]);
   const before = await scroll();
   await page.locator("#vtab-issues").click();
   await expect(body).toHaveCount(0);
@@ -146,4 +182,56 @@ test("the phone menu explains gestures and Undo alongside keyboard shortcuts", a
   await expect(guide).toContainText("two fingers");
   await expect(guide).toContainText("Undo");
   await expect(guide).toBeInViewport({ ratio: 1 });
+});
+
+test("haptics are optional, remembered here, and sampled when enabled", async ({ page }) => {
+  const pulses = await recordVibrations(page);
+  await open(page);
+  const show = async () => {
+    await page.getByRole("button", { name: "Menu", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).tap();
+    return page.getByRole("checkbox", { name: "Haptic feedback" });
+  };
+  const toggle = await show();
+  await expect(toggle).not.toBeChecked();
+  expect(await pulses()).toEqual([]);
+  await toggle.tap();
+  await expect(toggle).toBeChecked();
+  expect(await pulses()).toEqual([16]);
+  await page.reload();
+  await expect(await show()).toBeChecked();
+  await toggle.tap();
+  await expect(toggle).not.toBeChecked();
+  expect(await pulses()).toEqual([]);
+});
+
+test("a cancelled page is quiet and a completed page gets one selection tick", async ({ page }) => {
+  const pulses = await recordVibrations(page, true);
+  await open(page);
+  const touch = await finger(page);
+  await page.locator(".tele").tap();
+  await touch.startSwipe(275, 190, 490);
+  await touch.move(132, 490);
+  await touch.move(262, 490);
+  await touch.up();
+  await expect(page.locator(".phone-view")).toHaveCount(1);
+  expect(await pulses()).toEqual([]);
+  await touch.startSwipe(275, 185, 490);
+  await touch.move(102, 490);
+  await touch.up();
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  expect(await pulses()).toEqual([10]);
+});
+
+test("an unsupported browser keeps the swipe and omits the switch", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "vibrate", { value: undefined }));
+  await open(page);
+  const touch = await finger(page);
+  await touch.startSwipe(280, 165, 500);
+  await touch.up();
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Menu", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).tap();
+  await expect(page.getByRole("region", { name: "Touch gestures" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Haptic feedback" })).toHaveCount(0);
 });

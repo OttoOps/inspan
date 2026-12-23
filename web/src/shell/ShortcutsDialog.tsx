@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef } from "react";
+import { useContext, useEffect, useId, useRef } from "react";
+import { HapticsContext } from "../layout/haptics";
 import { LEAVING, useLeaving } from "../layout/leaving";
 import { Keys } from "./Keys";
 import { setShortcutsOn, useShortcutsOn } from "./shortcuts";
@@ -90,6 +91,7 @@ export const GROUPS: readonly ShortcutGroup[] = [
 export function ShortcutsDialog({ open, onClose, phone }: { open: boolean; onClose: () => void; phone?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const on = useShortcutsOn();
+  const haptics = useContext(HapticsContext);
   const heading = useId();
 
   const leaving = useLeaving(open, dialog);
@@ -136,6 +138,11 @@ export function ShortcutsDialog({ open, onClose, phone }: { open: boolean; onClo
               <div className="keys-row"><dt>Undo</dt><dd>Tap Undo above the tabs before the countdown ends.</dd></div>
               <div className="keys-row"><dt>Close a sheet</dt><dd>Tap the handle or pull it down.</dd></div>
             </dl>
+            {haptics && (
+              <label className="keys-switch">
+                <input type="checkbox" checked={!!haptics.play} onChange={(e) => haptics.setEnabled(e.target.checked)} /> Haptic feedback
+              </label>
+            )}
           </section>
         ) : null}
         {GROUPS.map((g, n) => (

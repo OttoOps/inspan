@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { issueLaunchIdentity, type IssueStep } from "../api/board";
 import type { NewIssueView } from "../api/generated/NewIssueView";
+import { HapticsContext, SnapFeedback } from "../layout/haptics";
 import { insideScreen, Swipe } from "../layout/swipe";
 
 const SNAP = 84;
@@ -11,10 +12,12 @@ interface Drag {
   swipe: Swipe;
   row: HTMLElement;
   step?: IssueStep;
+  feedback?: SnapFeedback;
 }
 
-export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: boolean, flip: IssueStep, commit: (step: IssueStep) => void) {
+export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: boolean, flip: IssueStep, commit: (step: IssueStep) => boolean) {
   const { target, nodeId } = issueLaunchIdentity(issue);
+  const play = useContext(HapticsContext)?.play;
   const drag = useRef<Drag | null>(null);
   const swallow = useRef(false);
   const [preview, setPreview] = useState<IssueStep | null>(null);
@@ -33,13 +36,16 @@ export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: 
     d.row.removeAttribute("data-ready");
     setPreview(null);
   }, [blockFling]);
-  useLayoutEffect(() => reset, [reset, issue.id, target, nodeId, enabled, canLaunch, flip]);
+  useLayoutEffect(() => reset, [reset, issue.id, target, nodeId, enabled, canLaunch, flip, play]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     swallow.current = false;
     if (!enabled || !e.isPrimary || e.pointerType !== "touch" || !insideScreen(e.clientX)) return;
     if ((e.target as Element).closest("a, button:not(.ni-t), input, label, .nf-deck, .ni-pane[data-picking]")) return;
-    drag.current = { id: e.pointerId, row: e.currentTarget, swipe: new Swipe(e.clientX, e.clientY, e.timeStamp) };
+    drag.current = {
+      id: e.pointerId, row: e.currentTarget, swipe: new Swipe(e.clientX, e.clientY, e.timeStamp),
+      feedback: play && new SnapFeedback(play),
+    };
     window.addEventListener("pointerdown", reset, true);
     window.addEventListener("blur", reset);
     e.currentTarget.addEventListener("touchmove", blockFling, { passive: false });
@@ -62,6 +68,7 @@ export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: 
     const offset = Math.max(-LIMIT, Math.min(LIMIT, dx));
     d.row.style.setProperty("--swipe-x", String(offset));
     d.row.toggleAttribute("data-ready", Math.abs(dx) >= SNAP);
+    d.feedback?.move(dx, SNAP, e.timeStamp);
   };
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
@@ -70,7 +77,8 @@ export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: 
     if (!enabled || !d.step) return;
     d.swipe.move(e.clientX, e.clientY, e.timeStamp);
     if ((d.swipe.dx > 0) !== (d.step === "launch") || !d.swipe.commit(SNAP, e.timeStamp)) return;
-    if (d.step === "launch" ? canLaunch : d.step === flip) commit(d.step);
+    if (d.step === "launch" ? !canLaunch : d.step !== flip) return;
+    if (commit(d.step)) d.feedback?.commit(e.timeStamp);
   };
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
     if (!swallow.current || !e.detail) return;
