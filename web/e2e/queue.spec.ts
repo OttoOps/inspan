@@ -1164,8 +1164,8 @@ test("says what frees a full flow's slots and why other open tickets take none",
     "A slot frees when a flow ticket finishes, is paused or stays idle for 90 minutes. 4 open tickets take no slot: 1 idle past the limit, 1 paused, 1 watching a run, 1 not in the flow.",
   );
   const p = pane(page, "flow");
-  await expect(p.locator('[data-col="ready"] .fq-empty')).toContainText("6 tickets open.");
-  await expect(p.locator('[data-col="ready"]')).not.toContainText("running");
+  await expect(p.locator(".fq-folded-bar")).toContainText("Nothing waiting");
+  await expect(p.locator('[data-col="ready"]')).toHaveCount(0);
   await p.locator(".fq-limits summary").click();
   await expect(p.getByRole("list", { name: "In flow slots" }).getByRole("listitem")).toHaveText(["acme/widgets#9", "acme/widgets#10"]);
   await expect(p.getByRole("list", { name: "Take no flow slot" }).getByRole("listitem")).toHaveText([
@@ -1188,9 +1188,11 @@ test("shows how to begin on an empty board", async ({ page }) => {
   await expect(l.locator('[data-part="outcome"]')).toHaveText(
     "The queue is empty. Matching open issues in covered repositories join automatically.",
   );
-  await expect(l.locator(".ql-stat")).toHaveText(["0 ready", "0 blocked issues", "0 open runs"]);
-  await expect(l.getByRole("button", { name: /waiting/ })).toHaveCount(0);
+  await expect(l.locator(".ql-stat")).toHaveCount(0);
   await expect(l.getByRole("button", { name: /^Plan work/ })).toBeVisible();
+  const queue = pane(page, "flow");
+  await expect(queue.locator(".fq-folded-say")).toHaveText("Nothing waitingNo matching issues in covered repositories.");
+  await expect(queue.getByRole("button", { name: "Refresh the flow queue from GitHub" })).toBeVisible();
 });
 
 test("tells a filter with no ready match from an empty queue", async ({ page }) => {
@@ -1213,7 +1215,9 @@ test("explains a flow queue that is off and still offers Plan work", async ({ pa
   await serveBoard(page, boardState());
   await page.goto("#queue");
   const l = lead(page);
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Flow is off");
+  await expect(l.locator('[data-part="outcome"] .lead-h')).toHaveText("Flow is off");
+  await expect(l.locator('[data-part="outcome"]')).toContainText("Tickets start by hand.");
+  await expect(pane(page, "flow")).toBeHidden();
   await expect(l.getByRole("list", { name: "Queue counts" })).toHaveCount(0);
   await expect(l.getByRole("button", { name: /waiting|open runs?/ })).toHaveCount(0);
   await expect(l.getByRole("button", { name: "Routing: go to Launch routing" })).toHaveCount(0);
@@ -1370,7 +1374,7 @@ test.describe("Wait rows", () => {
     await page.route(/\/api\/settings$/, (route) => route.fulfill({ status: 200, json: { ...SETTINGS, file, values: file } }));
     await page.route(/\/api\/settings\/(pools|workflow)/, (route) => route.fulfill({ status: 200, json: { pools: [] } }));
     await page.goto("#queue");
-    const setup = pane(page, "flow").getByRole("button", { name: "Set the flow ticket limit" });
+    const setup = lead(page).getByRole("button", { name: "Set the flow ticket limit" });
     await setup.click();
     const dlg = page.getByRole("dialog", { name: "Settings" });
     await expect(dlg.locator('[data-uid$="|flow.maxTickets"]')).toBeFocused();

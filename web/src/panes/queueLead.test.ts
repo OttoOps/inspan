@@ -165,6 +165,10 @@ describe("queue landing summary", () => {
     expect(empty).toMatchObject({ waiting: 0, openRuns: 0, runs: 1 });
     expect(empty.line).not.toContain("Auto-launch is off");
     expect(lead(flowView({ launch: "off" })).line).toContain("Auto-launch is off.");
+    expect(lead(flowView({ stale: true }))).toMatchObject({
+      kind: "error",
+      line: "Queue unconfirmed. It was empty at the last read.",
+    });
   });
 
   it("tells a filter with no ready match from an empty queue", () => {

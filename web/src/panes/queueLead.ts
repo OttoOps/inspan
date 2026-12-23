@@ -220,6 +220,7 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
     return { ...base, kind: "skipped", line: `Nothing is ready. The flow skipped ${plural(v.skipped.length, "issue")}.` };
   }
   if (openRuns) return { ...base, kind: "runs", line: `Nothing is queued, and ${plural(openRuns, "run is", "runs are")} open.` };
+  if (!current) return { ...base, kind: "error", line: "Queue unconfirmed. It was empty at the last read." };
   return {
     ...base,
     kind: "empty",

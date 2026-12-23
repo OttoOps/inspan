@@ -307,7 +307,7 @@ test("tells a Flow with no queue from one whose automatic picks are off", async 
   await page.goto("#queue");
   const l = qlead(page);
   await expect(l).toHaveAttribute("data-read", "unconfigured");
-  await expect(l.locator('[data-part="outcome"]')).toHaveText("Flow is off");
+  await expect(l.locator('[data-part="outcome"] .lead-h')).toHaveText("Flow is off");
   await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "unconfigured");
   await expect(l.getByRole("button", { name: "Plan a manual launch" })).toBeVisible();
 

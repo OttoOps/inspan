@@ -15,6 +15,7 @@ import { mountPane, node, NOW, ticket } from "../test/tickets";
 import { FLOW_OFF, FlowQueue, scopeLine, useFlowShown, useFlowSummary } from "./FlowQueue";
 import { readyCount } from "./queue";
 import { FlowRuns } from "./FlowRuns";
+import { QueueLead } from "./QueueLead";
 import { LaunchRouting, RoutingFold } from "./LaunchRouting";
 import { useRevealRouting } from "./routingReveal";
 
@@ -243,16 +244,72 @@ describe("Flow queue pane", () => {
     expect(document.querySelector(".fq-limit-data")).toHaveTextContent(says);
   });
 
-  it("calls the tickets behind an empty Ready list open, not running", async () => {
-    const idle = { ...tk(2, "th-2"), uncounted: "idle" as const };
-    const empty = (running: FlowTicket[]) => queueView({ queue: [], blocked: [], skipped: [], running });
-    const { store, api } = await mountPane(<FlowQueue />, flowState(), { flow: empty([tk(1, "th-1"), idle]) });
-    await settle();
-    const plate = () => document.querySelector('[data-col="ready"] .fq-empty');
-    expect(plate()).toHaveTextContent(/^No ready issues\.\s*2 tickets open\.$/);
-    vi.mocked(api.flow).mockResolvedValue(empty([idle]));
-    await act(() => store.refreshFlow({ force: true }));
-    expect(plate()).toHaveTextContent(/^No ready issues\.\s*1 ticket open\.$/);
+  describe("with nothing queued", () => {
+    const bare = (over: Partial<FlowView> = {}) => queueView({ queue: [], blocked: [], skipped: [], ...over });
+    const stacked = (flow: FlowView) =>
+      mountPane(
+        <div className="stack">
+          <QueueLead />
+          <FlowQueue />
+          <button type="button">Graph</button>
+        </div>,
+        flowState(),
+        { flow },
+      );
+    const pane = () => document.querySelector<HTMLElement>(".fq-pane")!;
+    const stack = () => document.querySelector<HTMLElement>(".stack")!;
+    const read = async ({ store, api }: Awaited<ReturnType<typeof stacked>>, v: FlowView) => {
+      vi.mocked(api.flow).mockResolvedValue(v);
+      await act(() => store.refreshFlow({ force: true }));
+    };
+
+    it("folds to one line that says why, with the limits still a click away", async () => {
+      await stacked(bare({ running: [tk(1, "th-1"), { ...tk(2, "th-2"), uncounted: "idle" }], runs: [run("r1", "active")] }));
+      await settle();
+      expect(pane()).toHaveAttribute("data-folded-empty");
+      expect(pane()).toHaveTextContent("Nothing waitingNo matching issues in covered repositories.");
+      expect(document.querySelector(".ql")).toHaveAttribute("data-empty-queue");
+      expect(screen.getByRole("button", { name: "1 open run" })).toBeInTheDocument();
+      fireEvent.click(screen.getByText(/^Flow 1\/2/));
+      expect(screen.getByRole("list", { name: "In flow slots" })).toHaveTextContent("acme/widgets#1");
+      expect(screen.getByRole("list", { name: "Take no flow slot" })).toHaveTextContent("acme/widgets#2 idle past the limit");
+    });
+
+    it("stays folded while you use any part of the page, and offers what joined", async () => {
+      const board = await stacked(bare());
+      await settle();
+      fireEvent.pointerEnter(stack());
+      await read(board, queueView({ queue: [issue(9)], blocked: [], skipped: [] }));
+      expect(pane()).toHaveAttribute("data-folded-empty");
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 new" }));
+      expect(pane()).not.toHaveAttribute("data-folded-empty");
+      expect(rows("ready")).toEqual(["acme/widgets#9"]);
+    });
+
+    it("unfolds on its own once the page is left, and folds again only then", async () => {
+      const board = await stacked(bare());
+      await settle();
+      fireEvent.pointerEnter(stack());
+      await read(board, queueView({ queue: [issue(9)], blocked: [], skipped: [] }));
+      fireEvent.pointerLeave(stack());
+      await settle();
+      expect(rows("ready")).toEqual(["acme/widgets#9"]);
+      fireEvent.pointerEnter(stack());
+      await read(board, bare());
+      expect(pane()).not.toHaveAttribute("data-folded-empty");
+      fireEvent.pointerLeave(stack());
+      await settle();
+      expect(pane()).toHaveAttribute("data-folded-empty");
+    });
+
+    it("never calls a queue empty from a stale read", async () => {
+      await stacked(bare({ stale: true }));
+      await settle();
+      expect(pane()).not.toHaveAttribute("data-folded-empty");
+      expect(pane()).toHaveTextContent("Nothing was ready at the last read.");
+      expect(document.querySelector("#ql-line")).toHaveTextContent("Queue unconfirmed. It was empty at the last read.");
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    });
   });
 
   it("opens a setting target in Settings at its field", async () => {

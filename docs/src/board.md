@@ -980,9 +980,10 @@ included, however many issues, initiatives or runs the board holds:
   every ready issue is held by a flow run (marked Paused when paused runs
   hold them all, Held otherwise), every issue waits on other work
   (with the open runs and a button that says what the top bottleneck holds up), the flow skipped
-  the rest, only runs are open, the queue is empty (with how issues join
-  it), the flow queue is off or not enabled, or it could not be read (with
-  Retry). A last read kept after a failed refresh, or one GitHub could not
+  the rest, only runs are open, the queue is empty (which the
+  Flow queue then says in one line), the flow queue is off or not
+  enabled, or it could not be read (with Retry). A stale read that held
+  nothing says "Queue unconfirmed", never that the queue is empty. A last read kept after a failed refresh, or one GitHub could not
   refresh, says so with the time of that read and offers Retry. Such a read
   names its next issue but promises no free slot and says to retry before you
   launch it; an open launch card still links to Needs you, and launch off
@@ -1022,6 +1023,20 @@ They carry `data-refreshing` while a read runs over shown results.
 After a good read, a stale or failed one keeps the two columns side by side
 and marks the flow slots unknown: the tiles, the free slots and the limits
 give no numbers until the next good read.
+
+When a good read holds no ready, blocked or skipped issue and no filter is
+on, the Flow queue folds to one line under the slot tiles and the Dependency
+graph takes the full width. The line says "Nothing waiting" and why, and
+keeps the ticket and exec limits, Refresh and any open flow runs. The fold
+holds still while the pointer or keyboard focus is anywhere in Queue & Graph:
+issues that join meanwhile wait behind a "Show N new" button, and a queue that
+empties folds once you move away. A stale read never folds the queue. If the
+read behind a held fold fails, the line says "Queue unconfirmed".
+
+With the flow off, the summary says "Flow is off" and what that means, with
+**Plan a manual launch** and, for whoever may change it, **Set the flow
+ticket limit**, which opens that field in Settings. The Dependency graph
+follows. A board with no ticket and no dependency yet shows only that card.
 
 A refresh never moves what you are about to press. While a pointer is down
 on a queue row, a button in the summary, such as a slot tile or Plan work,
