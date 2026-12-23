@@ -698,15 +698,23 @@ struct Job {
 
 impl Job {
     fn quiet() -> Job {
+        Job::with(String::new(), "", "", JobStage::Verifying, 0)
+    }
+
+    fn install(model: &str, quant: &str, total: u64) -> Job {
+        Job::with(crate::board::random_id(), model, quant, JobStage::Downloading, total)
+    }
+
+    fn with(id: String, model: &str, quant: &str, stage: JobStage, total: u64) -> Job {
         Job {
             view: Mutex::new(UnriddenJob {
-                id: String::new(),
-                model: String::new(),
-                quant: String::new(),
-                stage: JobStage::Verifying,
+                id,
+                model: model.into(),
+                quant: quant.into(),
+                stage,
                 artifact: None,
                 done: 0,
-                total: 0,
+                total,
                 error: None,
                 note: None,
             }),
@@ -757,6 +765,7 @@ pub struct Manager {
     record_lock: tokio::sync::Mutex<()>,
     runtime: Runtime,
     config: Option<watch::Receiver<Arc<Config>>>,
+    catch_up: pair::skipped::CatchUp,
     pub(crate) drain: Option<Arc<crate::drain::Drain>>,
 }
 
@@ -776,6 +785,7 @@ impl Manager {
             record_lock: Default::default(),
             runtime: Runtime::default(),
             config: None,
+            catch_up: Default::default(),
             drain: None,
         }
     }
@@ -1698,21 +1708,7 @@ impl Manager {
                 return Err(Refused::Busy);
             }
             let total = plan.downloads().iter().map(|a| a.size).sum();
-            let job = Arc::new(Job {
-                view: Mutex::new(UnriddenJob {
-                    id: crate::board::random_id(),
-                    model: pin.id.clone(),
-                    quant: plan.quant.id.clone(),
-                    stage: JobStage::Downloading,
-                    artifact: None,
-                    done: 0,
-                    total,
-                    error: None,
-                    note: None,
-                }),
-                cancel: watch::channel(false).0,
-                finished: watch::channel(false).0,
-            });
+            let job = Arc::new(Job::install(&pin.id, &plan.quant.id, total));
             *slot = Some(job.clone());
             job
         };
@@ -1723,8 +1719,12 @@ impl Manager {
         tokio::spawn(async move {
             let ended = me.run(&running, plan).await;
             let _ = std::fs::remove_dir_all(me.root.join(STAGING).join(running.view().id));
+            let installed = ended.is_ok();
             drop(folder);
             me.end(&running, ended);
+            if installed {
+                me.catch_up.wake();
+            }
         });
         Ok(UnriddenStatus { job: Some(job.view()), ..self.status().await })
     }

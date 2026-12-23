@@ -2184,8 +2184,9 @@ than these figures, and inspan doesn't check it on a Mac.
   environment serves both servers while they use the same Sidepull release.
   In every other case Settings marks the runtime as not ready after you change
   `decisions.unridden.server`, and **Repair runtime** fetches the new server's
-  files. The repair keeps the model files, the active model and your settings.
-  If it fails, set the old value again and Local works as before. A runtime
+  files. Restarting the service also fetches them after a change from `python` to
+  a newer `linked` release. The repair keeps the model files, the active model
+  and your settings. If it fails, set the old value again and Local works as before. A runtime
   installed for `linked` has no Python environment, so a switch to `python`
   needs a repair even when both use the same release.
 - **Upgrades.** [Components & updates](components.md) shows the installed
@@ -2193,9 +2194,10 @@ than these figures, and inspan doesn't check it on a Mac.
   updater stages the matching runtime, keeps compatible weights and
   checks a local decision before retiring the previous pair. A stopped
   worker is checked on its next requested start. When the update ends,
-  Inspan deletes the runtime it no longer uses. If an older updater left
-  Local unavailable, use **Repair runtime** in Settings. An update that only
-  moves the linked server's release downloads nothing for the `python`
+  Inspan deletes the runtime it no longer uses. When an updater older than
+  v1.10.0 or a manual install skipped this, the service
+  [prepares the runtime when it starts](components.md#after-an-update-that-skipped-local).
+  An update that only moves the linked server's release downloads nothing for the `python`
   server, which keeps its runtime. There are two exceptions: the installed
   worker's files changed, or the machine now picks another worker, for example
   CUDA 13 after a driver upgrade. The update then rebuilds the Python runtime

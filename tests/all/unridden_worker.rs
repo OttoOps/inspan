@@ -1191,6 +1191,8 @@ async fn requesting_prepared_activity_on_a_legacy_install_still_uses_v1() {
 mod linked {
     use super::*;
 
+    mod skipped;
+
     async fn linked_setup(
         script: &str,
         prepared_activity: bool,

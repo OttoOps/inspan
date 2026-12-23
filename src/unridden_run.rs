@@ -678,6 +678,26 @@ impl Runtime {
         (s.phase.clone(), s.current.clone())
     }
 
+    /// Whether someone stopped Local, so only a requested start may launch it.
+    pub(crate) fn stopped(&self) -> bool {
+        self.snapshot().0 == Phase::Stopped
+    }
+
+    pub(crate) fn closing(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn stay_stopped(&self) {
+        self.set(|s| s.phase = Phase::Stopped);
+    }
+
+    pub(crate) fn failure(&self) -> Option<String> {
+        match self.snapshot().0 {
+            Phase::Failed(why) => Some(why),
+            _ => None,
+        }
+    }
+
     fn current_launch(&self) -> Option<u64> {
         self.snapshot().1.map(|p| p.launch_id)
     }
@@ -805,7 +825,7 @@ pub(crate) async fn detach<T: Send + 'static>(step: impl Future<Output = T> + Se
 impl Manager {
     fn not_ready(&self) -> String {
         let check = self.deferred_server_step().map(|step| format!("{step} to check the new worker"));
-        check.or_else(|| self.rejection()).unwrap_or_else(not_installed)
+        check.or_else(|| self.catching_up()).or_else(|| self.rejection()).unwrap_or_else(not_installed)
     }
 
     pub fn worker(&self) -> UnriddenWorker {
@@ -867,6 +887,7 @@ impl Manager {
             }
         })
         .await;
+        self.retry_catch_up();
         self.worker()
     }
 
@@ -2236,6 +2257,29 @@ fn sweep_launch_dirs(root: &Path) {
             }
         }
     }
+}
+
+/// Whether the last worker launched before `swapped`, when this service's binary was put in place, still ran then.
+/// The service that launched it removes the socket once the worker ends, which dates the folder. A socket still
+/// there means that service was killed first.
+pub(crate) fn ran_when_swapped(root: &Path, swapped: std::time::SystemTime) -> bool {
+    let far = far_parents().into_iter().map(|p| (p, far_prefix(root)));
+    let mut last: Option<(std::time::SystemTime, PathBuf, std::fs::Metadata)> = None;
+    for (parent, prefix) in std::iter::once((root.join(RUN), String::new())).chain(far) {
+        for entry in std::fs::read_dir(&parent).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let ours = name.to_str().and_then(|n| n.strip_prefix(prefix.as_str())).and_then(launch_dir_pid).is_some();
+            let Some(meta) = entry.metadata().ok().filter(|m| ours && m.is_dir()) else { continue };
+            let Ok(ended) = meta.modified() else { continue };
+            if last.as_ref().is_none_or(|(at, ..)| ended > *at) {
+                last = Some((ended, entry.path(), meta));
+            }
+        }
+    }
+    last.is_some_and(|(ended, dir, meta)| {
+        meta.created().map_or(true, |began| began < swapped)
+            && (ended >= swapped || std::fs::symlink_metadata(dir.join(SOCKET)).is_ok())
+    })
 }
 
 #[cfg(unix)]
