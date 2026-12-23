@@ -2170,10 +2170,12 @@ than these figures, and inspan doesn't check it on a Mac.
   server path, `uv` still builds the environment and can download CPython and
   packages itself unless its own cache has them. A cancelled or failed install
   leaves the last working runtime and models in place.
-- **Upgrades.** This release moves Sidepull from 0.5.0 to 0.6.1. A runtime
-  built from older pins no longer counts as installed, so Local answers `unavailable` until **Repair runtime** in
-  Settings, or any install, builds the new one. The model files stay when
-  their pins don't change.
+- **Upgrades.** [Components & updates](components.md) shows the installed
+  worker and the version required by Inspan. With a model selected, the
+  updater stages the matching runtime, keeps compatible weights and
+  checks a local decision before retiring the previous pair. A stopped
+  worker is checked on its next requested start. If an older updater left
+  Local unavailable, use **Repair runtime** in Settings.
 - **Downgrades.** To return to an Inspan release that uses Sidepull 0.5.0,
   first select an installed Gemma model. Remove `preparedActivity` and `server`
   from `decisions.unridden` even if they hold their defaults. Older versions
@@ -2452,9 +2454,9 @@ each note on cold and warm calls.
 
 | Key | Default | Does |
 |---|---|---|
-| `updateCheck` | `true` | Enable service release checks and the CLI notice. The CLI checks at most once a day. Turning this off also disconnects the release relay and hides the board offer. Explicit `inspan update` still works. See [Update](getting-started.md#update). |
-| `updatePush` | `true` | When checks are enabled and the release source is the default, listen for announcements over HTTPS at `https://inspan-release.x8mzpth1zawyt.us-west-2.cs.amazonlightsail.com/releases/json`. The relay sees your public IP address. The service checks GitHub hourly when push is off, disconnected or using a different source. |
-| `autoUpdate` | `false` | Install each new release without asking. When a release check finds one, the service waits until no tool calls are running, installs it and restarts by itself. It tries each release once. Requires `updateCheck`; works with `updatePush` off. Also requires `gh` 2.49 or later, signed in with `gh auth login` or through the GitHub App, to check each release's build provenance. Without it the board keeps the offer and says why. Saving either key as `false` cancels an update that is still waiting. Releases up to 1.0.0 refuse a config file with this key, so remove it before you go back to one. The board offers to turn it on [once](board.md#the-one-time-offer). See [Automatic updates](board.md#automatic-updates). |
+| `updateCheck` | `true` | Enable service release checks for Inspan, Sidepull and Drawbar, and the Inspan CLI notice. The CLI checks at most once a day. Turning this off also disconnects the release relay and hides the board offer. Explicit `inspan update` still works. See [Update](getting-started.md#update). |
+| `updatePush` | `true` | When checks are enabled and the release source is the default, listen for announcements over HTTPS at `https://inspan-release.x8mzpth1zawyt.us-west-2.cs.amazonlightsail.com/releases/json`. The relay sees your public IP address. The service also checks about every 55 minutes, even with push on. |
+| `autoUpdate` | `false` | Install new Inspan releases and their matching Local runtimes automatically. [Drawbar has a separate opt-in](components.md#choose-whether-to-use-drawbar). When a release check finds one, the service waits until no tool calls are running, installs it and restarts by itself. It tries each release once. Requires `updateCheck`; works with `updatePush` off. Also requires a signed-in `gh` with `attestation verify --source-ref --signer-workflow` support or access to the same checks through the GitHub App. Without it the board keeps the offer and says why. Saving either key as `false` cancels an update that is still waiting. Releases up to 1.0.0 refuse a config file with this key, so remove it before you go back to one. The board offers to turn it on [once](board.md#the-one-time-offer). See [Automatic updates](board.md#automatic-updates). |
 
 ### Upstreams
 
@@ -2476,6 +2478,8 @@ each note on cold and warm calls.
 | `INSPAN_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`, so nothing installs automatically either. `CI` does the same. |
 | `INSPAN_GITHUB_APP` | No longer has an effect. `off` used to keep an agent session's `gh` and git on your own login; agent sessions now always use the [GitHub App](github-app.md#route-agents-through-the-app) when it is wired, and say so when the variable is set |
 | `INSPAN_RELEASES_URL` | Where `inspan update` and the checks look for releases (default `https://github.com/OttoOps/inspan/releases`); https, or plain http on `127.0.0.1` or `localhost` only, and with no user name, password, query string or fragment in it. The installers read it too. |
+| `INSPAN_SIDEPULL_RELEASES_URL` | Sidepull release discovery for the service. Uses the same URL rules as `INSPAN_RELEASES_URL`. With a custom Inspan source, set this separately to enable Sidepull discovery. Worker downloads still follow the compiled pins. |
+| `INSPAN_DRAWBAR_RELEASES_URL` | Drawbar release discovery and downloads for the service. With a custom Inspan source, set this separately to enable Drawbar discovery. The release must still have the expected signed identity. |
 | `RUST_LOG` | Log level |
 
 ## State
