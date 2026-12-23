@@ -339,6 +339,21 @@ describe("Activity pane", () => {
     expect(document.querySelector(".hl")).toBeNull();
   });
 
+  it("says what arrived in an empty pane in use and draws the clock once nobody uses it", async () => {
+    const ask = card({ id: "q1", ticket: "th-9", kind: "question", at: minsAgo(3) });
+    const { emit } = await mount(boardState({ tree: [ticket(9)], openTickets: 1, feed: [] }));
+    const go = screen.getByRole("button", { name: "Open Dispatch" });
+    act(() => go.focus());
+    await emit(boardState({ tree: [ticket(9)], openTickets: 1, cards: [ask], feed: [] }));
+    expect(document.querySelector(".hl")).toBeNull();
+    expect(screen.getByText("1 waiting.")).toBeInTheDocument();
+    expect(go).toHaveFocus();
+    act(() => go.blur());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6000)));
+    expect(screen.getByRole("button", { name: "Waiting, 1" })).toBeInTheDocument();
+    expect(screen.getByText("No updates in the feed.")).toBeInTheDocument();
+  });
+
   it("does not call the hour quiet above lanes that have marks in them", async () => {
     await mount(boardState({ tree: [ticket(12), ticket(9, { status: "failed" })], feed: [] }));
     expect(screen.getByRole("button", { name: "Broken, 1" })).toBeInTheDocument();

@@ -299,11 +299,13 @@ export function Activity() {
   const seen = useRef<Set<string> | null>(null);
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const landFirst = useRef(false);
+  const headed = useRef<boolean | null>(null);
 
   if (sig.current !== filter.sig) {
     sig.current = filter.sig;
     shown.current = null;
     seen.current = null;
+    headed.current = null;
   }
   const hold = holdFeed(groups, shown.current, edge.live);
   shown.current = hold.groups;
@@ -381,10 +383,9 @@ export function Activity() {
 
   const n = hold.held;
   const cut = visible.findIndex((g) => !isFresh(g, since));
-  const headed = useRef(false);
-  const hasHead = visible.length > 0 || story.lanes.some((l) => l.items.length > 0);
-  if (!steady) headed.current = hasHead;
-  const showHead = hasHead || headed.current;
+  const busyLanes = story.lanes.filter((l) => l.items.length);
+  if (!steady || headed.current === null) headed.current = board ? visible.length > 0 || busyLanes.length > 0 : null;
+  const showHead = headed.current;
 
   return (
     <div ref={pane} className="af-pane">
@@ -503,7 +504,7 @@ export function Activity() {
           kind="clear"
           size="compact"
           className="af-empty"
-          title={story.lanes.some((l) => l.items.length) ? "No updates in the feed." : "Quiet across the last hour."}
+          title={!busyLanes.length ? "Quiet across the last hour." : showHead ? "No updates in the feed." : `${busyLanes.map((l) => `${l.items.length} ${l.label.toLowerCase()}`).join(", ")}.`}
           detail={
             board.capacity?.activeRunningWorkers
               ? `${board.capacity.activeRunningWorkers} running now. Updates appear as workers report.`

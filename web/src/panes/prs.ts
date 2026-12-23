@@ -60,7 +60,7 @@ export function prExec(pr: TreePr): "pr-green" | "pr-review" | "alert" | null {
 }
 
 export function prTrouble(pr: TreePr | null | undefined): boolean {
-  const r = pr && prState(pr) === "open" ? pr.readiness : null;
+  const r = pr && ["open", "queued"].includes(prState(pr)) ? pr.readiness : null;
   return !!r && (r.checks === "failing" || r.reviewDecision === "CHANGES_REQUESTED" || r.mergeStateStatus === "DIRTY");
 }
 

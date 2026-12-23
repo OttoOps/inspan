@@ -130,6 +130,11 @@ describe("story model", () => {
     expect(quiet({ pr: facts({ isDraft: true, checks: "failing" }) })).toBe(false);
     expect(quiet({ pr: facts({ checks: "pending", mergeStateStatus: "DIRTY" }) })).toBe(false);
     expect(quiet({ pr: { ...pull("failing"), state: "merged" } })).toBe(true);
+    expect(quiet({ pr: { ...pull("failing"), state: "queued" } })).toBe(false);
+    expect(quiet({ pr: { ...pull("passing"), state: "queued" } })).toBe(true);
+    expect(quiet({ status: "running", workers: [{ label: "w", status: "running", pr: pull("passing"), otherPrs: [pull("failing")] }] })).toBe(false);
+    expect(quiet({ status: "done", done: true, latest: { head: "Cleanup failed", iso: minsAgo(50) } })).toBe(false);
+    expect(quiet({ status: "done", done: true, latest: { head: "Cleanup finished", iso: minsAgo(50) } })).toBe(true);
     const loose = (checks: string) => build({ entries: [], board: boardState({ tree: [], loosePrs: [pull(checks)] as unknown as JsonValue[] }) }).sound;
     expect([loose("passing"), loose("failing")]).toEqual([true, false]);
     expect(quiet({ latest: { head: "Import failed on the last chunk", iso: minsAgo(50) } })).toBe(false);
@@ -215,9 +220,28 @@ describe("story model", () => {
     const going = build({ entries: [note("p", 2, `GitHub push in progress. ${at}`), rejected] });
     expect(count(going)).toMatchObject({ fail: 1 });
     expect(going.sound).toBe(false);
+    const stopped = build({ entries: [note("s", 2, `GitHub push stopped before sending. ${at} The request or its approval is no longer valid.`), rejected] });
+    expect(count(stopped)).toMatchObject({ fail: 1 });
+    expect(stopped.sound).toBe(false);
     const landed = build({ entries: [note("c", 2, `GitHub push confirmed. ${at}`), rejected] });
     expect(count(landed)).toMatchObject({ fail: 0 });
     expect(landed.sound).toBe(true);
+  });
+
+  it("counts two refused pushes as two updates, though the feed folds them into one row", () => {
+    const refused = (handle: string, branch: string, mins: number): FeedEntry => ({ handle, label: "board", head: `GitHub push rejected. acme/widgets branch ${branch} at abc123 as @sam. Git refused the update.`, iso: minsAgo(mins) });
+    const story = build({ entries: [refused("b", "fix/y", 2), refused("a", "fix/x", 4)] });
+    expect(story.rows.size).toBe(1);
+    expect(count(story)).toMatchObject({ fail: 2 });
+    expect(story.headline).toBe("2 updates");
+  });
+
+  it("keeps one identity for a broken ticket through its next update and after its row leaves", () => {
+    const board = boardState({ tree: [ticket(12, { status: "failed" })] });
+    const failing = ticketsOf(board.tree);
+    const first = ev("m1", "widgets#12", "th-12", "Import failed", 9);
+    const ids = [[first], [ev("m2", "widgets#12", "th-12", "Import failed again", 1), first], []].map((entries) => refs(build({ entries, board, failing }), "fail").map((i) => i.id));
+    expect(ids).toEqual([["ticket:th-12"], ["ticket:th-12"], ["ticket:th-12"]]);
   });
 
   it("counts a failure that waits behind the held feed", () => {
@@ -249,6 +273,23 @@ describe("story model", () => {
     const [told] = refs(build({ entries, movement: moved([{ id: "m", kind: "merge", mins: 5, thread: "th-12", pr: 99 }]) }), "done");
     expect([said!.id, told!.id]).toEqual(["note:f1", "merge:m"]);
     expect(sameItem(said!, told!)).toBe(true);
+  });
+
+  it("keeps the feed row of a merge when the record names no ticket for it", () => {
+    const entries = [ev("f1", "gizmo#4", null, "Merged acme/widgets#99 by squash.", 5)];
+    const movement = moved([{ id: "m", kind: "merge", mins: 5, thread: "th-4", pr: 99 }]);
+    movement.events[0]!.tickets = [];
+    const story = build({ entries, movement });
+    expect(refs(story, "done")).toMatchObject([{ id: "merge:m", row: "f1" }]);
+    expect(story.headline).toBe("1 update");
+  });
+
+  it("does not take a note for the same merge once it resolves to another forge", () => {
+    const entries = [ev("f1", "widgets#12", "th-12", "Merged acme/widgets#99 by squash.", 5)];
+    const of = (url: string) => refs(build({ entries, board: boardState({ tree: [ticket(12, { pr: { url, number: 99, state: "merged" } })] }) }), "done")[0]!;
+    const [hub, lab] = [of("https://github.com/acme/widgets/pull/99"), of("https://gitlab.acme.example/acme/widgets/-/merge_requests/99")];
+    expect(hub.id).toBe(lab.id);
+    expect(sameItem(hub, lab)).toBe(false);
   });
 
   it("counts two merges that share a path and a number on two forges, each with its own link", () => {
