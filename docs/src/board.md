@@ -1090,15 +1090,21 @@ bottom:
 
 **Activity & Settled** opens with the last hour, or the time since you last
 looked, on one clock. Each kind of event has its own lane: Broken, Merged,
-Waiting and Started. The number beside a lane is the number of marks in it, and
-a lane with nothing in it is left out. A broken or waiting mark draws a line to
-Now, because it is still open. A plus after the number, such as `5+`, means the
-board's record does not cover the whole time. Point at a mark, or focus the lane
-and use the arrow keys, to read what it was. Press the lane's name for the list,
-with links to the pull requests and an Answer button for what waits on you. A
-dashed line marks your last look. `Nothing failing now` appears when no ticket
-has failed, no blocker is due and no update says broken. It is left out while
-the board is offline or filtered, when it could not know. When nothing changed,
+Waiting and Started. The number beside a lane is the number of events in it, and
+a lane with nothing in it is left out. Events too close together to draw apart
+share one mark with a small number above it. A question or a blocker draws a
+line from when it was raised to Now, because it is still open. A broken mark
+sits at the ticket's latest update. A plus after the number, such as `5+`, means
+the board's record does not cover the whole time. Point at a mark, or focus the
+lane and use the arrow keys, to read what it was. Press the lane's name for the
+list, with links to the pull requests and an Answer button for what waits on
+you. The list and the lanes keep their places while you use them: an item that
+is no longer open stays with a note, and new ones are counted until you leave.
+A dashed line marks your last look, and everything to its right is new. `Nothing failing now` appears when no ticket
+has failed, no blocker is due, no open pull request has failing checks, a
+conflict or changes asked for, every status could be refreshed, and no ticket's
+latest update says something failed. It is left out while the board is offline or filtered, when it could
+not know. When nothing changed,
 the view says so. Below are the activity feed and the finished tickets:
 
 - **Activity.** Notes and events from tickets, the latest `board.feed` (50)

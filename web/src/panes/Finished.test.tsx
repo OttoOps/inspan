@@ -152,6 +152,35 @@ describe("Finished pane", () => {
     expect(find).toHaveFocus();
   });
 
+  it("does not push the list down with a search box while it is in use", async () => {
+    const many = (settled: number) => archive({ counts: { cards: 0, tickets: 3, running: 1, settled, newIssues: 0, closedAsks: 0 } });
+    const { emit } = await mount(many(2));
+    const pane = document.querySelector(".fin-pane")!;
+    fireEvent.pointerEnter(pane);
+    await emit(many(9));
+    expect(screen.queryByRole("searchbox", { name: "Search Done and Settled" })).toBeNull();
+    fireEvent.pointerLeave(pane);
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(screen.getByRole("searchbox", { name: "Search Done and Settled" })).toBeInTheDocument();
+  });
+
+  it("gives a row the commit and method of its own pull request only", async () => {
+    const note = (handle: string, thread: string, head: string, repo: string) => ({ handle, label: "w", ticket: thread, head, kind: "note", iso: minsAgo(4), repo });
+    const mr = pr(48, { state: "merged", url: "https://gitlab.acme.example/group/gizmo/-/merge_requests/48", repository: "group/gizmo" });
+    const tree = [ticket(12, { done: true, pr: pr(81, { state: "merged" }) }), ticket(13, { done: true, pr: pr(82, { state: "merged" }) }), ticket(7, { done: true, repo: "group/gizmo", label: "gizmo#7", pr: mr })];
+    const feed = [
+      note("a", "th-12", "Merged #80 at abc0000 (squash)", "acme/widgets"),
+      note("b", "th-12", "Merged #81 at 80487d8 (rebase)", "acme/widgets"),
+      note("c", "th-13", "Merged other/gizmo#82 at f1023ce (squash)", "acme/widgets"),
+      note("d", "th-7", "Merged !48 at 1234567 (merge)", "group/gizmo"),
+    ] as unknown as JsonValue[];
+    await mount(archive({ tree, feed }));
+    const rows = within(doneList()).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("80487d8 · rebase");
+    expect(rows[1]).not.toHaveTextContent(/f1023ce|squash/);
+    expect(rows[2]).toHaveTextContent("1234567 · merge");
+  });
+
   it("shows settled tickets and asks with Restore", async () => {
     const { api, user } = await mount(archive());
     await user.click(screen.getByRole("tab", { name: "Settled, 2" }));
@@ -372,6 +401,8 @@ describe("Finished pane", () => {
     const state = boardState({ tree: [ticket(14)], asks: open as unknown as JsonValue[] });
     const { api, user } = await mount({ ...state, counts: { ...state.counts, closedAsks: 1 } });
     expect(screen.getByTestId("summary")).toHaveTextContent("1 question to settle");
+    expect(screen.getByText("1 question to settle.")).toBeInTheDocument();
+    expect(document.querySelector(".fin-quiet-line .mark")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Settle all done" }));
     expect(api.settleDone).toHaveBeenCalled();
   });

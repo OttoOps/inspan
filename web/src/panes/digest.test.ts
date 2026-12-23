@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { feedKey, type FeedEntry } from "./activity";
-import { digest, isFresh, isRoutine, movedSince, routineText, sinceOf } from "./digest";
-import type { Movement } from "./movement";
+import { digest, isFresh, isRoutine, pushLanded, pushOf, routineText, sinceOf } from "./digest";
 
 const NOW = Date.parse("2026-12-21T21:00:00Z");
 const iso = (mins: number) => new Date(NOW - mins * 60_000).toISOString();
@@ -47,6 +46,15 @@ describe("board log", () => {
     expect(isRoutine(ev("m1", "a", 1, "board", "GitHub push confirmed. acme/widgets"))).toBe(false);
   });
 
+  it("reads which branch a push note is about and whether it landed", () => {
+    const at = "acme/widgets branch fix/x at abc123 as @sam.";
+    expect(pushOf(board(`GitHub push rejected. ${at} The remote refused it.`))).toBe("acme/widgets branch fix/x");
+    expect(pushOf(board(`GitHub push unconfirmed. Check the remote before doing anything else. ${at}`))).toBe("acme/widgets branch fix/x");
+    expect(pushOf(board("Moved widgets#4 from a to b"))).toBeNull();
+    const landed = ["GitHub push confirmed", "The branch already pointed to the reviewed commit. Inspan made no update", "GitHub push rejected", "GitHub push in progress"].map((said) => pushLanded(board(`${said}. ${at}`)));
+    expect(landed).toEqual([true, true, false, false]);
+  });
+
   it("counts one push for its start and its confirmation", () => {
     const at = "acme/widgets branch x at abc.";
     expect(routineText([board(`GitHub push confirmed. ${at}`), board(`GitHub push in progress. ${at}`), board("Launched widgets#4 on branch `fix/x`")])).toBe("1 push, 1 launch");
@@ -78,40 +86,5 @@ describe("since the last look", () => {
     expect(isFresh(g!, sinceOf({ at: NOW - 60_000, through: NOW - 40 * 60_000 }, NOW))).toBe(true);
     expect(isFresh(g!, sinceOf({ at: NOW - 60_000, through: NOW - 30 * 60_000 }, NOW))).toBe(false);
     expect(isFresh(g!, sinceOf(null, NOW))).toBe(true);
-  });
-
-  const move = (id: string, kind: "merge" | "start", mins: number) => ({ id, kind, observedAt: iso(mins), mergedAt: null, pr: null, tickets: [], repo: null, project: null });
-  const movement = (over: Partial<Movement> = {}): Movement => ({
-    state: "moved",
-    from: NOW - 3_600_000,
-    asOf: NOW,
-    events: [move("m1", "merge", 10), move("s1", "start", 50)],
-    merges: { count: 1, exact: true },
-    starts: { count: 1, exact: true },
-    filtered: false,
-    hidden: 0,
-    sent: { merge: 1, start: 1 },
-    gaps: [],
-    offline: null,
-    error: null,
-    ...over,
-  });
-  const ids = (m: Movement | null, since: Parameters<typeof movedSince>[1]) => {
-    const r = movedSince(m, since);
-    return r && [r.merges.length, r.starts.length, r.span];
-  };
-
-  it("counts merges and starts since then, and names the window when the look is older than it", () => {
-    expect(ids(movement(), { from: NOW - 20 * 60_000, at: NOW - 20 * 60_000 })).toEqual([1, 0, ""]);
-    expect(ids(movement(), { from: NOW - 5 * 3_600_000, at: NOW - 5 * 3_600_000 })).toEqual([1, 1, " in the last hour"]);
-    expect(ids(movement(), sinceOf(null, NOW))).toEqual([1, 1, ""]);
-  });
-
-  it("claims nothing when the history is missing, has gaps or lists only part", () => {
-    const since = sinceOf(null, NOW);
-    expect(ids(null, since)).toBeNull();
-    expect(ids(movement({ state: "unknown" }), since)).toBeNull();
-    expect(ids(movement({ offline: NOW }), since)).toBeNull();
-    expect(ids(movement({ merges: { count: 9, exact: true } }), since)).toBeNull();
   });
 });

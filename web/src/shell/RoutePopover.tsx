@@ -90,6 +90,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
   const btn = useRef<HTMLButtonElement>(null);
   const quiet = useRef(false);
   const moved = useMouseMoved();
+  const slidUnder = useRef(false);
   const id = useId();
   const top = routing.members[0];
   const note = top ? reserveNote(top) : "";
@@ -131,6 +132,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
   };
 
   const toggle = () => {
+    slidUnder.current = false;
     const next = !pinned;
     setPinned(next);
     setOpen(next);
@@ -142,9 +144,16 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
       ref={wrap}
       data-open={open ? "" : undefined}
       onMouseEnter={(e) => {
-        if (moved(e)) setOpen(true);
+        slidUnder.current = !moved(e);
+        if (!slidUnder.current) setOpen(true);
+      }}
+      onMouseMove={(e) => {
+        if (!slidUnder.current || !moved(e)) return;
+        slidUnder.current = false;
+        setOpen(true);
       }}
       onMouseLeave={() => {
+        slidUnder.current = false;
         if (!pinned) setOpen(false);
       }}
       onKeyDown={onKeyDown}

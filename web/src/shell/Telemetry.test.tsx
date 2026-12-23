@@ -351,10 +351,15 @@ describe("Telemetry strip", () => {
     fireEvent.mouseOver(route, { clientX: 300, clientY: 20 });
     expect(details()).not.toBeNull();
     expect(screen.queryByRole("group", { name: "Launch routing" })).toBeNull();
+    fireEvent.mouseMove(route, { clientX: 304, clientY: 20 });
+    expect(screen.getByRole("group", { name: "Launch routing" })).toBeInTheDocument();
+    expect(details()).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.mouseMove(route, { clientX: 308, clientY: 20 });
+    expect(screen.queryByRole("group", { name: "Launch routing" })).toBeNull();
     fireEvent.mouseOut(route);
     fireEvent.mouseOver(route, { clientX: 310, clientY: 20 });
     expect(screen.getByRole("group", { name: "Launch routing" })).toBeInTheDocument();
-    expect(details()).toBeNull();
   });
 
   it("leaves out the flow rows and the pool when the flow and routing are off", async () => {

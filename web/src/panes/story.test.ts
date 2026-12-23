@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState, card } from "../test/fixtures";
-import { minsAgo, NOW, ticket } from "../test/tickets";
+import { minsAgo, NOW, ticket, worker } from "../test/tickets";
 import { feedKey, type FeedEntry } from "./activity";
-import { digest, movedSince, sinceOf } from "./digest";
+import { digest, sinceOf } from "./digest";
 import type { FlowView } from "../api/generated/FlowView";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { Movement } from "./movement";
 import type { LaneKind } from "./lanes";
 import { threadLinks } from "./movement";
 import { buildActivityStory, entryTone, formatGap, HOUR_MS, mergeNote, transitionText, type ActivityStoryModel, type StoryStep } from "./story";
-import { ticketsOf, type Ticket } from "./tickets";
+import { hasFailed, ticketsOf, type Ticket } from "./tickets";
 
 const ev = (handle: string, label: string, ticketId: string | null, head: string, mins: number, activity?: string): FeedEntry => ({
   handle,
@@ -25,24 +26,25 @@ const ev = (handle: string, label: string, ticketId: string | null, head: string
   repo: "acme/widgets",
 });
 
+const STALE = { error: "timeout", since: minsAgo(4) };
+
 const refs = (story: ActivityStoryModel, kind: LaneKind) => story.lanes.find((l) => l.kind === kind)!.items;
 const count = (story: ActivityStoryModel) => Object.fromEntries(story.lanes.map((l) => [l.kind, l.items.length]));
 
-function build(opts: { entries: FeedEntry[]; board?: BoardState; flow?: FlowView; failing?: Ticket[]; movement?: Movement | null; lookMinsAgo?: number | null }) {
+function build(opts: { entries: FeedEntry[]; board?: BoardState; flow?: FlowView; failing?: Ticket[]; movement?: Movement | null; held?: FeedEntry[]; lookMinsAgo?: number | null; readMinsAgo?: number; due?: PlacedCard[]; asleep?: string[] }) {
   const board = opts.board ?? boardState({ tree: [ticket(12), ticket(9)], feed: opts.entries as unknown as JsonValue[] });
-  const since = opts.lookMinsAgo != null ? sinceOf({ at: NOW - opts.lookMinsAgo * 60_000, through: NOW - opts.lookMinsAgo * 60_000 }, NOW) : sinceOf(null, NOW);
+  const since = opts.lookMinsAgo != null ? sinceOf({ at: NOW - opts.lookMinsAgo * 60_000, through: NOW - (opts.readMinsAgo ?? opts.lookMinsAgo) * 60_000 }, NOW) : sinceOf(null, NOW);
   return buildActivityStory({
     board,
     flow: opts.flow ?? null,
-    groups: digest(opts.entries, new Set(opts.entries.map(feedKey))),
+    groups: digest(opts.held ?? opts.entries, new Set(opts.entries.map(feedKey))),
     allFeed: opts.entries,
     tickets: ticketsOf(board.tree),
     failing: opts.failing,
-    requests: new Map(board.cards.map((c) => [c.ticket ?? "", c] as const)),
-    due: board.cards,
-    asleep: new Set(),
+    requests: new Map((opts.due ?? board.cards).map((c) => [c.ticket ?? "", c] as const)),
+    due: opts.due ?? board.cards,
+    asleep: new Set(opts.asleep),
     movement: opts.movement ?? null,
-    moves: movedSince(opts.movement ?? null, since),
     links: threadLinks(board),
     since,
     now: NOW,
@@ -109,6 +111,22 @@ describe("story model", () => {
     expect(build({ entries: [], board }).sound).toBe(true);
   });
 
+  it("puts a blocker at its latest update and keeps when it began", () => {
+    const entries = [ev("m2", "widgets#12", "th-12", "Bulk write refused", 2)];
+    const board = boardState({ tree: [ticket(12)], cards: [card({ id: "c1", ticket: "th-12", kind: "blocker", at: minsAgo(50), options: ["retry", "drop"] })] });
+    const [it] = refs(build({ entries, board }), "fail");
+    expect(it).toMatchObject({ at: Date.parse(minsAgo(2)), from: Date.parse(minsAgo(50)), said: "blocker, 50m ago, last update 2m ago" });
+  });
+
+  it("does not call the board sound beside a failing pull request or an update that says refused", () => {
+    const quiet = (over: object) => build({ entries: [], board: boardState({ tree: [ticket(12, over)] }) }).sound;
+    const pull = (checks: string) => ({ url: "https://github.com/acme/widgets/pull/81", number: 81, state: "open", readiness: { checks, isDraft: false, mergeStateStatus: "CLEAN", reviewDecision: "" } });
+    expect(quiet({ pr: pull("passing") })).toBe(true);
+    expect(quiet({ pr: pull("failing") })).toBe(false);
+    expect(quiet({ status: "running", workers: [{ label: "w", status: "running", pr: pull("failing") }] })).toBe(false);
+    expect(build({ entries: [ev("m1", "widgets#12", "th-12", "Bulk write refused", 2)], board: boardState({ tree: [ticket(12, { status: "running" })] }) }).sound).toBe(false);
+  });
+
   it("counts a merge once whether the board or a note reports it", () => {
     const entries = [
       ev("f1", "widgets#12", "th-12", "Merged [[pr:acme/widgets#99]] at [[commit:f1023ce]] (rebase, head abc1234): #99", 16),
@@ -136,6 +154,132 @@ describe("story model", () => {
     const story = build({ entries, movement: moved([{ id: "m", kind: "merge", mins: 30, thread: "th-12", pr: 99 }]), lookMinsAgo: 10 });
     expect(count(story)).toMatchObject({ done: 0 });
     expect(story.visitAt).toBe(NOW - 10 * 60_000);
+  });
+
+  it("counts a GitLab merge once, and a note without a repository under its ticket's", () => {
+    const entries = [
+      ev("f1", "widgets#12", "th-12", "Merged group/gizmo!48 by squash.", 16),
+      { ...ev("f2", "widgets#9", "th-9", "Merged #81 by squash.", 12), repo: undefined },
+      ev("f3", "widgets#9", "th-9", "Merged acme/widgets#81 after review.", 4),
+    ];
+    const movement = moved([{ id: "m", kind: "merge", mins: 20, thread: "th-12", pr: 48 }]);
+    movement.events[0]!.pr!.reference = "gitlab.acme.example/group/gizmo!48";
+    const story = build({ entries, movement });
+    expect(refs(story, "done").map((i) => [i.ref, i.said])).toEqual([
+      ["widgets#81", "reported 12m ago"],
+      ["gizmo!48", "20m ago"],
+    ]);
+  });
+
+  it("lists every failure it knows of and says only when it was last heard from", () => {
+    const board = boardState({
+      tree: [ticket(9, { status: "failed", lastProgressAt: minsAgo(30) }), ticket(10, { status: "stuck", thread: undefined, launchId: "l-1", lastProgressAt: null, upAt: undefined }), ticket(11, { status: "stuck", thread: undefined, launchId: "l-2", lastProgressAt: null, upAt: undefined })],
+      cards: [card({ id: "g1", ticket: "th-9", kind: "gate", at: minsAgo(3) })],
+      feed: [],
+    });
+    const story = build({ entries: [], board, failing: ticketsOf(board.tree) });
+    expect(refs(story, "fail").map((i) => [i.ref, i.said]).sort()).toEqual([
+      ["widgets#10", "stuck"],
+      ["widgets#11", "stuck"],
+      ["widgets#9", "failed, last update 30m ago"],
+    ]);
+    expect(refs(story, "need").map((i) => i.ref)).toEqual(["widgets#9"]);
+    expect(story.sound).toBe(false);
+  });
+
+  it("calls a ticket broken when one of its workers failed, whatever else it asks", () => {
+    const board = boardState({ tree: [ticket(12, { status: "running", workers: [worker("w1", { status: "failed" })] })], cards: [card({ id: "q", ticket: "th-12", kind: "question", at: minsAgo(4) })] });
+    const story = build({ entries: [], board, failing: ticketsOf(board.tree).filter(hasFailed) });
+    expect(count(story)).toMatchObject({ fail: 1, need: 1 });
+    expect(story.sound).toBe(false);
+  });
+
+  it("keeps a refused push broken until a push of that branch lands", () => {
+    const note = (handle: string, mins: number, head: string): FeedEntry => ({ handle, label: "board", head, iso: minsAgo(mins) });
+    const at = "acme/widgets branch fix/x at abc123 as @sam.";
+    const rejected = note("r", 50, `GitHub push rejected. ${at} The remote refused it.`);
+    const story = build({ entries: [note("m", 20, "Moved widgets#9 from worker-1 to th-x on worker-2 (load)"), rejected] });
+    expect(refs(story, "fail")).toMatchObject([{ title: "GitHub push rejected", ref: "", said: "50m ago", from: null, row: "m" }]);
+    expect(story.sound).toBe(false);
+    const other = build({ entries: [note("c", 2, "GitHub push confirmed. acme/widgets branch fix/y at abc123 as @sam."), rejected] });
+    expect(count(other)).toMatchObject({ fail: 1 });
+    const landed = build({ entries: [note("c", 2, `GitHub push confirmed. ${at}`), rejected] });
+    expect(count(landed)).toMatchObject({ fail: 0 });
+    expect(landed.sound).toBe(true);
+  });
+
+  it("counts a failure that waits behind the held feed", () => {
+    const old = ev("m1", "gizmo#4", "th-4", "Tests passed", 9);
+    const story = build({ entries: [ev("m2", "gizmo#7", "th-7", "Import crashed", 1), old], held: [old] });
+    expect(refs(story, "fail")).toMatchObject([{ said: "crashed 1m ago", row: null }]);
+    expect(story.sound).toBe(false);
+    expect(build({ entries: [ev("m3", "gizmo#7", "th-7", "Import finished", 0), ev("m2", "gizmo#7", "th-7", "Import crashed", 1)] }).sound).toBe(true);
+  });
+
+  it("keeps a full record exact while its snapshot ages", () => {
+    const old = moved([{ id: "m", kind: "merge", mins: 8, thread: "th-12", pr: 99 }], { asOf: NOW - 6 * 60_000, from: NOW - HOUR_MS + 1000 });
+    expect(build({ entries: [], movement: old }).lanes.every((l) => !l.atLeast)).toBe(true);
+    expect(build({ entries: [], movement: old, lookMinsAgo: 180 }).lanes.filter((l) => l.atLeast).map((l) => l.kind)).toEqual(["done", "start"]);
+  });
+
+  it("does not say nothing is new beside an ask raised since the last look", () => {
+    const board = (mins: number) => boardState({ tree: [ticket(12)], cards: [card({ id: "q", ticket: "th-12", kind: "question", at: minsAgo(mins) })] });
+    const entries = [ev("m1", "widgets#12", "th-12", "Tests passed", 40)];
+    expect(build({ entries, board: board(5), lookMinsAgo: 20 }).headline).toBe("1 ticket changed");
+    expect(build({ entries, board: board(30), lookMinsAgo: 20 }).headline).toBe("Nothing new");
+  });
+
+  it("keeps one identity for a merge whether a note or the record tells it", () => {
+    const entries = [ev("f1", "widgets#12", "th-12", "Merged acme/widgets#99 by squash.", 5)];
+    const id = (story: ActivityStoryModel) => refs(story, "done").map((i) => i.id);
+    expect(id(build({ entries }))).toEqual(id(build({ entries, movement: moved([{ id: "m", kind: "merge", mins: 5, thread: "th-12", pr: 99 }]) })));
+  });
+
+  it("does not count a snoozed blocker as broken", () => {
+    const blocker = card({ id: "c1", ticket: "th-12", kind: "blocker", at: minsAgo(20) });
+    const entries = [ev("m1", "widgets#12", "th-12", "Waiting for a decision", 6)];
+    const board = boardState({ tree: [ticket(12)], cards: [blocker] });
+    const story = build({ entries, board, due: [], asleep: ["th-12"] });
+    expect(count(story)).toMatchObject({ fail: 0, need: 0 });
+    expect(story.rows.get("m1")).toMatchObject({ word: "snoozed", tone: "move" });
+  });
+
+  it("matches a board note to the ticket it names and to no other", () => {
+    const note = (head: string): FeedEntry => ({ handle: "mv", label: "board", head, iso: minsAgo(4) });
+    const row = (head: string) => build({ entries: [note(head)] }).rows.get("mv")!;
+    expect(row("Moved widgets#12 from worker-1 to th-x on worker-2 (load)").ticket).toBe("th-12");
+    expect(row("Moved widgets#12 resolver from worker-1 to th-x on worker-2 (load)").ticket).toBeNull();
+    const gone = { ...ev("g1", "widgets#12", "th-gone", "Tests passed", 3), ticketLabel: "widgets#12" };
+    expect(build({ entries: [gone] }).rows.get("g1")!.ref).toBe("widgets#12");
+    expect(build({ entries: [gone] }).rows.get("g1")!.ticket).toBe("th-gone");
+  });
+
+  it("draws the last look at the visit, not at the newest update it covered", () => {
+    const movement = moved([
+      { id: "m", kind: "merge", mins: 25, thread: "th-12", pr: 99 },
+      { id: "s", kind: "start", mins: 5, thread: "th-9" },
+    ]);
+    const story = build({ entries: [], movement, lookMinsAgo: 10, readMinsAgo: 40 });
+    expect(story.visitAt).toBe(NOW - 10 * 60_000);
+    expect(count(story)).toMatchObject({ done: 0, start: 1 });
+  });
+
+  it("counts a merge or a start as a change when no update mentions it", () => {
+    const movement = moved([
+      { id: "m", kind: "merge", mins: 5, thread: "th-12", pr: 99 },
+      { id: "s", kind: "start", mins: 4, thread: "th-9" },
+    ]);
+    expect(build({ entries: [], movement }).headline).toBe("2 tickets changed");
+    expect(build({ entries: [], movement, lookMinsAgo: 2 }).headline).toBe("Nothing new");
+    expect(build({ entries: [ev("n1", "board", null, "Disk is nearly full", 3)] }).headline).toBe("1 update");
+  });
+
+  it("makes no live claim from a status it could not refresh", () => {
+    const entries = [ev("m1", "widgets#12", "th-12", "Import failed once", 5)];
+    const at = (over: object) => build({ entries, board: boardState({ tree: [ticket(12, { status: "running", ...over })] }) });
+    expect(at({}).rows.get("m1")!.liveNote).toBe("Running now");
+    expect(at({ statusStale: STALE }).rows.get("m1")!.liveNote).toBeNull();
+    expect(build({ entries: [], board: boardState({ tree: [ticket(12, { status: "running", statusStale: STALE })] }) }).sound).toBe(false);
   });
 
   it("says at least when the board's record is missing or cut", () => {
