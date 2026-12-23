@@ -315,7 +315,7 @@ test.describe("the same dashboard on both layouts", () => {
     await expect(hero.getByRole("button", { name: "Current work 6" })).toHaveAttribute("aria-pressed", "true");
     await expect(hero.locator("h2")).toHaveText("No workers running");
     await expect(hero.locator(".pg-heading")).toContainText("4 idle tickets");
-    if (!isMobile) await expect(page.getByRole("button", { name: /^Capacity:/ })).toContainText("7/12 execution slots · 0 workers running");
+    if (!isMobile) await expect(page.getByRole("button", { name: /^Capacity:/ })).toContainText("No workers running");
     await expect(hero.locator(".pg-activity button")).toHaveText(["0 workers running", "7 open tickets"]);
     await expect(hero.locator(".pg-summary button")).toHaveText(["3 blocked", "1 stalled", "2 need you"]);
     await expect(hero.locator(".pg-counts")).toContainText("1 PR merged · 0 tickets started");
@@ -656,7 +656,7 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
     const counts = await hero.locator(".pg-summary button").allTextContents();
     expect(counts.reduce((n, text) => n + parseInt(text), 0)).toBe(included?.startsWith("Current") ? current : 8);
     await expect(hero).toContainText("Board stale");
-    await expect(page.locator(isMobile ? "#phone-tab-initiatives .num" : '[data-pane="initiatives"] .pane-count')).toHaveText("8");
+    await expect(page.locator(isMobile ? "#phone-tab-initiatives > .num" : '[data-pane="initiatives"] .pane-count')).toHaveText(isMobile ? String(current) : "8");
   };
   await check(5, 2, 5, 6);
   await expect(page.locator("tfoot tr[data-init]")).toContainText("Standalone");
@@ -676,7 +676,7 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
   await hero.getByRole("button", { name: "5 workers running" }).click();
   await expect(page.getByRole("list", { name: "Running workers" }).getByRole("button")).toHaveCount(5);
   if (isMobile) {
-    await phoneSection(page, "Initiatives, 8");
+    await phoneSection(page, "Initiatives, 4");
     await expect(page.locator("#vtab-dispatch")).toHaveAccessibleName(/^Dispatch, Initiatives/);
     await expect(page.locator("tbody tr[data-init]")).toHaveCount(7);
     await expect(page.locator("tbody tr[data-init]").last()).toContainText("Released");

@@ -261,8 +261,8 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   }));
 
-  test("a merge gate arriving with a PR leaves the focused filter in its title bar", async ({ page }) => {
-    await page.setViewportSize({ width: 940, height: 900 });
+  test("a merge decision arriving with a PR leaves the focused filter in its title bar", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 900 });
     const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
@@ -274,7 +274,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     const before = await boxes(box.locator(".pane-bar button"));
     const gate = { ...gateCards(1)[0], ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/92 at d4db97c?" };
     await emit({ ...boardState([gate]), rev: 2, tree: [...first.tree, withPr(12)] });
-    await expect(box.locator(".pane-signal")).toContainText("1 merge gate");
+    await expect(box.locator(".pane-summary").getByRole("img", { name: "1 needs you" })).toBeVisible();
     await expect(box.locator(".pr-pane > .pr-new")).toBeVisible();
     await frames(page);
     expect(await boxes(box.locator(".pane-bar button"))).toEqual(before);
@@ -282,7 +282,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
   });
 
   for (const state of ["the pane idle", "the title hovered", "Maximize focused"]) {
-    test(`the PR filters return to the title bar after a gate clears with ${state}`, async ({ page }) => {
+    test(`the PR filters return to the title bar after a decision clears with ${state}`, async ({ page }) => {
       await page.setViewportSize({ width: 975, height: 900 });
       const gate = { ...gateCards(1)[0], ticket: "th-10", text: "Merge https://github.com/acme/widgets/pull/90 at d4db97c?" };
       const first = { ...boardState([gate]), tree: [withPr(10), withPr(11)] };
@@ -290,7 +290,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       await serveBoard(page, first);
       await page.goto("./");
       const box = pane(page, "prs");
-      await expect(box.locator(".pane-signal")).toContainText("1 merge gate");
+      await expect(box.locator(".pane-summary").getByRole("img", { name: "1 needs you" })).toBeVisible();
       await expect(box.locator(".pr-pane .pr-seg")).toBeVisible();
       const max = box.getByRole("button", { name: "Maximize PRs in progress" });
       if (state === "the title hovered") await box.locator(".pane-title-text").hover();
@@ -311,7 +311,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
   }
 
   test("Show N new keeps focus as the pending count grows and shrinks", async ({ page }) => {
-    await page.setViewportSize({ width: 912, height: 480 });
+    await page.setViewportSize({ width: 880, height: 480 });
     const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);

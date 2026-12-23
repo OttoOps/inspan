@@ -118,7 +118,7 @@ describe("Issues in progress pane", () => {
       { flow },
     );
     const now = screen.getByRole("group", { name: "Moving now" });
-    const show = within(now).getByRole("button", { name: "1 issue running" });
+    const show = within(now).getByRole("button", { name: "1 issue moving" });
     expect(show).toHaveAttribute("aria-expanded", "false");
     await user.click(show);
     expect(row("th-12")).not.toBeVisible();
@@ -146,7 +146,7 @@ describe("Issues in progress pane", () => {
     expect(head(EPIC)).toHaveTextContent("4 tickets · 1 running · 2 idle");
     expect(head("ad_hoc")).toHaveTextContent("Standalone");
     expect(screen.getByRole("button", { name: "Expand every group in Issues in progress" })).toHaveTextContent("Expand all");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^8 1 needs you gate$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^8 1 blocked · 1 stalled blocker$/);
   });
 
   it("leads an epic group with its watcher and contains sub-issues and nested sub-epics", async () => {
@@ -1125,6 +1125,10 @@ describe("Issues in progress pane", () => {
         ticket(44, { repo: "acme/delta", issue: "acme/delta#44", label: "delta#44", status: "idle", pr: pr(44, { verdict: undefined, state: "merged", readiness: failing }) }),
       ]),
     ).toEqual(["1 paused", "1 idle"]);
+    const alphaStalled = groupCounts(alpha, "initiative", () => true).map((c) => [c.label, c.state]);
+    expect(alphaStalled).toEqual([["1 stalled", "pause"]]);
+    expect(groupCounts(gamma, "initiative", () => true).map((c) => c.label)).toEqual(["1 CI failing"]);
+    expect(groupCounts(alpha, "state", () => true).map((c) => c.label)).toEqual(["1 running"]);
     const chosen = new Map([["repo:acme/alpha", true]]);
     expect([...autoOpenGroups(L.groups, 160, { chosen })]).toEqual(["repo:acme/alpha"]);
     expect([...autoOpenGroups(L.groups, 160, { chosen: new Map([["repo:acme/gamma", false]]) })]).toEqual(["repo:acme/alpha"]);
@@ -1259,7 +1263,7 @@ describe("Issues in progress pane", () => {
       expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
       expect(head("repo:acme/gizmo")).toHaveAttribute("aria-expanded", "true");
       expect(row("th-12").querySelector(".ix-crew")).toHaveTextContent("9 workers");
-      expect(row("th-20").querySelector(".ix-silent")).toHaveTextContent("silent");
+      expect(row("th-20").querySelector(".ix-silent")).toHaveTextContent("stalled");
       expect(row("th-20").querySelector(".ix-age")).toHaveTextContent(/^49h$/);
       expect(row("th-12").querySelector(".ix-silent")).toBeNull();
 

@@ -130,7 +130,8 @@ test("a pane collapses to its summary bar and its siblings take the space", asyn
   await expect(needs).toHaveAttribute("data-folded", "height");
   expect((await box(needs)).height).toBe(COLLAPSED_FRAME);
   await expect(needs.locator(".pane-count")).toHaveText("40");
-  await expect(needs.getByText("1 blocker")).toBeVisible();
+  await expect(needs.getByRole("img", { name: "1 blocker" })).toBeVisible();
+  await expect(needs.getByRole("img", { name: "39 decisions" })).toBeVisible();
   expect((await box(pane(page, "issues"))).height).toBeGreaterThan(issuesBefore.height + before.height - COLLAPSED_FRAME - 4);
 
   await page.getByRole("button", { name: "Expand Needs you" }).click();
@@ -258,7 +259,7 @@ test("a pane reflows to its own width", async ({ page }) => {
   await drag(page, page.getByRole("separator", { name: ISSUES_PRS }), 360, 0);
   expect((await box(pane(page, "prs"))).width).toBeLessThan(380);
   await expect(summary).toBeHidden();
-  await expect(pane(page, "issues").locator(".pane-signal-word")).toBeVisible();
+  await expect(pane(page, "issues").locator(".pane-signal-word").first()).toBeVisible();
   await drag(page, page.getByRole("separator", { name: ISSUES_PRS }), -360, 0);
   await expect(summary).toBeVisible();
 });

@@ -320,7 +320,7 @@ describe("Dispatch panes on one clock", () => {
     expect(out("tally")).toBe("due 0 · snoozed 2 · pending 0 · hidden 0 · live true");
     expect(out("needs")).toBe("0 All clear");
     expect(releaseWord()).toBe("Snoozed");
-    expect(out("initiatives")).toBe("2");
+    expect(out("initiatives")).toBe("2 1 stalled");
     expect(pill("12")).toBe("Snoozed");
     await act(async () => void (await vi.advanceTimersByTimeAsync(HOUR - 1000)));
     expect(out("tally")).toMatch(/^due 0 · snoozed 2 · pending 0 · hidden 0 · /);
@@ -328,7 +328,7 @@ describe("Dispatch panes on one clock", () => {
     expect(out("tally")).toMatch(/^due 1 · snoozed 1 · pending 0 · hidden 0 · /);
     expect(out("needs")).toBe("1 Waiting");
     expect(releaseWord()).toBe("Needs you");
-    expect(out("initiatives")).toBe("2 1 needs you");
+    expect(out("initiatives")).toBe("2 1 needs you · 1 stalled");
     expect(pill("13")).toBe("Snoozed");
   });
 

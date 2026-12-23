@@ -142,32 +142,32 @@ for (const [by, epic] of [
     await expect(page.locator('[data-pane]:not([data-pane="needs"])').getByText(/Merge PR|Merge gate/)).toHaveCount(0);
 
     const SUMS = [
-      ["initiatives", "Initiatives", "2", "1 blocked"],
-      ["issues", "Issues in progress", "4", "4 need you"],
-      ["prs", "PRs in progress", "3", "2 merge gates"],
+      ["initiatives", "Initiatives", "2", ["1 blocked", "1 needs you"]],
+      ["issues", "Issues in progress", "4", ["1 blocked", "3 need you"]],
+      ["prs", "PRs in progress", "3", ["2 need you"]],
     ] as const;
-    const oriented = async (id: string, title: string, count: string, words: string) => {
+    const oriented = async (id: string, title: string, count: string, words: readonly string[]) => {
       const bar = pane(page, id).locator(".pane-bar");
       await expect(bar.locator(".pane-title-text")).toHaveText(title);
       await expect(bar.locator(".pane-count")).toHaveText(count);
-      await expect(bar.locator(".pane-signal-word")).toHaveText(words);
+      await expect.poll(() => bar.locator(".pane-signal, .pane-summary-text").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? el.textContent))).toEqual(words);
     };
     for (const [id, title, count, words] of SUMS) await oriented(id, title, count, words);
     const seg = pane(page, "prs").locator(".pr-seg-btn");
-    await expect(seg).toHaveText(["Active", "Merged", "All3"]);
+    await expect(seg).toHaveText(["Active", "Merged", "All"]);
     await pane(page, "prs").getByRole("button", { name: /^Merged,/ }).click();
-    await oriented("prs", "PRs in progress", "0", "Merged · 2 merge gates");
+    await oriented("prs", "PRs in progress", "0", ["Merged"]);
     await expect(seg).toHaveText(["Active3", "Merged", "All3"]);
     await pane(page, "prs").getByRole("button", { name: /^All,/ }).click();
-    await oriented("prs", "PRs in progress", "3", "All · 2 merge gates");
+    await oriented("prs", "PRs in progress", "3", ["2 need you", "All"]);
     await expect(seg).toHaveText(["Active3", "Merged", "All"]);
     await pane(page, "prs").getByRole("button", { name: /^Active,/ }).click();
-    await oriented("prs", "PRs in progress", "3", "2 merge gates");
+    await oriented("prs", "PRs in progress", "3", ["2 need you"]);
     const home = epic ? `epic:${epic}` : "repo:acme/catalog";
     const urgent = pane(page, "prs").locator(".pr-row[data-priority]");
     await expect(urgent).toHaveCount(2);
     await expect(pane(page, "prs").locator(`[data-priority="${home}"]`)).toHaveCount(1);
-    const total = async (sel: string) => (await pane(page, sel.startsWith(".ix") ? "issues" : "prs").locator(sel).allTextContents()).reduce((n, t) => n + Number(/^(\d+) (tickets?|PRs?)$/.exec(t)?.[1] ?? NaN), 0);
+    const total = async (sel: string) => (await pane(page, sel.startsWith(".ix") ? "issues" : "prs").locator(sel).allTextContents()).reduce((n, t) => n + Number(/^(\d+) (?:tickets?|(?:more )?PRs?)$/.exec(t)?.[1] ?? NaN), 0);
     expect(await total(".ix-hd-r")).toBe(4);
     expect(await total(".pr-hd-r") + await urgent.count()).toBe(3);
     await expect(pane(page, "issues").locator('.ix-row[data-key="th-48"] .ix-chip')).toHaveCount(0);
@@ -178,7 +178,7 @@ for (const [by, epic] of [
 
     await page.getByRole("button", { name: "Collapse Issues in progress" }).click();
     await expect(pane(page, "issues")).toHaveAttribute("data-folded", /.+/);
-    await oriented("issues", "Issues in progress", "4", "4 need you");
+    await oriented("issues", "Issues in progress", "4", ["1 blocked", "3 need you"]);
     await page.getByRole("button", { name: "Expand Issues in progress" }).click();
 
     const name = (target: string) => `View the decision for ${target} in Needs you`;
@@ -216,7 +216,7 @@ for (const [by, epic] of [
     await page.goBack();
     await expect(fromPr).toBeFocused();
     await expect(page.getByRole("button", { name: "Restore PRs in progress" })).toHaveAttribute("aria-pressed", "true");
-    await oriented("prs", "PRs in progress", "3", "2 merge gates");
+    await oriented("prs", "PRs in progress", "3", ["2 need you"]);
   });
 }
 

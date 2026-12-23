@@ -134,8 +134,9 @@ test("keeps amber off counts that do not count decisions", async ({ page, isMobi
     await expect(page.locator('.phone-reading[data-tone="due"]')).toHaveText("2 due");
     await page.locator("#vtab-dispatch").click();
     const tabs = page.getByRole("tablist", { name: "Board sections" });
-    await expect(tabs.locator(".phone-tab .num:not(:empty)")).toHaveText(["2", "4", "7", "5"]);
-    await expect(tabs.locator('.phone-detail[data-tone="gate"]')).toHaveText(["Waiting", "1 merge gate"]);
+    await expect(tabs.locator(".phone-tab > .num:not(:empty)")).toHaveText(["2", "4", "7", "5"]);
+    await expect(tabs.locator('.phone-detail[data-tone="gate"]')).toHaveText(["Waiting"]);
+    await expect(tabs.getByRole("tab", { name: /^PRs in progress/ }).locator("[data-tally]")).toHaveText(["1failing", "1needs you"]);
     expect(await strayAmber(page, `${NAV_AMBER}, ${ATTENTION_AMBER}`)).toEqual([]);
     return;
   }

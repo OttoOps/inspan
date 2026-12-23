@@ -246,6 +246,8 @@ describe("App shell", () => {
       await user.click(views.getByRole("tab", { name: /^Activity/ }));
       expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent("1 due");
       expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent(/1 worker running$/);
+      await act(async () => sources.last().emit("state", boardState({ cards: [card(), card({ id: "w-broke", kind: "blocker" })] })));
+      expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent(/^1 blocker1 decision/);
       await user.click(views.getByRole("tab", { name: /^Queue/ }));
       await waitFor(() => expect(document.querySelector(".stack")?.scrollTop).toBe(172));
       await user.click(views.getByRole("tab", { name: /^Dispatch/ }));

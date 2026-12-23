@@ -1,7 +1,7 @@
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { MarkState } from "./Mark";
 import { livePr, prVerdict, type PrRow } from "./prs";
-import { ownState, type Ticket, type TreePr } from "./tickets";
+import { ownState, sinceMins, type Ticket, type TicketRow, type TreePr } from "./tickets";
 
 export const STAGES = ["Launch", "Build", "Review", "Merge"] as const;
 export const LANDED = STAGES.length;
@@ -38,6 +38,11 @@ const PACED: ReadonlySet<string> = new Set(["run", "launch", "wait", "idle"]);
 export function silentAt(at: number, state: string, mins: number | null, cards: readonly PlacedCard[] = []): boolean {
   const limit = SILENT_MINS[at];
   return limit !== undefined && mins !== null && !cards.length && PACED.has(state) && mins > limit;
+}
+
+export function stalledIn({ t, st, cards }: Pick<TicketRow, "t" | "st" | "cards">, now: number, stallMins: number): boolean {
+  const quiet = sinceMins(t, now);
+  return st !== "wait" && quiet !== null && quiet >= stallMins && silentAt(ticketStage(t), st, quiet, cards);
 }
 
 export function prChecks(pr: TreePr | null | undefined): [MarkState, string][] {

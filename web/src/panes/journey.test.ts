@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LANDED, prChecks, silentAt, stageWord, ticketStage } from "./journey";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { LANDED, prChecks, silentAt, stageWord, stalledIn, ticketStage } from "./journey";
 import type { Ticket } from "./tickets";
 
 const pr = (verdict: string) => ({ url: "https://github.com/acme/widgets/pull/7", number: 7, state: verdict === "merged" ? "merged" : "open", verdict });
@@ -24,6 +25,15 @@ describe("ticket journey", () => {
     expect(silentAt(1, "need", 600)).toBe(false);
     expect(silentAt(1, "fail", 600)).toBe(false);
     expect(silentAt(1, "run", null)).toBe(false);
+  });
+
+  it("calls a ticket stalled past the stall threshold, and never one that waits or has a card", () => {
+    const now = Date.parse("2026-12-01T12:00:00Z");
+    const quiet = (mins: number, over: object = {}) => ({ t: { label: "widgets#1", thread: "th-1", status: "idle", lastProgressAt: new Date(now - mins * 60_000).toISOString() } as Ticket, st: "idle" as const, cards: [] as PlacedCard[], ...over });
+    expect(stalledIn(quiet(240), now, 240)).toBe(true);
+    expect(stalledIn(quiet(239), now, 240)).toBe(false);
+    expect(stalledIn(quiet(600, { st: "wait" }), now, 240)).toBe(false);
+    expect(stalledIn(quiet(600, { cards: [{ id: "c1" }] as unknown as PlacedCard[] }), now, 240)).toBe(false);
   });
 
   it("words a pull request's checks", () => {

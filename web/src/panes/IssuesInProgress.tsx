@@ -10,7 +10,7 @@ import { forgeTag } from "../forge";
 import { IconButton } from "../layout/IconButton";
 import { Icon, type IconName } from "../layout/icons";
 import { focusStop } from "../layout/rowNav";
-import type { PaneSummary } from "../layout/registry";
+import { tallied, type PaneSummary } from "../layout/registry";
 import { ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
@@ -61,7 +61,7 @@ import {
 } from "./issues";
 import { GONE_MS, pinStyle, useHeldHeights, useInUse, useLiveEdge, type HeldHeights } from "./liveEdge";
 import { Checks, Fact, Journey, Story, StoryToggle } from "./Journey";
-import { prChecks, silentAt, stageWord, ticketStage } from "./journey";
+import { prChecks, silentAt, stageWord, stalledIn, ticketStage } from "./journey";
 import { Glyph, Mark, type MarkState } from "./Mark";
 import { minsSince } from "./initiatives";
 import { usePaneMemory } from "./memory";
@@ -77,7 +77,7 @@ import { ProjectStatus } from "./ProjectStatus";
 import { feedOf } from "./activity";
 import { STAGES } from "./journey";
 import { ctlItem, linkItem, openChange } from "./rowItems";
-import { minsText, sinceMins, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
+import { minsText, sinceMins, ticketState, titleOf, workerState, type RowState, type Ticket, type TreeWorker } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "../layout/peek.css";
 import "./issues.css";
@@ -417,7 +417,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const stage = ticketStage(t);
   const quietFor = sinceMins(t, ctx.now);
   const silent = silentAt(stage, st, quietFor, cards);
-  const stalledSilent = silent && st !== "wait" && quietFor !== null && quietFor >= ctx.stallMins;
+  const stalledSilent = stalledIn(r, ctx.now, ctx.stallMins);
   const live = wv.all.filter((w) => !w.done);
   const broken = brokenPrs(t).map(({ pr, w, word }) => ({ w, c: brokenChip(pr, word) }));
   const trouble = broken.some(({ c }) => c.pr.url === t.pr?.url);
@@ -556,7 +556,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
         {silent ? (
           stalledSilent ? (
             <span className="ix-silent" data-stalled="">
-              <Mark state="pause" word="silent" />
+              <Mark state="pause" word="stalled" />
             </span>
           ) : (
             <b className="ix-silent">silent</b>
@@ -641,8 +641,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
 
 const LOUD: ReadonlySet<MarkState> = new Set(["fail", "alert", "pause"]);
 
-function GroupCounts({ g, by, now }: { g: IssueGroup; by: TixBy; now: number }) {
-  const items = groupCounts(g, by);
+function GroupCounts({ g, by, now, stalls }: { g: IssueGroup; by: TixBy; now: number; stalls: (r: IssueRow) => boolean }) {
+  const items = groupCounts(g, by, stalls);
   if (!items.length) return null;
   const runMins = minsSince(
     g.rows.reduce<string | null>((best, r) => {
@@ -726,8 +726,9 @@ function Group({
   onQuiet: () => void;
 }) {
   const id = useId();
-  const tally = tixTally(g, by);
-  const shown = tixTally(g, by, open);
+  const stalls = (r: IssueRow) => stalledIn(r, ctx.now, ctx.stallMins);
+  const tally = tixTally(g, by, false, stalls);
+  const shown = tixTally(g, by, open, stalls);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
   const progress = measured ? project : undefined;
   const slots = progress ? slotsText(progress) : "";
@@ -776,7 +777,7 @@ function Group({
           {keys ? <span className="ix-hd-keys">{keys}</span> : null}
         </span>
         {progress ? <span className="ix-progress" aria-hidden="true"><ProgressMeter x={progress} /></span> : null}
-        {open ? null : <GroupCounts g={g} by={by} now={ctx.now} />}
+        {open ? null : <GroupCounts g={g} by={by} now={ctx.now} stalls={stalls} />}
         <span className="ix-hd-m peek">
           <span className="ix-hd-r num">
             <Tally text={shown} />
@@ -1308,7 +1309,7 @@ export function IssuesInProgress() {
       {running.length ? (
         <div className="ix-runs" role="group" aria-label="Moving now">
           <button type="button" className="ix-running" aria-expanded={runningOpen} aria-controls={runList} onClick={() => setRunningOpen(!runningOpen)}>
-            <Mark state="run" word={`${running.length} ${running.length === 1 ? "issue" : "issues"} running`} />
+            <Mark state="run" word={`${running.length} ${running.length === 1 ? "issue" : "issues"} moving`} />
             <Icon name="chevron" small />
           </button>
           <div id={runList} hidden={!runningOpen}>
@@ -1413,11 +1414,13 @@ export function useIssuesSummary(): PaneSummary {
     const total = view.d.open.length;
     const count = view.filter.count(n, total);
     if (!n) return { count, text: total ? "None match" : "None open", urgency: null };
-    const needing = rows.filter((r) => r.cards.length).length;
-    const alone = (st: string) => rows.filter((r) => r.st === st && !r.cards.length).length;
-    const failed = alone("fail");
-    const blocked = alone("blocked");
-    const text = [needing ? `${needing} ${needing === 1 ? "needs you" : "need you"}` : "", failed ? `${failed} failed` : "", blocked ? `${blocked} blocked` : ""].filter(Boolean).join(" · ");
-    return { count, text, urgency: failed || blocked ? "blocker" : needing ? "gate" : null };
-  }, [view]);
+    const on = (st: RowState) => rows.filter((r) => r.st === st).length;
+    const needing = on("need");
+    return tallied(count, [
+      { tone: "blocker", n: on("blocked"), word: "blocked" },
+      { tone: "blocker", n: on("fail"), word: "failed" },
+      { tone: "gate", n: needing, word: needing === 1 ? "needs you" : "need you" },
+      { tone: "stalled", n: rows.filter((r) => stalledIn(r, now, view.board.stallThresholdMins ?? 240)).length, word: "stalled" },
+    ]);
+  }, [view, now]);
 }
