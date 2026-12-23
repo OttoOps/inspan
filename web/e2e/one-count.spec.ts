@@ -27,6 +27,7 @@ const PANES = { needs: "Needs you", initiatives: "Initiatives", issues: "Issues"
 type PaneId = keyof typeof PANES;
 
 async function headOf(count: Locator, root: Locator): Promise<Head> {
+  await expect(count).toHaveText(/\d/);
   const said = await root.locator("[data-tally]").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")!));
   const tallies = Object.fromEntries(said.map((text) => [text.replace(/^\d+ |:.*/g, "").replace(/^needs? you$/, "need you").replace(/s$/, ""), Number.parseInt(text, 10)]));
   return { n: Number((await count.innerText()).trim()), tallies };
@@ -151,9 +152,27 @@ test("keeps the filters in the title bar beside the counts at common desktop wid
   for (const width of [1280, 1366, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     for (const [id, filters] of [["issues", ".ix-ctl"], ["prs", ".pr-ctl"]] as const) {
-      const bar = pane(page, id).locator(".pane-bar");
-      await expect(bar.locator(filters), `${id} at ${width}`).toBeVisible();
-      expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${id} at ${width}`).toBe(true);
+      await expect(pane(page, id).locator(`.pane-bar ${filters}`), `${id} at ${width}`).toBeVisible();
+    }
+    for (const id of Object.keys(PANES) as PaneId[]) {
+      const cut = () =>
+        pane(page, id).evaluate((el) => {
+          const bar = el.querySelector(".pane-bar")!;
+          const body = el.querySelector(".pane-body")!.getBoundingClientRect();
+          const rooms = [bar, el.querySelector(".pane-summary")!].map((x) => x.getBoundingClientRect());
+          const parts = [...bar.querySelectorAll(".pane-count, [data-tally] .ico, [data-tally] .num, .pane-slot button, .pane-actions button")];
+          const row = el.querySelector("[data-card], [data-init], .ix-row, .pr-row, .ix-hd, .pr-hd")!.getBoundingClientRect();
+          return [
+            ...parts.filter((x) => {
+              const at = x.getBoundingClientRect();
+              const room = x.closest(".pane-summary") ? rooms[1]! : rooms[0]!;
+              return at.width > 0 && (at.left < room.left - 1 || at.right > room.right + 1 || at.bottom > rooms[0]!.bottom + 1);
+            }).map((x) => x.getAttribute("aria-label") ?? x.textContent),
+            ...(rooms[0]!.height > 46 ? [`bar is ${rooms[0]!.height} px`] : []),
+            ...(row.height && row.top >= body.top - 1 && row.bottom <= body.bottom + 1 ? [] : ["first row is cut"]),
+          ];
+        });
+      await expect.poll(cut, { message: `${id} at ${width}` }).toEqual([]);
     }
   }
 });

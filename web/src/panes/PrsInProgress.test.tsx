@@ -120,7 +120,8 @@ describe("PRs in progress pane", () => {
     expect(button()).toHaveTextContent("Port the pane");
     expect(button()).toHaveTextContent("3 workers");
     expect(button()).toHaveTextContent("building");
-    expect(button()).toHaveTextContent("0 PRs");
+    expect(button()).toHaveAccessibleName(/, 3 workers · 3 building, collapsed:/);
+    expect(button()).not.toHaveTextContent("0 PRs");
     expect(screen.getByTestId("summary")).toHaveTextContent(/^0$/);
     await emit(boardState({ rev: 2, tree: team({ step: { n: 2, of: 2 } }) }));
     expect(button()).toHaveAttribute("aria-expanded", "true");

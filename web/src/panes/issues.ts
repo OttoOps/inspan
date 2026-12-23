@@ -3,6 +3,7 @@ import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { countsOf, progressOf, trackerOf, type Progress } from "./initiatives";
+import type { Stalls } from "./journey";
 import type { MarkState } from "./Mark";
 import { answeredText, FAIL_KINDS, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
 import { livePr, prExec, prIdentity, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
@@ -64,8 +65,6 @@ const COUNT_WORDS: readonly (readonly [key: string, mark: MarkState, one: string
   ["idle", "idle", "idle"],
 ];
 
-export type Stalls = (r: TicketRow) => boolean;
-
 function sortedRows(g: IssueGroup, by: TixBy, stalls?: Stalls): { rows: Map<string, IssueRow[]>; fix: string } {
   const rows = new Map<string, IssueRow[]>();
   const words = new Set<string>();
@@ -73,7 +72,7 @@ function sortedRows(g: IssueGroup, by: TixBy, stalls?: Stalls): { rows: Map<stri
     if (r.watcher && by === "initiative") continue;
     const word = STATED.has(r.st) ? null : troubleOf(r);
     if (word) words.add(word);
-    const k = word ? "trouble" : by !== "state" && stalls?.(r) ? "stalled" : r.st;
+    const k = word ? "trouble" : stalls?.(r) ? "stalled" : r.st;
     rows.set(k, [...(rows.get(k) ?? []), r]);
   }
   return { rows, fix: words.size === 1 ? [...words][0]! : "to fix" };
@@ -213,6 +212,7 @@ export const WORDS: Readonly<Record<TicketState, string>> = {
 };
 
 const rankOf = (st: RowState) => TIX_RANK[st as OpenState] ?? TIX_RANK.idle;
+const groupRank = (id: string) => (id === "stalled" ? TIX_RANK.fail + 0.5 : rankOf(id as RowState));
 
 export type ChipHide = "all" | "wide" | null;
 
@@ -399,13 +399,13 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   } else {
     const byId = new Map<string, IssueRow[]>();
     for (const r of d.groups.flatMap((g) => g.rows).sort((a, b) => a.i - b.i)) {
-      const id = by === "state" ? r.st : r.t.repo || r.t.project?.title || "";
+      const id = by === "state" ? (ctx.stalls?.(r) ? "stalled" : r.st) : r.t.repo || r.t.project?.title || "";
       byId.set(id, [...(byId.get(id) ?? []), rowOf(r)]);
     }
     groups = [...byId].map(([id, rows]) =>
-      base({ id, name: by === "state" ? (TIX_STATE[id as OpenState] ?? id) : id || "No repository", kind: by, sub: "", init: null, rows }),
+      base({ id, name: by === "state" ? (id === "stalled" ? "Stalled" : (TIX_STATE[id as OpenState] ?? id)) : id || "No repository", kind: by, sub: "", init: null, rows }),
     );
-    groups.sort(by === "state" ? (a, b) => rankOf(a.id as RowState) - rankOf(b.id as RowState) : (a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name));
+    groups.sort(by === "state" ? (a, b) => groupRank(a.id) - groupRank(b.id) : (a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name));
   }
   const deco = new Map<string, RowDeco>();
   for (const g of groups) {

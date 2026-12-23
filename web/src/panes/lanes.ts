@@ -90,11 +90,12 @@ export function mergesSince({ events, feed, tickets, from, now }: MergeSources):
     const note = mergeNote(f.repo ? f : { ...f, repo: t?.repo });
     if (!note || !feedTime(f)) return [];
     const said = prAtRef(note.pr);
-    const own = t && prsOf(t).find((p) => {
-      const known = prAtUrl(p.url);
-      return !!known && samePr(known, said);
-    });
-    return [{ at: Math.min(now, feedTime(f)), pr: prAtUrl(own?.url) ?? said, e: null, notes: [f], said: note.pr, href: own?.url ?? null }];
+    const own = new Set((t ? prsOf(t) : []).flatMap(({ url }) => {
+      const known = prAtUrl(url);
+      return url && known && samePr(known, said) ? [url] : [];
+    }));
+    const href = own.size === 1 ? [...own][0]! : null;
+    return [{ at: Math.min(now, feedTime(f)), pr: prAtUrl(href) ?? said, e: null, notes: [f], said: note.pr, href }];
   });
   const named = (m: { pr: PrAt }) => m.pr.repo.includes("/");
   for (const m of noted.sort((a, b) => Number(named(b)) - Number(named(a)) || a.at - b.at)) {
@@ -199,7 +200,7 @@ export function lanesOf({ groups, rows, feed, red, tickets, failing, due, moveme
     const to = evidenceOf(e, links);
     const name = ticketName(lead);
     const title = e.pr?.title || titles({ thread, ref: lead?.issue ?? lead?.label });
-    return item(`${e.kind}:${e.id}`, at, thread, { title: title || name, ref: to ? tail(to.text) : title ? name : "", href: to?.href ?? null });
+    return item(`${e.kind}:${e.id}`, at, thread, { told: [`hist:${e.id}`], title: title || name, ref: to ? tail(to.text) : title ? name : "", href: to?.href ?? null });
   };
   const started = (known?.events ?? []).flatMap((e) => {
     const at = when(e.observedAt);
@@ -212,7 +213,7 @@ export function lanesOf({ groups, rows, feed, red, tickets, failing, due, moveme
     const row = keys.map((k) => rowWith.get(k)).find(Boolean) ?? null;
     if (e) {
       const it = pastItem(e, at);
-      return { ...it, pr, note, told: [`hist:${e.id}`, ...keys], row: it.row ?? row };
+      return { ...it, pr, note, told: [...it.told, ...keys], row: it.row ?? row };
     }
     const t = f && ticketForFeed(f, tickets);
     const thread = f?.ticket ?? t?.thread ?? null;

@@ -335,7 +335,7 @@ function GoneLine({ k, s }: { k: string; s: Stand }) {
 
 function Group({ g, name, open, onToggle, now, jump, pin, stories, parts }: { parts: ReadonlyMap<string, string>; g: HeldGroup; name: string | undefined; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"]; stories: Stories }) {
   const id = useId();
-  const besides = (tally: string) => (g.above ? tally.replace(/^0 PRs · /, "").replace(/^(\d+) PR/, "$1 more PR") : tally);
+  const besides = (tally: string) => (g.above ? tally.replace(/^(\d+) PR/, "$1 more PR") : tally);
   const tally = besides(prTally(g.rows));
   const team = buildingTogether(g.rows);
   const summary = team ?? (!open && g.rows.length === 1 ? g.rows[0] : null);
@@ -377,7 +377,6 @@ function Group({ g, name, open, onToggle, now, jump, pin, stories, parts }: { pa
           <span className="pr-summary peek">
             <b>{prBadge(summary)}</b>
             <span>{prParent(summary)}</span>
-            {team ? <span>0 PRs</span> : null}
             <span>{taskTitle(prTitle(summary))}</span>
           </span>
         ) : null}

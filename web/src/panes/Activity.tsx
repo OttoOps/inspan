@@ -417,17 +417,10 @@ export function Activity() {
           {n} new
         </button>
       ) : null}
-      {visible.length || routine.length ? null : <Untold untold={untold} lanes={story.lanes} jump={jump} alone />}
-      {visible.length || routine.length ? (
-        <ol
-          ref={edge.ref}
-          className="af-list"
-          aria-label="Activity"
-          data-held={n ? "" : undefined}
-          {...edge.props}
-        >
-          {story.topSilence ? <GapRow id="af-gap-top" gap={story.topSilence} /> : null}
-          {visible.flatMap((g, i) => {
+      <ol ref={edge.ref} className="af-list" aria-label="Activity" data-held={n ? "" : undefined} {...edge.props}>
+        {visible.length && story.topSilence ? <GapRow id="af-gap-top" gap={story.topSilence} /> : null}
+        {[
+          ...visible.flatMap((g, i) => {
             const meta = story.rows.get(g.key)!;
             const atCut = i > 0 && i === cut;
             return [
@@ -458,23 +451,24 @@ export function Activity() {
                 isDone={!!meta.ticket && doneThreads.has(meta.ticket)}
               />,
             ];
-          })}
-          {cut < 0 ? more : null}
-          {routine.length ? (
-            <li className="af-log" data-key="af-log">
-              <button
-                type="button"
-                className="af-more"
-                aria-expanded={openSet.has(LOG)}
-                onClick={() => setOpened((cur) => (cur.includes(LOG) ? cur.filter((k) => k !== LOG) : [...cur, LOG]))}
-              >
-                {`${openSet.has(LOG) ? "Hide" : "Show"} board log: ${routineText(routine)}`}
-              </button>
-              <Exits>{openSet.has(LOG) ? <Entries key="log" rows={routine} tickets={tickets} now={now} label="board" /> : null}</Exits>
-            </li>
-          ) : null}
-        </ol>
-      ) : !board ? (
+          }),
+          cut < 0 ? more : null,
+        ]}
+        {routine.length ? (
+          <li className="af-log" data-key="af-log">
+            <button
+              type="button"
+              className="af-more"
+              aria-expanded={openSet.has(LOG)}
+              onClick={() => setOpened((cur) => (cur.includes(LOG) ? cur.filter((k) => k !== LOG) : [...cur, LOG]))}
+            >
+              {`${openSet.has(LOG) ? "Hide" : "Show"} board log: ${routineText(routine)}`}
+            </button>
+            <Exits>{openSet.has(LOG) ? <Entries key="log" rows={routine} tickets={tickets} now={now} label="board" /> : null}</Exits>
+          </li>
+        ) : null}
+      </ol>
+      {visible.length || routine.length ? null : !board ? (
         <CalmPlate kind="loading" size="inline" className="af-empty" title="Loading activity..." />
       ) : offline && !all.length ? (
         <CalmPlate

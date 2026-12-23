@@ -133,6 +133,7 @@
 .hl-go:hover { background: var(--surface-hover); }
 
 .af-list { gap: 1px; padding-block: 2px; }
+.af-list:empty { display: none; }
 
 .af-gap {
   display: flex; align-items: center; gap: 10px; padding: 2px 8px;

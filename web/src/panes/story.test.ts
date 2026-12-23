@@ -5,12 +5,13 @@ import { boardState, card } from "../test/fixtures";
 import { minsAgo, NOW, ticket, worker } from "../test/tickets";
 import { feedKey, type FeedEntry } from "./activity";
 import { digest, sinceOf } from "./digest";
+import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { FlowView } from "../api/generated/FlowView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { Movement } from "./movement";
 import type { LaneKind } from "./lanes";
 import { threadLinks } from "./movement";
-import { sameItem } from "./lanes";
+import { mergesSince, sameItem } from "./lanes";
 import { buildActivityStory, entryTone, formatGap, HOUR_MS, mergeNote, transitionText, type ActivityStoryModel, type StoryStep } from "./story";
 import { hasFailed, ticketsOf, type Ticket } from "./tickets";
 
@@ -167,6 +168,16 @@ describe("story model", () => {
     const bare = (mins: number) => ({ ...ev("f1", "loose", null, "Merged #81 by squash.", mins), repo: undefined });
     const named = [ev("f2", "widgets#9", "th-9", "Merged acme/widgets#81 after review.", 20), ev("f3", "ledger#4", "th-4", "Merged acme/ledger#81 after review.", 10)];
     for (const mins of [30, 15, 5]) expect(refs(build({ entries: [bare(mins), ...named] }), "done").map((i) => i.ref)).toEqual(["ledger#81", "widgets#81"]);
+  });
+
+  it("leaves a short merge note open when two of the ticket's pull requests fit it", () => {
+    const events = ["alpha", "beta"].map((owner, i) => ({ id: owner, kind: "merge" as const, observedAt: new Date(NOW - (20 + i) * 60_000).toISOString(), pr: { url: `https://github.com/${owner}/gizmo/pull/81`, reference: `${owner}/gizmo#81` }, tickets: [] }) as unknown as HistoryEvent);
+    const feed = [{ ...ev("f1", "gizmo#4", "th-4", "Merged gizmo#81", 5), repo: undefined }];
+    const urls = events.map((e) => ({ url: e.pr!.url, number: 81 }));
+    for (const otherPrs of [urls, [...urls].reverse()]) {
+      const merges = mergesSince({ events, feed, tickets: [ticket(4, { otherPrs })] as unknown as Ticket[], from: 0, now: NOW });
+      expect(merges.map((m) => [m.pr?.repo, m.notes.length])).toEqual([["alpha/gizmo", 0], ["beta/gizmo", 0]]);
+    }
   });
 
   it("does not count a merge again when its note arrives after the last look", () => {
