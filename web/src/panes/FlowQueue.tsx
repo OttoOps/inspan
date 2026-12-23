@@ -30,6 +30,8 @@ import { useNodeTarget } from "./nodeTarget";
 import { ThreadLink } from "./NeedsYou";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { refKey, safeUrl } from "./needs";
+import { nothingQueued, useQueueFold } from "./queueFold";
+import { land } from "./land";
 import { PRESS_ONLY, useSteady } from "./steady";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useDispatch } from "./useDispatch";
@@ -622,14 +624,25 @@ function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
   const idle = cap.idleReleaseMinutes;
   const open = (v.runs ?? []).filter(runOpen).length;
-  const bits = [
-    `Flow ${cap.flow.used}/${cap.flow.cap}`,
+  const rest = [
     cap.tickets.cap ? `Tickets ${cap.tickets.used}/${cap.tickets.cap}` : "",
     cap.execution.cap ? `Exec ${cap.execution.used}/${cap.execution.cap}` : "",
   ].filter(Boolean);
   return (
     <details className="fq-limits">
-      <summary className="num"><span className="sr">Tickets and limits: </span>{live ? bits.join(" · ") : "Limits from the last read"}</summary>
+      <summary className="num">
+        <span className="sr">Tickets and limits: </span>
+        {live ? (
+          <>
+            <span className={rest.length ? "fq-flow-cap" : undefined}>
+              {`Flow ${cap.flow.used}/${cap.flow.cap}${rest.length ? " · " : ""}`}
+            </span>
+            {rest.join(" · ")}
+          </>
+        ) : (
+          "Limits from the last read"
+        )}
+      </summary>
       <div className="fq-limit-data">
         <p className="fq-cap-line num">{live ? "" : "Last read · "}{slotsLine(v)}</p>
         <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
@@ -676,6 +689,7 @@ export function FlowQueue() {
   const pane = useRef<HTMLDivElement>(null);
   const refreshBtn = useRef<HTMLButtonElement>(null);
   const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
+  const fold = useQueueFold(pane);
   const v = useSteady(fresh);
   const errNow = !board?.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : fresh?.stale ? `${FLOW_FORGE.name} read failed. Showing the last queue.` : null;
   const err = useSteady(errNow, PRESS_ONLY);
@@ -883,6 +897,50 @@ export function FlowQueue() {
   }
   const release = outside.length ? blockedShare?.line.replace(/^All /, "") : blockedShare?.line;
   const skippedShare = sharedWait(skippedRows.map((r) => r.i.wait));
+  const openRunCount = (v.runs ?? []).filter(runOpen).length;
+  const unread = !live && !filter.on && nothingQueued(v);
+
+  if (fold.folded) {
+    const why = live ? `No matching issues in covered repositories.${v.launch === "off" ? " Auto-launch is off." : ""}` : (err ?? "The last read failed.");
+    return (
+      <div
+        ref={pane}
+        className="fq-pane"
+        data-read={read.kind}
+        data-folded-empty=""
+        data-refreshing={read.refreshing ? "" : undefined}
+      >
+        {status}
+        <div className="fq-folded-bar" data-part="capacity">
+          <div className="fq-folded-say" role="status">
+            <span className="fq-folded-ico" aria-hidden="true">
+              <Icon name="queue" small />
+            </span>
+            <span className="fq-folded-h">{live ? "Nothing waiting" : "Queue unconfirmed"}</span>
+            <span className="fq-folded-why">{why}</span>
+          </div>
+          <div className="fq-folded-meta">
+            {fold.joined ? (
+              <button type="button" className="ni-btn fq-folded-new" onClick={fold.show}>
+                {`Show ${fold.joined} new`}
+              </button>
+            ) : null}
+            {openRunCount ? (
+              <button type="button" className="ni-btn" data-quiet="" onClick={() => land("#pane-runs-title")}>
+                {`${openRunCount} open ${openRunCount === 1 ? "run" : "runs"}`}
+              </button>
+            ) : null}
+            <SlotDetails v={v} live={live} />
+            {ctl}
+          </div>
+          {live && otherCap(cap) ? <p className="meta fq-folded-note">{heldSays(cap)}</p> : null}
+          <p className="sr" data-part="scope">
+            {scopeLine(v, false, 0)}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <WaitActs.Provider value={acts}>
@@ -905,8 +963,8 @@ export function FlowQueue() {
       <div className="fq-strip" {...menuOn}>
         <section className="fq-col" data-col="ready" aria-labelledby="fq-ready-h" data-empty={!v.queue.length && (v.blocked.length || v.skipped.length) ? "" : undefined}>
           <div className="fq-ready-head">
-            <h3 className="fq-h" id="fq-ready-h">
-              <Mark state="pr-green" word="Ready" />
+            <h3 className={unread ? "fq-h sr" : "fq-h"} id="fq-ready-h">
+              <Mark state={unread ? "idle" : "pr-green"} word="Ready" />
               <span className="fq-why meta">{unknown && !filter.on ? `${waits.length} · Wait reasons unknown` : readyWhy(rows.ready)}</span>
               {filter.on ? <span className="fq-hn num">{filter.count(readyRows.length, v.queue.length)}</span> : null}
             </h3>
@@ -936,6 +994,8 @@ export function FlowQueue() {
               meta={`${v.queue.length} hidden`}
               action={clearFilter}
             />
+          ) : unread ? (
+            <CalmPlate kind="offline" size="inline" className="fq-empty" title="Nothing was ready at the last read." />
           ) : (
             <CalmPlate
               kind={v.running.length ? "clear" : "empty"}

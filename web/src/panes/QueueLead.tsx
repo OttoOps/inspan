@@ -6,7 +6,8 @@ import { JumpCounts, Tick, type JumpCount, type LeadTone } from "../layout/Lead"
 import { hmAt } from "../shell/time";
 import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { useAskJump } from "./AskLink";
-import { FLOW_OPEN, FLOW_OPEN_KEY } from "./FlowQueue";
+import { FLOW_OPEN, FLOW_OPEN_KEY, FLOW_OFF, focusSetting } from "./FlowQueue";
+import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useInspector } from "./inspect";
 import { useRoutingShown } from "./LaunchRouting";
 import { Mark, type MarkState } from "./Mark";
@@ -20,6 +21,8 @@ import { CardGo } from "./RefChip";
 import { PRESS_ONLY, useSteady } from "./steady";
 import { useRevealRouting } from "./routingReveal";
 import "./queue.css";
+import { land } from "./land";
+import { useQueueFold } from "./queueFold";
 import { QueueMap } from "./QueueMap";
 
 const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
@@ -37,16 +40,6 @@ const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
   runs: ["run", "Runs open"],
   empty: ["idle", "Empty"],
 };
-
-function land(selector: string): void {
-  requestAnimationFrame(() => {
-    const el = document.querySelector<HTMLElement>(selector);
-    if (!el) return;
-    if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.tabIndex = -1;
-    el.focus({ preventScroll: true });
-    el.scrollIntoView?.({ block: "start" });
-  });
-}
 
 const TONE: Readonly<Partial<Record<LeadKind, LeadTone>>> = {
   error: "blocked",
@@ -78,6 +71,8 @@ export function QueueLead() {
   const filter = useBoardFilter();
   const ctl = useFilterController();
   const plan = usePlan();
+  const settings = useOptionalSettings();
+  const canSet = !!settings && settings.access !== "models";
   const goCard = useContext(CardGo);
   const { inspect } = useInspector();
   const targetOf = useNodeTarget();
@@ -88,6 +83,7 @@ export function QueueLead() {
   const askJump = useAskJump(say);
   const box = useRef<HTMLElement>(null);
   const held = useRef<HTMLElement | null>(null);
+  const fold = useQueueFold(box);
 
   const flowOn = !!board?.flow;
   const fresh = flowOn ? snap.data : null;
@@ -250,8 +246,10 @@ export function QueueLead() {
       go: goRuns,
     },
   ];
+  const unreadEmpty = lead.kind === "error" && !!lead.stale;
+  const virgin = lead.kind === "off" && !board?.tree?.length && !!snap.data && !snap.data.graph?.nodes.length;
   const links = counts.filter((row) => row.go && !(next && row.key === "ready"));
-  const jumps = filter.on || lead.stale || !(next || links.length) ? counts : links;
+  const jumps = fold.folded || unreadEmpty ? [] : filter.on || lead.stale || !(next || links.length) ? counts : links;
   const [head, gap, tail] = next || loading ? ["", "", ""] : splitLine(lead.line);
   const hold = lead.kind === "blocked" && v && !filter.on ? holdLine(v.blocked) : "";
   const full = confirmed && lead.next?.wait?.kind === "flowFull";
@@ -267,6 +265,21 @@ export function QueueLead() {
       {manual ? "Plan a manual launch" : "Plan work"}
     </button>
   ) : null;
+  const enableFlow =
+    lead.kind === "off" && canSet && settings?.show ? (
+      <button
+        type="button"
+        className="ni-btn"
+        data-quiet=""
+        data-setting="flow.maxTickets"
+        onClick={(e) => {
+          settings.show(null, e.currentTarget, "flow");
+          focusSetting("flow.maxTickets");
+        }}
+      >
+        Set the flow ticket limit
+      </button>
+    ) : null;
 
   return (
     <section
@@ -275,6 +288,8 @@ export function QueueLead() {
       data-lead=""
       data-ask-home="flow"
       data-map={unread || hasMap ? "" : undefined}
+      data-empty-queue={fold.folded ? "" : undefined}
+      data-virgin={virgin ? "" : undefined}
       data-full={full ? "" : undefined}
       data-kind={lead.kind}
       data-read={read.kind}
@@ -332,6 +347,11 @@ export function QueueLead() {
                   <span className="sr">{gap}</span>
                   <span className={lead.kind === "blocked" ? "sr" : "ql-tail"}>{tail}</span>
                 </>
+              ) : lead.kind === "off" ? (
+                <span className="ql-tail">
+                  {virgin ? "No open tickets or dependencies yet. " : null}
+                  {canSet ? "Tickets start by hand. With a flow ticket limit, ready issues queue for free slots." : FLOW_OFF}
+                </span>
               ) : null}
             </p>
           ) : (
@@ -358,6 +378,7 @@ export function QueueLead() {
         <div className="ql-plan">
           {acts}
           {hasMap || unread ? null : planning}
+          {enableFlow}
           <span className="ql-more">
             <button type="button" className="ni-btn" data-quiet="" data-act="graph" aria-label="Dependencies: go to the Dependency graph" onClick={() => land("#pane-graph-title")}>
               Dependencies

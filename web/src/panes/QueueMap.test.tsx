@@ -249,6 +249,23 @@ describe("Queue map", () => {
     expect(inspected.at(-1)).toMatchObject({ kind: "ticket", key: "th-2" });
   });
 
+  it("hides the duplicate slot focus bar at rest when no decision or bottleneck exists, and opens it on click", async () => {
+    const plain = flowView({
+      active: 1, maxTickets: 2, free: 1, running: [slot(1)],
+      queue: [], blocked: [], skipped: [],
+      graph: { nodes: [node(1, "one", { title: "Plain running ticket" })], edges: [], warnings: [] },
+    });
+    const { user } = await mountPane(<QueueLead />, boardState({ flow: true, tree: [ticket(1, { status: "running", title: "Plain running ticket" })], cards: [] }), { flow: plain });
+    expect(document.querySelector(".qm-focus-bar")).toBeNull();
+    const tile = within(screen.getByRole("group", { name: "Tickets occupying flow slots" })).getByRole("button", { name: /Plain running ticket/ });
+    expect(tile).toHaveAttribute("aria-pressed", "false");
+    await user.click(tile);
+    expect(tile).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelector(".qm-focus-bar")).toHaveTextContent("Plain running ticket");
+    await user.click(screen.getByRole("button", { name: "Close slot detail" }));
+    expect(document.querySelector(".qm-focus-bar")).toBeNull();
+  });
+
   it("names no change on a merge tile when the answers point at more than one", async () => {
     const gate = card({ kind: "gate", ticket: "th-2", label: "widgets#2", text: "Merge gate: PR #152 is green. Merge?", prUrl: "https://github.com/acme/widgets/pull/152", options: ["Merge #152", "Merge #153"] });
     await mountPane(<QueueLead />, { ...state, cards: [gate] }, { flow });

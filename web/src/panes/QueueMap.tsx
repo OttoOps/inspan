@@ -177,10 +177,12 @@ function Slots({ read: { v, slots }, rows, view }: { read: QueueRead; rows: Occu
   const node = map.nodes.get(refKey(chosen?.id));
   const target = chosen?.thread ? { kind: "ticket", key: chosen.thread, worker: null } as const : node ? targetOf(node) : null;
   const root = trace && (trace !== node || map.up.has(refKey(trace.id)) || map.down.has(refKey(trace.id))) ? trace : best;
+  const showFocusBar = Boolean(picked || card || detail || root);
+  const toggleFocus = (id: string) => setFocus(focus === id ? null : id);
   return (
     <>
-      {chosen || slots.used || slots.free ? <SlotRack rows={rows} chosen={chosen} select={setFocus} slots={slots} /> : null}
-      {chosen || root ? (
+      {chosen || slots.used || slots.free ? <SlotRack rows={rows} chosen={showFocusBar ? chosen : undefined} select={toggleFocus} slots={slots} /> : null}
+      {showFocusBar && (chosen || root) ? (
         <div className="qm-focus-bar" data-focus={picked ? "" : undefined} data-same={root && root === node && !card ? "" : undefined}>
           {chosen ? (
             <div className="qm-info" data-key={`decision:${chosen.key}`}>
@@ -197,6 +199,11 @@ function Slots({ read: { v, slots }, rows, view }: { read: QueueRead; rows: Occu
             </div>
           ) : null}
           {root ? <QueuePath map={map} root={root} select={setFocus} pinned={!!trace} inSlot={root === node} /> : null}
+          {picked && !root ? (
+            <button type="button" className="ni-btn qp-reset" data-quiet="" aria-label="Close slot detail" onClick={() => setFocus(null)}>
+              Close
+            </button>
+          ) : null}
         </div>
       ) : null}
     </>
