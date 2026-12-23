@@ -1000,8 +1000,7 @@ export function NewIssues() {
   const hold = held.current;
   const tally = hold.counts;
   const globalTally = hold.globalCounts;
-  const swipes = useBoard(s => s.swipes);
-  const pending = useMemo(() => new Set(swipes.flatMap(s => "sending" in s ? [s.key] : [])), [swipes]);
+  const pending = useBoard(s => s.swipedIssues);
   const listedGroups = useMemo(() => pending.size
     ? hold.groups.map(g => ({ ...g, rows: g.rows.filter(i => !pending.has(i.id)) })).filter(g => g.rows.length)
     : hold.groups, [hold.groups, pending]);
@@ -1700,12 +1699,12 @@ export function NewIssues() {
   const scopeParts: string[] = [];
   if (dismissed) {
     if (filter.on) scopeParts.push(`Showing ${heldRows.length} of ${hold.gone} dismissed matching filter`);
-    else scopeParts.push(`Showing ${plural(hold.gone, "dismissed report")} · ${globalTally.triage} to triage globally`);
+    else scopeParts.push(`Showing ${plural(heldRows.length, "dismissed report")} · ${globalTally.triage} to triage globally`);
   } else if (filter.on) {
-    if (show === "triage") scopeParts.push(`Showing ${tally.triage} of ${globalTally.triage} to triage matching filter (${plural(globalTally.all, "report")} total)`);
-    else scopeParts.push(`Showing ${tally[show]} of ${globalTally[show]} ${word} matching filter · ${tally.triage} of ${globalTally.triage} to triage globally`);
+    if (show === "triage") scopeParts.push(`Showing ${heldRows.length} of ${globalTally.triage} to triage matching filter (${plural(globalTally.all, "report")} total)`);
+    else scopeParts.push(`Showing ${heldRows.length} of ${globalTally[show]} ${word} matching filter · ${tally.triage} of ${globalTally.triage} to triage globally`);
   } else if (show !== "triage") {
-    scopeParts.push(`Showing ${tally[show]} ${word} · ${globalTally.triage ? `${globalTally.triage} to triage globally` : "Triage is clear (0 to triage)"}`);
+    scopeParts.push(`Showing ${heldRows.length} ${word} · ${globalTally.triage ? `${globalTally.triage} to triage globally` : "Triage is clear (0 to triage)"}`);
   }
   if (liveNote) scopeParts.push(liveNote);
   const scopeLine = scopeParts.join(" · ");

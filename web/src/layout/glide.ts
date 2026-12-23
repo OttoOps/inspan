@@ -40,6 +40,11 @@ export function movers(before: readonly string[], after: readonly string[]): Set
 
 const keyOf = (el: HTMLElement) => el.dataset.key ?? (el.closest<HTMLElement>("[data-group]")?.dataset.group ?? "") + ":head";
 
+function pinned(row: HTMLElement, spot: Spot): boolean {
+  const parent = row.offsetParent;
+  return !!parent && Math.abs(spot.y - parent.scrollTop) <= 1 && getComputedStyle(row).position === "sticky";
+}
+
 export interface Glide {
   root: RefObject<HTMLElement | null>;
   rows: string;
@@ -91,7 +96,7 @@ export function useGlide({ root, rows, signature, paused = false, cue, slide = t
         if ((!paused || pushed) && added.length <= MANY) row.animate([{ opacity: 0 }, { opacity: 1 }], timing("tint"));
         continue;
       }
-      if (slide && travels(key, old, spot)) row.animate([{ translate: `${shift(old.x, spot.x)}px ${shift(old.y, spot.y)}px` }, { translate: "0 0" }], timing("move"));
+      if (slide && travels(key, old, spot) && !pinned(row, spot)) row.animate([{ translate: `${shift(old.x, spot.x)}px ${shift(old.y, spot.y)}px` }, { translate: "0 0" }], timing("move"));
       if (!word || old.says === spot.says || paused || row.matches(":hover, :focus-within")) continue;
       turn(word.querySelector(".mark-ico") ?? word, old.state, spot.state);
       if (turned.length <= LOUD) afterglow(row, word);

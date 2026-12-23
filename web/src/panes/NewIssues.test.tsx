@@ -641,7 +641,8 @@ describe("Triage pane", () => {
           </button>
         );
       }
-      const { user } = await mountPane(
+      const board = handled();
+      const { user, store } = await mountPane(
         <FilterProvider storage={null}>
           <FilterDriver />
           <Summary />
@@ -649,12 +650,16 @@ describe("Triage pane", () => {
             <NewIssues />
           </div>
         </FilterProvider>,
-        handled(),
+        board,
       );
       await user.click(screen.getByRole("button", { name: "Filter widgets" }));
       expect(screen.getByTestId("summary")).toHaveTextContent("1/2 1 of 2 to triage");
       expect(seg(/^To triage/)).toHaveAccessibleName("To triage, 1 of 2 matching filter");
       expect(seg(/^To triage/)).toHaveTextContent("To triage1/2");
+      expect(document.querySelector(".ni-scope")).toHaveTextContent("Showing 1 of 2 to triage matching filter (5 reports total)");
+      act(() => { store.swipeIssue(board.newIssues[0]!, "dismiss"); });
+      expect(document.querySelector(".ni-scope")).toHaveTextContent("Showing 0 of 2 to triage matching filter (5 reports total)");
+      act(() => { store.cancelSwipe("n1"); });
       expect(document.querySelector(".ni-scope")).toHaveTextContent("Showing 1 of 2 to triage matching filter (5 reports total)");
     });
 
@@ -1650,6 +1655,20 @@ describe("Triage pane", () => {
       expect(row("n1")).toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(6000));
       expect(api.newIssue).not.toHaveBeenCalled();
+    });
+
+    it("keeps a sent swipe hidden through stale snapshots until the existing busy timeout", async () => {
+      const board = issues();
+      const { store, emit } = await mount(board, async () => ({ ok: true }));
+      const report = board.newIssues.find(i => i.id === "n1")!;
+      act(() => { store.swipeIssue(report, "dismiss"); });
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(store.getState().swipes).toHaveLength(0);
+      expect(row("n1")).toBeNull();
+      await emit({ ...board, rev: board.rev + 1 });
+      expect(row("n1")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(row("n1")).toBeInTheDocument();
     });
 
     it("cancels an armed gesture if the pane resizes before release", async () => {
