@@ -2,20 +2,26 @@
 
 December 2026, [issue #1602](https://github.com/OttoOps/inspan/issues/1602)
 
-Use a brief pulse to answer one question during a drag. If I let go now,
-will something happen? A pulse at the threshold gives the user time to
-reverse course. The existing icon, fill and countdown still carry the
-meaning of the action.
+On a slow swipe, a light tap marks the start, a stronger tap marks the
+point where releasing will act, and a light tap marks an accepted release.
+The icon, fill and Undo countdown tell the same story without vibration.
+The last tap means the action entered the countdown. A launch can still
+be cancelled or fail.
 
 ## What the platforms offer
 
-Android has distinct events for crossing a release threshold and moving
-back under it. It also has events for stepping between choices, completing
-a gesture and confirming a result. See
-[HapticFeedbackConstants](https://developer.android.com/reference/android/view/HapticFeedbackConstants#GESTURE_THRESHOLD_ACTIVATE).
+The current [Material 3 swipe state](https://developer.android.com/reference/kotlin/androidx/compose/material3/SwipeToDismissBoxState)
+distinguishes the target during a swipe from the settled state. The
+positional threshold still applies. The older overloads with
+`confirmValueChange` are deprecated. The
+[Android gesture constants](https://developer.android.com/reference/android/view/HapticFeedbackConstants#GESTURE_START)
+cover start and end from API 30 and
+[threshold activation and deactivation](https://developer.android.com/reference/android/view/HapticFeedbackConstants#GESTURE_THRESHOLD_ACTIVATE)
+from API 34.
 [Android's design guidance](https://developer.android.com/develop/ui/views/haptics/haptics-principles)
-favors discrete, synchronized feedback and warns that a timed vibration
-can ring on after the command ends.
+recommends matching touch feedback to visible changes, keeping frequent
+events subtle and emphasizing the target. The three taps and their
+durations are Inspan's interpretation. The guides leave the cadence open.
 
 [Apple's guidance](https://developer.apple.com/design/human-interface-guidelines/playing-haptics)
 distinguishes a selection change, the impact of a view snapping into place
@@ -38,20 +44,29 @@ may feel stronger on some motors. The browser cannot promise that difference.
 
 | Moment | Native analogy | Browser request |
 | --- | --- | --- |
-| Touch down, direction lock, ordinary movement | The person may still be scrolling | Quiet |
+| Touch down or ordinary movement | The person may still be scrolling | Quiet |
+| Slow swipe takes hold on an eligible Triage row | Android gesture start | 8 ms once at the first directional preview |
 | Row reaches Launch, Dismiss or Restore, or a sheet crosses its close distance | Android threshold activation, Apple snap impact | 16 ms at the release point |
 | The finger retreats at least 12 CSS pixels back past that point | Android threshold deactivation | 8 ms once |
-| Release after the ready cue | The action was already indicated | Quiet |
-| A fast row flick commits before the ready cue | Gesture completion | 16 ms on accepted release |
+| Slow row swipe released while ready | Android gesture end | 8 ms once the action enters Undo |
+| Fast row flick or sheet close | Gesture completion | One 16 ms cue at the threshold or on acceptance if the threshold cue was skipped |
 | One or two fingers change views | One selection change | 10 ms after navigation is accepted |
 | A tap on the handle closes a sheet | Light impact | 10 ms |
 | A tap on Undo cancels the pending operation | Local confirmation | 10 ms only when cancellation succeeds |
 | System cancellation, unavailable action, return to the same view, scroll, zoom, edge navigation | No new selection or result | No extra pulse |
 | Countdown, network reply or error | Asynchronous status | Quiet, with visible status and accessible announcements |
 
-The 12-pixel buffer and an 80 ms minimum gap between signals on a drag
-limit chatter around the boundary. They affect feedback only. The action
-disarms as soon as the finger moves back inside the release point.
+The first horizontal preview must be in the first half of the 84 CSS pixel
+drag and slower than the flick speed of 0.65 CSS pixels per millisecond
+to get the light start and end taps. This gives the taps room to feel
+distinct. A flick that skips this preview gets the single full cue.
+
+Retreat feedback uses a 12-pixel buffer and threshold changes have an
+80 ms minimum gap to limit chatter. The action itself disarms as soon
+as the finger moves back inside the release point. A new vibration request
+can cut off an earlier one, so a quick lift after crossing waits out the
+remainder of that 80 ms before the last tap. Undo is available immediately.
+New input, leaving the window or hiding the page cancels a waiting tap.
 
 ## Browser and device checks
 
@@ -66,8 +81,10 @@ Automated tests record requests while driving touch input. They check the
 threshold, reversal, jitter, paging, taps, Undo, lack of browser support
 and refused requests. For a physical check, use a test board in Android
 Chrome and in the installed app. Open **Menu** > **Keyboard shortcuts** >
-**Touch gestures** and enable **Haptic feedback**. Compare a slow drag,
-a retreat and a quick flick. Try the two-finger page change and a pinch.
-Check that the ready cue is distinct, the retreat is perceptible, and
-neither feels like a notification. Repeat after switching the preference
-off. Check the same visual actions in Safari on iPhone.
+**Touch gestures** and enable **Haptic feedback**. Slowly drag a test row
+left, pause as the red action turns solid, release and tap Undo. Compare
+the light, full and light sequence to a single quick flick. Repeat for
+Launch and Restore. Drag back and check that the retreat gets a tap and
+the cancelled release stays quiet. Try two-finger paging and a pinch.
+Repeat with the preference off. Check the same visual actions in Safari
+on iPhone.
