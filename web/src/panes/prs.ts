@@ -27,7 +27,7 @@ export const PR_KIND: Readonly<Record<string, [StationKind, PrMark, string]>> = 
 const WORDS: Record<string, string> = { fail: "failed", run: "running", launch: "launching", wait: "waiting", idle: "idle", pause: "paused" };
 
 const PR_STATES = new Set(["open", "queued", "merged", "closed"]);
-const MERGEABLE = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+export const MERGEABLE: ReadonlySet<string> = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
 const HELD_REVIEW = new Set(["CHANGES_REQUESTED", "REVIEW_REQUIRED"]);
 
 export interface LivePr extends TreePr {

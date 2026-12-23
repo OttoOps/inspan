@@ -136,9 +136,7 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 
 /* Interactive Stage Ribbon + Traveling Marker + Live Now/Next Deck */
 .insp-deck-sec { display: grid; gap: 8px; min-width: 0; }
-.insp-ribbon-wrap {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
-}
+.insp-ribbon-wrap { display: flex; min-width: 0; }
 .insp-ribbon {
   position: relative; display: inline-flex; align-items: center; min-width: 0;
   margin: 0; padding: 0; list-style: none; gap: 6px;
@@ -160,6 +158,7 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-rib-marker[data-tone="pause"] { background: var(--violet-bg); border-color: var(--violet-bd); }
 
 .insp-rib-slot, .insp-rib-step { position: relative; z-index: 1; display: inline-flex; align-items: center; min-width: 0; gap: 6px; }
+.insp-rib-slot { gap: 2px; }
 .insp-rib-sep { flex: none; width: 10px; height: 1px; background: var(--border-strong); }
 .insp-rib-sep[data-status="next"] { background: none; border-top: 1px dashed var(--border-strong); height: 0; }
 .insp-rib-btn, .insp-rib-pill {
@@ -167,15 +166,17 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
   padding: 3px 0; border-radius: var(--r-pill); border: 1px solid transparent;
   background: transparent; font: 550 11.5px/16px var(--sans); color: var(--fg-3); white-space: nowrap;
 }
-.insp-rib-btn[data-selected] { padding: 3px 8px; }
-.insp-rib-btn { cursor: pointer; transition: color var(--spring-tint), background-color var(--spring-tint); }
+.insp-rib-btn { padding: 3px 7px; cursor: pointer; transition: color var(--spring-tint), background-color var(--spring-tint); }
 .insp-rib-btn:hover { color: var(--fg); }
 .insp-rib-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.insp-rib-btn .insp-rib-lbl { display: inline-grid; }
+.insp-rib-btn .insp-rib-lbl::after { content: attr(data-label) / ""; height: 0; overflow: hidden; visibility: hidden; font-weight: 700; }
+.insp-ribbon[role="tablist"] { gap: 2px; margin-left: -7px; }
 .insp-rib-ic { flex: none; width: 11px; height: 11px; }
 .insp-rib-passed { color: var(--fg-3); }
 .insp-rib-proven { color: var(--done-mark); }
 .insp-rib-btn[data-status="past"], .insp-rib-step[data-status="past"] .insp-rib-pill { color: var(--fg-2); }
-.insp-rib-meta { color: var(--fg-3); font: 500 10.5px/14px var(--mono); }
+.insp-rib-meta { color: var(--fg-2); font: 500 10.5px/14px var(--mono); }
 .insp-rib-btn[data-selected] { color: var(--fg); font-weight: 700; }
 .insp-rib-btn[data-status="now"][data-tone="run"],
 .insp-rib-btn[data-status="now"][data-tone="launch"],
@@ -199,19 +200,19 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-rib-btn .mark-ico, .insp-rib-pill .mark-ico { width: 11px; height: 11px; }
 @container insp (max-width: 440px) {
   .insp-head-acts { margin-left: 0; }
-  .insp-rib-meta { display: none; }
-  .insp-ribbon, .insp-rib-slot, .insp-rib-step { gap: 5px; }
+  .insp-ribbon, .insp-rib-step { gap: 5px; }
   .insp-rib-sep { width: 6px; }
-  .insp-rib-btn, .insp-rib-pill { padding: 3px 0; font-size: 11px; }
-  .insp-rib-btn[data-selected], .insp-ribbon-static .insp-rib-step[data-status="now"] .insp-rib-pill { padding: 3px 7px; }
+  .insp-rib-btn { padding: 3px 5px; font-size: 11px; }
+  .insp-ribbon[role="tablist"] { margin-left: -5px; }
+  .insp-rib-pill { padding: 3px 0; font-size: 11px; }
+  .insp-ribbon-static .insp-rib-step[data-status="now"] .insp-rib-pill { padding: 3px 7px; }
 }
 @container insp (max-width: 375px) {
-  .insp-ribbon-wrap { gap: 6px; }
-  .insp-ribbon, .insp-rib-slot, .insp-rib-step { gap: 4px; }
+  .insp-ribbon, .insp-rib-step { gap: 4px; }
   .insp-rib-sep { width: 5px; }
+  .insp-rib-meta { display: none; }
   .insp-rib-btn, .insp-rib-pill { gap: 3px; font-size: 10.5px; }
-  .insp-rib-btn[data-selected], .insp-ribbon-static .insp-rib-step[data-status="now"] .insp-rib-pill { padding: 2px 6px; }
-  .insp-route-span { font-size: 10.5px; }
+  .insp-ribbon-static .insp-rib-step[data-status="now"] .insp-rib-pill { padding: 2px 6px; }
 }
 
 .insp-stage-h { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -250,13 +251,11 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
   background: var(--surface-receded, var(--surface));
 }
 .insp-then-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.insp-then-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.insp-then-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.insp-then-row > .insp-next-list { flex: 1 1 0; min-width: 0; }
 .insp-then-act { flex: none; }
 .insp-then-trail { color: var(--fg-2); font: 600 11.5px/16px var(--sans); white-space: nowrap; }
 .insp-then-foot { margin: 0; color: var(--fg-2); font: 450 12px/17px var(--sans); overflow-wrap: anywhere; }
-
-/* Elapsed duration tag on ribbon */
-.insp-route-span { color: var(--fg-3); font: 500 11.5px/16px var(--mono); white-space: nowrap; }
 
 .insp-hist-btn {
   display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent;
@@ -813,12 +812,15 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
   .insp-ans { min-height: 48px; }
   .insp-edit-toggle, .insp-edit-ctl :is(input, select) { min-height: 44px; }
   .insp-act { min-height: 44px; height: auto; }
-  .insp-split { height: 36px; border-radius: 18px; }
-  .insp-rc-tog { width: 40px; border-radius: 18px 0 0 18px; }
-  .insp-rc-pr { padding: 0 12px 0 8px; border-radius: 0 18px 18px 0; }
+  .insp-split { height: 44px; border-radius: 22px; }
+  .insp-rc-tog { width: 44px; border-radius: 22px 0 0 22px; }
+  .insp-rc-pr { min-width: 44px; padding: 0 12px 0 8px; border-radius: 0 22px 22px 0; }
+  .insp-rc-go { width: 44px; height: 44px; }
+  .insp-tog { display: inline-flex; align-items: center; min-height: 44px; }
+  .insp-optin-row { min-height: 44px; }
   .insp-hist-btn { min-height: 44px; margin-block: -10px; }
   .insp-crew-more { min-height: 44px; }
-  .insp-rib-btn { min-height: 44px; margin-block: -8px; }
+  .insp-rib-btn { min-width: 44px; min-height: 44px; margin-block: -8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .insp-fold, .insp-fold-in, .insp-stop-chev, .insp-rc-tog .insp-svg, .insp-tog::before, .insp-rib-marker, .insp-cond-row { transition: none; }

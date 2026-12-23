@@ -107,7 +107,9 @@ function fixture() {
       token: "tok-1",
     },
   ];
-  const state = { ...boardState(cards), tree, flow: true, counts: { cards: 1, tickets: 2, running: 1, settled: 0, newIssues: 0 } };
+  const note = (handle: string, mins: number, head: string, activity: string | null) => ({ handle, ticket: "th-12", label: "widgets#12", kind: "note", head, activity, iso: ago(mins), at: "" });
+  const feed = [note("f-2", 20, "Round 1 asked for two changes.", "review"), note("f-1", 80, "**PR 1 worker launched:** model-v4. As planned.", null)];
+  const state = { ...boardState(cards), tree, feed, flow: true, counts: { cards: 1, tickets: 2, running: 1, settled: 0, newIssues: 0 } };
   const flow = {
     enabled: true,
     launch: null,
@@ -499,7 +501,6 @@ test("keeps drawer text at AA contrast in both themes and layouts on every viewp
     now: d.locator('.insp-rib-btn[data-status="now"] .insp-rib-lbl'),
     next: d.locator('.insp-rib-btn[data-status="next"] .insp-rib-lbl').first(),
     ribmeta: d.locator(".insp-rib-meta").first(),
-    span: d.locator(".insp-route-span"),
     live: d.locator(".insp-now-k"),
     before: d.locator(".insp-next-k"),
     gate: d.locator(".insp-next-list .insp-cond-in").first(),

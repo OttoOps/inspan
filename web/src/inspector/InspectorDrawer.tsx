@@ -4,7 +4,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { SplitPlan } from "../api/generated/SplitPlan";
-import { changeNum, changeRef, forgeLabel, forgeTag, GITHUB, isForgeUrl, onForge } from "../forge";
+import { changeNum, forgeLabel, forgeTag, GITHUB, isForgeUrl, onForge } from "../forge";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
@@ -33,7 +33,6 @@ import type { TicketAction } from "../store/store";
 import {
   backlogOf,
   blockerChains,
-  cardCoversCiFailure,
   cardLabel,
   cardView,
   cardLeftSaid,
@@ -80,6 +79,7 @@ import {
   noteOf,
   prExact,
   prPart,
+  prRef,
   requestedChanges,
   prPathRef,
   refNamer,
@@ -135,6 +135,16 @@ const EXTERNAL_TIP = "Blocked from outside: labelled blocked: external, or every
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const MSG_CAP = 64;
 const CREW_PREVIEW = 5;
+const PILL_CHECK: Readonly<Record<string, string>> = { draft: "Draft", "CI failing": "Checks failing", CI: "Checks running" };
+const GATE_CHECK: Readonly<Record<string, string>> = {
+  cifail: "Checks failing",
+  ci: "Checks running",
+  dirty: "Merge conflict",
+  behind: "Behind base",
+  rc: "Changes requested",
+  rev: "Review required",
+  draft: "Draft",
+};
 
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -159,6 +169,8 @@ function Age({ iso, local, now }: { iso: string | null | undefined; local?: stri
     </span>
   ) : null;
 }
+
+const hasAge = (iso: string | null | undefined, local?: string | null) => !!(iso && Date.parse(iso)) || !!local;
 
 function Meta({ parts }: { parts: ReactNode[] }) {
   const list = parts.filter((p) => p !== null && p !== undefined && p !== "" && p !== false);
@@ -360,38 +372,37 @@ function HeadBar({ hit, sub, env }: { hit: Hit; sub: InspectTarget; env: Env }) 
     const ageText = journey.ageIso && Date.parse(journey.ageIso) ? age(journey.ageIso, ctx.now) : (journey.ageLocal ?? "");
     const gh = ticketIssueUrl(t);
     const link = safeUrl(t.link);
-    const hasStatus = cards.length === 0 || paused || ext;
+    const pausedToo = paused && journey.tone !== "pause";
     return (
       <div className="insp-head-bar">
-        <div className="insp-head-status" aria-hidden={!hasStatus || undefined}>
-          {hasStatus ? (
-            <>
-              <div className="insp-pills">
-                {cards.length > 0 ? null : <Mark state={journey.tone} word={journey.word} mins={journey.mins} pill />}
-                {paused ? <Mark state="pause" word="paused" pill /> : null}
-                {ext ? (
-                  <span title={EXTERNAL_TIP}>
-                    <Mark state="external" word="external" pill />
-                  </span>
-                ) : null}
-              </div>
-              {ageText && cards.length === 0 ? (
-                <span className="insp-journey-age num">
-                  {journey.silent ? <span className="insp-silent">silent</span> : null}
-                  <span>{ageText}</span>
-                </span>
-              ) : null}
-            </>
+        <div className="insp-head-status">
+          <div className="insp-pills">
+            <Mark state={journey.tone} word={journey.word} mins={journey.mins} pill />
+            {pausedToo ? <Mark state="pause" word="paused" pill /> : null}
+            {ext ? (
+              <span title={EXTERNAL_TIP}>
+                <Mark state="external" word="external" pill />
+              </span>
+            ) : null}
+          </div>
+          {ageText && cards.length === 0 ? (
+            <span className="insp-journey-age num">
+              {journey.silent ? <span className="insp-silent">silent</span> : null}
+              <span>{ageText}</span>
+            </span>
           ) : null}
         </div>
         <div className="insp-acts insp-head-acts" role="group" aria-label="Actions">
           {gh ? <IssueLink href={gh} label={t.label} tracker={t.tracker} /> : null}
-          {prButtons.map((p) => (
-            <ExtLink key={p.url} className="insp-btn" href={p.url} label={`Open ${changeRef(p)} for ${t.label} ${onForge(p.url)}`} title={`${changeRef(p)} ${onForge(p.url)}`}>
-              {changeRef(p) + forgeTag(p.url)}
-              <Icon name="open" small />
-            </ExtLink>
-          ))}
+          {prButtons.map((p) => {
+            const name = `${forgeLabel(p.url).change} ${prRef(p, t)}`;
+            return (
+              <ExtLink key={p.url} className="insp-btn" href={p.url} label={`Open ${name} for ${t.label} ${onForge(p.url)}`} title={`${name} ${onForge(p.url)}`}>
+                {name + forgeTag(p.url)}
+                <Icon name="open" small />
+              </ExtLink>
+            );
+          })}
           {link ? (
             <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${t.label}`}>
               T3 thread
@@ -498,8 +509,6 @@ function CrewList({
 }) {
   const [showAll, setShowAll] = useState(false);
   const moreId = useId();
-  if (!workers.length) return null;
-
   const ordered = focusedKey
     ? [...workers].sort((a, b) => Number(workerKey(b) === focusedKey) - Number(workerKey(a) === focusedKey))
     : workers;
@@ -507,19 +516,15 @@ function CrewList({
   const visible = overflow && !showAll ? ordered.slice(0, CREW_PREVIEW) : ordered;
   const hiddenCount = ordered.length - CREW_PREVIEW;
 
-  const alertTally = useMemo(() => {
-    if (ordered.length <= 1) return "";
-    let failed = 0;
-    let needed = 0;
-    let paused = 0;
-    for (const w of ordered) {
-      const st = workerState(w, cards);
-      if (st === "fail") failed += 1;
-      else if (st === "need") needed += 1;
-      else if (st === "pause") paused += 1;
-    }
-    return [failed ? `${failed} failed` : "", needed ? `${needed} needs you` : "", paused ? `${paused} paused` : ""].filter(Boolean).join(" · ");
-  }, [ordered, cards]);
+  if (!ordered.length) return null;
+  const inState = (state: string) => ordered.filter((w) => workerState(w, cards) === state).length;
+  const alertTally =
+    ordered.length > 1
+      ? [[inState("fail"), "failed"], [inState("need"), "needs you"], [inState("pause"), "paused"]]
+          .filter(([n]) => n)
+          .map(([n, word]) => `${n} ${word}`)
+          .join(" · ")
+      : "";
 
   return (
     <div className="insp-stop-crew" role="region" aria-label={`Workers ${ordered.length}`}>
@@ -560,8 +565,6 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
   const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
   const pr = ticketPr(t, fw, sub.pr);
   const openPrs = openTicketPrs(t, fw, sub.pr);
-  const journey = ticketJourney(t, cards, settled, pr, ctx.now);
-  const headerAge = cards.length === 0 ? (journey.ageIso && Date.parse(journey.ageIso) ? age(journey.ageIso, ctx.now) : (journey.ageLocal ?? "")) : "";
   const story = ticketStory(t, cards, settled, ctx);
   const gn = flowNodeOf({ kind: "ticket", t, settled }, ctx);
   const route = ticketRoute(t, cards, settled, story, gn, fw, sub.pr, ctx);
@@ -574,36 +577,30 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
   const grp = hitGroup({ kind: "ticket", t, settled }, ctx);
   const grpRow = grp ? initRowOf({ kind: "init", g: grp }, ctx) : null;
 
-  const primaryAge = primaryMsg ? (primaryMsg.iso && Date.parse(primaryMsg.iso) ? age(primaryMsg.iso, ctx.now) : (primaryMsg.at ?? "")) : "";
-  const entryAge = story.entries[0] ? (story.entries[0].iso && Date.parse(story.entries[0].iso) ? age(story.entries[0].iso, ctx.now) : (story.entries[0].local ?? "")) : "";
+  const newest = story.entries[0];
+  const newestAge = newest ? (newest.iso && Date.parse(newest.iso) ? age(newest.iso, ctx.now) : (newest.local ?? "")) : "";
 
   const latestLabel = primaryMsg
     ? (LAST_WORD[primaryMsg.kind ?? ""] ?? "Latest note")
-    : story.entries[0]?.text
+    : newest?.text
       ? "Latest report"
       : undefined;
 
   const latestBody = primaryMsg ? (
     <MsgBody head={primaryMsg.head ?? ""} handle={handle} at={primaryMsg.iso} env={env} />
-  ) : story.entries[0]?.text ? (
-    <MsgBody head={story.entries[0].text} handle={null} at={story.entries[0].iso} env={env} />
+  ) : newest?.text ? (
+    <MsgBody head={newest.text} handle={null} at={newest.iso} env={env} />
   ) : null;
 
   const workerPrUrls = new Set(workers.map((w) => livePr(w.pr)?.url).filter((u): u is string => !!u));
   const showExtraPr = !!prl && !workerPrUrls.has(prl.url) && !(t.done && latestBody);
-  const shownPillWords = new Set<string>();
-  const recordPrPill = (p: Ticket["pr"]) => {
-    const lp = livePr(p);
-    if (!lp) return;
-    if (requestedChanges(lp)) shownPillWords.add("Changes requested");
-    const ch = prChip(lp);
-    if (ch?.word === "draft") shownPillWords.add("Draft");
-    if (ch?.word === "CI failing") shownPillWords.add("Checks failing");
-    if (ch?.word === "CI") shownPillWords.add("Checks running");
-  };
-  for (const w of workers) recordPrPill(w.pr);
-  if (showExtraPr) recordPrPill(pr);
-  const extraChecks = cards.length > 0 || !pr || t.done ? [] : prChecks(pr).filter(([, word]) => !shownPillWords.has(word));
+  const saidWords = new Set(route.waitingOn.flatMap((g) => (prl && g.key.endsWith(`:${prl.url}`) ? (GATE_CHECK[g.key.slice(0, g.key.indexOf(":"))] ?? []) : [])));
+  if (prl) {
+    if (requestedChanges(prl)) saidWords.add("Changes requested");
+    const pill = PILL_CHECK[prChip(prl)?.word ?? ""];
+    if (pill) saidWords.add(pill);
+  }
+  const extraChecks = cards.length > 0 || !pr || t.done ? [] : prChecks(pr).filter(([, word]) => !saidWords.has(word));
 
   const latestMeta = primaryMsg ? (
     <Meta
@@ -612,19 +609,15 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
           ? (LAST_WORD[primaryMsg.kind] ?? primaryMsg.kind) +
             (primaryMsg.kind === "gate" && (primaryMsg.dismissed || primaryMsg.answered) ? (primaryMsg.dismissed ? ", dismissed" : ", answered") : "")
           : null,
-        primaryAge && primaryAge !== headerAge ? <Age key="a" iso={primaryMsg.iso} local={primaryMsg.at} now={ctx.now} /> : null,
+        hasAge(primaryMsg.iso, primaryMsg.at) ? <Age key="a" iso={primaryMsg.iso} local={primaryMsg.at} now={ctx.now} /> : null,
         msgSaid(handle ? env.msg(handle) : undefined),
       ]}
     />
-  ) : story.entries[0] && (latestBody || cards.length === 0) ? (
+  ) : newest && latestBody ? (
     <Meta
       parts={[
-        t.done && latestBody
-          ? null
-          : story.entries[0].text && story.entries[0].text.toLowerCase().startsWith(story.entries[0].stage.toLowerCase())
-            ? null
-            : story.entries[0].stage,
-        entryAge && entryAge !== headerAge ? <Age key="a" iso={story.entries[0].iso} local={story.entries[0].local} now={ctx.now} /> : null,
+        t.done || newest.text.toLowerCase().startsWith(newest.stage.toLowerCase()) ? null : newest.stage,
+        hasAge(newest.iso, newest.local) ? <Age key="a" iso={newest.iso} local={newest.local} now={ctx.now} /> : null,
         t.activeSlots && t.activeSlots > 1 ? `${t.activeSlots} slots` : null,
       ]}
     />
@@ -639,10 +632,9 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
 
   const crewSlot = <CrewList workers={workers} t={t} cards={cards} focusedKey={sub.worker ?? null} env={env} />;
 
-  const sparseHint =
-    !workers.length && !prl && !settled && !t.done && !latestBody && !latestMeta && !route.waitingOn.length
-      ? "No active worker or PR open yet."
-      : undefined;
+  const lastActive = newestAge ? `Last active ${newestAge === "now" ? "just now" : `${newestAge} ago`}.` : "";
+  const slots = t.activeSlots && t.activeSlots > 1 ? `${t.activeSlots} slots in use.` : "";
+  const sparseHint = latestBody || cards.length || settled || t.done ? undefined : ["No report yet.", lastActive, slots].filter(Boolean).join(" ");
 
   const settleSlot = !settled && t.done && t.thread ? <ActBtn action={{ kind: "settle", thread: t.thread }} text="Settle" label={`Settle ${t.label}`} env={env} /> : null;
 
@@ -668,6 +660,7 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
         route={route}
         story={story}
         openPrs={openPrs}
+        refOf={(p) => prRef(p, t)}
         now={ctx.now}
         hasDecision={cards.length > 0}
         latestLabel={latestLabel}
@@ -692,7 +685,7 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
       ) : null}
 
       {gn ? (
-        <LinksAndSettings n={gn} env={env} showOptIn={!settled} />
+        <LinksAndSettings key={gn.id} n={gn} env={env} showOptIn={!settled} />
       ) : (
         <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
       )}
@@ -707,8 +700,6 @@ function WorkerItem({ w, t, cards, inspected, alone, panel, env }: { w: Worker; 
   const link = safeUrl(w.link);
   const scope = `w:${workerKey(w)}`;
   const up = w.upAt && Date.parse(w.upAt) ? age(w.upAt, env.ctx.now) : (w.lastUp ?? "");
-  const lp = livePr(w.pr);
-  const quietFailPr = !!lp && !requestedChanges(lp) && prChip(lp)?.word === "CI failing" && cardCoversCiFailure(cards, lp.number);
   return (
     <li className="insp-w" data-worker={workerKey(w)} data-inspected={inspected ? "true" : undefined} data-state={st}>
       <Mark state={st} word={WORDS[st]} mins={mins} pill />
@@ -724,13 +715,7 @@ function WorkerItem({ w, t, cards, inspected, alone, panel, env }: { w: Worker; 
         {up ? <span className="insp-w-age num">{up}</span> : null}
       </span>
       <span className="insp-wa">
-        {quietFailPr ? (
-          <ExtLink className="insp-chip insp-stage-prl" href={lp.url} label={`Open ${changeRef(lp)} for ${w.label ?? name} ${onForge(lp.url)}`}>
-            {changeNum(lp)}
-          </ExtLink>
-        ) : (
-          <PrPill pr={w.pr} owner={w.label ?? name} scope={scope} panel={panel} dis={env.dis} />
-        )}
+        <PrPill pr={w.pr} owner={w.label ?? name} scope={scope} panel={panel} dis={env.dis} />
         {w.thread && w.joined !== false && !w.done ? <PauseBtn thread={w.thread} paused={!!w.paused} label={w.label ?? name} env={env} worker /> : null}
       </span>
       <RcPanel pr={w.pr} scope={scope} id={panel} dis={env.dis} />
@@ -1335,7 +1320,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
     if (!d || docked || leaving) return;
     const a = document.activeElement;
     if (a?.closest("dialog[open]")) return;
-    if (!a || a === document.body || !d.contains(a) || a.closest("[hidden]")) title.current?.focus();
+    if (!a || a === document.body || !d.contains(a) || a.closest("[hidden], [inert]")) title.current?.focus();
   });
 
   useLayoutEffect(() => {
@@ -1515,7 +1500,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
       return;
     }
     if (docked || e.key !== "Tab" || !dialog.current) return;
-    const list = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest("[hidden]"));
+    const list = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest("[hidden], [inert]"));
     const firstEl = list[0];
     const lastEl = list[list.length - 1];
     if (!firstEl || !lastEl) return;
@@ -1612,7 +1597,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
           ) : shownHit.kind === "card" ? (
             <CardBody c={shownHit.c} env={env} />
           ) : shownHit.kind === "issue" ? (
-            <IssueDetailBody n={shownHit.n} env={env} />
+            <IssueDetailBody key={shownHit.n.id} n={shownHit.n} env={env} />
           ) : shownHit.kind === "new" ? (
             <NewReportBody
               i={shownHit.i}

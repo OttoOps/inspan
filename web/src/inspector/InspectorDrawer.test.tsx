@@ -853,7 +853,7 @@ describe("Inspector drawer", () => {
     expect(prMarks[0]).toHaveTextContent("#410 CI failing");
     const steps = [...d.querySelectorAll<HTMLElement>(".insp-ribbon .insp-rib-btn")];
     expect(steps.map((s) => s.dataset.status)).toEqual(["past", "past", "now", "next"]);
-    expect(d.querySelector(".insp-then-deck")).toHaveTextContent("#410 failing CI");
+    expect(d.querySelector(".insp-then-deck")).toHaveTextContent("#410 needs its checks fixed");
   });
 
   describe("Full message", () => {
@@ -1630,7 +1630,9 @@ describe("Inspector drawer on a new issue", () => {
     expect(buildTab).toHaveFocus();
     expect(buildTab).toHaveAttribute("aria-selected", "true");
     const panel = within(d).getByRole("tabpanel");
-    expect(panel).toHaveTextContent("took 45m");
+    expect(panel).toHaveTextContent("took 1h 15m");
+    expect(revTab).toHaveAccessibleName("Review, in progress, 15m so far");
+    expect(buildTab).toHaveAccessibleName("Build, passed, took 1h 15m");
     expect(panel).toHaveTextContent("Implemented writer split");
     await user.keyboard("{ArrowRight}");
     expect(revTab).toHaveFocus();
@@ -1691,7 +1693,7 @@ describe("Inspector drawer on a new issue", () => {
   });
 
   it.each([
-    ["the checks fail", { readiness: { isDraft: false, checks: "failing", reviewDecision: null, mergeStateStatus: "BLOCKED" } }, "#150 failing CI"],
+    ["the checks fail", { readiness: { isDraft: false, checks: "failing", reviewDecision: null, mergeStateStatus: "BLOCKED" } }, "#150 needs its checks fixed"],
     ["the pull request closes", { state: "closed", readiness: { isDraft: false, checks: "pending", reviewDecision: null, mergeStateStatus: "BLOCKED" } }, null],
     ["GitHub stops answering", { readiness: null }, null],
   ])("never ticks a condition off when %s", async (_, next, text) => {
@@ -1709,7 +1711,7 @@ describe("Inspector drawer on a new issue", () => {
     if (text) expect(deck).toHaveTextContent(text);
   });
 
-  it("shows Finished heading with Settle beside Ready for you to settle, and drops duplicate CI failing on worker row when a blocker card states it", async () => {
+  it("shows Finished heading with Settle beside Ready for you to settle, and keeps failing CI on the worker and in the conditions beside an unrelated blocker card", async () => {
     const doneTicket = ticket(201, {
       done: true,
       status: "done",
@@ -1726,7 +1728,7 @@ describe("Inspector drawer on a new issue", () => {
       pr: failing,
       workers: [worker("w-400", { status: "failed", label: "widgets#400 PR 1/1", pr: failing })],
     });
-    const failCard = card({ id: "c-fail", kind: "blocker", ticket: "th-400", label: "widgets#400", text: "Retry or drop #410?" });
+    const failCard = card({ id: "c-fail", kind: "blocker", ticket: "th-400", label: "widgets#400", text: "The bulk write was refused. Retry, or drop the ticket?" });
     const feed = [
       { handle: "f-done", ticket: "th-201", label: "widgets#201", head: "Merged #305 at 80487d8", kind: "note", activity: null, iso: "2026-12-01T10:15:00Z", at: "10:15" },
     ];
@@ -1746,13 +1748,15 @@ describe("Inspector drawer on a new issue", () => {
     expect(within(d.querySelector<HTMLElement>(".insp-then-deck")!).getByRole("button", { name: "Settle widgets#201" })).toBeInTheDocument();
     expect(d.querySelector(".insp-head .insp-acts")?.textContent).not.toContain("Settle");
     expect(d.querySelector(".insp-now-body")?.textContent).not.toContain("#305 merged");
+    await user.click(within(d).getByRole("tab", { name: /^Build/ }));
+    expect(within(d).getByRole("button", { name: "Settle widgets#201" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "open fail" }));
     d = drawer();
     const wRow = d.querySelector<HTMLElement>(".insp-w")!;
-    expect(wRow).toHaveTextContent("#410");
-    expect(wRow).not.toHaveTextContent("CI failing");
+    expect(wRow).toHaveTextContent("#410 CI failing");
+    expect(d.querySelector(".insp-then-deck")).toHaveTextContent("#410 needs its checks fixed");
   });
 
   it("keeps the header status slot and right-aligned action group stable when a card resolves, and names a long handoff region", async () => {
@@ -1770,12 +1774,103 @@ describe("Inspector drawer on a new issue", () => {
     const bar = d.querySelector<HTMLElement>(".insp-head-bar")!;
     const statusSlot = bar.querySelector<HTMLElement>(".insp-head-status")!;
     const actsGroup = bar.querySelector<HTMLElement>(".insp-head-acts")!;
-    expect(statusSlot).toHaveAttribute("aria-hidden", "true");
+    expect(statusSlot).toHaveTextContent("needs you");
     expect(bar.lastElementChild).toBe(actsGroup);
     await emit(boardState({ rev: 2, tree: [t], cards: [] }));
     expect(bar.querySelector<HTMLElement>(".insp-head-status")).toBe(statusSlot);
-    expect(statusSlot).not.toHaveAttribute("aria-hidden");
     expect(statusSlot).toHaveTextContent("running");
     expect(bar.lastElementChild).toBe(actsGroup);
+  });
+
+  const openAt = async (over: Partial<BoardState>, target: InspectTarget, opts: Record<string, unknown> = {}) => {
+    const m = await mount(over, { ...opts, openers: [[target, "open it"]] });
+    await m.user.click(screen.getByRole("button", { name: "open it" }));
+    return m;
+  };
+  const onTicket: InspectTarget = { kind: "ticket", key: "th-12", worker: null };
+
+  it("stays open while a ticket's first worker joins and its last one leaves", async () => {
+    const mk = (workers: ReturnType<typeof worker>[]) => ticket(12, { status: "running", workers });
+    const { emit } = await openAt({ tree: [mk([])] }, onTicket);
+    await emit(boardState({ rev: 2, tree: [mk([worker("w-1", { label: "widgets#12 PR 1/1" })])] }));
+    expect(within(drawer()).getByRole("region", { name: "Workers 1" })).toBeInTheDocument();
+    await emit(boardState({ rev: 3, tree: [mk([])] }));
+    expect(within(drawer()).queryByRole("region", { name: /^Workers/ })).toBeNull();
+    expect(within(drawer()).getByRole("tablist", { name: "Ticket stages" })).toBeInTheDocument();
+  });
+
+  it("says a ticket is quiet and since when, instead of showing a bare age", async () => {
+    await openAt({ tree: [ticket(12, { status: "idle", workers: [], pr: null, upAt: "2026-12-01T10:22:00Z" })] }, onTicket);
+    expect(within(drawer()).getByRole("tabpanel")).toHaveTextContent("No report yet. Last active 8m ago.");
+  });
+
+  it("shows one paused pill on a paused ticket", async () => {
+    await openAt({ tree: [ticket(12, { status: "idle", paused: true, workers: [], pr: null })] }, onTicket);
+    expect(drawer().querySelectorAll('.insp-head-status .mark[data-mark="pause"]')).toHaveLength(1);
+  });
+
+  it("keeps folded settings and earlier reports out of the tab order", async () => {
+    const flow = flowView({ enabled: true, graph: { nodes: [node(12, "run-1", { optIn: { on: true, inFlow: true } })], edges: [], warnings: [] } });
+    const feed = ["10:20", "10:10"].map((at, k) => ({ handle: `f${k}`, ticket: "th-12", label: "widgets#12", head: `Report ${k}`, kind: "note", activity: "implementation", iso: `2026-12-01T${at}:00Z`, at }));
+    const { user } = await openAt({ flow: true, tree: [ticket(12, { status: "running", workers: [], pr: null })], feed: feed as JsonValue[] }, onTicket, { flow });
+    const folds = () => [...drawer().querySelectorAll<HTMLElement>(".insp-fold")].map((f) => f.hasAttribute("inert"));
+    expect(folds()).toEqual([true, true]);
+    await user.click(within(drawer()).getByRole("button", { name: "Edit flow, links, track and priority" }));
+    await user.click(within(drawer()).getByRole("button", { name: /^\+1 earlier in Build/ }));
+    expect(folds()).toEqual([false, false]);
+  });
+
+  it("closes the settings when another issue opens in the drawer", async () => {
+    const flow = flowView({
+      enabled: true,
+      graph: { nodes: [node(12, "run-1", { ticket: null, title: "First", parent: "acme/widgets#13", tracked: true }), node(13, "run-1", { ticket: null, title: "Second", subIssues: ["acme/widgets#12"], tracked: true })], edges: [], warnings: [] },
+    });
+    const { user } = await openAt({ flow: true }, { kind: "issue", key: "acme/widgets#12" }, { flow });
+    const edit = () => within(drawer()).getByRole("button", { name: "Edit flow, links, track and priority" });
+    await user.click(edit());
+    expect(edit()).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(drawer()).getByRole("button", { name: /^Inspect widgets#13/ }));
+    expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Second");
+    expect(edit()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps a closed blocker and the link to more blockers beside the open one's card", async () => {
+    const flow = flowView({
+      enabled: true,
+      graph: {
+        nodes: [
+          node(99, "run-1", { ticket: null, title: "Migrate", blockedBy: ["acme/widgets#12", "acme/widgets#13"], moreBlockers: true, flowList: "blocked", tracked: true }),
+          node(12, "run-1", { ticket: null, title: "Open one" }),
+          node(13, "run-1", { ticket: null, title: "Closed one", state: "closed" }),
+        ],
+        edges: [],
+        warnings: [],
+      },
+    });
+    await openAt({ flow: true }, { kind: "issue", key: "acme/widgets#99" }, { flow });
+    const d = drawer();
+    expect(within(d).getByRole("list", { name: "Blocking issues" })).toHaveTextContent("widgets#12");
+    expect(within(d).getByRole("region", { name: "Flow" })).toHaveTextContent("At least 1 open blocker must finish first.");
+    const row = d.querySelector<HTMLElement>('.insp-dep[data-dep="blockedBy"]')!;
+    expect(row).toHaveTextContent("widgets#13");
+    expect(row).not.toHaveTextContent("widgets#12");
+    expect(row).toHaveTextContent("and more on GitHub");
+  });
+
+  it("says why a track groups an issue and that nothing is linked", async () => {
+    const flow = flowView({ enabled: true, graph: { nodes: [node(12, "run-1", { ticket: null, track: "sync", trackBy: "milestone", tracked: true })], edges: [], warnings: [] } });
+    await openAt({ flow: true }, { kind: "issue", key: "acme/widgets#12" }, { flow });
+    expect(drawer().querySelector(".insp-settings-sum")).toHaveTextContent("Track: sync, grouped by its milestone · No dependencies");
+  });
+
+  it("dates a failed check and a report closed moments ago", async () => {
+    const base = newIssue("n20", "acme/widgets", 20);
+    const failed = { ...base, github: { ...base.github, state: "open" as const, checkedAt: "2026-12-01T09:30:00Z", stale: { reason: "failed" as const, since: "2026-12-01T10:10:00Z", last: "" } } };
+    const { emit } = await openAt({ newIssues: [failed] }, { kind: "new", key: "n20" });
+    const check = () => drawer().querySelector(".insp-rv-check");
+    expect(check()).toHaveTextContent("Last GitHub check failed (failed) · last known open · stale since 20m · checked 1h");
+    const closed = { ...base, disposition: "closed" as const, github: { ...base.github, state: "closed" as const, checkedAt: null, stale: null, closedAt: "2026-12-01T10:29:50Z" } };
+    await emit(boardState({ rev: 2, newIssues: [closed] }));
+    expect(check()).toHaveTextContent("Closed on GitHub · closed now");
   });
 });

@@ -355,7 +355,7 @@ describe("ticketRoute & ticketNextGates", () => {
     const gates = ticketNextGates(d.tickets[0]!, [], false, null);
     expect(gates.map((g) => [g.key, g.tone, g.text, Boolean(g.owner)])).toEqual([
       ["paused", "need", "Paused by you - resume to continue", true],
-      ["cifail:https://github.com/acme/widgets/pull/10", "fail", "#10 failing CI", false],
+      ["cifail:https://github.com/acme/widgets/pull/10", "fail", "#10 needs its checks fixed", false],
       ["dirty:https://github.com/acme/widgets/pull/10", "fail", "#10 has merge conflicts", false],
       ["rc:https://github.com/acme/widgets/pull/10", "run", "#10 waiting on reviewer re-review", false],
       ["draft:https://github.com/acme/widgets/pull/10", "run", "#10 is still a draft", false],
@@ -423,12 +423,20 @@ describe("ticketRoute & ticketNextGates", () => {
       runningWorkers: 0, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 2, runs: [], idleReleaseMinutes: 120,
     });
     expect(said({}).nowDetail).toBe("In the ready queue, 2 of 2.");
-    expect(said({}).nextDetail).toBe("Flow limit full: 4 of 4 in use, 1 ready ahead. Waits until one frees.");
+    expect(said({}).nextDetail).toBe("Flow limit full: 4 of 4 in use, 1 ready ahead. Waits until a flow ticket finishes or is paused.");
+    expect(said({ active: 5 }).nextDetail).toBe("Flow limit full: 5 of 4 in use, 1 ready ahead. Waits until 2 flow tickets finish or are paused.");
     expect(said({ active: 1 }).nextDetail).toBe("No slot free, 1 ready ahead. Waits until one frees.");
     expect(said({ capacity: cap("tickets", 0) }).nextDetail).toBe("Ticket cap full: 12 of 12 in use, 1 ready ahead. Waits until one frees.");
     expect(said({ capacity: cap("execution", 0) }).nextDetail).toBe("Execution slots full: 40 of 40 in use, 1 ready ahead. Waits until one frees.");
-    expect(said({ capacity: cap(null, 1) }).nextDetail).toBe("Room for 1 more ticket - offers a launch card.");
-    expect(said({ capacity: cap(null, 3) }).nextDetail).toBe("3 of 4 flow slots free - offers a launch card.");
+    expect(said({ capacity: cap(null, 1) })).toMatchObject({ nextTitle: "Waits for a slot", nextDetail: "Room for 1 more ticket, 1 ready ahead. Waits until its turn comes." });
+    expect(said({ capacity: cap(null, 3) })).toMatchObject({ nextTitle: "Offered next", nextDetail: "3 of 4 flow slots free, 1 ready ahead." });
+    expect(said({ capacity: cap(null, 3), launch: "auto" }).nextTitle).toBe("Starts next");
+    expect(said({ capacity: cap(null, 3), launch: "off" })).toMatchObject({ nextTitle: "Launch off", nextDetail: "Auto-launch is off. Launch it from Plan work." });
+    expect(said({ enabled: false })).toMatchObject({ nowDetail: "No open blocker.", nextTitle: "Launch by hand", nextDetail: "Flow is off. Launch it from Plan work." });
+    const wait = (kind: string, next: string, hold = "enforced") => ({ capacity: cap(null, 3), queue: [q(1), { ...q(2), wait: { kind, actor: "planner", hold, next, targets: [] } }] });
+    expect(said(wait("runPaused", "the run resumes"))).toMatchObject({ nextTitle: "Run paused", nextDetail: "Waits until the run resumes." });
+    expect(said(wait("offered", "you answer its launch card", "none"))).toMatchObject({ nextTitle: "Offered", nextDetail: "Moves on when you answer its launch card." });
+    expect(said({ ...wait("flowFull", "a flow ticket finishes"), capacity: undefined })).toMatchObject({ nextTitle: "Flow limit full", nextDetail: "Flow limit full: 4 of 4 in use, 1 ready ahead. Waits until a flow ticket finishes." });
   });
 
   it("clears a condition only on positive evidence", () => {
@@ -445,19 +453,26 @@ describe("ticketRoute & ticketNextGates", () => {
     expect(proven(clearsOf({ readiness: { isDraft: true, checks: "pending", mergeStateStatus: "DIRTY", reviewDecision: null } }))).toEqual([]);
     expect(proven(clearsOf({ readiness: null }))).toEqual([]);
     expect(proven(clearsOf({ state: "closed", readiness: { isDraft: false, checks: "passing", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED" } }))).toEqual([]);
-    expect(proven(clearsOf({ readiness: { isDraft: false, checks: "passing", mergeStateStatus: "BEHIND", reviewDecision: null } }))).toEqual(["cifail", "dirty", "draft", "ci"]);
+    expect(proven(clearsOf({ readiness: { isDraft: false, checks: "passing", mergeStateStatus: "BEHIND", reviewDecision: null } }))).toEqual(["cifail", "draft", "ci"]);
+    for (const mergeStateStatus of ["", "BLOCKED", "DRAFT", "UNKNOWN"]) {
+      expect(proven(clearsOf({ readiness: { isDraft: true, checks: null, mergeStateStatus, reviewDecision: null } }))).toEqual([]);
+    }
     expect(proven(clearsOf({ readiness: { isDraft: false, checks: "passing", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED" } }))).toEqual(kinds);
     const merged = clearsOf({ state: "merged", readiness: null });
     expect(new Set(kinds.map((k) => merged.get(`${k}:${url(10)}`)))).toEqual(new Set(["#10 merged"]));
 
     expect(clearsOf(null).has("idle-build")).toBe(false);
+    expect(merged.has("build")).toBe(false);
+    expect(clearsOf({ readiness: null }).get("build")).toBe("#10 opened");
+    expect(clearsOf(null, { done: true }).size).toBe(0);
+    expect(clearsOf(null, { joined: false, pr: { url: url(10), number: 10, state: "open" } }).has("join")).toBe(false);
     expect(clearsOf(null, { paused: true }).has("paused")).toBe(false);
     expect(clearsOf(null).get("paused")).toBe("Resumed");
     expect(clearsOf(null).has("settle")).toBe(false);
     expect(clearsOf(null, {}, true).get("settle")).toBe("Settled");
   });
 
-  it("marks passed stages as unproven unless data proves approval or merge, and computes real stage durations", () => {
+  it("marks passed stages as unproven unless data proves approval or merge, and times a stage only when the feed proves its start", () => {
     const rawUnproven = ticket(15, {
       status: "idle",
       pr: { url: "https://github.com/acme/widgets/pull/152", number: 152, state: "open", verdict: "ready", readiness: { isDraft: false, checks: "passing", reviewDecision: null, mergeStateStatus: "CLEAN" } },
@@ -474,9 +489,12 @@ describe("ticketRoute & ticketNextGates", () => {
     const t = d.tickets[0]!;
     const route = ticketRoute(t, [], false, ticketStory(t, [], false, ctx), null, null, null, ctx);
     expect(route.stage).toBe(3);
-    expect(route.stops[0]).toMatchObject({ status: "past", proven: false, duration: "30m" });
-    expect(route.stops[1]).toMatchObject({ status: "past", proven: false, duration: "45m" });
+    expect(route.stops[0]).toMatchObject({ status: "past", proven: false, duration: null });
+    expect(route.stops[1]).toMatchObject({ status: "past", proven: false, duration: "1h 15m" });
     expect(route.stops[2]).toMatchObject({ status: "past", proven: false, duration: null });
+    const cutBoard = boardState({ tree: [rawUnproven], feed: feed.slice(1) as never });
+    const cutCtx = ctxOf(cutBoard, fx, d, NOW);
+    expect(ticketRoute(t, [], false, ticketStory(t, [], false, cutCtx), null, null, null, cutCtx).stops.map((x) => x.duration)).toEqual([null, null, null, null]);
 
     const rawApproved = ticket(16, {
       status: "idle",
@@ -488,6 +506,53 @@ describe("ticketRoute & ticketNextGates", () => {
     const t2 = d2.tickets[0]!;
     const route2 = ticketRoute(t2, [], false, ticketStory(t2, [], false, ctx2), null, null, null, ctx2);
     expect(route2.stops[2]).toMatchObject({ status: "past", proven: true });
+
+    const landed = (prs: Record<string, unknown>[], settled = false) => {
+      const [first, ...rest] = prs.map((x, k) => ({ url: `https://github.com/acme/widgets/pull/${k + 1}`, number: k + 1, readiness: null, ...x }));
+      const b = boardState({ tree: [ticket(18, { done: true, status: "done", pr: first ?? null, otherPrs: rest } as never)] });
+      const dd = dispatchOf(b.tree, [], fx, { stallThresholdMins: 240, now: NOW });
+      const c = ctxOf(b, fx, dd, NOW);
+      return ticketRoute(dd.tickets[0]!, [], settled, ticketStory(dd.tickets[0]!, [], settled, c), null, null, null, c).stops[3]!.proven;
+    };
+    expect(landed([{ state: "merged" }])).toBe(true);
+    expect(landed([{ state: "merged" }, { state: "open" }])).toBe(false);
+    expect(landed([{ state: "closed" }])).toBe(false);
+    expect(landed([], true)).toBe(false);
+  });
+
+  it("files a report under the stage it belongs to, not under a word in its text", () => {
+    const raw = ticket(19, { status: "running", workers: [], pr: { url: "https://github.com/acme/widgets/pull/9", number: 9, state: "open", readiness: null } });
+    const note = (handle: string, at: string, head: string, activity: string | null) => ({ handle, ticket: "th-19", label: "widgets#19", head, kind: "note", activity, iso: `2026-12-01T${at}:00Z`, at });
+    const feed = [
+      note("d", "10:20", "Started review of the merge gate", "review"),
+      note("c", "10:00", "Started server and fixed the failing test", null),
+      note("b", "09:40", "**PR 1 worker launched:** model-v4", null),
+      note("a", "09:30", "Reindex queued.", null),
+    ];
+    const board = boardState({ tree: [raw], feed: feed as never });
+    const fx = new FlowIndex(null);
+    const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW });
+    const ctx = ctxOf(board, fx, d, NOW);
+    const t = d.tickets[0]!;
+    const stops = ticketRoute(t, [], false, ticketStory(t, [], false, ctx), null, null, null, ctx).stops;
+    expect(stops.map((x) => x.events.map((e) => e.key))).toEqual([["a"], ["c", "b"], ["d"], []]);
+    expect(stops.map((x) => x.duration)).toEqual([null, "40m", "10m", null]);
+  });
+
+  it("names every open PR's own condition, across repositories and in the merge queue", () => {
+    const at = (repo: string, n: number, over: Record<string, unknown>) => ({ url: `https://github.com/acme/${repo}/pull/${n}`, number: n, state: "open", ...over });
+    const ok = { isDraft: false, checks: "passing", reviewDecision: null };
+    const said = (own: Record<string, unknown>, ...other: Record<string, unknown>[]) => {
+      const b = boardState({ tree: [ticket(20, { status: "running", workers: [], pr: own, otherPrs: other } as never)] });
+      const t = dispatchOf(b.tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW }).tickets[0]!;
+      return ticketNextGates(t, [], false, null).map((g) => g.text);
+    };
+    expect(said(at("widgets", 5, { state: "queued" }))).toEqual(["#5 is in the merge queue"]);
+    expect(said(at("widgets", 5, { readiness: { ...ok, mergeStateStatus: "BLOCKED" } }))).toEqual(["#5 held by a merge rule"]);
+    expect(said(at("widgets", 5, { readiness: { ...ok, mergeStateStatus: "UNKNOWN" } }))).toEqual(["#5 merge state not known yet"]);
+    expect(said(at("widgets", 5, { readiness: null }))).toEqual(["#5 checks and review not read yet"]);
+    expect(said(at("widgets", 5, { readiness: { ...ok, mergeStateStatus: "CLEAN" } }))).toEqual(["Ready for the merge gate"]);
+    expect(said(at("widgets", 5, { readiness: { ...ok, isDraft: true } }), at("gizmo", 5, { readiness: { ...ok, checks: "pending" } }))).toEqual(["#5 is still a draft", "acme/gizmo#5 still in CI"]);
   });
 
   it("handles sparse idle tickets with no workers or PRs cleanly", () => {
@@ -523,7 +588,33 @@ describe("blockerProgressOf & issueNextStep", () => {
     const next = issueNextStep(n910, blockers, ctx);
     expect(next.nowTitle).toBe("Blocked");
     expect(next.nextTitle).toBe("Joins ready queue");
-    expect(next.nextDetail).toContain("Flow limit full: 4 of 4 in use, 1 ready ahead. Waits until one frees.");
+    expect(next.nextDetail).toBe("Once unblocked, it joins the ready queue. Flow limit full: 4 of 4 in use, 1 ready ahead.");
+  });
+
+  it("tells an issue outside the flow the way in that is open to it", () => {
+    const next = (over: Record<string, unknown>, launch = "ask") => {
+      const nodes = [free(101), free(910, { blockedBy: [id(101)], flowList: "blocked", ...over } as never)];
+      const board = boardState({ flow: true });
+      const fx = new FlowIndex(flowView({ enabled: true, launch, graph: { nodes, edges: [], warnings: [] } } as never));
+      const ctx = ctxOf(board, fx, dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW }), NOW);
+      const n = fx.nodes.get(id(910))!;
+      return issueNextStep(n, blockerProgressOf(n, ctx), ctx).nextDetail;
+    };
+    const off = { optIn: { on: false, inFlow: false } };
+    expect(next(off)).toBe("In flow is under Edit settings. The flow then offers you a launch card once it is unblocked.");
+    expect(next(off, "auto")).toBe("In flow is under Edit settings. The flow then starts it once it is unblocked.");
+    expect(next(off, "off")).toBe("Launch it from Plan work once it is unblocked.");
+    expect(next({ optIn: { on: false, inFlow: false, locked: "Another board owns this issue" } })).toBe("Another board owns this issue.");
+    expect(next({ optIn: { on: true, inFlow: false } })).toBe("Labelled for flow, but another flow rule keeps it out.");
+  });
+
+  it("keeps the shared files of a blocker that is also a file conflict", () => {
+    const conflict = { repo: "acme/widgets", number: 101, label: "widgets#101", url: "", files: ["src/sync.rs"] };
+    const row = { repo: "acme/widgets", number: 910, label: "widgets#910", url: "", title: "", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [], blockers: [], moreBlockers: false, external: false, fileConflicts: [conflict] };
+    const board = boardState({ flow: true });
+    const fx = new FlowIndex(flowView({ enabled: true, blocked: [row], graph: { nodes: [free(101), free(910, { blockedBy: [id(101)], flowList: "blocked" })], edges: [], warnings: [] } } as never));
+    const ctx = ctxOf(board, fx, dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW }), NOW);
+    expect(blockerProgressOf(fx.nodes.get(id(910))!, ctx)).toMatchObject([{ id: id(101), kind: "blocker", conflict: true, files: ["src/sync.rs"] }]);
   });
 });
 
