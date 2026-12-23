@@ -916,6 +916,101 @@ for (const size of SIZES) {
   });
 }
 
+const outsideWaits = () => {
+  const outside = Array.from({ length: 6 }, (_, k) => ({
+    ...issue(100 + k),
+    blockers: [ref(40 + k, "acme/gadgets")],
+    moreBlockers: false,
+    external: true,
+    wait: why("external", "outside", `gadgets#${40 + k} closes`, [to.issue(40 + k, "acme/gadgets")]),
+  }));
+  const plugin = ref(103, "acme/gadgets-plugins");
+  const behind = {
+    ...issue(106),
+    blockers: [plugin],
+    moreBlockers: false,
+    external: false,
+    wait: why("blocker", "work", "gadgets-plugins#103 closes", [to.issue(103, "acme/gadgets-plugins")]),
+  };
+  return busy({
+    ready: 0,
+    open: 2,
+    groups: 0,
+    extra: {
+      blocked: [...outside, behind],
+      graph: { nodes: [node(103, { ...plugin, id: "acme/gadgets-plugins#103", unlocks: ["acme/widgets#106"] }), node(106, { flowList: "blocked", blockedBy: ["acme/gadgets-plugins#103"] })], edges: [], warnings: [] },
+      topBottleneck: { issueId: "acme/gadgets-plugins#103", initiativeId: "", directCount: 1, directIssues: ["acme/widgets#106"], transitiveCount: 1, transitiveIssues: ["acme/widgets#106"], crossScopeIssues: [] },
+    },
+  });
+};
+
+const textLines = (l: ReturnType<Page["locator"]>) =>
+  l.evaluate((el) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const rects: DOMRect[] = [];
+    while (walk.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(walk.currentNode);
+      rects.push(...[...range.getClientRects()].filter((r) => r.width > 0));
+    }
+    let lines = 0;
+    let bottom = -Infinity;
+    for (const r of rects.sort((a, b) => a.top - b.top)) {
+      if (r.top + r.height / 2 > bottom) lines++;
+      bottom = Math.max(bottom, r.bottom);
+    }
+    return lines;
+  });
+
+for (const { width, ownRow } of [
+  { width: 360, ownRow: true },
+  { width: 390, ownRow: true },
+  { width: 412, ownRow: true },
+  { width: 820, ownRow: false },
+]) {
+  test.describe(`Queue counts beside a long Inspect label at ${width}`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+
+    test(`keeps each count on one line with the actions ${ownRow ? "on their own row" : "beside them"}`, async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== "desktop", "sets its own viewport and touch");
+      await pinFonts(page);
+      await serveQueue(page, outsideWaits());
+      await page.goto("#queue");
+      const l = lead(page);
+      await expect(l.locator('[data-part="hold"]')).toHaveText("6 wait on outside work, 1 on another issue.");
+      const blocked = l.getByRole("button", { name: /waiting on other work/ });
+      const runs = l.getByRole("button", { name: /go to Flow runs/ });
+      const inspect = l.getByRole("button", { name: /Top bottleneck gadgets-plugins#103: inspect it$/ });
+      await expect(blocked).toHaveText("7 blocked issues");
+      await expect(runs).toHaveText("2 open runs");
+      await expect(inspect).toHaveText("Inspect gadgets-plugins#103 · holds up widgets#106");
+      expect(await textLines(blocked), "blocked count lines").toBe(1);
+      expect(await textLines(runs), "run count lines").toBe(1);
+
+      const controls = {
+        blocked,
+        runs,
+        inspect,
+        dependencies: l.getByRole("button", { name: /^Dependencies/ }),
+        routing: l.getByRole("button", { name: /^Routing/ }),
+      };
+      for (const [name, control] of Object.entries(controls)) {
+        const box = await inView(page, name, control);
+        expect(box.height, `${name} touch height`).toBeGreaterThanOrEqual(44);
+        await control.click({ trial: true });
+        expect(await control.evaluate((el) => el.scrollWidth - el.clientWidth), `${name} clipped`).toBeLessThanOrEqual(0);
+      }
+      const counts = (await l.locator(".ql-stats").boundingBox())!;
+      const actions = (await l.locator(".ql-plan").boundingBox())!;
+      if (ownRow) expect(actions.y).toBeGreaterThanOrEqual(counts.y + counts.height);
+      else expect(actions.x).toBeGreaterThanOrEqual(counts.x + counts.width);
+      for (const box of [page.locator("html"), page.locator(".stack")]) {
+        expect(await box.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      }
+    });
+  });
+}
+
 test("lands keyboard entry on the summary at the top of Queue", async ({ page }) => {
   await serveQueue(page, busy());
   await page.goto("#dispatch");
