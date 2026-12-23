@@ -89,6 +89,7 @@
 .phone-bar .upd .pop { transform-origin: 50% 100%; inset: auto 0 100%; width: auto; max-width: none; max-height: 75dvh; overflow: auto; }
 .phone-bar > .icon-btn-wrap, .phone-bar .hmenu > .icon-btn-wrap { width: 100%; }
 body:has(.phone-bar) .hmenu-item { min-height: 44px; }
+.hmenu-label small { display: block; font-size: 12px; color: var(--fg-2); }
 .app:has(.phone-bar) :is(.phone-sheet, .cmp, .insp) {
   position: fixed; inset: auto 0 var(--phone-bottom, 0px); width: 100%; max-width: none; margin: 0;
   max-height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top, 0px) - 12px);
@@ -170,7 +171,7 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
   & button {
     grid-area: action; display: inline-flex; justify-content: center; align-items: center; gap: 5px;
     padding: 0 13px; min-width: 44px; min-height: 44px; color: var(--accent);
-    background: var(--blue-bg); border-radius: var(--r-pill); font-weight: 650;
+    background: var(--blue-bg); border: 1px solid var(--blue-bd); border-radius: var(--r-pill); font-weight: 650; cursor: pointer;
   }
   & button:focus-visible { outline-offset: -2px; }
   & .swipe-undo { grid-template: "label secs action" auto "track track action" 10px / minmax(0, 1fr) auto auto; }

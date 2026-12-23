@@ -65,7 +65,7 @@ export function TopBar({ phone, prefs, setPrefs, canEdit, editing, onEditingChan
     "sep",
     notify && { id: "notify", icon: "bell", label: notify.word, hint: notify.hint, disabled: !notify.canAsk, run: () => void notify.ask() },
     onSettings && { id: "settings", icon: "settings", label: "Settings", dialog: true, run: () => onSettings(menu.current ?? document.body) },
-    { id: "keys", icon: "keyboard", label: "Keyboard shortcuts", keys: "?", dialog: true, run: onShortcuts },
+    { id: "keys", icon: "keyboard", label: "Keyboard shortcuts", description: phone ? "Touch gestures" : undefined, keys: "?", dialog: true, run: onShortcuts },
     phone && "sep",
     phone && { id: "version", icon: "update", label: version, disabled: true, run: () => {} },
   ];

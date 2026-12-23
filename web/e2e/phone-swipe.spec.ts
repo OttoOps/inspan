@@ -134,3 +134,16 @@ test("a vertical drag scrolls and the Dispatch preview restores that position", 
   await expect(page.locator(".phone-view")).toHaveCount(1);
   expect(await scroll()).toBe(before);
 });
+
+test("the phone menu explains gestures and Undo alongside keyboard shortcuts", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page);
+  await page.getByRole("button", { name: "Menu", exact: true }).tap();
+  const help = page.getByRole("menuitem", { name: "Keyboard shortcuts" });
+  await expect(help).toContainText("Touch gestures");
+  await help.tap();
+  const guide = page.getByRole("region", { name: "Touch gestures" });
+  await expect(guide).toContainText("two fingers");
+  await expect(guide).toContainText("Undo");
+  await expect(guide).toBeInViewport({ ratio: 1 });
+});

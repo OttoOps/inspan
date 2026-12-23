@@ -874,7 +874,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
             <Suspense fallback={null}>{settingsSeen ? <SettingsDialog /> : null}</Suspense>
           </PrefsContext.Provider>
         </PartGuard>
-        <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
+        <ShortcutsDialog open={keysOpen} phone={bucket === "phone"} onClose={() => setKeysOpen(false)} />
       </div>
       </FullProvider>
       </TriageFocusContext.Provider>

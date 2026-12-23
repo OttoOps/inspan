@@ -11,6 +11,7 @@ import "./rowMenu.css";
 export interface HeaderItem {
   id: string;
   label: string;
+  description?: string;
   name?: string;
   icon: IconName;
   keys?: string;
@@ -160,6 +161,7 @@ export function HeaderMenu({ items, button, children }: { items: readonly Header
                     role={check ? "menuitemcheckbox" : "menuitem"}
                     tabIndex={-1}
                     aria-label={it.name ?? it.label}
+                    aria-description={it.description}
                     aria-checked={check ? it.checked : undefined}
                     aria-disabled={it.disabled || undefined}
                     aria-haspopup={it.dialog ? "dialog" : undefined}
@@ -169,7 +171,7 @@ export function HeaderMenu({ items, button, children }: { items: readonly Header
                     onClick={() => run(it)}
                   >
                     <Icon name={it.icon} small />
-                    <span className="hmenu-label">{it.label}</span>
+                    <span className="hmenu-label">{it.label}{it.description ? <small>{it.description}</small> : null}</span>
                     {check ? <span className="hmenu-check" aria-hidden="true" /> : null}
                     {it.keys ? (
                       <span className="hmenu-keys" aria-hidden="true">
