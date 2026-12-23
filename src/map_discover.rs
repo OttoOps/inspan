@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -286,8 +288,12 @@ impl Wf {
             (true, true) => Progress::Complete,
         };
         let config = self.config();
-        let upstream = config.trackers.bound(&target.id.site).map(|(name, _)| name);
-        found.next = next_step(found.status, found.membership_confirmed, &found, &graph, upstream);
+        let reads = steps(target, &graph);
+        let to_read = reads.iter().filter(|s| found.status == Progress::Complete || s.failed());
+        let upstreams: Option<BTreeSet<&str>> =
+            to_read.map(|s| config.trackers.bound(&s.id.site).map(|(name, _)| name)).collect();
+        let upstreams = upstreams.map(|names| names.into_iter().collect::<Vec<_>>().join(" and "));
+        found.next = next_step(found.status, found.membership_confirmed, &found, &graph, upstreams.as_deref());
         Ok(found)
     }
 }

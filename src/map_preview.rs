@@ -342,7 +342,7 @@ impl<'a> Index<'a> {
         Some(entry(c, RUN_WAITING, None, on, format!("Waits on {}", waits.join(", "))))
     }
 
-    fn hold(&self, c: &MapChild, blind: &[JiraRef], unsearched: bool) -> MapEntry {
+    fn hold(&self, c: &MapChild, blind: &[JiraRef], unsearched: bool, search_failure: Option<&str>) -> MapEntry {
         let map = &self.map_for(&id_of(c));
         let on = self.names(blind);
         let why = if on.is_empty() && unsearched {
@@ -362,6 +362,10 @@ impl<'a> Index<'a> {
                  {map} starts before then",
                 on.join(", ")
             )
+        };
+        let why = match search_failure {
+            Some(failure) => format!("{why}; the backlink search was not complete: {failure}"),
+            None => why,
         };
         entry(c, RUN_WAITING, None, on, why)
     }
@@ -436,12 +440,14 @@ pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
         || unsearched
         || graph.gaps.contains(&cut)
         || graph.search.as_ref().is_some_and(|s| s.gaps.contains(&cut));
+    let bound = graph.site.as_deref().is_some_and(|site| inputs.trackers.bound(site).is_some());
+    let search_failure = graph.search.as_ref().filter(|s| bound && !s.whole()).and_then(|s| s.detail.as_deref());
     let (mut wait, mut skipped, mut ready) = (Vec::new(), Vec::new(), Vec::new());
     for c in &graph.children {
         match index.held(c, &inputs) {
             Some(e) if e.status == RUN_WAITING => wait.push(e),
             Some(e) => skipped.push(e),
-            None if hidden => wait.push(index.hold(c, blind, unsearched)),
+            None if hidden => wait.push(index.hold(c, blind, unsearched, search_failure)),
             None => ready.push(c),
         }
     }

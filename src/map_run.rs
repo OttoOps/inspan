@@ -28,8 +28,8 @@ use crate::jira_map::{
     blocks_on_links, hides_links, named_blockers, names_only_parent,
 };
 use crate::map_preview::{
-    MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, map_read_in_full, membership,
-    outcome as map_child_outcome, plan_map, ticket_ref,
+    MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_missing, map_preview_of, map_read_in_full,
+    membership, outcome as map_child_outcome, plan_map, ticket_ref,
 };
 use crate::map_refresh::{MapRead, hold_on, root_stale};
 use crate::store::{Identity, JiraKind, LaunchStage, Link, MapLaunchGuard, MapTell, Pending, PendingLaunch};
@@ -256,6 +256,7 @@ struct Pick<'a> {
 }
 
 const NOT_READ: &str = "Not read from Jira since inspan started";
+const MISSING_NAMED: usize = 3;
 
 fn entry_id(e: &MapEntry) -> JiraRef {
     ticket_ref(&JiraRef { site: e.site.clone(), key: e.key.clone() })
@@ -1016,15 +1017,26 @@ pub(crate) fn is_routing_error(msg: &str) -> bool {
         || (msg.contains("maps to T3 project") && msg.contains("was not found"))
 }
 
-fn read_in_full(graph: &JiraMapGraph, map: &JiraRef) -> Result<()> {
+fn read_in_full(graph: &JiraMapGraph, map: &JiraRef, trackers: &TrackersConfig) -> Result<()> {
     if map_read_in_full(graph) {
         return Ok(());
     }
-    bail!(
+    let refused = format!(
         "Jira map {} was not read in full, so its membership can't be confirmed and no run started; start it again \
          once Jira answers in full",
         map.key
-    )
+    );
+    let bound = |site: &str| trackers.bound(site).is_some();
+    if !bound(&map.site) && !graph.reads.iter().any(|c| !c.read.whole() && bound(&c.id.site)) {
+        bail!(refused);
+    }
+    let missing = map_missing(graph, map, &[]);
+    let more = missing.len().saturating_sub(MISSING_NAMED);
+    let named = missing[..missing.len() - more].join(" ");
+    match more {
+        0 => bail!("{refused}. {named}"),
+        _ => bail!("{refused}. {named} Its preview names {more} more."),
+    }
 }
 
 pub(crate) fn launching(cfg: Option<&FlowConfig>) -> bool {
@@ -1345,7 +1357,7 @@ impl Wf {
         if shared {
             at.room.set(room.saturating_sub(now.len()));
         }
-        let whole = read_in_full(graph, map).is_ok();
+        let whole = map_read_in_full(graph);
         let mut planned: HashMap<JiraRef, MapEntry> =
             plan.start.into_iter().chain(plan.wait).chain(plan.skipped).map(|e| (entry_id(&e), e)).collect();
         let order = run.jira.iter().map(MapMember::id).chain(graph.children.iter().map(|c| MapMember::of(c).id()));
@@ -1365,7 +1377,11 @@ impl Wf {
                     let pick = Pick { starts: starts.contains(&id), now: now.contains(&id), stale, unread, failure };
                     planned_child(run, e, pick, ticket, at)
                 }
-                (Some(m), ticket, None) => left_child(m, map, whole, ticket, failure),
+                (Some(m), ticket, None) => {
+                    let own = graph.reads.iter().find(|c| ticket_ref(&c.id) == id && !c.read.whole());
+                    let own = own.filter(|_| self.config().trackers.bound(&id.site).is_some());
+                    left_child(m, map, whole, ticket, failure.or(own.and_then(|c| c.read.detail.as_deref())))
+                }
                 (None, _, None) => continue,
             };
             out.push(child);
@@ -1402,21 +1418,29 @@ impl Wf {
             .collect();
         let missing: Vec<(usize, JiraRef)> =
             approved.iter().filter(|id| !seen.contains(*id)).cloned().enumerate().collect();
-        let mut reads: Vec<(usize, JiraRef, Option<JiraRead>)> = stream::iter(missing)
+        let mut reads: Vec<(usize, JiraRef, Option<JiraRead>, Option<String>)> = stream::iter(missing)
             .map(|(at, id)| async move {
                 let url = browse(&id);
                 let read = self.read_jira_for(&url, asker);
                 let read = match deadline {
-                    Some(by) => tokio::time::timeout_at(by, read).await.ok().and_then(Result::ok),
+                    Some(by) => match tokio::time::timeout_at(by, read).await {
+                        Ok(read) => read.ok(),
+                        Err(_) => {
+                            let late = self.upstream_wait(&id.site).map(|wait| format!("it timed out{wait}"));
+                            return (at, id, None, late);
+                        }
+                    },
                     None => read.await.ok(),
                 };
-                (at, id, read)
+                let held = read.as_ref().filter(|_| self.config().trackers.bound(&id.site).is_some());
+                let why = held.and_then(|r| r.detail.clone());
+                (at, id, read, why)
             })
             .buffer_unordered(MAPS_AT_ONCE * 2)
             .collect()
             .await;
         reads.sort_by_key(|(at, ..)| *at);
-        for (_, id, read) in reads {
+        for (_, id, read, why) in reads {
             if let Some(read) = &read {
                 graph.reads.retain(|r| r.id != id);
                 graph.reads.push(CandidateRead { id: id.clone(), url: browse(&id), read: Reading::of_read(read) });
@@ -1428,7 +1452,9 @@ impl Wf {
                 block_from_outside(graph, &id, read);
                 continue;
             }
-            let detail = format!("{} could not be read in full, and this read of {} did not find it", id.key, map.key);
+            let why = why.map_or_else(String::new, |why| format!(" ({why})"));
+            let detail =
+                format!("{} could not be read in full{why}, and this read of {} did not find it", id.key, map.key);
             graph.diagnostics.push(Diagnostic {
                 kind: Problem::Unreadable,
                 issue: Some(id.clone()),
@@ -1659,7 +1685,7 @@ impl Wf {
             let snapshot =
                 Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
             let (plan, free) = self.plan_map_in(&graph, None, slots, cap_free, &snapshot, cfg.serialize_file_conflicts);
-            let complete = read_in_full(&graph, &map).is_ok();
+            let complete = map_read_in_full(&graph);
             let preview = map_preview_of(graph.clone(), map.clone(), slots, free, plan);
             if !complete
                 || !preview.start.is_empty()
@@ -1675,7 +1701,7 @@ impl Wf {
             Some(at) => match tokio::time::timeout_at(at, plan_work).await {
                 Ok(res) => res,
                 Err(_) => {
-                    if graph.children.is_empty() && read_in_full(&graph, &map).is_ok() {
+                    if graph.children.is_empty() && map_read_in_full(&graph) {
                         return None;
                     }
                     tracing::warn!("flow: planning Jira map {} ran past the preview budget", map.key);
@@ -2457,7 +2483,7 @@ impl Wf {
         let (mut graph, map) = self.read_map(raw).await?;
         let approved_jira = self.approved_jira(&map)?;
         self.recheck_missing(&mut graph, &map, &approved_jira, None, None).await;
-        read_in_full(&graph, &map)?;
+        read_in_full(&graph, &map, &self.config().trackers)?;
         let held = self.flow_lock.lock().await;
         self.hold_open_run(&mut graph, &map)?;
         let fingerprint = membership(&map, &graph.children);
@@ -2771,6 +2797,7 @@ impl Wf {
         }
         let saved_control_epoch = run.control_epoch;
         let saved_approvals = run.approvals;
+        self.note_map_failure(run.seq, &map, None, read_at.into_std());
         self.remember_map(run.seq, &graph, read_at.into_std());
         let pre_read_ticket_epoch = prev.map(|(_, _, _, _, te)| te).unwrap_or(0);
         let kept_generation = if run.state == RunState::Active
@@ -2985,7 +3012,7 @@ impl Wf {
                 Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
             let (plan, _) = self.plan_map_in(graph, Some(run), run.slots, room, &snapshot, serialize);
             let approved = run.membership.as_deref() == Some(membership(&map, &graph.children).as_str());
-            if read.last(run) && approved && read_in_full(graph, &map).is_ok() && settled(run, &plan, graph) {
+            if read.last(run) && approved && map_read_in_full(graph) && settled(run, &plan, graph) {
                 let jira_finished: HashSet<JiraRef> = graph
                     .children
                     .iter()

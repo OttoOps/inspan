@@ -385,6 +385,12 @@ async fn a_refused_unavailable_or_unsupported_upstream_names_its_cause() {
             json!({}),
             "not a supported version",
         ),
+        (
+            json!({"argument_schemas": {"comment_limit": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "limit": {"type": ["integer", "null"], "maximum": 49}}}),
+            json!({}),
+            "not a supported version",
+        ),
     ] {
         let mut world = ticket();
         world.as_object_mut().unwrap().extend(setup.as_object().unwrap().clone());

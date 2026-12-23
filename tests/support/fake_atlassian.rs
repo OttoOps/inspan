@@ -24,7 +24,9 @@ impl FakeAtlassian {
         let world = self.world();
         let tool = |name: &str, required: &str, takes: &[&str]| {
             let kept = takes.iter().filter(|a| world["dropped_arguments"][name] != **a);
-            let properties: Map<String, Value> = kept.map(|a| (a.to_string(), json!({}))).collect();
+            let properties: Map<String, Value> = kept
+                .map(|a| (a.to_string(), world["argument_schemas"].get(a).unwrap_or(&argument(a)).clone()))
+                .collect();
             json!({"name": name, "description": name, "annotations": {"readOnlyHint": true},
                    "inputSchema": {"type": "object", "properties": properties, "required": [required]}})
         };
@@ -51,6 +53,10 @@ impl FakeAtlassian {
         writeln!(log, "{}", json!([name, args])).unwrap();
         let world = self.world();
         let errors = &world["errors"];
+        let backlinks = args["jql"].as_str().is_some_and(|jql| jql.starts_with("project = "));
+        if let Some(error) = errors["backlinks"].as_str().filter(|_| backlinks) {
+            return json!({"isError": true, "content": [{"type": "text", "text": error}]});
+        }
         if let Some(error) = errors[name].as_str().or(errors[args["issue_key"].as_str().unwrap_or_default()].as_str()) {
             return json!({"isError": true, "content": [{"type": "text", "text": error}]});
         }
@@ -67,6 +73,20 @@ impl FakeAtlassian {
             Some(error) => json!({"isError": true, "content": [{"type": "text", "text": error}]}),
             None => json!({"content": [{"type": "text", "text": text}], "structuredContent": {"result": text}}),
         }
+    }
+}
+
+fn argument(name: &str) -> Value {
+    match name {
+        "fields" => json!({"type": "string", "default": "summary"}),
+        "expand" | "page_token" | "projects_filter" => {
+            json!({"anyOf": [{"type": "string"}, {"type": "null"}], "default": null})
+        }
+        "comment_limit" => json!({"type": "integer", "minimum": 0, "maximum": 100}),
+        "limit" => json!({"type": "integer", "minimum": 1}),
+        "update_history" => json!({"type": "boolean"}),
+        "issue_key" | "jql" => json!({"type": "string"}),
+        _ => json!({}),
     }
 }
 

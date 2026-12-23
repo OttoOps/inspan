@@ -1567,11 +1567,13 @@ nothing is asked.
 async () => wf.flow.discover({ epic: "https://jira.acme.example/jira/browse/PROJ-1" })
 ```
 
-The service reads what it can itself. On a site
-[bound to an upstream](config.md#reading-through-an-mcp-upstream) that is the
+The service reads what it can itself. When the map and every issue it lists
+are on sites
+[bound to an upstream](config.md#reading-through-an-mcp-upstream), that is the
 whole map: `asked` stays empty, one call is enough, and each call reads Jira
-again, so `retry` changes nothing. Each read or search it has no access
-for becomes a [`wf.jira.answer`](#wfjiraanswer) request to the calling thread,
+again, so `retry` changes nothing. Each read or search it has no access for,
+such as a bound map's child on a connector-only site,
+becomes a [`wf.jira.answer`](#wfjiraanswer) request to the calling thread,
 or the open request that already covers it. Discovery starts no run, launches
 no child, puts no card on the board and writes nothing to Jira. It returns:
 

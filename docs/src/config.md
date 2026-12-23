@@ -1472,7 +1472,8 @@ The `mcp-atlassian` adapter reads Jira Cloud, Server and Data Center through
   permissions.
 
 Discovery, preview, start and an active run's background refresh all read a
-map on a bound site through the upstream, with no agent turn. The board's
+map on a bound site through the upstream, with no agent turn. A child the map
+lists on another site is read the way that site is set up. The board's
 docs show [a whole map setup](board.md#setting-up-a-jira-map-run).
 
 The service calls two tools, under the upstream's `allow` and `deny` lists,
@@ -1484,8 +1485,9 @@ and no others:
 | `jira_search` | `jql`, `fields`, `limit: 50` | A JSON object with `issues`, `total`, `start_at` and `max_results`, and on Cloud `next_page_token` when more remain |
 
 Each answer is a JSON object as text, or that text under `result` in the
-tool's structured content. A tool whose input schema lacks one of these
-arguments, or requires another, isn't called.
+tool's structured content. A tool isn't called when its input schema lacks one
+of these arguments, gives one a type or limit that rules out what the adapter
+sends, or requires another.
 
 Each call has 30 seconds, as a CLI call does, which includes any connecting and
 sign-in renewal. A shorter `timeout_ms` on the upstream still applies.
@@ -1569,7 +1571,7 @@ Two things read a Jira map on behalf of its open board ticket: the background
 refresh of an active run, and the ticket's own
 [`wf.flow.discover`](globals.md#discovering-a-jira-map) call, which works
 before the first run. Launch, `wf.flow.preview`, `wf.flow.start` and the board
-ask no agent. A map on a site bound to an upstream never asks one either.
+ask no agent. A read on a site bound to an upstream never asks one either.
 
 A request ends when its thread's link closes or the thread rejoins its
 parent: the next read or watcher pass drops it, with its wake if that still

@@ -195,10 +195,10 @@ watches the run.
   `membershipConfirmed` and `next`, the call to make now. Answer the requests
   and call it again until it is `complete`, then preview: the map comes first,
   then its backlink search and listed children, then children only the search
-  found. On a site bound to an upstream one call reads it all. `retry: true`
-  asks a connector again for failed, refused and partial answers,
-  which are otherwise served for 5 minutes. Discovery starts nothing, offers
-  nothing and approves nothing. When an approval comes after the answers
+  found. When the map and all its children are on sites bound to an upstream,
+  one call reads it all. `retry: true` asks a connector again for failed,
+  refused and partial answers, which are otherwise served for 5 minutes.
+  Discovery starts nothing, offers nothing and approves nothing. When an approval comes after the answers
   expired, discover again, then start with the approved `membership`.
 - **Matching map and child.** Copyable map (`PROJ-1`, Task, summary
   `Map: Roll out widgets pipeline`) and matching child (`PROJ-8`, Task, summary
