@@ -62,6 +62,28 @@ pub fn platform_desktop() -> Arc<dyn Desktop> {
     Platform::detect().desktop()
 }
 
+/// Opens a web page in the user's own browser. The URL is one argument of the opener and never goes through a shell.
+pub fn open_in_browser(url: &reqwest::Url) -> bool {
+    if !matches!(url.scheme(), "https" | "http") {
+        return false;
+    }
+    let path = std::env::var_os("PATH");
+    let opener = match Platform::detect() {
+        Platform::Windows => windows_exe("rundll32.exe").map(|exe| (exe, Some("url.dll,FileProtocolHandler"))),
+        Platform::MacOs => on_path(path.as_deref(), "open").map(|exe| (exe, None)),
+        Platform::Linux => on_path(path.as_deref(), "xdg-open").map(|exe| (exe, None)),
+    };
+    let Some((exe, first)) = opener else {
+        return false;
+    };
+    let mut command = std::process::Command::new(exe);
+    command.args(first).arg(url.as_str()).current_dir("/");
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.spawn().is_ok()
+}
+
 fn is_wsl() -> bool {
     if !cfg!(target_os = "linux") {
         return false;

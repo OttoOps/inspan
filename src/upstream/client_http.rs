@@ -3,16 +3,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, WWW_AUTHENTICATE};
 use serde_json::{Value, json};
 
 use super::client_stdio::{
     RpcError, accept_initialize, call_outcome, handshake_error, initialize_params, into_reply, is_list_changed,
     list_pages, messages, redact_error, response_id, server_request_reply,
 };
+use super::config::is_scope;
+use super::grants::{login_command, needs_login};
 use super::{
-    BoxFut, ERROR_CHARS, MAX_MESSAGE_BYTES, ResolvedTransport, ResolvedUpstream, Secret, ToolDef, Transport, Upstream,
-    UpstreamError, UpstreamState, UpstreamStatus, is_loopback_host, qualified, redact_secrets,
+    Access, BoxFut, ERROR_CHARS, MAX_MESSAGE_BYTES, ResolvedTransport, ResolvedUpstream, Secret, ToolDef, Transport,
+    Upstream, UpstreamError, UpstreamState, UpstreamStatus, is_loopback_host, qualified, redact_secrets,
 };
 use crate::t3::truncate_chars;
 
@@ -26,6 +28,7 @@ const SERVER_REPLIES: usize = 8;
 
 enum PostError {
     SessionGone,
+    Forbidden(Option<String>),
     Failed(UpstreamError),
 }
 
@@ -33,7 +36,7 @@ fn is_loopback(url: &reqwest::Url) -> bool {
     is_loopback_host(url.host_str().unwrap_or_default())
 }
 
-fn reqwest_error(e: reqwest::Error) -> String {
+pub(super) fn reqwest_error(e: reqwest::Error) -> String {
     error_chain(&e.without_url())
 }
 
@@ -41,7 +44,60 @@ fn too_large() -> String {
     format!("the response is over {MAX_MESSAGE_BYTES} bytes")
 }
 
-async fn read_limited(resp: reqwest::Response, cap: usize, strict: bool) -> Result<Vec<u8>, String> {
+/// The parameters of each `Bearer` challenge in a response's `WWW-Authenticate` headers.
+pub(super) fn bearer_param(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|v| bearer_params(v).into_iter().find(|(k, _)| k == name).map(|(_, v)| v))
+}
+
+fn bearer_params(raw: &str) -> Vec<(String, String)> {
+    let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+    let mut out = Vec::new();
+    let mut bearer = false;
+    let mut rest = raw;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t', ',']);
+        let word = &rest[..rest.find(|c| !token(c)).unwrap_or(rest.len())];
+        if word.is_empty() {
+            return out;
+        }
+        rest = &rest[word.len()..];
+        let Some(value) = rest.trim_start().strip_prefix('=') else {
+            bearer = word.eq_ignore_ascii_case("bearer");
+            continue;
+        };
+        let value = value.trim_start();
+        let text = match value.strip_prefix('"') {
+            Some(quoted) => {
+                let mut text = String::new();
+                let mut chars = quoted.char_indices();
+                let end = loop {
+                    match chars.next() {
+                        Some((i, '"')) => break i + 1,
+                        Some((_, '\\')) => text.extend(chars.next().map(|(_, c)| c)),
+                        Some((_, c)) => text.push(c),
+                        None => return out,
+                    }
+                };
+                rest = &quoted[end..];
+                text
+            }
+            None => {
+                let end = value.find([' ', '\t', ',']).unwrap_or(value.len());
+                rest = &value[end..];
+                value[..end].to_string()
+            }
+        };
+        if bearer {
+            out.push((word.to_ascii_lowercase(), text));
+        }
+    }
+}
+
+pub(super) async fn read_limited(resp: reqwest::Response, cap: usize, strict: bool) -> Result<Vec<u8>, String> {
     if strict && resp.content_length().is_some_and(|n| n > cap as u64) {
         return Err(too_large());
     }
@@ -79,6 +135,9 @@ struct Inner {
     ns: String,
     url: reqwest::Url,
     headers: HeaderMap,
+    access: Option<Access>,
+    refused: AtomicBool,
+    closed: AtomicBool,
     secrets: Vec<Secret>,
     timeout: Duration,
     http: reqwest::Client,
@@ -98,6 +157,31 @@ impl Inner {
         UpstreamError::Unavailable(truncate_chars(&redact_secrets(msg, &self.secrets), ERROR_CHARS))
     }
 
+    /// Why no request may carry the access token any more.
+    fn no_access(&self) -> Option<UpstreamError> {
+        let access = self.access.as_ref()?;
+        if self.closed.load(Ordering::SeqCst) {
+            return Some(UpstreamError::Unavailable(format!("{}: this connection was closed; try again", self.ns)));
+        }
+        if self.refused.load(Ordering::SeqCst) {
+            return Some(needs_login(&self.ns, "the server refused the sign-in (HTTP 401)"));
+        }
+        access.expired().then(|| needs_login(&self.ns, "the sign-in expired"))
+    }
+
+    fn forbidden(&self, tool: Option<&str>, scope: Option<String>) -> UpstreamError {
+        let ns = &self.ns;
+        let wants = scope.map(|s| format!(" (it asks for the scope {s:?})")).unwrap_or_default();
+        match tool {
+            Some(tool) => UpstreamError::Tool(format!(
+                "{}: HTTP 403: the sign-in does not allow this{wants}; to change what it covers, set http.oauth.scopes, restart inspan and run `{}`",
+                qualified(ns, tool),
+                login_command(ns)
+            )),
+            None => needs_login(ns, &format!("the server refused the sign-in's access (HTTP 403){wants}")),
+        }
+    }
+
     fn request(&self, method: reqwest::Method) -> reqwest::RequestBuilder {
         let mut req = self.http.request(method, self.url.clone()).headers(self.headers.clone());
         if let Some(v) = self.version.lock().unwrap().clone() {
@@ -111,6 +195,9 @@ impl Inner {
 
     async fn post(self: &Arc<Self>, body: &Value, id: Option<u64>) -> Result<Option<Value>, PostError> {
         let ns = &self.ns;
+        if let Some(e) = self.no_access() {
+            return Err(PostError::Failed(e));
+        }
         let had_session = self.session.lock().unwrap().is_some();
         let resp = self
             .request(reqwest::Method::POST)
@@ -122,6 +209,15 @@ impl Inner {
             .map_err(|e| PostError::Failed(self.unavailable(format!("{ns}: request failed: {}", reqwest_error(e)))))?;
         let status = resp.status();
         match status.as_u16() {
+            401 if self.access.is_some() => {
+                self.refused.store(true, Ordering::SeqCst);
+                return Err(PostError::Failed(needs_login(ns, "the server refused the sign-in (HTTP 401)")));
+            }
+            403 if self.access.is_some() => {
+                let scope = bearer_param(resp.headers(), "scope")
+                    .filter(|s| s.len() <= BODY_CHARS && s.split(' ').all(is_scope));
+                return Err(PostError::Forbidden(scope));
+            }
             401 => return Err(PostError::Failed(self.unavailable(format!("{ns}: HTTP 401 unauthorized")))),
             403 => return Err(PostError::Failed(self.unavailable(format!("{ns}: HTTP 403 forbidden")))),
             404 if had_session => return Err(PostError::SessionGone),
@@ -255,6 +351,10 @@ impl Inner {
                         self.unavailable(format!("{}: HTTP 404: session not found", self.ns)),
                     ));
                 }
+                Err(PostError::Forbidden(scope)) => {
+                    let tool = (method == "tools/call").then(|| params["name"].as_str().unwrap_or_default());
+                    return Err(RpcError::Failed(self.forbidden(tool, scope)));
+                }
                 Err(PostError::Failed(e)) => return Err(RpcError::Failed(e)),
             }
         }
@@ -278,6 +378,7 @@ impl Inner {
             Ok(Some(msg)) => msg,
             Ok(None) => return Err(self.unavailable(format!("{ns}: initialize: empty response"))),
             Err(PostError::SessionGone) => return Err(self.unavailable(format!("{ns}: initialize: HTTP 404"))),
+            Err(PostError::Forbidden(scope)) => return Err(self.forbidden(None, scope)),
             Err(PostError::Failed(e)) => return Err(e),
         };
         let result = into_reply(msg).map_err(|e| handshake_error(ns, "initialize", e))?;
@@ -288,6 +389,7 @@ impl Inner {
         match self.post(&note, None).await {
             Ok(_) => Ok(()),
             Err(PostError::SessionGone) => Err(self.unavailable(format!("{ns}: notifications/initialized: HTTP 404"))),
+            Err(PostError::Forbidden(scope)) => Err(self.forbidden(None, scope)),
             Err(PostError::Failed(e)) => Err(e),
         }
     }
@@ -337,7 +439,7 @@ pub struct HttpClient {
 impl HttpClient {
     pub async fn connect(spec: &ResolvedUpstream) -> Result<HttpClient, UpstreamError> {
         let ns = &spec.name;
-        let ResolvedTransport::Http { url, headers } = &spec.transport else {
+        let ResolvedTransport::Http { url, headers, access } = &spec.transport else {
             return Err(UpstreamError::Config(format!("{ns}: not an http upstream")));
         };
         let url =
@@ -351,6 +453,12 @@ impl HttpClient {
             value.set_sensitive(true);
             map.append(name, value);
         }
+        if let Some(access) = access {
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", access.token.expose()))
+                .map_err(|_| needs_login(ns, "the saved access token cannot go in a header"))?;
+            value.set_sensitive(true);
+            map.insert(AUTHORIZATION, value);
+        }
         let mut builder =
             reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).redirect(reqwest::redirect::Policy::none());
         if is_loopback(&url) {
@@ -363,6 +471,9 @@ impl HttpClient {
             ns: ns.clone(),
             url,
             headers: map,
+            access: access.clone(),
+            refused: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             secrets: spec.secrets.clone(),
             timeout: spec.timeout,
             http,
@@ -440,12 +551,46 @@ impl Upstream for HttpClient {
 
     fn shutdown(&self) -> BoxFut<'_, ()> {
         Box::pin(async move {
-            if self.inner.session.lock().unwrap().is_none() {
+            let unusable = self.inner.no_access().is_some();
+            self.inner.closed.store(true, Ordering::SeqCst);
+            if unusable || self.inner.session.lock().unwrap().is_none() {
                 return;
             }
             let delete = self.inner.request(reqwest::Method::DELETE).send();
             let _ = tokio::time::timeout(DELETE_TIMEOUT, delete).await;
             *self.inner.session.lock().unwrap() = None;
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bearer_parameters_are_read_from_any_challenge_shape() {
+        let read = |values: &[&str], name: &str| {
+            let mut headers = HeaderMap::new();
+            for v in values {
+                headers.append(WWW_AUTHENTICATE, HeaderValue::from_str(v).unwrap());
+            }
+            bearer_param(&headers, name)
+        };
+        let url = "https://a.example/x?y=1,2";
+        for (values, expected) in [
+            (vec![format!("Bearer resource_metadata=\"{url}\"")], Some(url)),
+            (vec![format!("bearer realm=\"a, \\\"b\\\"\", Resource_Metadata = \"{url}\", scope=\"r\"")], Some(url)),
+            (vec!["Basic realm=\"x\"".into(), format!("Bearer resource_metadata=\"{url}\"")], Some(url)),
+            (vec![format!("Basic realm=\"x\", Bearer resource_metadata=\"{url}\"")], Some(url)),
+            (vec!["Bearer resource_metadata=https://a.example/x, scope=r".into()], Some("https://a.example/x")),
+            (vec![format!("Digest resource_metadata=\"{url}\"")], None),
+            (vec!["Bearer resource_metadata=\"https://a.example".into()], None),
+            (vec!["Bearer".into()], None),
+            (vec!["\"\" , = ;;".into()], None),
+            (vec![], None),
+        ] {
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            assert_eq!(read(&values, "resource_metadata").as_deref(), expected, "{values:?}");
+        }
     }
 }

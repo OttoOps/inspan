@@ -7,14 +7,18 @@ use futures_util::FutureExt;
 use futures_util::future::{Shared, join_all};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
+use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::config::{configured_secrets, resolve};
+use super::config::{configured_secrets, resolve, resolve_reference, sole_reference, validate_name};
+use super::grants::{Grant, GrantStore, needs_login, secret_forms};
+use super::oauth::{Prompt, SignIn};
 use super::{
-    BACKOFF_MAX, BACKOFF_MIN, BoxFut, CONNECT_TIMEOUT, Connector, McpConnector, Secret, T3_NAMESPACE, ToolDef,
-    ToolFilter, Upstream, UpstreamConfig, UpstreamError, UpstreamState, UpstreamStatus, describe, qualified,
-    redact_json, redact_secrets, server_info,
+    BACKOFF_MAX, BACKOFF_MIN, BoxFut, CONNECT_TIMEOUT, Connector, ERROR_CHARS, McpConnector, ResolvedTransport, Secret,
+    T3_NAMESPACE, ToolDef, ToolFilter, Upstream, UpstreamConfig, UpstreamError, UpstreamState, UpstreamStatus,
+    describe, qualified, redact_json, redact_secrets, server_info,
 };
+use crate::t3::truncate_chars;
 
 type Conn = Arc<dyn Upstream>;
 type ConnectFut = Shared<BoxFut<'static, Result<Conn, UpstreamError>>>;
@@ -49,8 +53,18 @@ pub struct UpstreamManager {
     inner: Arc<Inner>,
 }
 
+/// How a finished sign-in left its upstream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedIn {
+    pub state: UpstreamState,
+    pub tools: usize,
+    pub error: Option<String>,
+}
+
 struct Inner {
     connector: Arc<dyn Connector>,
+    grants: GrantStore,
+    sign_ins: AtomicU64,
     slots: Vec<Slot>,
     generation: AtomicU64,
     closed: AtomicBool,
@@ -60,6 +74,8 @@ struct Slot {
     config: UpstreamConfig,
     filter: ToolFilter,
     state: Mutex<SlotState>,
+    /// Held while the saved grant changes, so a sign-in that a logout stopped can't save its grant after it.
+    grant_change: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -78,6 +94,41 @@ struct SlotState {
     server: Option<Value>,
     described: Option<String>,
     login: Option<String>,
+    /// Goes up when a sign-in or a logout replaces the grant, so a connect started before it is dropped.
+    epoch: u64,
+    /// The grant the last connect used.
+    tried: Option<String>,
+    signing_in: Option<(u64, oneshot::Sender<()>)>,
+}
+
+/// What failed: a live connection, or a connect started in an epoch.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Conn(&'a Conn),
+    Connect(u64),
+}
+
+/// One running sign-in. Dropping it before `done` records that it was cancelled.
+struct Turn {
+    inner: Arc<Inner>,
+    idx: usize,
+    id: u64,
+    done: bool,
+}
+
+impl Turn {
+    fn fail(&mut self, reason: &str) {
+        self.done = true;
+        self.inner.end_sign_in(self.idx, self.id, Some(reason));
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if !self.done {
+            self.inner.end_sign_in(self.idx, self.id, Some("the sign-in was cancelled"));
+        }
+    }
 }
 
 fn same(a: &Conn, b: &Conn) -> bool {
@@ -125,6 +176,10 @@ impl Slot {
 
     fn name(&self) -> &str {
         &self.config.name
+    }
+
+    fn lock_grant(&self) -> MutexGuard<'_, ()> {
+        self.grant_change.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -191,13 +246,19 @@ impl Inner {
         count
     }
 
-    fn install(&self, idx: usize, conn: Conn, tools: Vec<ToolDef>) -> bool {
+    fn install(&self, idx: usize, epoch: u64, conn: Conn, tools: Vec<ToolDef>) -> bool {
+        if self.slots[idx].lock().epoch != epoch {
+            return false;
+        }
         let count = self.set_tools(idx, tools);
         let r = self.redactor();
         let raw = conn.status().server;
         let described = describe(raw.as_ref(), &|s| r.apply(s));
         let server = server_info(raw, &|s| r.apply(s));
         let mut st = self.slots[idx].lock();
+        if st.epoch != epoch {
+            return false;
+        }
         if self.closed.load(Ordering::SeqCst) {
             st.connecting = None;
             return false;
@@ -219,12 +280,14 @@ impl Inner {
         true
     }
 
-    fn fail(&self, idx: usize, expected: Option<&Conn>, err: UpstreamError) -> (UpstreamError, Option<Conn>) {
+    fn fail(&self, idx: usize, source: Source<'_>, err: UpstreamError) -> (UpstreamError, Option<Conn>) {
         let err = self.redact_error(err);
         let mut st = self.slots[idx].lock();
-        if let Some(conn) = expected
-            && !st.conn.as_ref().is_some_and(|c| same(c, conn))
-        {
+        let current = match source {
+            Source::Conn(conn) => st.conn.as_ref().is_some_and(|c| same(c, conn)),
+            Source::Connect(epoch) => st.epoch == epoch,
+        };
+        if !current {
             return (err, None);
         }
         let dropped = st.conn.take();
@@ -235,7 +298,7 @@ impl Inner {
         st.last_error = Some(err.message().to_string());
         if let UpstreamError::NeedsAuth(message) = &err {
             st.state = UpstreamState::NeedsAuth;
-            st.retry_at = Some(retry_after(BACKOFF_MAX));
+            st.retry_at = self.slots[idx].config.oauth().is_none().then(|| retry_after(BACKOFF_MAX));
             if st.login.is_none() {
                 tracing::warn!(upstream = %self.slots[idx].name(), "upstream needs a login: {message}");
             }
@@ -259,12 +322,38 @@ impl Inner {
         (err, dropped)
     }
 
-    async fn fail_and_close(&self, idx: usize, expected: Option<&Conn>, err: UpstreamError) -> UpstreamError {
-        let (err, dropped) = self.fail(idx, expected, err);
+    async fn fail_and_close(&self, idx: usize, source: Source<'_>, err: UpstreamError) -> UpstreamError {
+        let (err, dropped) = self.fail(idx, source, err);
         if let Some(conn) = dropped {
             conn.shutdown().await;
         }
         err
+    }
+
+    /// The saved grant for an OAuth upstream. Without one, the connect ends here and sends nothing.
+    fn grant(&self, idx: usize) -> Result<Grant, UpstreamError> {
+        let config = &self.slots[idx].config;
+        self.remember_secrets(idx, &self.grants.secrets(&config.name));
+        let found = self.grants.usable(config);
+        self.slots[idx].lock().tried = found.as_ref().ok().map(|g| g.id.clone());
+        found.map_err(|missing| needs_login(&config.name, &missing.to_string()))
+    }
+
+    /// Whether an OAuth upstream that waits for a sign-in has a grant it has not used yet, such as one that another
+    /// inspan process saved. This reads one local file and sends nothing.
+    fn untried_grant(&self, idx: usize) -> bool {
+        let slot = &self.slots[idx];
+        if slot.config.oauth().is_none() {
+            return false;
+        }
+        let tried = {
+            let st = slot.lock();
+            if st.state != UpstreamState::NeedsAuth {
+                return false;
+            }
+            st.tried.clone()
+        };
+        self.grants.usable(&slot.config).is_ok_and(|g| Some(g.id) != tried)
     }
 
     async fn attempt(&self, idx: usize) -> Result<(Conn, Vec<ToolDef>), UpstreamError> {
@@ -274,7 +363,17 @@ impl Inner {
         let timed_out =
             || UpstreamError::Unavailable(format!("{}: connect timed out after {} s", config.name, budget.as_secs()));
         self.remember_secrets(idx, &configured_secrets(config));
-        let spec = resolve(config)?;
+        let grant = match config.oauth() {
+            Some(_) => Some(self.grant(idx)?),
+            None => None,
+        };
+        let mut spec = resolve(config)?;
+        if let Some(grant) = grant
+            && let ResolvedTransport::Http { access, .. } = &mut spec.transport
+        {
+            *access = Some(grant.access().map_err(|why| needs_login(&config.name, &why))?);
+            spec.secrets.extend(grant.secrets());
+        }
         self.remember_secrets(idx, &spec.secrets);
         let conn =
             tokio::time::timeout_at(deadline, self.connector.connect(&spec)).await.map_err(|_| timed_out())??;
@@ -291,17 +390,17 @@ impl Inner {
         }
     }
 
-    async fn connect_task(self: Arc<Inner>, idx: usize) -> Result<Conn, UpstreamError> {
+    async fn connect_task(self: Arc<Inner>, idx: usize, epoch: u64) -> Result<Conn, UpstreamError> {
         match self.attempt(idx).await {
             Ok((conn, tools)) => {
-                if self.install(idx, conn.clone(), tools) {
+                if self.install(idx, epoch, conn.clone(), tools) {
                     Ok(conn)
                 } else {
                     conn.shutdown().await;
-                    Err(self.shutting_down(idx))
+                    Err(self.not_installed(idx))
                 }
             }
-            Err(e) => Err(self.fail_and_close(idx, None, e).await),
+            Err(e) => Err(self.fail_and_close(idx, Source::Connect(epoch), e).await),
         }
     }
 
@@ -309,7 +408,22 @@ impl Inner {
         UpstreamError::Unavailable(format!("{}: the service is shutting down", self.slots[idx].name()))
     }
 
-    fn fail_fast(&self, idx: usize, st: &SlotState, on_call: bool) -> Option<UpstreamError> {
+    fn not_installed(&self, idx: usize) -> UpstreamError {
+        if self.closed.load(Ordering::SeqCst) {
+            return self.shutting_down(idx);
+        }
+        UpstreamError::Unavailable(format!(
+            "{}: its sign-in changed during the connect; try again",
+            self.slots[idx].name()
+        ))
+    }
+
+    fn fail_fast(&self, idx: usize, st: &SlotState, on_call: bool, untried: bool) -> Option<UpstreamError> {
+        if self.slots[idx].config.oauth().is_some() && st.state == UpstreamState::NeedsAuth {
+            let reason = st.login.as_deref().unwrap_or("not signed in");
+            let name = self.slots[idx].name();
+            return (!untried).then(|| UpstreamError::NeedsAuth(format!("{name} needs a login: {reason}")));
+        }
         let (at, iso) = st.retry_at.as_ref()?;
         let due = Instant::now() >= *at;
         let name = self.slots[idx].name();
@@ -329,6 +443,7 @@ impl Inner {
         if self.closed.load(Ordering::SeqCst) {
             return Err(self.shutting_down(idx));
         }
+        let untried = self.untried_grant(idx);
         let mut st = self.slots[idx].lock();
         if let Some(conn) = &st.conn {
             if conn.is_alive() {
@@ -343,11 +458,11 @@ impl Inner {
         if let Some(fut) = &st.connecting {
             return Ok(Err(fut.clone()));
         }
-        if let Some(e) = self.fail_fast(idx, &st, on_call) {
+        if let Some(e) = self.fail_fast(idx, &st, on_call, untried) {
             return Err(e);
         }
         let name = self.slots[idx].name().to_string();
-        let handle = tokio::spawn(self.clone().connect_task(idx));
+        let handle = tokio::spawn(self.clone().connect_task(idx, st.epoch));
         let task: BoxFut<'static, Result<Conn, UpstreamError>> = Box::pin(async move {
             handle.await.unwrap_or_else(|e| Err(UpstreamError::Unavailable(format!("{name}: connect failed: {e}"))))
         });
@@ -363,6 +478,7 @@ impl Inner {
     }
 
     fn run_deadline(&self, idx: usize, budget: Duration) -> Option<Instant> {
+        let untried = self.untried_grant(idx);
         let st = self.slots[idx].lock();
         let now = Instant::now();
         if st.conn.as_ref().is_some_and(|c| c.is_alive()) {
@@ -374,7 +490,7 @@ impl Inner {
         if st.connecting.is_some() {
             return st.connect_started.map(|t| t + budget);
         }
-        if self.fail_fast(idx, &st, false).is_some() {
+        if self.fail_fast(idx, &st, false, untried).is_some() {
             return None;
         }
         Some(now + budget)
@@ -399,7 +515,7 @@ impl Inner {
         if count >= MAX_TIMEOUTS {
             let name = self.slots[idx].name();
             let e = UpstreamError::Unavailable(format!("{name}: {count} requests in a row timed out; restarting it"));
-            self.fail_and_close(idx, Some(conn), e).await;
+            self.fail_and_close(idx, Source::Conn(conn), e).await;
         }
     }
 
@@ -424,7 +540,7 @@ impl Inner {
                 self.note_success(idx, conn);
                 Ok(self.set_tools(idx, tools))
             }
-            Err(e) if e.restarts_connection() => Err(self.fail_and_close(idx, Some(conn), e).await),
+            Err(e) if e.restarts_connection() => Err(self.fail_and_close(idx, Source::Conn(conn), e).await),
             Err(e @ UpstreamError::Timeout(_)) => {
                 self.note_timeout(idx, conn).await;
                 Err(self.redact_error(e))
@@ -492,7 +608,7 @@ impl Inner {
                 self.relist_if_changed(idx, &conn).await;
                 Ok(v)
             }
-            Err(e) if e.restarts_connection() => Err(self.fail_and_close(idx, Some(&conn), e).await),
+            Err(e) if e.restarts_connection() => Err(self.fail_and_close(idx, Source::Conn(&conn), e).await),
             Err(e @ UpstreamError::Timeout(_)) => {
                 self.note_timeout(idx, &conn).await;
                 Err(self.redact_error(e))
@@ -503,6 +619,175 @@ impl Inner {
                 Err(self.redact_error(e))
             }
         }
+    }
+
+    fn oauth_slot(&self, name: &str) -> Result<usize, String> {
+        let Some(idx) = self.slots.iter().position(|s| s.name() == name) else {
+            return Err(format!(
+                "no upstream is named {name:?} in the config this service started with; after a change under upstreams, restart the service"
+            ));
+        };
+        let config = &self.slots[idx].config;
+        if config.oauth().is_none() {
+            return Err(format!(
+                "{name} has no http.oauth section in the config this service started with; add one, then restart the service"
+            ));
+        }
+        if !config.enabled {
+            return Err(format!("{name} is disabled in the config"));
+        }
+        Ok(idx)
+    }
+
+    fn begin_sign_in(self: &Arc<Inner>, idx: usize) -> Result<(Turn, oneshot::Receiver<()>), String> {
+        let name = self.slots[idx].name();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("the service is shutting down".into());
+        }
+        let mut st = self.slots[idx].lock();
+        if st.signing_in.is_some() {
+            return Err(format!(
+                "a sign-in to {name} is already waiting; finish it in the browser, or press Ctrl-C where it runs"
+            ));
+        }
+        let id = self.sign_ins.fetch_add(1, Ordering::SeqCst);
+        let (stop, stopped) = oneshot::channel();
+        st.signing_in = Some((id, stop));
+        Ok((Turn { inner: self.clone(), idx, id, done: false }, stopped))
+    }
+
+    /// Ends a sign-in that is still the slot's own. A failure shows in the status only when the upstream has no
+    /// connection and no other grant to use.
+    fn end_sign_in(&self, idx: usize, id: u64, failure: Option<&str>) {
+        let slot = &self.slots[idx];
+        let usable = self.grants.usable(&slot.config).ok().map(|g| g.id);
+        let mut st = slot.lock();
+        if st.signing_in.as_ref().is_none_or(|(own, _)| *own != id) {
+            return;
+        }
+        st.signing_in = None;
+        let Some(reason) = failure else { return };
+        tracing::info!(upstream = %slot.name(), "sign-in failed: {reason}");
+        let idle = st.conn.is_none()
+            && st.connecting.is_none()
+            && matches!(st.state, UpstreamState::Idle | UpstreamState::NeedsAuth);
+        if idle && (usable.is_none() || usable == st.tried) {
+            self.park(idx, &mut st, reason);
+        }
+    }
+
+    fn park(&self, idx: usize, st: &mut SlotState, reason: &str) {
+        let name = self.slots[idx].name();
+        let why = needs_login(name, reason);
+        st.state = UpstreamState::NeedsAuth;
+        st.retry_at = None;
+        st.login = Some(login_reason(name, why.message()));
+        st.last_error = Some(why.message().to_string());
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Drops the connection and every failure that belongs to the old grant.
+    fn renew(&self, idx: usize) -> Option<Conn> {
+        let mut st = self.slots[idx].lock();
+        st.epoch += 1;
+        st.connecting = None;
+        st.connect_started = None;
+        st.failures = 0;
+        st.timeouts = 0;
+        st.retry_at = None;
+        st.last_error = None;
+        st.tried = None;
+        st.login = None;
+        st.state = UpstreamState::Idle;
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        st.conn.take()
+    }
+
+    async fn sign_in(&self, idx: usize, announce: impl FnOnce(Prompt) + Send) -> Result<Grant, String> {
+        let config = &self.slots[idx].config;
+        let oauth = config.oauth().ok_or("not an OAuth upstream")?;
+        let client_secret = match oauth.client_secret.as_deref().and_then(sole_reference) {
+            Some(reference) => {
+                Some(resolve_reference(&reference).map_err(|why| format!("http.oauth.client_secret: {why}"))?)
+            }
+            None => None,
+        };
+        self.remember_secrets(idx, &client_secret.iter().flat_map(secret_forms).collect::<Vec<_>>());
+        let spec = resolve(config).map_err(|e| e.message().to_string())?;
+        self.remember_secrets(idx, &spec.secrets);
+        let ResolvedTransport::Http { url, headers, .. } = spec.transport else {
+            return Err("not an http upstream".into());
+        };
+        let server = reqwest::Url::parse(url.expose()).map_err(|_| "http.url is not a valid URL".to_string())?;
+        let hide = |secret: Secret| self.remember_secrets(idx, &[secret]);
+        SignIn { name: &config.name, server, headers, config: oauth, client_secret, hide: &hide }.run(announce).await
+    }
+
+    async fn login(self: &Arc<Inner>, name: &str, announce: impl FnOnce(Prompt) + Send) -> Result<SignedIn, String> {
+        let idx = self.oauth_slot(name)?;
+        let slot = &self.slots[idx];
+        let (mut turn, stopped) = self.begin_sign_in(idx)?;
+        let result = tokio::select! {
+            r = self.sign_in(idx, announce) => r,
+            _ = stopped => return Err("the sign-in was stopped by a logout or by the service shutting down".into()),
+        };
+        let saved = result.and_then(|grant| {
+            let _change = slot.lock_grant();
+            if slot.lock().signing_in.as_ref().is_none_or(|(own, _)| *own != turn.id) {
+                return Err("the sign-in was stopped by a logout or by the service shutting down".to_string());
+            }
+            self.grants.save(&grant)?;
+            turn.done = true;
+            self.end_sign_in(idx, turn.id, None);
+            Ok(self.renew(idx))
+        });
+        match saved {
+            Ok(old) => {
+                tracing::info!(upstream = %name, "signed in");
+                if let Some(old) = old {
+                    tokio::spawn(async move { old.shutdown().await });
+                }
+            }
+            Err(why) => {
+                let why = truncate_chars(&self.redact(why), ERROR_CHARS);
+                turn.fail(&why);
+                return Err(why);
+            }
+        }
+        let connected = self.ensure(idx, true).await;
+        let status = self.status_of(slot);
+        Ok(SignedIn {
+            state: status.state,
+            tools: status.tools,
+            error: connected.err().map(|e| self.redact_error(e).message().to_string()),
+        })
+    }
+
+    async fn logout(&self, name: &str) -> Result<bool, String> {
+        let Some(slot) = self.slots.iter().find(|s| s.name() == name) else {
+            validate_name(name).map_err(|e| e.to_string())?;
+            return self.grants.remove(name);
+        };
+        let idx = self.find(name).filter(|_| slot.config.oauth().is_some());
+        let (had, old) = {
+            let _change = slot.lock_grant();
+            let stopped = slot.lock().signing_in.take();
+            let had = self.grants.remove(name)?;
+            if let Some((_, stop)) = stopped {
+                let _ = stop.send(());
+            }
+            let old = idx.and_then(|idx| {
+                let old = self.renew(idx);
+                self.park(idx, &mut slot.lock(), "signed out");
+                old
+            });
+            (had, old)
+        };
+        tracing::info!(upstream = %name, had, "signed out");
+        if let Some(old) = old {
+            old.shutdown().await;
+        }
+        Ok(had)
     }
 
     fn status_of(&self, slot: &Slot) -> UpstreamStatus {
@@ -556,19 +841,43 @@ impl UpstreamManager {
     }
 
     pub fn with_connector(configs: Vec<UpstreamConfig>, connector: Arc<dyn Connector>) -> UpstreamManager {
+        UpstreamManager::with_grants(configs, connector, GrantStore::none())
+    }
+
+    pub fn with_grants(
+        configs: Vec<UpstreamConfig>,
+        connector: Arc<dyn Connector>,
+        grants: GrantStore,
+    ) -> UpstreamManager {
         let slots = configs
             .into_iter()
             .map(|config| {
+                let mut secrets = if config.enabled { configured_secrets(&config) } else { Vec::new() };
+                if config.oauth().is_some() {
+                    secrets.extend(grants.secrets(&config.name));
+                }
                 let state = SlotState {
                     state: if config.enabled { UpstreamState::Idle } else { UpstreamState::Disabled },
-                    secrets: if config.enabled { configured_secrets(&config) } else { Vec::new() },
+                    secrets,
                     ..SlotState::default()
                 };
-                Slot { filter: ToolFilter::new(&config.allow, &config.deny), config, state: Mutex::new(state) }
+                Slot {
+                    filter: ToolFilter::new(&config.allow, &config.deny),
+                    config,
+                    state: Mutex::new(state),
+                    grant_change: Mutex::new(()),
+                }
             })
             .collect();
         UpstreamManager {
-            inner: Arc::new(Inner { connector, slots, generation: AtomicU64::new(0), closed: AtomicBool::new(false) }),
+            inner: Arc::new(Inner {
+                connector,
+                grants,
+                sign_ins: AtomicU64::new(0),
+                slots,
+                generation: AtomicU64::new(0),
+                closed: AtomicBool::new(false),
+            }),
         }
     }
 
@@ -642,6 +951,17 @@ impl UpstreamManager {
         self.inner.call(ns, tool, args).await
     }
 
+    /// Runs one browser sign-in for an OAuth upstream, then connects it. `announce` gets the URL to open. Dropping
+    /// the future cancels the sign-in.
+    pub async fn login(&self, name: &str, announce: impl FnOnce(Prompt) + Send) -> Result<SignedIn, String> {
+        self.inner.login(name, announce).await
+    }
+
+    /// Deletes one upstream's saved sign-in and drops its connection. Returns whether there was one.
+    pub async fn logout(&self, name: &str) -> Result<bool, String> {
+        self.inner.logout(name).await
+    }
+
     pub fn status(&self) -> Vec<UpstreamStatus> {
         self.inner.slots.iter().map(|s| self.inner.status_of(s)).collect()
     }
@@ -664,6 +984,7 @@ impl UpstreamManager {
                 st.state = UpstreamState::Idle;
             }
             st.connecting = None;
+            st.signing_in = None;
         }
         live
     }

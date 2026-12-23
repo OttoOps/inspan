@@ -376,7 +376,7 @@ See [Automatic updates](board.md#automatic-updates).
 
 | Command | Does |
 |---|---|
-| `inspan serve [--port N] [--state-dir D] [--no-watcher] [--log-file F]` | MCP Streamable HTTP at `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots`, the board at `/` |
+| `inspan serve [--port N] [--state-dir D] [--no-watcher] [--log-file F]` | MCP Streamable HTTP at `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots`, `/upstream/*`, the board at `/` |
 | `inspan stdio [--state-dir D] [--watcher]` | MCP over stdio; the caller is `$T3CODE_THREAD_ID` |
 | `inspan status` | The running service's `/healthz` |
 | `inspan exec <file\|->`, `inspan search <file\|->` | Call the running service's tools, for humans and scripts |
@@ -384,6 +384,7 @@ See [Automatic updates](board.md#automatic-updates).
 | `inspan update [--check] [--version vX.Y.Z] [--no-restart]` | Install the latest (or a given) release in place and restart the service on it; see [Update](#update) |
 | `inspan types [--from tools.json]` | Print the generated TypeScript declarations and their size |
 | `inspan skills install\|update\|status` | Install the workflow skills this binary carries, bring them to its release, or check them ([below](#install-the-skills-with-inspan)) |
+| `inspan upstream login\|logout <name>` | Sign in to an upstream MCP server in your browser, or delete its saved sign-in ([Browser sign-in](upstreams.md#browser-sign-in)) |
 | `inspan slots [--repo D] [--json] [--no-t3] [--profile NAME] [--files P,...]` | The Inspan workflow slots as the service resolves them for this shell's agent and repository, with a [work profile](config.md#work-profiles) overlaid when `--profile` names one or `--files` matches a route ([Slots](#slots)) |
 | `inspan doctor [--repo D] [--json] [--no-t3] [--resolve NAME] [--repair]` | Check the whole workflow install; exits 1 on any problem ([Slots](#slots)). `--repair` drops stuck or orphaned launches and gives back pool picks that launched nothing |
 | `inspan migrate [--repo D]` | Copy legacy config files to their `inspan` paths and move legacy `board.*` ticket keys into `models.ticket` ([Move to the new files](config.md#move-to-the-new-files)) |

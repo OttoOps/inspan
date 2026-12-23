@@ -2,6 +2,8 @@
 mod common;
 #[path = "../support/http_server.rs"]
 mod http_server;
+#[path = "../support/oauth_server.rs"]
+mod oauth_server;
 
 mod ask_local;
 mod board;
@@ -85,6 +87,7 @@ mod upstream_catalog;
 mod upstream_client;
 mod upstream_e2e;
 mod upstream_manager;
+mod upstream_oauth;
 mod voice;
 mod wait_label;
 mod web_app;

@@ -306,7 +306,7 @@ fn resolves_references_into_secrets() {
     let r = resolve(&up).unwrap();
     assert_eq!(r.name, "svc");
     assert_eq!(r.timeout, Duration::from_millis(1500));
-    let ResolvedTransport::Http { url, headers } = &r.transport else { panic!("http") };
+    let ResolvedTransport::Http { url, headers, access: None } = &r.transport else { panic!("http") };
     assert_eq!(url.expose(), "https://example.test/mcp");
     let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.expose())).collect();
     assert_eq!(h, vec![("Authorization", "Bearer env-secret-42"), ("X-File", "file-secret-77"), ("X-Lit", "a ${b}")]);

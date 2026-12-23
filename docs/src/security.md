@@ -11,10 +11,10 @@ service's T3 session. That is the same trust boundary as the `t3` CLI for the
 same user. [One-time approvals](#one-time-approvals) have a separate
 browser check even on loopback.
 
-The HTTP server splits `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities` and `/slots` from the web board (`/`,
+The HTTP server splits `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots` and `/upstream/*` from the web board (`/`,
 `/api/*`) into separate middleware boundaries:
 
-- `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities` and `/slots` are strictly loopback-only. When fronted by a proxy
+- `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots` and `/upstream/*` are strictly loopback-only. When fronted by a proxy
   that adds trusted forwarding headers and rejects or overwrites non-public
   `Host` values, they refuse remote hosts, remote origins, and proxied requests
   even when remote board access is enabled.
@@ -23,6 +23,10 @@ The HTTP server splits `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabil
   Caddy, nginx, or `cloudflared`, only the board routes accept requests for the
   configured `https://` origin, and every remote read and write route requires
   remote authentication.
+
+`/upstream/login` and `/upstream/logout`, which start and end an upstream's
+[browser sign-in](upstreams.md#browser-sign-in), also refuse any request a
+browser sent, a loopback page's included.
 
 See [ADR 0008](https://github.com/OttoOps/inspan/blob/main/docs/adr/0008-remote-board-trust-boundary.md)
 for the split trust boundary and reverse-proxy trust assumptions.
@@ -160,7 +164,7 @@ scratch-thread read-only guard as `/mcp`.
 ## Network
 
 - The service binds `127.0.0.1` only.
-- `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities` and `/slots` require a single `Host` naming `127.0.0.1`, `localhost`,
+- `/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots` and `/upstream/*` require a single `Host` naming `127.0.0.1`, `localhost`,
   or `[::1]` (any valid port), refuse any non-loopback `Origin` (including a
   configured remote board origin), and refuse any request carrying proxy
   headers (`Tailscale-User-Login`, `X-Forwarded-Host`, `X-Forwarded-For`,
@@ -245,7 +249,7 @@ scratch-thread read-only guard as `/mcp`.
   any forwarder that sends a loopback `Host` with no forwarding headers looks
   identical on the wire to a direct loopback client. Any proxy fronting the
   board must terminate TLS, forward only board routes (never `/mcp`,
-  `/healthz`, `/reload`, `/update/ready`, `/capabilities` or `/slots`), strip client-supplied forwarding and identity headers
+  `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots` or `/upstream/*`), strip client-supplied forwarding and identity headers
   (`X-Forwarded-*`, `Forwarded`, `Tailscale-User-Login`), always add a trusted
   forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
   `X-Forwarded-Proto`, or `Forwarded`; Tailscale Serve adds its own), and
@@ -738,6 +742,10 @@ forward it to a loopback port.
 - An HTTP upstream never follows redirects, so its headers never reach another
   host. A credential written literally into `http.url` goes out over `http://`
   without `http.allow_insecure`, so use `https://` and references.
+- A [browser sign-in](upstreams.md#browser-sign-in) keeps its tokens out of the
+  config, in an owner-only file for each upstream in the state directory. The
+  service sends an access token only to the server URL it was issued for, and
+  redacts every secret of a sign-in. `execute` and `search` can't start one.
 - The host enforces `allow` and `deny` on every call.
 
 [Upstreams](upstreams.md#security) has the details.
@@ -747,7 +755,8 @@ forward it to a loopback port.
 The store is `0700` and `0600` on Linux and macOS. On Windows it relies on the
 per-user ACL of `%LOCALAPPDATA%`, and Inspan sets no ACL of its own, so a
 `--state-dir` elsewhere gets whatever its parent grants. Protect a custom state
-directory yourself, because the store holds the T3 token. See
+directory yourself, because it holds the T3 token and the tokens of upstreams
+you signed in to. See
 [Configuration](config.md#state).
 
 ## Reporting a vulnerability

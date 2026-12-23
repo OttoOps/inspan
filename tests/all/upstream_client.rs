@@ -39,6 +39,7 @@ fn http_spec(url: &str, headers: &[(&str, &str)], secrets: &[&str]) -> ResolvedU
         transport: ResolvedTransport::Http {
             url: Secret::new(url.into()),
             headers: headers.iter().map(|(k, v)| (k.to_string(), Secret::new(v.to_string()))).collect(),
+            access: None,
         },
         timeout: Duration::from_secs(10),
         secrets: secrets.iter().map(|s| Secret::new(s.to_string())).collect(),

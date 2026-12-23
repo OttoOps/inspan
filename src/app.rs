@@ -19,7 +19,8 @@ use crate::store::Store;
 use crate::t3::{BoxFut, T3Client};
 use crate::tailscale::{TailscaleCli, TailscaleRunner};
 use crate::theme::schema::ThemeFile;
-use crate::upstream::{T3_NAMESPACE, UpstreamManager, qualified, split_qualified};
+use crate::upstream::grants::GrantStore;
+use crate::upstream::{McpConnector, T3_NAMESPACE, UpstreamManager, qualified, split_qualified};
 use crate::wf::{LAST_PASS, Wf, child_target};
 use crate::{js, truncate};
 
@@ -265,6 +266,11 @@ fn error_output(msg: &str, logs: Vec<String>, globals: &str) -> ToolOutput {
     ToolOutput { is_error: true, text }
 }
 
+fn configured_upstreams(config: &Config, store: &Store) -> Arc<UpstreamManager> {
+    let grants = GrantStore::beside(store.path());
+    Arc::new(UpstreamManager::with_grants(config.upstreams.clone(), Arc::new(McpConnector), grants))
+}
+
 struct Outside {
     remotes: Arc<dyn Remotes>,
     github: Arc<dyn GitHub>,
@@ -275,7 +281,7 @@ struct Outside {
 
 impl App {
     pub fn new(config: Config, store: Arc<Store>, t3: Arc<dyn T3Client>, clock: Arc<dyn Clock>) -> Arc<App> {
-        let upstreams = Arc::new(UpstreamManager::new(config.upstreams.clone()));
+        let upstreams = configured_upstreams(&config, &store);
         App::build(config, store, t3, clock, Arc::new(GitRemotes), upstreams)
     }
 
@@ -346,7 +352,7 @@ impl App {
         desktop: Arc<dyn Desktop>,
         tailscale: Arc<dyn TailscaleRunner>,
     ) -> Arc<App> {
-        let upstreams = Arc::new(UpstreamManager::new(config.upstreams.clone()));
+        let upstreams = configured_upstreams(&config, &store);
         App::assemble(config, store, t3, clock, upstreams, Outside { remotes, github, gitlab, desktop, tailscale })
     }
 

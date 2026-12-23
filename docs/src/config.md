@@ -764,7 +764,7 @@ HTTPS origin:
 | `requirePairing` | `false` | When `true` in `"tailscale"` mode, requires both an allowed `Tailscale-User-Login` and a valid `__Host-inspan_session` pairing cookie minted with `inspan board pair`. Pairing is always required in `"pairing"` mode. |
 | `settingsUsers` | `[]` | Tailscale logins that may open the full [Settings](board.md#settings) dialog from a remote board in `"tailscale"` mode (matched case-insensitively). When omitted or empty, only the host's own login may. When non-empty, it replaces that default. Each entry must also be in `allowUsers` when `allowUsers` is set. Ignored outside `"tailscale"` mode, where a remote board gets only the model pickers, This browser and Themes in Settings. |
 
-`/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities` and `/slots` remain strictly loopback-only regardless of `board.remote`.
+`/mcp`, `/healthz`, `/reload`, `/update/ready`, `/capabilities`, `/slots` and `/upstream/*` remain strictly loopback-only regardless of `board.remote`.
 See [Remote access](board.md#remote-access) for Tailscale Serve, pairing
 commands, and reverse-proxy examples, and [Security model](security.md#network)
 for the proxy trust rules.
@@ -2511,7 +2511,9 @@ each note on cold and warm calls.
 ### Upstreams
 
 `upstreams` lists other MCP servers to wrap. It has its own page:
-[Upstreams](upstreams.md).
+[Upstreams](upstreams.md). An HTTP upstream with an `http.oauth` section takes a
+[browser sign-in](upstreams.md#browser-sign-in) with
+`inspan upstream login <name>` in place of a token in the config.
 
 ## Environment
 
@@ -2519,7 +2521,7 @@ each note on cold and warm calls.
 |---|---|
 | `INSPAN_CONFIG` | Path of the config file |
 | `INSPAN_STATE_DIR` | State directory, same as `--state-dir` |
-| `INSPAN_PORT` | Port for `serve`, `status`, `exec` and `search` (default `47731`) |
+| `INSPAN_PORT` | Port for `serve`, `status`, `exec`, `search` and `upstream` (default `47731`) |
 | `INSPAN_T3_BIN` | The `t3` binary used to mint pairing codes; see [Security model](security.md#t3-sign-in) |
 | `INSPAN_TAILSCALE_BIN` | Override path to the `tailscale` CLI used by `board expose`, `board unexpose`, `doctor`, and Tailscale identity mode (otherwise discovered on `PATH`, in `/Applications/Tailscale.app` on macOS, or under `Program Files\Tailscale\tailscale.exe` on Windows/WSL) |
 | `INSPAN_T3_ORIGIN` | T3's origin, when `server-runtime.json` has the wrong one. It must be loopback `http://` or `https://`; see [Security model](security.md#t3-sign-in) |
@@ -2542,6 +2544,11 @@ history, and the cached T3 catalog for when T3 is down. Everything survives
 restarts. Next to it, `update-check.json` holds the latest release the last
 check found and when, and `auto-update.json` holds the releases
 [automatic updates](board.md#automatic-updates) won't try again.
+
+`upstream-oauth/` (mode `0700`) holds one `grant-<name>.json` (mode `0600`) for
+each upstream you [signed in to](upstreams.md#browser-sign-in), with its tokens.
+`inspan upstream logout <name>` deletes it.
+
 `github-app-tokens.json`, mode `0600`, holds the
 [GitHub App](github-app.md) installation tokens and lookups that
 `inspan github-app` cached, including owners found to have no installation
