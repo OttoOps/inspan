@@ -25,7 +25,7 @@ import { ctlItem, linkItem, openChange } from "./rowItems";
 import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
-import { samePr } from "./lanes";
+import { prAtRef, prAtUrl, samePr } from "./samePr";
 import { mergeNote, type MergeNote } from "./story";
 import { titleOf, type Ticket } from "./tickets";
 import { CalmPlate, useClearFilterAction } from "./Calm";
@@ -346,7 +346,8 @@ function useFinished(q: string) {
     for (const f of feedOf(board)) {
       const t = f.ticket && !map.has(f.ticket) ? by.get(f.ticket) : undefined;
       const note = t ? mergeNote(f.repo ? f : { ...f, repo: t.repo }) : null;
-      if (f.ticket && t?.pr && note?.commit && samePr(note.pr, `${t.pr.repository ?? t.repo ?? ""}#${t.pr.number}`)) map.set(f.ticket, note);
+      const own = prAtUrl(t?.pr?.url);
+      if (f.ticket && own && note?.commit && samePr(prAtRef(note.pr), own)) map.set(f.ticket, note);
     }
     return map;
   }, [board, allDone]);

@@ -151,12 +151,13 @@ function Row({ g, meta, tickets, now, open, onFlip, arrive, fresh, latest, lit, 
   const event = move?.update ?? (!lead && !request ? eventLine(feedHead(f.head, sub)) : null);
   const inline = !!event && !n && !!move && !title;
   const phase = f.kind === "note" ? activityLabel(f.activity) : null;
-  const showLineAtRest = !!request || broken || meta.tone === "done" || !!meta.liveNote;
   const tail = meta.steps.at(-1);
   const since = tail && tail.at > feedTime(f) ? tail.label : null;
   const said = f.activity === "review" && phase ? "In review" : phase;
   const quiet = !!title && !lead && !request && !meta.liveNote && !move;
-  const verb = lead || request || inline || showLineAtRest || move ? null : since ?? eventVerb(event) ?? (quiet ? said : null);
+  const shownAnyway = !!request || broken || meta.tone === "done" || !!meta.liveNote;
+  const verb = lead || request || inline || shownAnyway || move ? null : since ?? eventVerb(event) ?? (quiet ? said : null);
+  const showLineAtRest = shownAnyway || (quiet && !verb);
   const hasPath = meta.steps.length >= 2;
   const firstStep = meta.steps[0];
   const lastStep = meta.steps[meta.steps.length - 1];
@@ -380,7 +381,10 @@ export function Activity() {
 
   const n = hold.held;
   const cut = visible.findIndex((g) => !isFresh(g, since));
-  const showHead = visible.length > 0 || story.lanes.some((l) => l.items.length > 0);
+  const headed = useRef(false);
+  const hasHead = visible.length > 0 || story.lanes.some((l) => l.items.length > 0);
+  if (!steady) headed.current = hasHead;
+  const showHead = hasHead || headed.current;
 
   return (
     <div ref={pane} className="af-pane">
@@ -392,7 +396,7 @@ export function Activity() {
           story={story}
           since={since}
           now={now}
-          full={all.length >= FEED_CAP && visible.every((g) => isFresh(g, since))}
+          full={all.length >= FEED_CAP && feedTime(all.at(-1)) > since.from}
           sig={filter.sig}
           sound={story.sound && !offline && !filter.on}
           steady={steady}

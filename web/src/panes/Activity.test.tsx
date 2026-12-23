@@ -4,7 +4,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
-import { boardState } from "../test/fixtures";
+import { boardState, card } from "../test/fixtures";
 import { minsAgo, mountPane, NOW, pr, ticket } from "../test/tickets";
 import { Activity, useActivitySummary } from "./Activity";
 import { Finished } from "./Finished";
@@ -91,6 +91,13 @@ describe("Activity pane", () => {
     expect(quiet).toHaveAttribute("data-quiet");
     expect(quiet.querySelector(".af-side .af-history")).not.toBeNull();
     expect(quiet.querySelector(".af-peek > .af-update")).toHaveAttribute("data-touch", "on");
+  });
+
+  it("shows what a quiet row said when it has no one word for it", async () => {
+    await mount(feed(ev("q1", "widgets#20", "th-20", "waiting on review", 1), { ...ev("q2", "widgets#12", "th-12", "All checks passed on the branch", 2), activity: "review" }, ev("q3", "widgets#9", "th-9", "Shipping waits on the merge decision", 5)));
+    const rest = rows().map((r) => r.querySelector(".af-update")!.hasAttribute("data-rest"));
+    expect(rows()[1]).toHaveTextContent("In review");
+    expect(rest).toEqual([false, false, true]);
   });
 
   it("draws the line's board references as live chips", async () => {
@@ -313,6 +320,23 @@ describe("Activity pane", () => {
     expect(document.querySelector(".hl-sub")).toHaveTextContent("50+ tickets changed");
     await emit(many((i) => (i < 2 ? i : 60 + i)));
     expect(document.querySelector(".hl-sub")).toHaveTextContent(/^2 tickets changed$/);
+    const folded = feed(...Array.from({ length: 50 }, (_, i) => ev(`m${i}`, `widgets#${i % 2}`, `th-${i % 2}`, `Step ${i}`, i < 2 ? i : 60 + i)));
+    await emit(folded);
+    expect(document.querySelector(".hl-sub")).toHaveTextContent(/^2 tickets changed$/);
+  });
+
+  it("keeps the clock while its last card is under focus and the feed is empty", async () => {
+    const ask = card({ id: "q1", ticket: "th-9", kind: "question", at: minsAgo(3) });
+    const { emit } = await mount(boardState({ tree: [ticket(9)], cards: [ask], feed: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "Waiting, 1" }));
+    const answer = screen.getByRole("button", { name: "Answer widgets#9" });
+    act(() => answer.focus());
+    await emit(boardState({ tree: [ticket(9)], feed: [] }));
+    expect(answer).toHaveFocus();
+    expect(answer).toHaveAttribute("aria-disabled", "true");
+    act(() => answer.blur());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6000)));
+    expect(document.querySelector(".hl")).toBeNull();
   });
 
   it("does not call the hour quiet above lanes that have marks in them", async () => {
