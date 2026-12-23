@@ -492,6 +492,30 @@ test("a row ticks at the visual threshold, on retreat and on successful Undo", a
   expect(actions).toHaveLength(0);
 });
 
+test("a first touch can tick on release when the browser only activates then", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const pulses = await recordVibrations(page, true);
+  await page.addInitScript(() => {
+    const activation = { hasBeenActive: false };
+    Object.defineProperty(navigator, "userActivation", { value: activation });
+    window.addEventListener("pointerup", () => { activation.hasBeenActive = true; }, { capture: true });
+  });
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  const { item, y, touch } = await issueTouch(page, "n1");
+  await touch.startSwipe(94, 208, y);
+  await expect(item).toHaveAttribute("data-ready");
+  expect(await pulses()).toEqual([]);
+  await touch.up();
+  const undo = page.locator(".swipe-undo button");
+  await expect(undo).toBeVisible();
+  expect(await pulses()).toEqual([16]);
+  await undo.press("Enter");
+  await expect(undo).toHaveCount(0);
+  expect(await pulses()).toEqual([16]);
+  expect(actions).toHaveLength(0);
+});
+
 test("a vibration rejection never prevents Undo or launches a report", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone rows");
   const pulses = await recordVibrations(page, true, true);
@@ -578,8 +602,10 @@ test("a failed swipe announces the report and reason after leaving Triage", asyn
 
 test("a short hold, cancellation and a right swipe on a review-only report all leave it alone", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone rows");
+  const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
+  await page.locator(".tele").tap();
   const { item, y, touch } = await issueTouch(page, "n2");
   await touch.startSwipe(222, 163, y);
   await expect(item.locator(".ni-swipe")).toHaveText("Dismiss");
@@ -590,8 +616,10 @@ test("a short hold, cancellation and a right swipe on a review-only report all l
   await expect(item).toHaveAttribute("data-ready");
   await touch.cancel();
   await expect(item).not.toHaveAttribute("data-ready");
+  expect(await pulses()).toEqual([16]);
   await touch.startSwipe(96, 205, y);
   await touch.up();
+  expect(await pulses()).toEqual([16]);
   await expect(item).not.toHaveAttribute("data-swipe");
   await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".swipe-undo, .rmenu, .insp")).toHaveCount(0);

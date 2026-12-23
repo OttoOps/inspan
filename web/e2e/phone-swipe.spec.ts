@@ -189,7 +189,9 @@ test("haptics are optional, remembered here, and sampled when enabled", async ({
   await open(page);
   const show = async () => {
     await page.getByRole("button", { name: "Menu", exact: true }).tap();
-    await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).tap();
+    const help = page.getByRole("menuitem", { name: "Keyboard shortcuts" });
+    await expect(help).toContainText("Touch gestures and haptics");
+    await help.tap();
     return page.getByRole("checkbox", { name: "Haptic feedback" });
   };
   const toggle = await show();
