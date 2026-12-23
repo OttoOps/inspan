@@ -348,6 +348,8 @@ a.hbtn { text-decoration: none; }
 .keys-group h3 span { color: var(--fg-2); font-weight: var(--w-text); }
 .keys-group dl { display: grid; gap: 7px; margin: 0; font-size: var(--fs-text); line-height: 18px; }
 .keys-row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; align-items: start; }
+.keys-group .keys-touch { grid-template-columns: max-content minmax(0, 1fr); column-gap: 12px; }
+.keys-touch .keys-row { grid-column: 1 / -1; grid-template-columns: subgrid; }
 .keys-row dt { line-height: 23px; }
 .keys-row dd { margin: 0; padding-top: 2px; color: var(--fg-2); }
 .keys-row[data-off] .kbd { border-style: dashed; border-bottom-width: 1px; background: none; color: var(--fg-2); text-decoration: line-through; }
@@ -355,7 +357,7 @@ a.hbtn { text-decoration: none; }
 .keys-switch input { width: 16px; height: 16px; accent-color: var(--blue); }
 @media (max-width: 640px) {
   .keys-top { padding: 12px 16px; }
-  .keys-top h2 { font-size: 18px; }
+  .keys-top h2 { flex-basis: 0; font-size: 18px; }
   .keys-switch { order: 1; flex: 1 1 100%; }
   .keys-groups { padding: 14px 16px 0; }
 }
