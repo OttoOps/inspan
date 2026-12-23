@@ -238,14 +238,9 @@ async fn an_answer_that_proves_less_than_the_whole_ticket_is_never_complete() {
         ("issues", with("left_out", json!("description")), vec!["description"], "did not find it"),
         ("issues", with("left_out", json!("summary")), vec!["summary"], ""),
         ("issues", with("left_out", json!("status")), vec!["status"], ""),
+        ("issues", with("searched", json!({"updated": null})), all.clone(), "left out when PROJ-7 last changed"),
         ("changing", json!("PROJ-7"), all.clone(), "changed while the service read it"),
-        ("projects_filter", json!("PROJ"), all.clone(), "JIRA_PROJECTS_FILTER"),
-        (
-            "errors",
-            json!({"jira_search": "Error searching issues: boom token-1234"}),
-            all.clone(),
-            "answered with an error",
-        ),
+        ("errors", json!({"jira_search": "Error: 'PROJ-7' does not exist token-1234"}), all.clone(), "left out failed"),
     ] {
         let before = bridge.world.clone();
         bridge.set(name, value);
@@ -266,6 +261,53 @@ async fn an_answer_that_proves_less_than_the_whole_ticket_is_never_complete() {
     bridge.set("issues", json!([hidden]));
     let read = bridge.read("PROJ-9").await;
     assert_eq!((read.verdict, read.done()), (Verdict::Partial, false), "a hidden link holds a done ticket: {read:?}");
+}
+
+#[tokio::test]
+async fn a_read_ends_as_its_check_does() {
+    let plain = || world(BASE, vec![full(BASE)]);
+    let checked = |searched: Value| {
+        let mut ticket = full(BASE);
+        ticket["searched"] = searched;
+        world(BASE, vec![ticket])
+    };
+    let and = |name: &str, value: Value| {
+        let mut world = plain();
+        world[name] = value;
+        world
+    };
+    let other = "https://jira.acme.example/rest/api/2/issue/10007";
+    for (world, extra, reason, needle) in [
+        (
+            checked(json!({"url": other})),
+            json!({}),
+            Reason::WrongSite,
+            "answered the check of PROJ-7 from jira.acme.example;",
+        ),
+        (checked(json!({"url": null})), json!({}), Reason::WrongSite, "names no site"),
+        (checked(json!({"id": 10007})), json!({}), Reason::Unreachable, "does not know"),
+        (and("projects_filter", json!("PROJ")), json!({}), Reason::NoAccess, "JIRA_PROJECTS_FILTER"),
+        (and("missing_tool", json!("jira_search")), json!({}), Reason::NoAccess, "offers no jira_search tool"),
+        (
+            and("dropped_arguments", json!({"jira_search": "limit"})),
+            json!({}),
+            Reason::NoAccess,
+            "not a supported version",
+        ),
+        (plain(), json!({"allow": ["jira_get_issue"]}), Reason::NoAccess, "leave out jira_search"),
+        (
+            and("errors", json!({"jira_search": "boom token-1234"})),
+            json!({}),
+            Reason::Unreachable,
+            "answered with an error",
+        ),
+    ] {
+        let bridge = Bridge::with(Over::Http, world, extra).await;
+        let read = bridge.read("PROJ-7").await;
+        assert_eq!((read.verdict, read.reason), (Verdict::Inaccessible, Some(reason)), "{needle}: {read:?}");
+        let detail = read.detail.unwrap();
+        assert!(detail.contains(needle) && !detail.contains("token-1234"), "{needle}: {detail}");
+    }
 }
 
 #[tokio::test]
@@ -345,7 +387,7 @@ async fn a_refused_unavailable_or_unsupported_upstream_names_its_cause() {
         world["missing_tool"] = json!(tool);
         let bridge = Bridge::start(Over::Http, world).await;
         let (read, found) = (bridge.read("PROJ-7").await, bridge.search().await);
-        assert_ne!(read.verdict, Verdict::Complete, "{tool}: {read:?}");
+        assert_eq!(read.reason, Some(Reason::NoAccess), "{tool}: {read:?}");
         let why = if tool == "jira_search" { found.detail } else { read.detail };
         assert!(why.unwrap().contains(&format!("offers no {tool} tool")));
     }
@@ -408,6 +450,15 @@ async fn a_cloud_description_the_service_cannot_carry_over_holds_the_read() {
         let read = bridge.read("PROJ-9").await;
         assert_eq!((read.verdict, gaps(&read)), (Verdict::Partial, vec!["description"]), "{html}: {read:?}");
         assert!(read.detail.as_deref().unwrap().contains(needle), "{html}: {read:?}");
+    }
+    for (html, whole) in [("<p>Blocked by:</p>", false), ("<p><img src=\"/a.png\"/></p>", true)] {
+        let mut ticket = cloud_issue();
+        ticket["html"] = json!(html);
+        ticket["searched"] = json!({"description": null});
+        let bridge = Bridge::start(Over::Http, world(CLOUD_BASE, vec![ticket])).await;
+        let read = bridge.read("PROJ-9").await;
+        assert_eq!(read.verdict == Verdict::Complete, whole, "{html}: {read:?}");
+        assert_eq!(gaps(&read).contains(&"description"), !whole, "{html}: {read:?}");
     }
 }
 

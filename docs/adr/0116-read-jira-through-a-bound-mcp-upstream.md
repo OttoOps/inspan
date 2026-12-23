@@ -72,7 +72,8 @@ Chosen option 1.
   then checks them. It asks for the issue by id and, when the first answer
   showed none, for issues it links to, for its subtasks, and for an empty
   description. Only an answer that holds the issue alone proves the missing
-  fields are empty. Both calls must show the same `updated` time. If they
+  fields are empty. A missing parent goes unchecked, because mcp-atlassian
+  passes Jira's `parent` on as it came. Both calls must show the same `updated` time. If they
   don't, the adapter reads once more, and a second mismatch leaves the read
   `partial`.
 - **Descriptions.** On Server and Data Center the adapter takes the wiki markup

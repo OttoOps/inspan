@@ -20,7 +20,6 @@ pub const UPSTREAM_PAGE: usize = 50;
 pub(crate) enum Held {
     Cut,
     No(Reason, String),
-    Refused(String),
 }
 
 impl Held {
@@ -28,7 +27,6 @@ impl Held {
         match self {
             Held::Cut => None,
             Held::No(reason, detail) => Some((reason, detail)),
-            Held::Refused(detail) => Some((Reason::Unreachable, detail)),
         }
     }
 }
@@ -119,20 +117,36 @@ impl<'a> Bridge<'a> {
             jql.push_str(&format!(r#" OR (parent = "{key}" AND issuetype in subTaskIssueTypes())"#));
         }
         let answer = match self.find(&jql, CHECK_FIELDS, key).await {
-            Ok(answer) => answer,
-            Err(Held::Refused(detail) | Held::No(Reason::Missing | Reason::NoAccess, detail)) => {
+            Err(Held::No(Reason::Missing, detail)) => {
                 return Ok(Checked::Unproven(format!(
                     "the search that checks {key} for fields left out failed: {detail}"
                 )));
             }
-            Err(held) => return Err(held),
+            answer => answer?,
         };
         let Some(own) = answer.issues.iter().find(|i| i["id"] == id && i["key"] == got["key"]) else {
             return Ok(Checked::Unproven(format!(
                 "the search that checks {key} for fields left out did not find it as the read showed it"
             )));
         };
-        if own["updated"] != got["updated"] || !got["updated"].is_string() {
+        let site = self.site;
+        let from = answered_site(&json!({"self": self.self_link(own).await?}));
+        if from.as_deref() != Some(site) {
+            let from = from.unwrap_or_else(|| "an answer that names no site".into());
+            return Err(Held::No(
+                Reason::WrongSite,
+                format!(
+                    "the upstream for {site} answered the check of {key} from {from}; point trackers.sites.{site} at an upstream for {site}"
+                ),
+            ));
+        }
+        let (Some(before), Some(after)) = (got["updated"].as_str(), own["updated"].as_str()) else {
+            return Ok(Checked::Unproven(format!(
+                "the upstream {} left out when {key} last changed, so its two answers can't be compared",
+                self.name
+            )));
+        };
+        if before != after {
             return Ok(Checked::Raced);
         }
         Ok(Checked::Proven(Proof {
@@ -209,7 +223,10 @@ impl<'a> Bridge<'a> {
             html.ok_or_else(|| format!("the upstream {} left the rendered description out of {key}", self.name))?;
         let text = html_text(html)
             .ok_or_else(|| format!("the rendered description of {key} holds HTML the service can't read in full"))?;
-        if !carries(&text, proof.description.as_deref().unwrap_or_default()) {
+        let plain = proof.description.as_deref().or(text.is_empty().then_some(""));
+        let plain =
+            plain.ok_or_else(|| format!("the upstream {} left the plain description out of {key}", self.name))?;
+        if !carries(&text, plain) {
             return Err(format!("the rendered description of {key} lost an issue key or a dependency word"));
         }
         Ok(json!({"type": "doc", "content": [{"type": "text", "text": text}]}))
@@ -249,7 +266,7 @@ impl<'a> Bridge<'a> {
             },
             _ => return Err(self.unknown_answer(SEARCH)),
         };
-        if shown > UPSTREAM_PAGE || !issues.iter().all(Value::is_object) {
+        if shown > UPSTREAM_PAGE || !issues.iter().all(|i| i["id"].is_string() && i["key"].is_string()) {
             return Err(self.unknown_answer(SEARCH));
         }
         Ok(Answered { issues, last, cloud })
@@ -265,19 +282,27 @@ impl<'a> Bridge<'a> {
         let from = answered_site(&named);
         let gateway = from.as_deref().and_then(|from| from.strip_prefix(ATLASSIAN_GATEWAY)).and_then(cloud_id);
         let Some(gateway) = gateway.filter(|_| cloud_site(self.site)) else { return Ok(Value::String(url.into())) };
-        let bound = self.wf.site_cloud_id(self.site).await.map_err(|e| Held::Refused(format!("{e:#}")))?;
+        let bound = self.wf.site_cloud_id(self.site).await.map_err(|_| {
+            Held::No(
+                Reason::Unreachable,
+                format!("the service couldn't look up the cloud id it keeps for {}", self.site),
+            )
+        })?;
         match bound {
             Some(bound) if bound == gateway => {
                 let origin = jira_origin(self.site).unwrap_or_default();
                 Ok(Value::String(format!("{origin}/rest/api/3/issue/{id}")))
             }
             Some(_) => Ok(Value::String(url.into())),
-            None => Err(Held::Refused(format!(
-                "the upstream {} answered through Atlassian's cloud API gateway, and the service couldn't learn the cloud id of {} from {} to check it",
-                self.name,
-                self.site,
-                crate::jira::tenant_url(self.site)
-            ))),
+            None => Err(Held::No(
+                Reason::Unreachable,
+                format!(
+                    "the upstream {} answered through Atlassian's cloud API gateway, and the service couldn't learn the cloud id of {} from {} to check it",
+                    self.name,
+                    self.site,
+                    crate::jira::tenant_url(self.site)
+                ),
+            )),
         }
     }
 
@@ -311,11 +336,14 @@ impl<'a> Bridge<'a> {
     }
 
     fn unknown_answer(&self, tool: &str) -> Held {
-        Held::Refused(format!(
-            "the {tool} tool of upstream {} answered in a format the {} adapter does not know",
-            self.name,
-            self.adapter.name()
-        ))
+        Held::No(
+            Reason::Unreachable,
+            format!(
+                "the {tool} tool of upstream {} answered in a format the {} adapter does not know",
+                self.name,
+                self.adapter.name()
+            ),
+        )
     }
 
     fn failed(&self, tool: &str, key: &str, error: &UpstreamError) -> Held {
@@ -363,7 +391,7 @@ impl<'a> Bridge<'a> {
             let detail = format!("{site} has no {key}, or the Jira account of upstream {name} cannot see it");
             return Held::No(Reason::Missing, detail);
         }
-        Held::Refused(format!("the {tool} tool of upstream {name} answered with an error"))
+        Held::No(Reason::Unreachable, format!("the {tool} tool of upstream {name} answered with an error"))
     }
 }
 

@@ -209,6 +209,12 @@ fn with_updates(world: &Value, issue: &Value, mut shown: Map<String, Value>) -> 
     if world["changing"] == issue["key"] && shown.contains_key("updated") {
         shown.insert("updated".into(), json!("2026-12-01 09:00:07 UTC"));
     }
+    for (name, value) in issue["searched"].as_object().into_iter().flatten() {
+        match value {
+            Value::Null => shown.remove(name),
+            value => shown.insert(name.clone(), value.clone()),
+        };
+    }
     Value::Object(shown)
 }
 
