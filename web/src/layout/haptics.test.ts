@@ -24,7 +24,7 @@ describe("gesture feedback", () => {
     expect(vibrate.mock.calls).toEqual([[8], [16]]);
     if (event !== "release") window.dispatchEvent(new Event(event));
     vi.advanceTimersByTime(1);
-    expect(vibrate.mock.calls).toEqual(event === "release" ? [[8], [16], [8]] : [[8], [16]]);
+    expect(vibrate.mock.calls).toEqual(event === "release" ? [[8], [16], [[16, 64, 8]]] : [[8], [16]]);
   });
 
   it("keeps a fast row flick to one tick whether or not it reaches the threshold", () => {

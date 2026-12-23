@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IssueReply } from "../api/board";
@@ -1624,9 +1624,52 @@ describe("Triage pane", () => {
       expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
     });
 
+    it("accepts a short, fast flick but lets the same slow drag spring back", async () => {
+      const { api, store } = await mount(issues(), async () => ({ ok: true }));
+      const target = row("n1");
+      vi.spyOn(target, "clientWidth", "get").mockReturnValue(400);
+      const swipe = (duration: number) => {
+        const touch = { pointerId: 1, isPrimary: true, pointerType: "touch", clientY: 100 };
+        const send = (kind: "pointerDown" | "pointerMove" | "pointerUp", clientX: number, value: number) => {
+          const event = createEvent[kind](target, { ...touch, clientX });
+          Object.defineProperty(event, "timeStamp", { value });
+          fireEvent(target, event);
+        };
+        send("pointerDown", 250, 100);
+        send("pointerMove", 152, 100 + duration);
+        expect(target).not.toHaveAttribute("data-ready");
+        send("pointerUp", 152, 105 + duration);
+      };
+      swipe(500);
+      expect(store.getState().swipes).toHaveLength(0);
+      expect(target).not.toHaveAttribute("data-swipe");
+      swipe(60);
+      expect(store.getState().swipes).toMatchObject([{ key: "n1" }]);
+      expect(target).not.toBeInTheDocument();
+      act(() => { store.cancelSwipe("n1"); });
+      expect(row("n1")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(api.newIssue).not.toHaveBeenCalled();
+    });
+
+    it("cancels an armed gesture if the pane resizes before release", async () => {
+      const { store } = await mount(issues());
+      const target = row("n1");
+      const width = vi.spyOn(target, "clientWidth", "get").mockReturnValue(280);
+      const touch = { pointerId: 1, isPrimary: true, pointerType: "touch", clientY: 100 };
+      fireEvent.pointerDown(target, { ...touch, clientX: 220 });
+      fireEvent.pointerMove(target, { ...touch, clientX: 80 });
+      expect(target).toHaveAttribute("data-ready");
+      width.mockReturnValue(400);
+      fireEvent.pointerUp(target, { ...touch, clientX: 80 });
+      expect(target).not.toHaveAttribute("data-swipe");
+      expect(store.getState().swipes).toHaveLength(0);
+    });
+
     it("disarms when the finger releases back inside the snap point after the last move event", async () => {
       const { api } = await mount(issues(), async () => ({ ok: true }));
       const target = document.querySelector<HTMLElement>(".ni-row[data-key]")!;
+      vi.spyOn(target, "clientWidth", "get").mockReturnValue(220);
       const touch = { pointerId: 1, isPrimary: true, pointerType: "touch", clientY: 100 };
       fireEvent.pointerDown(target, { ...touch, clientX: 120 });
       fireEvent.pointerMove(target, { ...touch, clientX: 233 });
@@ -1634,7 +1677,7 @@ describe("Triage pane", () => {
       fireEvent.pointerUp(target, { ...touch, clientX: 155 });
       await act(() => vi.advanceTimersByTimeAsync(6000));
       expect(api.newIssue).not.toHaveBeenCalled();
-      expect(target).not.toHaveAttribute("aria-busy");
+      expect(target).toBeInTheDocument();
     });
 
     it("disarms a swipe if a transfer changes the launch target under the finger", async () => {
@@ -1642,6 +1685,7 @@ describe("Triage pane", () => {
       const { api, emit } = await mount(board, async () => ({ ok: true }));
       const touch = { pointerId: 1, isPrimary: true, pointerType: "touch", clientY: 100 };
       const target = row("n1");
+      vi.spyOn(target, "clientWidth", "get").mockReturnValue(220);
       fireEvent.pointerDown(target, { ...touch, clientX: 120 });
       fireEvent.pointerMove(target, { ...touch, clientX: 233 });
       expect(target).toHaveAttribute("data-ready");
@@ -1657,6 +1701,7 @@ describe("Triage pane", () => {
     it("launches on a swipe from inside the row, never on one that starts at the screen's edge", async () => {
       const { api } = await mount(issues(), async () => ({ ok: true }));
       const target = document.querySelector<HTMLElement>(".ni-row[data-key]")!;
+      vi.spyOn(target, "clientWidth", "get").mockReturnValue(220);
       const swipe = (from: number) => {
         fireEvent.pointerDown(target, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: from, clientY: 100 });
         fireEvent.pointerMove(target, { pointerId: 1, pointerType: "touch", clientX: from + 110, clientY: 100 });

@@ -3,9 +3,11 @@ import type { PrefStorage } from "../theme/prefs";
 import { FLICK_PX_PER_MS } from "./swipe";
 
 const KEY = "t3board.haptics";
-const MS = { light: 8, ready: 16, retreat: 8, select: 10 };
 const RETREAT_PX = 12;
 const MIN_GAP_MS = 80;
+const LIGHT = 8;
+const FULL = 16;
+const MS = { light: LIGHT, ready: FULL, retreat: LIGHT, select: 10, release: [FULL, MIN_GAP_MS - FULL, LIGHT] };
 
 function active() {
   return !document.hidden && navigator.userActivation?.hasBeenActive !== false;
@@ -90,6 +92,6 @@ export class SnapFeedback {
   commit() {
     const gap = performance.now() - this.lastPulse;
     if (!this.side && gap >= MIN_GAP_MS) this.play("ready");
-    if (this.side && this.slowRow) this.play("light", Math.max(0, Math.ceil(MIN_GAP_MS - gap)));
+    if (this.side && this.slowRow) this.play("release", Math.max(0, Math.ceil(MIN_GAP_MS - gap)));
   }
 }
