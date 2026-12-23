@@ -172,9 +172,12 @@ watches the run.
 - **Routing and permissions.** Map the Jira project key in `trackers.jira` to
   `{ project, site, terminal? }` (including any context path such as
   `jira.acme.example/jira`). For Launch to offer the run itself, the site needs
-  a `trackers.sites.<site>` Jira CLI entry (`cli`, `config`, distinct `login`
-  per site) with view and JQL search permission on the map's project, because
-  Launch reads before a watcher thread exists. On a connector-only site (no
+  a `trackers.sites.<site>` entry with view and JQL search permission on the
+  map's project, because Launch reads before a watcher thread exists. The entry
+  names either a Jira CLI (`cli`, `config`, distinct `login` per site) or an
+  MCP upstream (`upstream`, `adapter: "mcp-atlassian"`). Through an upstream,
+  Launch, discovery, preview, start and refreshes ask no agent, every read is
+  live, and a failure names the upstream. `inspan doctor` checks it. On a connector-only site (no
   `trackers.sites` entry), Launch, `wf.flow.preview` and `wf.flow.start` never
   issue connector requests themselves, so a cold paste opens a plain ticket
   with an unread reason unless connector answers from the last 5 minutes are
@@ -192,7 +195,8 @@ watches the run.
   `membershipConfirmed` and `next`, the call to make now. Answer the requests
   and call it again until it is `complete`, then preview: the map comes first,
   then its backlink search and listed children, then children only the search
-  found. `retry: true` asks again for failed, refused and partial answers,
+  found. On a site bound to an upstream one call reads it all. `retry: true`
+  asks a connector again for failed, refused and partial answers,
   which are otherwise served for 5 minutes. Discovery starts nothing, offers
   nothing and approves nothing. When an approval comes after the answers
   expired, discover again, then start with the approved `membership`.

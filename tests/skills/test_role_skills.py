@@ -952,7 +952,7 @@ class WorkProfileTests(unittest.TestCase):
         self.assertIn("open no connector requests", offer)
         self.assertIn("only for requests you receive", offer)
         self.assertIn("map, backlink search and children", offer)
-        self.assertIn("signed-in Jira CLI under `trackers.sites`", offer)
+        self.assertIn("signed-in Jira CLI or an upstream with its adapter under `trackers.sites`", offer)
         self.assertIn("Project routing cannot fix a Jira read", offer)
         self.assertIn("`membershipConfirmed` is `false`", offer)
         self.assertIn("`missing`", offer)

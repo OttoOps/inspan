@@ -710,6 +710,11 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    - `complete`: preview in the same turn. Connector answers last five
      minutes.
 
+   On a site bound to an upstream (`upstream` and `adapter` under
+   `trackers.sites`), discovery asks nobody and one call reads the whole map.
+   Every read is live, so no answer expires and `retry` changes nothing.
+   Follow `next`.
+
    - **Missing site.** If the key has no site mapping, ask for the trusted
      browse URL or a confirmed site mapping. Choosing a T3 project supplies
      no site.
@@ -721,10 +726,14 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      old to Inspan's own requests for the map, backlink search and children,
      which discovery makes.
      Use `wf.jira.answer` only for requests you receive. With no approved
-     connector for the site, answer `noConnector`, then ask for the connector
-     or a signed-in Jira CLI under `trackers.sites` for that exact site. For
-     a configured reader, check sign-in, map and child browse permissions and
-     JQL search access before retrying.
+     connector for the site, answer `noConnector`, then ask for the connector,
+     or for a signed-in Jira CLI or an upstream with its adapter under
+     `trackers.sites` for that exact site. For a configured reader, check
+     sign-in, map and child browse permissions and JQL search access before
+     retrying. When the reason names an upstream, that upstream is the site's
+     only reader: ask for that problem to be fixed, never for a CLI or a
+     connector. `inspan doctor` shows whether it is connected and offers the
+     tools the site needs.
    - **Incomplete membership.** When `membershipConfirmed` is `false`, show
      `missing` and explain what needs correcting before retry.
      Keep start unavailable even if the preview lists runnable children.

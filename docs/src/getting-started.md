@@ -440,6 +440,11 @@ instance and rebuilt when one of their input files changes.
   stale copies of the workflow skills, and leftovers of the `t3wf` script.
   `inspan doctor --resolve NAME` lists every installed skill a name matches, in
   search order.
+- `inspan doctor` checks each Jira site
+  [bound to an upstream](config.md#reading-through-an-mcp-upstream) against the
+  running service. A disabled or unavailable upstream, one that needs a login,
+  and a tool that is left out, missing or unsupported are problems. An
+  upstream that hasn't connected yet is a warning.
 - `inspan doctor` prints each declared [role](config.md#role-catalog) that
   falls through to its side's model, with no binding and no tier default it
   can run, as an `info:` line, never as a problem, and `--json` returns

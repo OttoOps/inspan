@@ -5286,13 +5286,32 @@ every child on the map's site with the map's key prefix to that T3 project.
 Use it only when those children belong in one repository. If they span
 repositories, leave them on hold until you confirm their destinations.
 
-**Required tracker permissions.** Inspan stores no Jira token and writes nothing
-to Jira on its own.
+To read the map through an MCP server you already run, with no Jira CLI, list
+the server under [`upstreams`](upstreams.md) and name it in the site's entry
+instead of `cli` and `config`:
 
-- **Jira CLI access (`trackers.sites`, required for Launch to offer the run itself):**
+```json
+"sites": {
+  "jira.acme.example/jira": { "upstream": "atlassian", "adapter": "mcp-atlassian" }
+}
+```
+
+[Reading through an MCP upstream](config.md#reading-through-an-mcp-upstream)
+has the `upstreams` entry, the supported versions and what the account needs.
+Restart inspan, run `inspan doctor`, then paste the map into Launch.
+
+**Required tracker permissions.** Inspan writes nothing to Jira on its own. It
+holds no Jira token, except one an upstream's config references.
+
+- **Service access (`trackers.sites`, required for Launch to offer the run itself):**
   a cold paste into Launch reads the map before any watcher thread exists, so
-  the site needs a `trackers.sites.<site>` entry for Launch to raise the run
-  card. The
+  the site needs a `trackers.sites.<site>` entry, with a Jira CLI or an
+  upstream, for Launch to raise the run card.
+- **Upstream access:** the upstream's Jira account needs browse permission on
+  the map, every child and every blocker. Launch, preview, start and the
+  refreshes all read through the upstream and ask no agent. When it can't
+  answer, they name the upstream and the cause.
+- **Jira CLI access:** the
   `jira-cli` account configured in `sites.<site>.config` needs browse and view
   permission on the map and every child ticket (`<cli> issue view <KEY> --raw`),
   plus JQL search permission on the map's project
@@ -5311,8 +5330,8 @@ to Jira on its own.
   open no requests. They reuse answers less than five minutes old to Inspan's
   own requests, so if you approve later than that, the ticket discovers the
   map again before it starts the run. Reading Jira directly through a
-  connector leaves Inspan's cache unchanged. If a configured CLI fails
-  instead, check its sign-in and permissions for the site.
+  connector leaves Inspan's cache unchanged. If a configured CLI or upstream
+  fails instead, check its sign-in and permissions for the site.
 - **Forge delivery access:** for a GitLab-backed repository, sign `glab` in on
   the host listed under `forges` with permission to read merge requests, diffs,
   pipelines and merge them.
@@ -5393,7 +5412,10 @@ until all three finish, and `PROJ-9` waits on `PROJ-8`.
   children, while already-approved ready children whose own reads succeed can
   still launch. Restore Jira access (renew the `jira-cli` session, fix the
   config file or restore project permissions on the connector); the run resumes
-  normal dispatch and completion after a successful refresh. On a
+  normal dispatch and completion after a successful refresh. On a site bound
+  to an upstream, **Show children** gives the upstream's problem as the reason
+  for each child it holds, and the run resumes at the first refresh that
+  reads the map again. On a
   connector-only site, a stored denial (`httpStatus: 401` or `403` submitted
   through `wf.jira.answer`) has a 5-minute freshness window before the watcher
   is asked for a fresh connector answer again, though a child's ticket closing

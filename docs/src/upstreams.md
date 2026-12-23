@@ -67,6 +67,11 @@ order, with `name`, `transport`, `enabled`, `state` (`disabled`, `idle`,
 `retryAt` and `server` (the upstream's `serverInfo` `name`, `title` and
 `version`, each cut to 100 characters).
 
+Under `jiraSites` it lists each Jira site that `trackers.sites`
+[binds to an upstream](config.md#reading-through-an-mcp-upstream), with `site`,
+`upstream`, `adapter`, and the `problem` and `reason` that keep the adapter from
+using it, both `null` when there is none. `inspan doctor` reports the same.
+
 ## Namespacing
 
 Each upstream's `name` is its namespace: one frozen global
