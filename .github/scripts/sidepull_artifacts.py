@@ -202,6 +202,13 @@ def sums(path: Path) -> dict[str, str]:
     return result
 
 
+def checksums_for(directory: Path, version: str, checksums: str) -> dict[str, str]:
+    table = directory / "SHA256SUMS"
+    download(f"{RELEASES}/v{version}/SHA256SUMS", table)
+    require(sha(table) == checksums, "the published SHA256SUMS digest changed")
+    return sums(table)
+
+
 def verify(
     directory: Path, version: str, commit: str, checksums: str, builder: str = REPO
 ) -> dict[str, Any]:
@@ -210,10 +217,7 @@ def verify(
     require(HASH.fullmatch(checksums), "release lacks the SHA256SUMS digest")
     directory.mkdir(parents=True, exist_ok=True)
     base = f"{RELEASES}/v{version}"
-    table = directory / "SHA256SUMS"
-    download(f"{base}/SHA256SUMS", table)
-    require(sha(table) == checksums, "the published SHA256SUMS digest changed")
-    listed = sums(table)
+    listed = checksums_for(directory, version, checksums)
 
     def artifact(name: str) -> tuple[Path, dict[str, Any]]:
         require(name in listed, f"release lacks {name}")

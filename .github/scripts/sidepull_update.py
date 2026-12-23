@@ -7,17 +7,28 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
 
-from sidepull_artifacts import FLAVORS, HASH, REPO, WORKER_NAMES, require, verify
+from sidepull_artifacts import (
+    FLAVORS,
+    HASH,
+    REPO,
+    WORKER_NAMES,
+    checksums_for,
+    require,
+    verify,
+)
 from sidepull_releases import (
     Release,
+    commit_for,
     describe,
     incomplete,
     newest,
     record,
+    review,
     scan,
     version_tuple,
 )
@@ -68,6 +79,16 @@ def check_links(root: Path, pins: dict[str, Any]) -> None:
             and selected[0]["version"] == pins["version"],
             f"{file} is not locked to the verified worker commit",
         )
+
+
+def check_workers(pins: dict[str, Any]) -> None:
+    validate(pins)
+    version, binary = pins["version"], pins.get("worker_name", "unridden-worker")
+    with tempfile.TemporaryDirectory() as temp:
+        listed = checksums_for(Path(temp), version, pins["checksums_sha256"])
+    for w in pins["workers"]:
+        name = f"{binary}-{version}-{w['platform']}-{w['flavor']}.tar.gz"
+        require(listed.get(name) == w["sha256"], f"the proposal changed {name}")
 
 
 def manifest_for(root: Path, pins: dict[str, Any], package: str) -> str:
@@ -140,11 +161,20 @@ def prepare(root: Path, candidate: Release, cache: Path, out: Path) -> list[str]
     return candidate.blockers
 
 
-def restore(root: Path, proposal: Path, candidate: Release) -> None:
+def restore(root: Path, proposal: Path, candidate: Release, repo: Path) -> None:
     require(
         not candidate.blockers and not candidate.skip,
         "cannot publish a blocked release",
     )
+    require(
+        commit_for(repo, candidate.version) == candidate.commit,
+        "the release tag moved after the scan",
+    )
+    baseline = json.loads((root / PINS).read_bytes())["commit"]
+    _, held = review(
+        repo, baseline, candidate.version, candidate.commit, candidate.sums
+    )
+    require(not held, str(held))
     for path in FILES:
         file = proposal / path
         require(
@@ -159,6 +189,7 @@ def restore(root: Path, proposal: Path, candidate: Release) -> None:
         == (candidate.version, candidate.commit, candidate.sums),
         "release changed after review",
     )
+    check_workers(pins)
     expected = manifest_for(root, pins, candidate.package)
     require(
         (proposal / CARGO).read_text() == expected, "unexpected changes to Cargo.toml"
@@ -172,7 +203,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     inspect = commands.add_parser("scan")
-    inspect.add_argument("--repo", type=Path, required=True)
     inspect.add_argument("--catalog", type=Path, required=True)
     inspect.add_argument("--summary", type=Path, required=True)
     build = commands.add_parser("prepare")
@@ -181,6 +211,8 @@ def main() -> None:
     publish = commands.add_parser("restore")
     for cmd in (build, publish):
         cmd.add_argument("--proposal", type=Path, required=True)
+    for cmd in (inspect, publish):
+        cmd.add_argument("--repo", type=Path, required=True)
     for cmd in (inspect, build, publish):
         cmd.add_argument("--releases", type=Path, required=True)
         cmd.add_argument("--output", type=Path, required=True)
@@ -214,7 +246,7 @@ def main() -> None:
             print("eligible=" + str(not reasons).lower(), file=output)
     else:
         candidate = select(args.releases)
-        restore(root, args.proposal, candidate)
+        restore(root, args.proposal, candidate, args.repo)
         with args.output.open("a") as output:
             print("version=" + candidate.version, file=output)
 

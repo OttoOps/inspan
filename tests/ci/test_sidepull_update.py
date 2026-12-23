@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -25,6 +26,8 @@ import sidepull_update as updates
 sys.path.pop(0)
 
 GLIMMER = "Review changed prompt compiler and Glimmer calibration before adoption"
+EVIDENCE = "docs/adr/0111-check-a-sidepull-candidate-against-the-linked-server.md"
+SUMS = "a" * 64
 
 
 def published(version: str, **extra: object) -> dict[str, Any]:
@@ -239,52 +242,6 @@ class SidepullReleases(unittest.TestCase):
             )
             self.assertTrue(out.is_dir())
             download.assert_not_called()
-
-    def test_promotion_rechecks_the_alias_locks_manifest_and_release(self) -> None:
-        current = json.loads((ROOT / updates.PINS).read_bytes())
-        next_version = str(int(current["version"].split(".")[0]) + 1) + ".0.0"
-        pins = {
-            **current,
-            "version": next_version,
-            "commit": "a" * 40,
-            "checksums_sha256": "b" * 64,
-        }
-        release = releases.Release(
-            next_version, pins["commit"], pins["checksums_sha256"], "sidepull", None, []
-        )
-        with tempfile.TemporaryDirectory() as d:
-            target = Path(d) / "checkout"
-            proposal = Path(d) / "proposal"
-            for file in updates.FILES:
-                (target / file).parent.mkdir(parents=True, exist_ok=True)
-                (proposal / file).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / file, target / file)
-            (proposal / updates.PINS).write_text(json.dumps(pins))
-            manifest = updates.manifest_for(target, pins, "sidepull")
-            self.assertIn('unridden = { package = "sidepull"', manifest)
-            for lock in updates.LOCKS:
-                (proposal / lock).write_text(
-                    f'[[package]]\nname = "sidepull"\nversion = "{next_version}"\nsource = "git+{updates.URL}?tag=v{next_version}#{pins["commit"]}"\n'
-                )
-            (proposal / updates.CARGO).write_text(manifest + "\n[workspace]\n")
-            with self.assertRaisesRegex(ValueError, "unexpected changes"):
-                updates.restore(target, proposal, release)
-            (proposal / updates.CARGO).write_text(manifest)
-            fuzz = proposal / updates.LOCKS[1]
-            valid = fuzz.read_bytes()
-            shutil.copyfile(ROOT / updates.LOCKS[1], fuzz)
-            with self.assertRaisesRegex(ValueError, "fuzz"):
-                updates.restore(target, proposal, release)
-            fuzz.write_bytes(valid)
-            release.blockers.append("incompatible")
-            with self.assertRaisesRegex(ValueError, "blocked"):
-                updates.restore(target, proposal, release)
-            release.blockers.clear()
-            updates.check_links(target, current)
-            updates.restore(target, proposal, release)
-            updates.check_links(target, pins)
-            with self.assertRaisesRegex(ValueError, "must advance"):
-                updates.restore(target, proposal, release)
 
 
 def digest(path: Path) -> str:
@@ -516,3 +473,287 @@ class SidepullContracts(unittest.TestCase):
         for key in keys:
             self.assertIn(str(python.PINS), key)
         self.assertIn("sidepull-python-${{ steps.release.outputs.key }}-", workflow)
+
+
+def listed(version: str, binary: str = "sidepull-worker") -> dict[str, Any]:
+    release = published(version)
+    release["assets"] += [
+        {
+            "name": f"{binary}-{version}-{platform}-{flavor}.tar.gz",
+            "digest": "sha256:" + "b" * 64,
+        }
+        for platform, flavor in artifacts.FLAVORS
+    ]
+    return release
+
+
+class SidepullAcceptance(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        repository(
+            self.repo,
+            {
+                "0.6.1": ("unridden", set(), "prompt"),
+                "0.9.0": ("sidepull", set(), "prompt"),
+                "0.11.1": ("sidepull", set(), "changed prompt"),
+                "0.11.2": ("sidepull", set(), "changed prompt"),
+                "0.12.0": ("sidepull", set(), "another prompt"),
+            },
+        )
+        self.pins = {
+            "version": "0.6.1",
+            "commit": releases.commit_for(self.repo, "0.6.1"),
+            "checksums_sha256": SUMS,
+        }
+        self.exact = {
+            "version": "0.11.1",
+            "commit": releases.commit_for(self.repo, "0.11.1"),
+            "sums": SUMS,
+            "compiler": hashlib.sha256(b"changed prompt").hexdigest(),
+            "evidence": EVIDENCE,
+        }
+        self.file = self.root / "sidepull_accepted.json"
+        accepted = patch.object(releases, "ACCEPTED", self.file)
+        accepted.start()
+        self.addCleanup(accepted.stop)
+        self.write(self.exact)
+
+    def write(self, record: object) -> None:
+        self.file.write_text(json.dumps(record))
+
+    def scan(self, *feed: dict[str, Any]) -> list[releases.Release]:
+        return releases.scan(
+            self.repo, list(feed) or [listed("0.9.0"), listed("0.11.1")], self.pins
+        )
+
+    def held(self, *feed: dict[str, Any]) -> str:
+        newest = releases.newest(self.scan(*feed))
+        assert newest is not None
+        self.assertIsNone(newest.accepted)
+        self.assertTrue(newest.blockers)
+        self.assertTrue(newest.blockers[-1].startswith(GLIMMER), newest.blockers)
+        return newest.blockers[-1]
+
+    def test_only_the_recorded_release_passes_with_a_changed_compiler(self) -> None:
+        unchanged, accepted = self.scan()
+        self.assertEqual((unchanged.blockers, unchanged.accepted), ([], None))
+        self.assertEqual((accepted.blockers, accepted.accepted), ([], EVIDENCE))
+        page = releases.describe([unchanged, accepted])
+        self.assertIn(
+            f"Accepted with its changed prompt compiler, see `{EVIDENCE}`", page
+        )
+        self.assertNotIn("Blocked", page)
+        data = self.root / "releases.json"
+        releases.record([unchanged, accepted], data)
+        self.assertEqual(updates.select(data), accepted)
+
+        self.assertEqual(self.held(listed("0.11.1"), listed("0.11.2")), GLIMMER)
+        self.assertEqual(self.held(listed("0.11.1"), listed("0.12.0")), GLIMMER)
+        self.write(None)
+        self.assertEqual(self.held(), GLIMMER)
+
+    def test_a_profile_that_differs_in_one_field_is_held(self) -> None:
+        for field, value in {
+            "commit": releases.commit_for(self.repo, "0.11.2"),
+            "sums": "c" * 64,
+            "compiler": hashlib.sha256(b"prompt").hexdigest(),
+        }.items():
+            with self.subTest(field):
+                self.write({**self.exact, field: value})
+                self.assertTrue(self.held().endswith(f"with a different {field}"))
+        for version in ("0.11.2", "0.6.1", "0.9.0"):
+            with self.subTest(version):
+                self.write({**self.exact, "version": version})
+                self.assertEqual(self.held(), GLIMMER)
+
+    def test_a_release_that_changes_after_acceptance_is_held(self) -> None:
+        reuploaded = listed("0.11.1")
+        reuploaded["assets"][0]["digest"] = "sha256:" + "d" * 64
+        self.assertIn("different sums", self.held(reuploaded))
+        undigested = listed("0.11.1")
+        undigested["assets"][0]["digest"] = None
+        self.assertIn("different sums", self.held(undigested))
+        subprocess.run(
+            ["git", "tag", "-f", "v0.11.1", "v0.11.2"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+        )
+        with patch.object(releases, "package_at", return_value="sidepull"):
+            self.assertIn("different commit", self.held())
+
+    def test_acceptance_covers_only_the_prompt_compiler(self) -> None:
+        incomplete = listed("0.11.1")
+        incomplete["assets"].pop()
+        (release,) = self.scan(incomplete)
+        self.assertTrue(releases.incomplete(release))
+        self.assertEqual(len(release.blockers), 1)
+        with patch.object(releases, "COMPILER", "rust/src/renamed.rs"):
+            self.write({**self.exact, "compiler": hashlib.sha256(b"").hexdigest()})
+            self.assertEqual(self.held(), GLIMMER)
+
+    def test_a_malformed_record_accepts_nothing(self) -> None:
+        exact = self.exact
+        text = json.dumps(exact)
+        repeated = text[:-1] + f', "commit": "{exact["commit"]}"}}'
+        cases: dict[str, str | bytes] = {
+            "empty file": "",
+            "not JSON": text[:-1],
+            "not UTF-8": b"\xff",
+            "a list of records": json.dumps([exact]),
+            "a wildcard": '"*"',
+            "true": "true",
+            "an empty object": "{}",
+            "a repeated field": repeated,
+            "an extra field": json.dumps({**exact, "any": "true"}),
+            "several commits": json.dumps({**exact, "commit": [exact["commit"]]}),
+            "a null field": json.dumps({**exact, "sums": None}),
+            "a short commit": json.dumps({**exact, "commit": exact["commit"][:10]}),
+            "an uppercase digest": json.dumps({**exact, "sums": SUMS.upper()}),
+            "a trailing newline": json.dumps({**exact, "sums": SUMS + "\n"}),
+            "an empty digest": json.dumps({**exact, "compiler": ""}),
+            "a version pattern": json.dumps({**exact, "version": "0.11.*"}),
+            "a tag": json.dumps({**exact, "version": "v0.11.1"}),
+            "no evidence": json.dumps({**exact, "evidence": ""}),
+            "missing evidence": json.dumps({**exact, "evidence": "docs/none.md"}),
+            "outside evidence": json.dumps({**exact, "evidence": str(self.file)}),
+            "a parent path": json.dumps({**exact, "evidence": "../../etc/hosts"}),
+        }
+        for field in exact:
+            rest = {key: value for key, value in exact.items() if key != field}
+            cases["without " + field] = json.dumps(rest)
+        for name, content in cases.items():
+            with self.subTest(name):
+                raw = content if isinstance(content, bytes) else content.encode()
+                self.file.write_bytes(raw)
+                self.assertIn("sidepull_accepted.json accepts nothing", self.held())
+                self.assertEqual(self.scan(listed("0.9.0"))[0].blockers, [])
+        self.file.unlink()
+        self.assertIn("accepts nothing", self.held())
+
+    def checkout(self) -> Path:
+        root = self.root / "checkout"
+        pinned = json.loads((ROOT / updates.PINS).read_bytes())
+        for file in updates.FILES:
+            (root / file).parent.mkdir(parents=True, exist_ok=True)
+            text = (ROOT / file).read_text()
+            text = text.replace(pinned["commit"], self.pins["commit"])
+            (root / file).write_text(text.replace(pinned["version"], "0.6.1"))
+        updates.check_links(root, json.loads((root / updates.PINS).read_bytes()))
+        return root
+
+    def propose(self, root: Path, release: releases.Release) -> tuple[Path, Any]:
+        proposal = self.root / "proposal"
+        current = json.loads((root / updates.PINS).read_bytes())
+        pins = {
+            **current,
+            "version": release.version,
+            "commit": release.commit,
+            "checksums_sha256": release.sums,
+            "worker_name": "sidepull-worker",
+        }
+        source = f"git+{updates.URL}?tag=v{release.version}#{release.commit}"
+        lock = (
+            f'[[package]]\nname = "sidepull"\nversion = "{release.version}"\n'
+            f'source = "{source}"\n'
+        )
+        contents = {
+            updates.PINS: json.dumps(pins),
+            updates.CARGO: updates.manifest_for(root, pins, "sidepull"),
+            **dict.fromkeys(updates.LOCKS, lock),
+        }
+        for path, text in contents.items():
+            (proposal / path).parent.mkdir(parents=True, exist_ok=True)
+            (proposal / path).write_text(text)
+        names = {
+            f"sidepull-worker-{release.version}-{w['platform']}-{w['flavor']}.tar.gz": w[
+                "sha256"
+            ]
+            for w in pins["workers"]
+        }
+        return proposal, names
+
+    def test_publishing_decides_acceptance_again_from_the_checkout(self) -> None:
+        root = self.checkout()
+        release = self.scan()[-1]
+        proposal, names = self.propose(root, release)
+        (proposal / ".github/scripts").mkdir(parents=True)
+        (proposal / ".github/scripts/sidepull_accepted.json").write_text(
+            json.dumps(self.exact)
+        )
+        with patch.object(updates, "checksums_for", return_value=names):
+            for record, reason in (
+                (None, "Review changed prompt compiler"),
+                ({**self.exact, "sums": "c" * 64}, "different sums"),
+                ([self.exact], "accepts nothing"),
+            ):
+                self.write(record)
+                with self.assertRaisesRegex(ValueError, reason):
+                    updates.restore(root, proposal, release, self.repo)
+            self.write(self.exact)
+            moved = releases.Release(
+                **{**asdict(release), "commit": self.pins["commit"]}
+            )
+            with self.assertRaisesRegex(ValueError, "tag moved"):
+                updates.restore(root, proposal, moved, self.repo)
+            for blocked in (
+                releases.Release(**{**asdict(release), "blockers": ["incompatible"]}),
+                releases.Release(**{**asdict(release), "skip": "packaging"}),
+            ):
+                with self.assertRaisesRegex(ValueError, "blocked"):
+                    updates.restore(root, proposal, blocked, self.repo)
+            self.assertFalse((root / ".github").exists())
+            updates.restore(root, proposal, release, self.repo)
+        updates.check_links(root, json.loads((proposal / updates.PINS).read_bytes()))
+        self.assertFalse((root / ".github").exists(), "the record is never copied")
+
+    def test_publishing_rechecks_the_alias_locks_manifest_and_workers(self) -> None:
+        root = self.checkout()
+        release = self.scan()[-1]
+        proposal, names = self.propose(root, release)
+        manifest = (proposal / updates.CARGO).read_text()
+        fuzz = proposal / updates.LOCKS[1]
+        lock = fuzz.read_text()
+        with patch.object(updates, "checksums_for", return_value=names):
+            (proposal / updates.CARGO).write_text(manifest + "\n[workspace]\n")
+            with self.assertRaisesRegex(ValueError, "unexpected changes"):
+                updates.restore(root, proposal, release, self.repo)
+            (proposal / updates.CARGO).write_text(manifest)
+            shutil.copyfile(root / updates.LOCKS[1], fuzz)
+            with self.assertRaisesRegex(ValueError, "fuzz"):
+                updates.restore(root, proposal, release, self.repo)
+            fuzz.write_text(lock)
+        for name in names:
+            changed = {**names, name: "0" * 64}
+            missing = {key: value for key, value in names.items() if key != name}
+            for table in (changed, missing):
+                with (
+                    self.subTest(name),
+                    patch.object(updates, "checksums_for", return_value=table),
+                    self.assertRaisesRegex(ValueError, "the proposal changed " + name),
+                ):
+                    updates.restore(root, proposal, release, self.repo)
+        with patch.object(updates, "checksums_for", return_value=names) as table:
+            updates.restore(root, proposal, release, self.repo)
+            self.assertEqual(table.call_args.args[1:], ("0.11.1", SUMS))
+            with self.assertRaisesRegex(ValueError, "must advance"):
+                updates.restore(root, proposal, release, self.repo)
+
+    def test_the_checked_in_record_is_valid_and_stays_out_of_the_proposal(self) -> None:
+        record = ROOT / ".github/scripts/sidepull_accepted.json"
+        with patch.object(releases, "ACCEPTED", record):
+            releases.accepted()
+        files = " ".join(map(str, updates.FILES))
+        self.assertNotIn("sidepull_accepted", files)
+        workflow = (ROOT / ".github/workflows/sidepull.yml").read_text()
+        self.assertEqual(re.findall(r"git add (.+)", workflow), ["-- " + files])
+        _, propose = workflow.split("\n  propose:\n")
+        for text in ("ref:", "sidepull_accepted", "inputs."):
+            self.assertNotIn(text, propose)
+        self.assertIn('restore --repo "$RUNNER_TEMP/source"', propose)
+        owners = (ROOT / ".github/CODEOWNERS").read_text().splitlines()
+        self.assertTrue(owners[-1].startswith("/.github/ @"), "the last match wins")
