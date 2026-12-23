@@ -177,7 +177,10 @@ impl Manager {
         let _idle = self.take_worker_lease().await?.context("the previous worker is still running")?;
         ensure!(hash(&std::env::current_exe()?).await? == pair.binary, "the staged host changed");
         let cfg = self.worker_config();
-        ensure!(pair.settings == settings(&cfg)?, "Local settings changed after staging");
+        ensure!(
+            pair.phase != Phase::Prepared || pair.settings == settings(&cfg)?,
+            "Local settings changed after staging"
+        );
         let now = self.load_record()?;
         let next = pair.next();
         ensure!(now == pair.original || now == next, "Local changed after staging");
@@ -214,7 +217,10 @@ impl Manager {
             }
             return Ok(());
         }
-        if pair.target != here || pair.phase == Phase::Healthy {
+        if pair.target != here {
+            return self.discard_foreign_pair();
+        }
+        if pair.phase == Phase::Healthy {
             return Ok(());
         }
         let held = self.try_lock().await?.context("Local is busy during cutover")?;
@@ -234,6 +240,14 @@ impl Manager {
             }
         } else {
             self.stop_worker().await;
+        }
+        Ok(())
+    }
+
+    fn discard_foreign_pair(&self) -> Result<()> {
+        let Some(state) = self.root.parent() else { return Ok(()) };
+        if let Some(_no_updater) = crate::upgrade::try_lock_updates(state)? {
+            std::fs::remove_file(self.root.join(PAIR)).context("dropping another release's Local update")?;
         }
         Ok(())
     }
@@ -280,6 +294,26 @@ impl Manager {
         pair.phase = Phase::Testing;
         pair.save(&self.root)?;
         Ok(true)
+    }
+
+    pub(crate) fn built_for(&self, server: UnriddenServer) -> bool {
+        server == UnriddenServer::Linked || self.read_record().runtime.is_some_and(|rt| rt.server == server)
+    }
+
+    pub(crate) async fn postpone_pair(&self) {
+        let postponed = async {
+            let _held = self.try_lock().await?.context("the Sidepull installation is busy")?;
+            let Some(mut pair) = Pair::read(&self.root)? else { return Ok(()) };
+            if pair.target == env!("CARGO_PKG_VERSION") && pair.phase == Phase::Testing {
+                pair.active = false;
+                pair.phase = Phase::Deferred;
+                pair.save(&self.root)?;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        if let Err(e) = postponed.await {
+            tracing::error!("could not postpone the Sidepull health check: {e:#}");
+        }
     }
 
     pub(crate) fn checking_pair(&self) -> bool {
@@ -371,7 +405,10 @@ impl crate::wf::Wf {
         let updater = self.updater().context("no updater")?;
         ensure!(crate::upgrade::update_lock_held(&updater.state_dir)?, "no running update");
         let m = self.unridden().context("no Local provider")?;
-        let Some(_held) = m.try_lock().await? else { return Ok(MayRestart::Wait) };
+        let Some(_held) = m.try_lock().await? else {
+            self.drain.release();
+            return Ok(MayRestart::Wait);
+        };
         let mut pair = Pair::read(&m.root)?.context("no pending pair")?;
         ensure!(
             pair.id == id
@@ -383,7 +420,11 @@ impl crate::wf::Wf {
             pair.original == m.load_record()? && pair.settings == settings(&m.worker_config())?,
             "Local changed during staging"
         );
-        if m.busy() || m.worker().state == WorkerState::Starting || !self.drain.hold_if_quiet() {
+        if m.busy() || m.worker().state == WorkerState::Starting {
+            self.drain.release();
+            return Ok(MayRestart::Wait);
+        }
+        if !self.drain.hold_if_quiet() {
             return Ok(MayRestart::Wait);
         }
         self.watch_update();

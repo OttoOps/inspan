@@ -165,6 +165,10 @@ def newest(releases: list[Release]) -> Release | None:
     return next((r for r in reversed(releases) if not r.skip), None)
 
 
+def incomplete(release: Release) -> bool:
+    return any(reason.startswith("Missing ") for reason in release.blockers)
+
+
 def describe(releases: list[Release]) -> str:
     lines = ["## Sidepull review", ""]
     for r in releases:

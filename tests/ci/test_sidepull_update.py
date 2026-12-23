@@ -188,6 +188,22 @@ class SidepullReleases(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "digest changed"):
                 artifacts.verify(Path(d), "1.0.2", "0" * 40, "0" * 64)
 
+    def test_an_incomplete_release_is_blocked_before_any_download(self) -> None:
+        blockers = ["Missing published SHA256SUMS digest"]
+        release = releases.Release(
+            "9.0.0", "a" * 40, "", "sidepull", None, list(blockers)
+        )
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.object(artifacts, "download") as download,
+        ):
+            out = Path(d) / "review/files"
+            self.assertEqual(
+                updates.prepare(ROOT, release, Path(d) / "assets", out), blockers
+            )
+            self.assertTrue(out.is_dir())
+            download.assert_not_called()
+
     def test_promotion_rechecks_the_alias_locks_manifest_and_release(self) -> None:
         current = json.loads((ROOT / updates.PINS).read_bytes())
         next_version = str(int(current["version"].split(".")[0]) + 1) + ".0.0"

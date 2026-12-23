@@ -48,6 +48,8 @@ jobs:
       - name: Check provenance and prepare the pin change
         if: steps.scan.outputs.version && steps.previous.outputs.cache-hit != 'true'
         id: proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 .github/scripts/sidepull_update.py prepare \
             --releases "$RUNNER_TEMP/releases.json" --cache "$RUNNER_TEMP/assets" \

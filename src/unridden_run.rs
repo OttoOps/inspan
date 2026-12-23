@@ -933,6 +933,9 @@ impl Manager {
         let mut retried = false;
         let spawned = loop {
             if self.runtime().closing.load(Ordering::SeqCst) {
+                if deferred {
+                    self.postpone_pair().await;
+                }
                 self.runtime().set(|s| s.phase = Phase::Stopped);
                 return;
             }
@@ -957,9 +960,18 @@ impl Manager {
             cfg = self.worker_config();
             retried = true;
         };
-        if deferred && !matches!(spawned, Spawned::Started(_)) {
-            let m = self.clone();
-            tokio::spawn(async move { m.check_pair(false).await });
+        if !matches!(spawned, Spawned::Started(_)) && self.checking_pair() {
+            let broken = match &spawned {
+                Spawned::Refused(_) => true,
+                Spawned::Missing => self.built_for(cfg.effective_server()),
+                _ => false,
+            };
+            if broken {
+                let m = self.clone();
+                tokio::spawn(async move { m.check_pair(false).await });
+            } else {
+                self.postpone_pair().await;
+            }
         }
         match spawned {
             Spawned::Started(p) => {
@@ -1095,13 +1107,11 @@ impl Manager {
             c = ready(&p, startup) => c,
             why = p.until_exit() => Err(why),
         };
-        let _ops = self.runtime().ops.lock().await;
-        if self.runtime().current_launch() != Some(p.launch_id) {
-            return;
-        }
+        let ops = self.runtime().ops.lock().await;
         let validating = self.checking_pair();
-        let ready = checked.is_ok();
+        let mut loaded = false;
         match checked {
+            _ if self.runtime().current_launch() != Some(p.launch_id) => {}
             Ok(_) if self.launch_spec().is_none_or(|spec| !runs(&spec, &p)) => {
                 self.runtime().stop_current(Phase::Idle).await;
             }
@@ -1112,44 +1122,50 @@ impl Manager {
                         s.phase = if validating { Phase::Validating } else { Phase::Ready };
                     }
                 });
+                loaded = true;
             }
             Err(why) => {
                 tracing::warn!("the Sidepull worker failed its startup checks: {why}");
                 self.runtime().stop_current(Phase::Failed(why)).await;
             }
         }
-        drop(_ops);
+        drop(ops);
         if validating {
-            self.schedule_pair_check(ready, p.launch_id);
+            self.schedule_launch_check(p, loaded);
         }
     }
 
-    fn schedule_pair_check(self: &Arc<Self>, ready: bool, launch: u64) {
-        let manager = self.clone();
-        tokio::spawn(async move {
+    fn schedule_launch_check(self: &Arc<Self>, p: Arc<Process>, loaded: bool) {
+        let m = self.clone();
+        tokio::spawn(async move { m.check_launch(&p, loaded).await });
+    }
+
+    /// Decides a pending update from what this launch showed. Only the new worker's own failure rolls it back. A
+    /// worker that was stopped or replaced first leaves the check for the next start.
+    async fn check_launch(self: &Arc<Self>, p: &Process, loaded: bool) {
+        let answered = loaded && {
             let (state, questions) = synthetic();
-            let ok = ready
-                && manager
-                    .ask_worker(
-                        state,
-                        tokio::time::Instant::now(),
-                        None,
-                        &manager.worker_config(),
-                        WorkerUse::Probe(questions),
-                        None,
-                    )
-                    .await
-                    .result
-                    .is_ok();
-            if ok {
-                let _ops = manager.runtime().ops.lock().await;
-                if manager.runtime().current_launch() != Some(launch) {
-                    return;
-                }
-                manager.runtime().set(|s| s.phase = Phase::Ready);
+            let start = tokio::time::Instant::now();
+            let cfg = self.worker_config();
+            self.ask_worker(state, start, None, &cfg, WorkerUse::Probe(questions), None).await.result.is_ok()
+        };
+        let ops = self.runtime().ops.lock().await;
+        let (phase, current) = self.runtime().snapshot();
+        let current = current.map(|c| c.launch_id);
+        if answered {
+            if current == Some(p.launch_id) {
+                self.runtime().set(|s| s.phase = Phase::Ready);
             }
-            manager.check_pair(ok).await;
-        });
+        } else if self.runtime().closing.load(Ordering::SeqCst) || current.is_some_and(|id| id != p.launch_id) {
+            return;
+        } else if current.is_some() && self.launch_spec().is_none_or(|spec| !runs(&spec, p)) {
+            self.runtime().stop_current(Phase::Idle).await;
+            return self.postpone_pair().await;
+        } else if current.is_none() && !matches!(phase, Phase::Failed(_)) {
+            return self.postpone_pair().await;
+        }
+        drop(ops);
+        self.check_pair(answered).await;
     }
 
     /// Answers one bounded question set on the running worker by `deadline`. It never starts the worker inside the
@@ -1164,11 +1180,11 @@ impl Manager {
         gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Asked {
         let _accepted = match &self.drain {
-            Some(drain) => match drain.admit() {
+            Some(drain) if !matches!(usage, WorkerUse::Probe(_)) => match drain.admit() {
                 Some(call) => Some(call),
                 None => return Asked::refused(DecideError::unavailable("Inspan is updating. Retry shortly.")),
             },
-            None => None,
+            _ => None,
         };
         let Some(spec) = self.launch_spec_for(self.configured_server(cfg)) else {
             if let (Phase::Ready, Some(p)) = self.runtime().snapshot()

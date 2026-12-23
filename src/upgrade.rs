@@ -220,8 +220,12 @@ impl NoCheck {
         }
     }
 
-    fn refused(self) -> String {
+    fn refused(self, board: bool) -> String {
         match self {
+            _ if !board => {
+                let (missing, fix) = self.missing();
+                format!("{missing}, so this release's build provenance cannot be checked; {fix}, then update again")
+            }
             NoCheck::Login => format!(
                 "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
                  and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
@@ -235,14 +239,20 @@ impl NoCheck {
         }
     }
 
+    fn missing(self) -> (&'static str, &'static str) {
+        match self {
+            NoCheck::Login => ("gh is missing or not signed in", "install gh and run gh auth login"),
+            NoCheck::Command => ("gh has no attestation command (it came in gh 2.49.0)", "upgrade gh"),
+        }
+    }
+
     fn unattended(self) -> String {
         let (missing, fix) = match self {
             NoCheck::Login if update_loses_token() => (
                 "an automatic update does not receive GH_TOKEN or GITHUB_TOKEN, and gh is missing or has no login of its own",
                 "install gh and run gh auth login",
             ),
-            NoCheck::Login => ("gh is missing or not signed in", "install gh and run gh auth login"),
-            NoCheck::Command => ("gh has no attestation command (it came in gh 2.49.0)", "upgrade gh"),
+            _ => self.missing(),
         };
         format!("{missing}, so a release's build provenance cannot be checked; {fix}")
     }
@@ -2233,7 +2243,7 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
             return leave_unverified(o, p, &want, &missing.unattended());
         }
         if require_release {
-            bail!(missing.refused());
+            bail!(missing.refused(o.strict_provenance));
         }
         println!("{}", missing.skipped());
     }
@@ -2488,8 +2498,11 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
             if let Err(e) = auto_update::mark_tried(&o.state_dir, &want) {
                 eprintln!("warn: could not record that {want} rolled back: {e:#}");
             }
-            if let Some(id) = handoff.as_deref() {
-                pair::restore(&o.state_dir, id).await.context("restoring the previous Local installation")?;
+            let mut e = e;
+            if let Some(id) = handoff.as_deref()
+                && let Err(kept) = pair::restore(&o.state_dir, id).await
+            {
+                e = anyhow!("{e:#}. Local was not restored before the rollback: {kept:#}");
             }
             let undone = swap.roll_back();
             let old_binary = undone.is_ok();

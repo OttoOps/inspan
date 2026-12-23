@@ -12,7 +12,15 @@ from pathlib import Path
 from typing import Any
 
 from sidepull_artifacts import FLAVORS, HASH, REPO, require, verify
-from sidepull_releases import Release, describe, newest, record, scan, version_tuple
+from sidepull_releases import (
+    Release,
+    describe,
+    incomplete,
+    newest,
+    record,
+    scan,
+    version_tuple,
+)
 
 PINS = Path("src/sidepull_release.json")
 CARGO = Path("Cargo.toml")
@@ -117,6 +125,9 @@ def select(data: Path) -> Release:
 
 
 def prepare(root: Path, candidate: Release, cache: Path, out: Path) -> list[str]:
+    out.mkdir(parents=True, exist_ok=True)
+    if incomplete(candidate):
+        return candidate.blockers
     pins, blockers = verify(
         cache / candidate.version, candidate.version, candidate.commit, candidate.sums
     )
@@ -192,7 +203,9 @@ def main() -> None:
         reasons = prepare(root, candidate, args.cache, args.proposal)
         with args.summary.open("a") as page:
             print(
-                "\nVerified release provenance, archive digests and four worker manifests.\n",
+                "\nThe release is incomplete, so its provenance was not checked.\n"
+                if incomplete(candidate)
+                else "\nVerified release provenance, archive digests and four worker manifests.\n",
                 file=page,
             )
             for reason in reasons:
