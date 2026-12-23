@@ -442,6 +442,7 @@ describe("ticketRoute & ticketNextGates", () => {
       return { ...w, launch: "off", capacity: cap("flow", 0), queue: w.queue.map((x) => ("wait" in x ? { ...x, wait: { ...x.wait, targets: [{ kind: "setting", key }] } } : x)) };
     };
     expect(said(capped("maxTicketsTotal")).nextDetail).toBe("Ticket cap full: 12 of 12 in use. Waits until one closes.");
+    expect(said({ ...capped("maxTicketsTotal"), capacity: undefined }).nextDetail).toBe("Waits until one closes.");
     expect(said(capped("maxActiveWork")).nextDetail).toBe("Execution slots full: 40 of 40 in use. Waits until one closes.");
   });
 
@@ -639,15 +640,16 @@ describe("blockerProgressOf & issueNextStep", () => {
   });
 
   it("counts blockers apart from a running ticket that holds the same files", () => {
-    const row = { repo: "acme/widgets", number: 910, label: "widgets#910", url: "", title: "", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [], blockers: [], moreBlockers: false, external: false, fileConflicts: [{ repo: "acme/widgets", number: 102, label: "widgets#102", url: "", files: ["src/sync.rs"] }] };
-    const said = (blockedBy: string[]) => {
+    const row = { repo: "acme/widgets", number: 910, label: "widgets#910", url: "", title: "", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [], blockers: [], moreBlockers: false, external: false, fileConflicts: [102, 103].map((number) => ({ repo: "acme/widgets", number, label: `widgets#${number}`, url: "", files: ["src/sync.rs"] })) };
+    const said = (blockedBy: string[], conflicts = 1) => {
       const board = boardState({ flow: true });
-      const fx = new FlowIndex(flowView({ enabled: true, blocked: [row], graph: { nodes: [free(101), free(102), free(910, { blockedBy, flowList: "blocked" })], edges: [], warnings: [] } } as never));
+      const fx = new FlowIndex(flowView({ enabled: true, blocked: [{ ...row, fileConflicts: row.fileConflicts.slice(0, conflicts) }], graph: { nodes: [free(101), free(102), free(103), free(910, { blockedBy, flowList: "blocked" })], edges: [], warnings: [] } } as never));
       const ctx = ctxOf(board, fx, dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW }), NOW);
       const n = fx.nodes.get(id(910))!;
       return issueNextStep(n, blockerProgressOf(n, ctx), ctx).nowDetail;
     };
-    expect(said([id(101)])).toBe("1 open blocker must finish first. A running ticket also holds the same files.");
+    expect(said([id(101)])).toBe("1 open blocker must finish first. It also shares files with a running ticket.");
+    expect(said([id(101)], 2)).toBe("1 open blocker must finish first. It also shares files with 2 running tickets.");
     expect(said([])).toBe("Held by a file conflict with a running ticket.");
   });
 });

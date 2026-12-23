@@ -1496,9 +1496,8 @@ function spaceLine(room: FlowCapacity, ahead: number): string {
 function capLine(room: FlowCapacity, wait: WaitReason): string {
   if (wait.kind !== "capFull") return "";
   const key = wait.targets.find((t) => t.kind === "setting")?.key;
-  if (key === "maxTicketsTotal" && room.tickets.free <= 0) return `${fullLine("Ticket cap", room.tickets)} `;
-  if (key === "maxActiveWork" && room.execution.free <= 0) return `${fullLine("Execution slots", room.execution)} `;
-  return "";
+  const cap = key === "maxTicketsTotal" ? { name: "Ticket cap", b: room.tickets } : key === "maxActiveWork" ? { name: "Execution slots", b: room.execution } : null;
+  return cap && cap.b.cap > 0 && cap.b.free <= 0 ? `${fullLine(cap.name, cap.b)} ` : "";
 }
 
 const FROM_PLAN = "Launch it from Plan work.";
@@ -1529,9 +1528,11 @@ function optedOutNext(n: GraphNode, view: FlowView | null, blocked: boolean): Pi
 function wayOut(n: GraphNode, blockers: readonly BlockerProgress[], held: BlockedIssue | null, ctx: Ctx): string {
   if (blockedOpenPrs(n, ctx).length || !blockers.length) return flowSaid(n, ctx);
   const links = blockers.filter((x) => x.kind === "blocker").length;
-  if (!links) return "Held by a file conflict with a running ticket.";
+  const shared = blockers.length - links;
+  const holders = shared === 1 ? "a running ticket" : `${shared} running tickets`;
+  if (!links) return `Held by a file conflict with ${holders}.`;
   const more = n.moreBlockers || held?.moreBlockers;
-  const files = blockers.length > links ? " A running ticket also holds the same files." : "";
+  const files = shared ? ` It also shares files with ${holders}.` : "";
   return `${more ? "At least " : ""}${links} open ${links === 1 ? "blocker" : "blockers"} must finish first.${files}`;
 }
 
