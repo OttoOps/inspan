@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.1](https://github.com/OttoOps/inspan/compare/v1.12.0...v1.12.1) - 2026-12-23
+
+### Fixed
+
+- launch Sidepull by name (ADR 0112)
+- default Sidepull to two CPU threads
+- *(board)* level tools beside question threads
+- *(board)* stack PR status above jump targets
+- *(board)* align cards and keep controls visible
+
+### Other
+
+- cover repair of pinned Sidepull workers
+
 ## [1.12.0](https://github.com/OttoOps/inspan/compare/v1.11.0...v1.12.0) - 2026-12-23
 
 ### Added
