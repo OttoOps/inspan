@@ -1,4 +1,8 @@
+use std::sync::LazyLock;
+
 use serde::{Deserialize, Serialize};
+
+use crate::unridden_run::UnriddenServer;
 
 pub const LINUX_X64: &str = "linux-x64";
 pub const MACOS_ARM64: &str = "macos-arm64";
@@ -34,16 +38,91 @@ struct ReleasePin {
     workers: Vec<WorkerPin>,
 }
 
-static RELEASE: std::sync::LazyLock<ReleasePin> = std::sync::LazyLock::new(|| {
+impl ReleasePin {
+    fn url(&self) -> String {
+        format!("https://github.com/OttoOps/sidepull/releases/download/v{}", self.version)
+    }
+
+    fn source(&self) -> Artifact {
+        let url = format!("{}/sidepull-source-{}.tar.gz", self.url(), self.version);
+        Artifact::new("source", &url, self.source.size, &self.source.sha256, "Apache-2.0")
+    }
+
+    fn workers(&self) -> Vec<Worker> {
+        let worker = |pin: &WorkerPin| {
+            let flavor = pin.flavor.as_str();
+            let name = format!("unridden-worker-{}-{}-{flavor}.tar.gz", self.version, pin.platform);
+            let cuda = matches!(pin.flavor, Flavor::Cuda12 | Flavor::Cuda13);
+            Worker {
+                platform: pin.platform.clone(),
+                flavor: pin.flavor,
+                artifact: Artifact::new(
+                    &format!("worker-{flavor}"),
+                    &format!("{}/{name}", self.url()),
+                    pin.archive.size,
+                    &pin.archive.sha256,
+                    if cuda { CUDA_WORKER_LICENSE } else { WORKER_LICENSE },
+                ),
+                manifest_sha256: Some(pin.manifest_sha256.clone()),
+            }
+        };
+        self.workers.iter().map(worker).collect()
+    }
+}
+
+#[derive(Deserialize)]
+struct UvArchivePin {
+    platform: String,
+    file: String,
+    #[serde(flatten)]
+    archive: ArchivePin,
+}
+
+#[derive(Deserialize)]
+struct UvPin {
+    version: String,
+    archives: Vec<UvArchivePin>,
+}
+
+/// The last Sidepull release with a Python server. It never follows [`RELEASE`].
+#[derive(Deserialize)]
+struct PythonPin {
+    #[serde(flatten)]
+    release: ReleasePin,
+    glibc: (u32, u32),
+    macos: (u32, u32),
+    cuda_archs: Vec<(u32, u32)>,
+    python: String,
+    uv: UvPin,
+}
+
+static RELEASE: LazyLock<ReleasePin> = LazyLock::new(|| {
     serde_json::from_str(include_str!("sidepull_release.json")).expect("invalid compiled Sidepull release")
 });
 
+static PYTHON: LazyLock<PythonPin> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("sidepull_python.json")).expect("invalid compiled Sidepull Python release")
+});
+
 #[cfg(test)]
-pub(crate) fn checksums_digest() -> &'static str {
-    &RELEASE.checksums_sha256
+fn release(server: UnriddenServer) -> &'static ReleasePin {
+    match server {
+        UnriddenServer::Linked => &RELEASE,
+        UnriddenServer::Python => &PYTHON.release,
+    }
 }
 
-const UV_RELEASE: &str = "https://github.com/astral-sh/uv/releases/download/0.13.13";
+#[cfg(test)]
+pub(crate) fn checksums_digest(server: UnriddenServer) -> &'static str {
+    &release(server).checksums_sha256
+}
+
+#[cfg(test)]
+pub(crate) fn source(server: UnriddenServer) -> Artifact {
+    release(server).source()
+}
+
+const UV_RELEASES: &str = "https://github.com/astral-sh/uv/releases/download";
 const WORKER_LICENSE: &str = "Apache-2.0 (Unridden), with llama.cpp (MIT)";
 const CUDA_WORKER_LICENSE: &str =
     "Apache-2.0 (Unridden), with llama.cpp (MIT) and NVIDIA CUDA runtime libraries (NVIDIA CUDA EULA)";
@@ -108,30 +187,60 @@ pub struct Worker {
     pub manifest_sha256: Option<String>,
 }
 
+/// The native worker one server runs over, and the hosts it runs on.
 #[derive(Clone, Debug)]
 pub struct Runtime {
     pub version: String,
     pub commit: String,
-    pub python: String,
     pub glibc: Option<(u32, u32)>,
     pub macos: Option<(u32, u32)>,
     pub cuda_archs: Vec<(u32, u32)>,
-    pub source: Artifact,
-    pub uv: Vec<(String, Artifact)>,
     pub workers: Vec<Worker>,
 }
 
 impl Runtime {
-    pub fn uv(&self, platform: &str) -> Option<&Artifact> {
-        self.uv.iter().find(|(p, _)| p == platform).map(|(_, a)| a)
-    }
-
     pub fn worker(&self, platform: &str, flavor: Flavor) -> Option<&Artifact> {
         self.workers.iter().find(|w| w.platform == platform && w.flavor == flavor).map(|w| &w.artifact)
     }
 
     pub fn publishes(&self, platform: &str) -> bool {
-        self.uv(platform).is_some() && self.workers.iter().any(|w| w.platform == platform)
+        self.workers.iter().any(|w| w.platform == platform)
+    }
+}
+
+/// The Python server's own runtime, with what it takes to build its Python environment.
+#[derive(Clone, Debug)]
+pub struct PythonRuntime {
+    pub runtime: Runtime,
+    pub python: String,
+    pub source: Artifact,
+    pub uv: Vec<(String, Artifact)>,
+}
+
+impl PythonRuntime {
+    pub fn uv(&self, platform: &str) -> Option<&Artifact> {
+        self.uv.iter().find(|(p, _)| p == platform).map(|(_, a)| a)
+    }
+
+    fn pinned() -> PythonRuntime {
+        let uv = |pin: &UvArchivePin| {
+            let url = format!("{UV_RELEASES}/{}/{}", PYTHON.uv.version, pin.file);
+            let archive = Artifact::new("uv", &url, pin.archive.size, &pin.archive.sha256, "MIT OR Apache-2.0");
+            (pin.platform.clone(), archive)
+        };
+        PythonRuntime {
+            runtime: Runtime {
+                version: PYTHON.release.version.clone(),
+                commit: PYTHON.release.commit.clone(),
+                glibc: Some(PYTHON.glibc),
+                macos: Some(PYTHON.macos),
+                cuda_archs: PYTHON.cuda_archs.clone(),
+                workers: PYTHON.release.workers(),
+            },
+            python: PYTHON.python.clone(),
+            source: PYTHON.release.source(),
+            uv: PYTHON.uv.archives.iter().map(uv).collect(),
+        }
     }
 }
 
@@ -317,7 +426,8 @@ impl Model {
 
 #[derive(Clone, Debug)]
 pub struct Manifest {
-    pub runtime: Runtime,
+    pub linked: Runtime,
+    pub python: PythonRuntime,
     pub models: Vec<Model>,
     pub refused: Vec<(String, String)>,
 }
@@ -327,68 +437,26 @@ impl Manifest {
         self.models.iter().find(|m| m.id == id)
     }
 
+    pub fn runtime(&self, server: UnriddenServer) -> &Runtime {
+        match server {
+            UnriddenServer::Linked => &self.linked,
+            UnriddenServer::Python => &self.python.runtime,
+        }
+    }
+
     pub fn pinned() -> Manifest {
-        let version = &RELEASE.version;
-        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{version}");
-        let worker = |pin: &WorkerPin| {
-            let (platform, flavor) = (&pin.platform, pin.flavor);
-            let name = format!("unridden-worker-{version}-{platform}-{}.tar.gz", flavor.as_str());
-            let cuda = matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13);
-            let license = if cuda { CUDA_WORKER_LICENSE } else { WORKER_LICENSE };
-            Worker {
-                platform: platform.clone(),
-                flavor,
-                artifact: Artifact::new(
-                    &format!("worker-{}", flavor.as_str()),
-                    &format!("{release}/{name}"),
-                    pin.archive.size,
-                    &pin.archive.sha256,
-                    license,
-                ),
-                manifest_sha256: Some(pin.manifest_sha256.clone()),
-            }
-        };
         let gguf =
             |repo: &str, revision: &str, file: &str| format!("https://huggingface.co/{repo}/resolve/{revision}/{file}");
         Manifest {
-            runtime: Runtime {
-                version: version.clone(),
+            linked: Runtime {
+                version: RELEASE.version.clone(),
                 commit: RELEASE.commit.clone(),
-                python: "3.12".into(),
                 glibc: Some((2, 39)),
                 macos: Some((14, 0)),
                 cuda_archs: vec![(8, 0), (8, 6), (8, 9), (9, 0), (12, 0)],
-                source: Artifact::new(
-                    "source",
-                    &format!("{release}/sidepull-source-{version}.tar.gz"),
-                    RELEASE.source.size,
-                    &RELEASE.source.sha256,
-                    "Apache-2.0",
-                ),
-                uv: vec![
-                    (
-                        LINUX_X64.into(),
-                        Artifact::new(
-                            "uv",
-                            &format!("{UV_RELEASE}/uv-x86_64-unknown-linux-gnu.tar.gz"),
-                            17_316_400,
-                            "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
-                            "MIT OR Apache-2.0",
-                        ),
-                    ),
-                    (
-                        MACOS_ARM64.into(),
-                        Artifact::new(
-                            "uv",
-                            &format!("{UV_RELEASE}/uv-aarch64-apple-darwin.tar.gz"),
-                            14_775_736,
-                            "9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5",
-                            "MIT OR Apache-2.0",
-                        ),
-                    ),
-                ],
-                workers: RELEASE.workers.iter().map(worker).collect(),
+                workers: RELEASE.workers(),
             },
+            python: PythonRuntime::pinned(),
             models: vec![
                 Model {
                     id: "e4b".into(),
@@ -474,18 +542,20 @@ mod tests {
     #[test]
     fn every_pin_is_https_with_a_sha256_and_a_license() {
         let m = Manifest::pinned();
-        let mut all: Vec<&Artifact> = vec![&m.runtime.source];
-        all.extend(m.runtime.uv.iter().map(|(_, a)| a));
-        all.extend(m.runtime.workers.iter().map(|w| &w.artifact));
+        let mut all: Vec<&Artifact> = vec![&m.python.source];
+        all.extend(m.python.uv.iter().map(|(_, a)| a));
+        all.extend([&m.linked, &m.python.runtime].iter().flat_map(|r| &r.workers).map(|w| &w.artifact));
         all.extend(m.models.iter().flat_map(|m| &m.quants).flat_map(|q| q.files().map(|(_, a)| a)));
         for a in all {
             assert!(a.url.starts_with("https://"), "{}", a.id);
             assert!(a.sha256.len() == 64 && a.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{}", a.id);
             assert!(a.size > 0 && !a.license.is_empty(), "{}", a.id);
         }
-        assert!(m.runtime.publishes(LINUX_X64));
-        assert!(m.runtime.publishes(MACOS_ARM64));
-        assert!(!m.runtime.publishes(MACOS_X64));
+        for server in [UnriddenServer::Linked, UnriddenServer::Python] {
+            assert!(m.runtime(server).publishes(LINUX_X64));
+            assert!(m.runtime(server).publishes(MACOS_ARM64));
+            assert!(!m.runtime(server).publishes(MACOS_X64));
+        }
         assert!(m.refused.iter().any(|(p, why)| p == MACOS_X64 && why.contains("Rosetta")));
         for model in &m.models {
             assert!(!model.api_model.is_empty(), "{}", model.id);
@@ -518,23 +588,60 @@ mod tests {
     #[test]
     fn every_platform_pins_the_same_unridden_release() {
         let m = Manifest::pinned();
-        let version = &m.runtime.version;
-        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{version}");
-        let names = ["linux-x64-cpu", "linux-x64-cuda12", "linux-x64-cuda13", "macos-arm64-metal"];
-        assert_eq!(m.runtime.workers.len(), names.len());
-        for (worker, name) in m.runtime.workers.iter().zip(names) {
-            assert_eq!(worker.artifact.url, format!("{release}/unridden-worker-{version}-{name}.tar.gz"));
-            assert!(worker.artifact.size > 0);
-            let manifest = worker.manifest_sha256.as_deref().unwrap();
-            assert!(manifest.len() == 64 && manifest.bytes().all(|c| c.is_ascii_hexdigit()));
-        }
-        assert_eq!(m.runtime.source.url, format!("{release}/sidepull-source-{version}.tar.gz"));
-        let pin = format!("git+https://github.com/OttoOps/sidepull?tag=v{version}#{}", m.runtime.commit);
+        let version = &m.linked.version;
+        published_whole(&m, UnriddenServer::Linked);
+        let pin = format!("git+https://github.com/OttoOps/sidepull?tag=v{version}#{}", m.linked.commit);
         for lock in [include_str!("../Cargo.lock"), include_str!("../fuzz/Cargo.lock")] {
             assert!(lock.contains(&pin), "Sidepull must be linked to the same commit as the workers");
         }
-        assert!(m.runtime.uv(MACOS_ARM64).unwrap().url.ends_with("uv-aarch64-apple-darwin.tar.gz"));
-        assert_eq!(m.runtime.worker(LINUX_X64, Flavor::Metal), None);
+        assert_eq!(m.linked.worker(LINUX_X64, Flavor::Metal), None);
+    }
+
+    fn published_whole(m: &Manifest, server: UnriddenServer) {
+        let runtime = m.runtime(server);
+        let version = &runtime.version;
+        let release = format!("https://github.com/OttoOps/sidepull/releases/download/v{version}");
+        let names = ["linux-x64-cpu", "linux-x64-cuda12", "linux-x64-cuda13", "macos-arm64-metal"];
+        assert_eq!(runtime.workers.len(), names.len());
+        for (worker, name) in runtime.workers.iter().zip(names) {
+            assert_eq!(worker.artifact.url, format!("{release}/unridden-worker-{version}-{name}.tar.gz"));
+            let manifest = worker.manifest_sha256.as_deref().expect("every compiled worker checks its build.json");
+            assert!(manifest.len() == 64 && manifest.bytes().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert_eq!(source(server).url, format!("{release}/sidepull-source-{version}.tar.gz"));
+    }
+
+    #[test]
+    fn the_python_server_keeps_its_own_whole_release() {
+        let m = Manifest::pinned();
+        published_whole(&m, UnriddenServer::Python);
+        let python = &m.python;
+        assert_eq!(
+            (python.runtime.version.as_str(), python.runtime.commit.as_str()),
+            ("0.6.1", "ce153f2d0e31637f65389f45e92e6204b3265935")
+        );
+        assert_eq!((python.python.as_str(), &python.source), ("3.12", &source(UnriddenServer::Python)));
+        for worker in &python.runtime.workers {
+            assert!(python.uv(&worker.platform).is_some(), "{}: no uv to build Python with", worker.platform);
+        }
+        let uv = "https://github.com/astral-sh/uv/releases/download/0.13.13";
+        assert_eq!(python.uv(LINUX_X64).unwrap().url, format!("{uv}/uv-x86_64-unknown-linux-gnu.tar.gz"));
+        assert_eq!(python.uv(MACOS_ARM64).unwrap().url, format!("{uv}/uv-aarch64-apple-darwin.tar.gz"));
+    }
+
+    #[test]
+    fn both_servers_pin_the_same_files_while_they_share_a_release() {
+        let m = Manifest::pinned();
+        if m.linked.version != m.python.runtime.version {
+            return;
+        }
+        assert_eq!(m.linked.commit, m.python.runtime.commit);
+        assert_eq!(checksums_digest(UnriddenServer::Linked), checksums_digest(UnriddenServer::Python));
+        assert_eq!(source(UnriddenServer::Linked), source(UnriddenServer::Python));
+        let files = |r: &Runtime| -> Vec<(String, Option<String>)> {
+            r.workers.iter().map(|w| (w.artifact.sha256.clone(), w.manifest_sha256.clone())).collect()
+        };
+        assert_eq!(files(&m.linked), files(&m.python.runtime));
     }
 
     #[test]

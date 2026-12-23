@@ -659,6 +659,13 @@ impl RuntimeArtifacts {
             RuntimeArtifacts::Python(all) => vec![all.0.clone(), all.1.clone(), all.2.clone()],
         }
     }
+
+    fn server(&self) -> UnriddenServer {
+        match self {
+            RuntimeArtifacts::Linked { .. } => UnriddenServer::Linked,
+            RuntimeArtifacts::Python(_) => UnriddenServer::Python,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -812,8 +819,12 @@ impl Manager {
         self.host.gpus().await
     }
 
-    pub(crate) fn cuda_archs(&self) -> &[(u32, u32)] {
-        &self.manifest.runtime.cuda_archs
+    pub(crate) fn cuda_archs(&self, server: UnriddenServer) -> &[(u32, u32)] {
+        &self.manifest.runtime(server).cuda_archs
+    }
+
+    pub(crate) fn required_version(&self) -> &str {
+        &self.manifest.runtime(self.effective_server()).version
     }
 
     fn current(&self) -> Option<Arc<Job>> {
@@ -901,12 +912,12 @@ impl Manager {
         Ok(None)
     }
 
-    fn flavor(&self, probe: &Probe) -> Flavor {
+    fn flavor(&self, probe: &Probe, server: UnriddenServer) -> Flavor {
         if probe.platform == MACOS_ARM64 {
             return Flavor::Metal;
         }
         match probe.compute {
-            Some(cc) if self.manifest.runtime.cuda_archs.contains(&cc) => Flavor::for_driver(probe.driver),
+            Some(cc) if self.cuda_archs(server).contains(&cc) => Flavor::for_driver(probe.driver),
             _ => Flavor::Cpu,
         }
     }
@@ -916,6 +927,7 @@ impl Manager {
         probe: &mut Probe,
         device: &str,
         installed: Option<Flavor>,
+        server: UnriddenServer,
     ) -> Result<HardwareCapabilities, String> {
         if probe.platform == LINUX_X64 && device != "cpu" {
             let flavor = Flavor::for_driver(probe.driver);
@@ -923,12 +935,12 @@ impl Manager {
                 && device != "auto"
                 && let Some(cuda @ (Flavor::Cuda12 | Flavor::Cuda13)) = installed
             {
-                self.capabilities(cuda, device).await?;
+                self.capabilities(cuda, device, server).await?;
                 return Err(format!(
                     "decisions.unridden.device is {device:?}, but inspan could not confirm a compatible NVIDIA driver"
                 ));
             }
-            let caps = match self.capabilities(flavor, device).await {
+            let caps = match self.capabilities(flavor, device, server).await {
                 Ok(caps) => caps,
                 Err(_) if device == "auto" => HardwareCapabilities::cpu(),
                 Err(why) => return Err(why),
@@ -936,18 +948,23 @@ impl Manager {
             probe.compute = caps.cuda_compute;
             return Ok(caps);
         }
-        self.capabilities(self.flavor(probe), device).await
+        self.capabilities(self.flavor(probe, server), device, server).await
     }
 
     /// What the device a worker of `flavor` would run on can do, picked the way a launch picks it: under the CUDA
     /// worker, the GPU `device` names, or for `auto` the first one nvidia-smi lists, when the worker was built for
     /// it; under the Metal worker, the Apple GPU; otherwise the CPU.
-    async fn capabilities(&self, flavor: Flavor, device: &str) -> Result<HardwareCapabilities, String> {
+    async fn capabilities(
+        &self,
+        flavor: Flavor,
+        device: &str,
+        server: UnriddenServer,
+    ) -> Result<HardwareCapabilities, String> {
         let gpus = match flavor {
             Flavor::Cuda12 | Flavor::Cuda13 => self.host.gpus().await,
             _ => None,
         };
-        pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs).map(|d| d.capabilities())
+        pick_device(flavor, device, gpus.as_deref(), self.cuda_archs(server)).map(|d| d.capabilities())
     }
 
     pub(crate) fn check_worker_driver(
@@ -978,12 +995,12 @@ impl Manager {
         if let Some(flavor) = installed
             && (device == "cpu" || !matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13))
         {
-            return self.capabilities(flavor, device).await;
+            return self.capabilities(flavor, device, server).await;
         }
         let mut probe = self.host.probe(&self.root).await;
         let caps = match installed {
-            Some(flavor) if device == "auto" => self.capabilities(flavor, device).await?,
-            _ => self.install_capabilities(&mut probe, device, installed).await?,
+            Some(flavor) if device == "auto" => self.capabilities(flavor, device, server).await?,
+            _ => self.install_capabilities(&mut probe, device, installed, server).await?,
         };
         Self::check_worker_driver(caps, installed, probe.driver)
     }
@@ -1027,23 +1044,26 @@ impl Manager {
         self.root.join(MODELS).join(file)
     }
 
+    /// Whether `rt` was built from the pins `server` runs on. Both servers share a runtime only while their pins name
+    /// the same Sidepull release.
+    fn pinned_for(&self, rt: &RuntimeRecord, server: UnriddenServer) -> bool {
+        let pins = self.manifest.runtime(server);
+        rt.version == pins.version
+            && rt.commit == pins.commit
+            && (server == UnriddenServer::Linked || rt.server == server)
+    }
+
     fn runtime_ready_for(&self, rec: &Record, server: UnriddenServer) -> Option<RuntimeRecord> {
         let rt = rec.runtime.clone()?;
-        let pins = &self.manifest.runtime;
         let dir = self.runtime_dir(&rt.dir);
-        let current = rt.version == pins.version && rt.commit == pins.commit && !dir.join(REJECTED).exists();
-        let worker_ok = WORKER_FILES.iter().all(|f| dir.join(f).is_file());
         let ready = match server {
-            UnriddenServer::Linked => current && worker_runs(&dir),
+            UnriddenServer::Linked => worker_runs(&dir),
             UnriddenServer::Python => {
-                current
-                    && rt.server == UnriddenServer::Python
-                    && rt.source.as_deref() == Some(pins.source.sha256.as_str())
-                    && worker_ok
-                    && PYTHON_FILES.iter().all(|f| dir.join(f).is_file())
+                rt.source.as_deref() == Some(self.manifest.python.source.sha256.as_str())
+                    && WORKER_FILES.iter().chain(&PYTHON_FILES).all(|f| dir.join(f).is_file())
             }
         };
-        ready.then_some(rt)
+        (ready && self.pinned_for(&rt, server) && !dir.join(REJECTED).exists()).then_some(rt)
     }
 
     /// Why the runtime the installed models share failed its file check, until an install replaces it.
@@ -1056,12 +1076,14 @@ impl Manager {
         })
     }
 
-    fn publishes(&self, platform: &str, server: UnriddenServer) -> bool {
-        let pins = &self.manifest.runtime;
-        match server {
-            UnriddenServer::Linked => pins.workers.iter().any(|w| w.platform == platform),
-            UnriddenServer::Python => pins.publishes(platform),
+    /// What `server` needs on `platform` that no pin names.
+    fn missing(&self, platform: &str, server: UnriddenServer) -> Option<String> {
+        let pins = self.manifest.runtime(server);
+        if !pins.publishes(platform) {
+            return Some(format!("Sidepull {} publishes no worker bundle for {platform}", pins.version));
         }
+        (server == UnriddenServer::Python && self.manifest.python.uv(platform).is_none())
+            .then(|| format!("inspan pins no uv for {platform}, which Sidepull {}'s Python server needs", pins.version))
     }
 
     fn file_ready(&self, f: &FileRecord) -> bool {
@@ -1136,20 +1158,21 @@ impl Manager {
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == platform) {
             return Err(why.clone());
         }
-        let pins = &self.manifest.runtime;
-        if !self.publishes(platform, server) {
+        if let Some(missing) = self.missing(platform, server) {
             return Err(format!(
-                "Sidepull {} publishes no worker bundle for {platform}, so the installed runtime can't run on this \
-                 machine, and no hosted model is used in its place",
-                pins.version
+                "{missing}, so the installed runtime can't run on this machine, and no hosted model is used in its place"
             ));
         }
-        let flavors = [Flavor::Cpu, Flavor::Cuda12, Flavor::Cuda13, Flavor::Metal];
-        let worker_matches = flavors.iter().any(|f| pins.worker(platform, *f).is_some_and(|w| w.sha256 == spec.worker));
+        let worker_matches = self
+            .manifest
+            .runtime(server)
+            .workers
+            .iter()
+            .any(|w| w.platform == platform && w.artifact.sha256 == spec.worker);
         let uv_matches = match server {
             UnriddenServer::Linked => true,
             UnriddenServer::Python => {
-                pins.uv(platform).is_some_and(|uv| spec.uv.as_deref() == Some(uv.sha256.as_str()))
+                self.manifest.python.uv(platform).is_some_and(|uv| spec.uv.as_deref() == Some(uv.sha256.as_str()))
             }
         };
         if !(uv_matches && worker_matches) {
@@ -1165,14 +1188,51 @@ impl Manager {
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == probe.platform) {
             return Some(why.clone());
         }
-        let pins = &self.manifest.runtime;
-        if !self.publishes(&probe.platform, server) {
+        self.unsupported(probe, server).map(|why| self.or_other_server(why, probe, server))
+    }
+
+    /// Why no install can build a runtime for `server`: none is `installed`, and its release has no worker of the
+    /// flavor the selected device needs.
+    fn no_worker(&self, installed: Option<Flavor>, probe: &Probe, server: UnriddenServer) -> Option<String> {
+        let pins = self.manifest.runtime(server);
+        let flavor = self.flavor(probe, server);
+        (installed.is_none() && pins.worker(&probe.platform, flavor).is_none()).then(|| {
+            let why = format!(
+                "Sidepull {} publishes no {} worker for {}. Nothing was downloaded.",
+                pins.version,
+                flavor.as_str(),
+                probe.platform
+            );
+            self.or_other_server(why, probe, server)
+        })
+    }
+
+    /// Adds the next step to `why` when the other server of this build runs on this machine.
+    fn or_other_server(&self, why: String, probe: &Probe, server: UnriddenServer) -> String {
+        let other = server.other();
+        let pins = self.manifest.runtime(other);
+        let runs = other.effective() == other
+            && self.unsupported(probe, other).is_none()
+            && pins.worker(&probe.platform, self.flavor(probe, other)).is_some();
+        if !runs {
+            return why;
+        }
+        format!(
+            "{why} The {} server runs here on Sidepull {}. Set decisions.unridden.server to \"{}\" to use it.",
+            other.name(),
+            pins.version,
+            other.as_str()
+        )
+    }
+
+    fn unsupported(&self, probe: &Probe, server: UnriddenServer) -> Option<String> {
+        if let Some(missing) = self.missing(&probe.platform, server) {
             return Some(format!(
-                "Sidepull {} publishes no worker bundle for {}, so inspan cannot install local board decisions on \
-                 this machine. Nothing was downloaded, and no hosted model is used in its place.",
-                pins.version, probe.platform
+                "{missing}, so inspan cannot install local board decisions on this machine. Nothing was downloaded, \
+                 and no hosted model is used in its place."
             ));
         }
+        let pins = self.manifest.runtime(server);
         if probe.platform.starts_with("macos-") {
             return pins.macos.and_then(|need| match probe.macos {
                 Some(have) if have >= need => None,
@@ -1296,34 +1356,19 @@ impl Manager {
     /// The runtime an install must build first: none while the recorded one is current and pinned for this
     /// machine's worker flavor.
     fn runtime_plan(&self, rec: &Record, probe: &Probe, server: UnriddenServer) -> Option<(Flavor, RuntimeArtifacts)> {
-        let flavor = self.flavor(probe);
-        let pins = &self.manifest.runtime;
+        let flavor = self.flavor(probe, server);
+        let worker = self.manifest.runtime(server).worker(&probe.platform, flavor)?;
+        let ready = self.runtime_ready_for(rec, server).filter(|rt| rt.flavor == flavor && rt.worker == worker.sha256);
         match server {
-            UnriddenServer::Linked => match (self.runtime_ready_for(rec, server), pins.worker(&probe.platform, flavor))
-            {
-                (Some(rt), Some(worker)) if rt.flavor == flavor && rt.worker == worker.sha256 => None,
-                (_, Some(worker)) => Some((flavor, RuntimeArtifacts::Linked { worker: worker.clone() })),
-                _ => None,
-            },
+            UnriddenServer::Linked => {
+                ready.is_none().then(|| (flavor, RuntimeArtifacts::Linked { worker: worker.clone() }))
+            }
             UnriddenServer::Python => {
-                match (
-                    self.runtime_ready_for(rec, server),
-                    pins.uv(&probe.platform),
-                    pins.worker(&probe.platform, flavor),
-                ) {
-                    (Some(rt), Some(uv), Some(worker))
-                        if rt.flavor == flavor
-                            && rt.uv.as_deref() == Some(uv.sha256.as_str())
-                            && rt.worker == worker.sha256 =>
-                    {
-                        None
-                    }
-                    (_, Some(uv), Some(worker)) => Some((
-                        flavor,
-                        RuntimeArtifacts::Python(Box::new((pins.source.clone(), uv.clone(), worker.clone()))),
-                    )),
-                    _ => None,
-                }
+                let python = &self.manifest.python;
+                let uv = python.uv(&probe.platform)?;
+                ready.is_none_or(|rt| rt.uv.as_deref() != Some(uv.sha256.as_str())).then(|| {
+                    (flavor, RuntimeArtifacts::Python(Box::new((python.source.clone(), uv.clone(), worker.clone()))))
+                })
             }
         }
     }
@@ -1389,13 +1434,18 @@ impl Manager {
         let server = cfg.effective_server();
         let runtime = self.runtime_ready_for(&rec, server);
         let installed = runtime.as_ref().map(|rt| rt.flavor);
-        let selected = self.install_capabilities(&mut probe, &device, installed).await;
-        let flavor = self.flavor(&probe);
-        let refused = self.refusal(&probe, server).or_else(|| selected.as_ref().err().cloned());
+        let selected = self.install_capabilities(&mut probe, &device, installed, server).await;
+        let flavor = self.flavor(&probe, server);
+        let refused = self
+            .refusal(&probe, server)
+            .or_else(|| selected.as_ref().err().cloned())
+            .or_else(|| self.no_worker(installed, &probe, server));
         let caps = selected.ok();
         let live = match (caps, installed) {
             (Some(c), Some(Flavor::Cuda12 | Flavor::Cuda13)) if c.cuda_compute.is_some() => Some(c),
-            (Some(_), Some(installed)) if installed != flavor => self.capabilities(installed, &device).await.ok(),
+            (Some(_), Some(installed)) if installed != flavor => {
+                self.capabilities(installed, &device, server).await.ok()
+            }
             _ => caps,
         }
         .and_then(|c| Self::check_worker_driver(c, installed, probe.driver).ok());
@@ -1472,8 +1522,8 @@ impl Manager {
             supported: refused.is_none(),
             refused,
             folder: self.root.to_string_lossy().into_owned(),
-            version: self.manifest.runtime.version.clone(),
-            flavor: self.publishes(&probe.platform, server).then_some(flavor),
+            version: self.manifest.runtime(server).version.clone(),
+            flavor: self.missing(&probe.platform, server).is_none().then_some(flavor),
             free: probe.free,
             memory: probe.memory,
             runtime: runtime.map(|rt| UnriddenRuntime { version: rt.version, flavor: rt.flavor }),
@@ -1526,10 +1576,15 @@ impl Manager {
             )));
         };
         let rec = self.load_record()?;
+        let usable = if reuse { rec.clone() } else { Record { runtime: None, ..rec.clone() } };
+        let installed = self.runtime_ready_for(&usable, server).map(|rt| rt.flavor);
         let caps = self
-            .install_capabilities(&mut probe, &cfg.device, self.runtime_ready_for(&rec, server).map(|rt| rt.flavor))
+            .install_capabilities(&mut probe, &cfg.device, installed, server)
             .await
             .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
+        if let Some(why) = self.no_worker(installed, &probe, server) {
+            return Err(Refused::Unsupported(why));
+        }
         let quant = match asked {
             Some(q) => q,
             None => {
@@ -1568,11 +1623,7 @@ impl Manager {
                 )));
             }
         }
-        let plan = if reuse {
-            self.plan(&rec, pin, &quant, &probe, server)
-        } else {
-            self.plan(&Record { runtime: None, ..rec.clone() }, pin, &quant, &probe, server)
-        };
+        let plan = self.plan(&usable, pin, &quant, &probe, server);
         let need = self.room(&plan);
         if need > free {
             return Err(Refused::NoSpace(format!(
@@ -1964,7 +2015,8 @@ impl Manager {
         archives: &RuntimeArtifacts,
         files: &BTreeMap<String, PathBuf>,
     ) -> Result<(String, RuntimeRecord), Stop> {
-        let pins = &self.manifest.runtime;
+        let server = archives.server();
+        let pins = self.manifest.runtime(server);
         let id = job.view().id;
         let name = format!("{}-{}-{id}", pins.version, flavor.as_str());
         let dir = self.runtime_dir(&name);
@@ -1973,11 +2025,11 @@ impl Manager {
             let _ = tokio::fs::remove_dir_all(&dir).await;
         }
         built?;
-        let (server, source, uv, worker) = match archives {
-            RuntimeArtifacts::Linked { worker } => (UnriddenServer::Linked, None, None, worker.sha256.clone()),
+        let (source, uv, worker) = match archives {
+            RuntimeArtifacts::Linked { worker } => (None, None, worker.sha256.clone()),
             RuntimeArtifacts::Python(all) => {
                 let (source, uv, worker) = all.as_ref();
-                (UnriddenServer::Python, Some(source.sha256.clone()), Some(uv.sha256.clone()), worker.sha256.clone())
+                (Some(source.sha256.clone()), Some(uv.sha256.clone()), worker.sha256.clone())
             }
         };
         Ok((
@@ -2057,7 +2109,7 @@ impl Manager {
         std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
         let mut cmd = tokio::process::Command::new(dir.join("uv").join("uv"));
         cmd.args(["sync", "--frozen", "--no-dev", "--no-install-project", "--no-build", "--python"])
-            .arg(&self.manifest.runtime.python)
+            .arg(&self.manifest.python.python)
             .arg("--directory")
             .arg(dir.join("source"))
             .env_clear();
@@ -2306,14 +2358,14 @@ impl Manager {
                     && matches!(rec.runtime.as_ref().map(|r| r.flavor), Some(Flavor::Cuda12 | Flavor::Cuda13)) =>
             {
                 let mut probe = self.host.probe(&self.root).await;
-                let caps =
-                    self.install_capabilities(&mut probe, device, rec.runtime.as_ref().map(|rt| rt.flavor)).await?;
+                let installed = rec.runtime.as_ref().map(|rt| rt.flavor);
+                let caps = self.install_capabilities(&mut probe, device, installed, server).await?;
                 if caps.cuda_compute.is_some() {
                     return Err("CUDA is available again. Retry the install to use the GPU.".into());
                 }
                 caps
             }
-            Some((flavor, _)) => self.capabilities(*flavor, device).await?,
+            Some((flavor, _)) => self.capabilities(*flavor, device, server).await?,
             None => self.live_capabilities(rec, device, server).await?,
         };
         match Self::hardware_refusal(&plan.model, &plan.quant, caps) {
@@ -3030,30 +3082,25 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    #[ignore = "downloads the pinned runtime source from GitHub"]
-    async fn the_pinned_runtime_source_downloads_and_matches_its_digest() {
+    async fn downloads_whole(pin: &Artifact) {
         let dir = tempfile::tempdir().unwrap();
-        let source = Manifest::pinned().runtime.source;
-        let done = match Manager::new(dir.path().to_path_buf()).fetch(&Job::quiet(), &source, 0).await {
+        let done = match Manager::new(dir.path().to_path_buf()).fetch(&Job::quiet(), pin, 0).await {
             Ok(done) => done,
             Err(Stop::Failed(e)) => panic!("{e:#}"),
             Err(Stop::Cancelled) => panic!("cancelled"),
         };
-        assert_eq!(std::fs::metadata(&done).unwrap().len(), source.size);
-        assert_eq!(hex(&Sha256::digest(std::fs::read(&done).unwrap())), source.sha256);
+        assert_eq!(std::fs::metadata(&done).unwrap().len(), pin.size);
+        assert_eq!(hex(&Sha256::digest(std::fs::read(&done).unwrap())), pin.sha256);
     }
 
-    #[tokio::test]
-    #[ignore = "downloads the pinned release's SHA256SUMS from GitHub"]
-    async fn every_pinned_worker_matches_the_release_checksums() {
-        let release_sums = crate::unridden_pins::checksums_digest();
-        let workers = Manifest::pinned().runtime.workers;
+    async fn matches_release_checksums(server: UnriddenServer) {
+        let workers = Manifest::pinned().runtime(server).workers.clone();
         let release = workers[0].artifact.url.rsplit_once('/').unwrap().0;
         assert!(workers.iter().all(|w| w.artifact.url.rsplit_once('/').unwrap().0 == release));
         let sums = client().get(format!("{release}/SHA256SUMS")).send().await.unwrap().error_for_status().unwrap();
         let sums = sums.bytes().await.unwrap();
-        assert_eq!(hex(&Sha256::digest(&sums)), release_sums, "the release's SHA256SUMS changed");
+        let expected = crate::unridden_pins::checksums_digest(server);
+        assert_eq!(hex(&Sha256::digest(&sums)), expected, "the release's SHA256SUMS changed");
         let listed: BTreeMap<&str, &str> = std::str::from_utf8(&sums)
             .unwrap()
             .lines()
@@ -3064,5 +3111,32 @@ mod tests {
             let name = w.artifact.url.rsplit('/').next().unwrap();
             assert_eq!(listed.get(name).copied(), Some(w.artifact.sha256.as_str()), "{name}");
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads the pinned runtime source from GitHub"]
+    async fn the_pinned_runtime_source_downloads_and_matches_its_digest() {
+        downloads_whole(&crate::unridden_pins::source(UnriddenServer::Linked)).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads the Python server's pinned source and uv from GitHub"]
+    async fn the_python_servers_source_and_uv_download_and_match_their_digests() {
+        let python = Manifest::pinned().python;
+        for pin in std::iter::once(&python.source).chain(python.uv.iter().map(|(_, a)| a)) {
+            downloads_whole(pin).await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads the pinned release's SHA256SUMS from GitHub"]
+    async fn every_pinned_worker_matches_the_release_checksums() {
+        matches_release_checksums(UnriddenServer::Linked).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads the Python server's release SHA256SUMS from GitHub"]
+    async fn the_python_servers_workers_match_their_release_checksums() {
+        matches_release_checksums(UnriddenServer::Python).await;
     }
 }

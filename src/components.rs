@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::{sleep, timeout};
 
 use crate::release::{self, Checked, Version};
+use crate::unridden_run::UnriddenServer;
 use crate::wf::Wf;
 
 pub(crate) mod drawbar;
@@ -159,17 +160,19 @@ impl Component {
         }
     }
 
-    fn pair(&mut self, required: &str, rejected: bool) {
-        let reason = if rejected || self.installed.as_ref().is_some_and(|v| v != required) {
-            "Local needs repair. Open Decisions & provider to restore the worker required by Inspan."
+    fn pair(&mut self, required: &str, server: UnriddenServer, rejected: bool) {
+        let newer = self.latest.as_deref().and_then(Version::parse) > Version::parse(required);
+        self.reason = Some(if rejected || self.installed.as_deref().is_some_and(|v| v != required) {
+            "Local needs repair. Open Decisions & provider to restore the worker required by Inspan.".into()
         } else if self.action != ComponentAction::Paired {
             return;
-        } else if self.latest.as_deref().and_then(Version::parse) > Version::parse(required) {
-            "Waiting for a compatible Inspan release. The worker updates with Inspan."
+        } else if newer && server == UnriddenServer::Python {
+            format!("The Python server stays on Sidepull {required}. Newer releases are for the linked server.")
+        } else if newer {
+            "Waiting for a compatible Inspan release. The worker updates with Inspan.".into()
         } else {
-            "The worker version is selected by Inspan. Manage local models in Decisions & provider."
-        };
-        self.reason = Some(reason.into());
+            "The worker version is selected by Inspan. Manage local models in Decisions & provider.".into()
+        });
     }
 
     fn block(&mut self, reason: &str) {
@@ -320,14 +323,16 @@ impl Wf {
             }
         }
         let local = self.unridden();
-        let required = crate::unridden_pins::Manifest::pinned().runtime.version;
+        let server = config.decisions.unridden.effective_server();
+        let required = local.as_ref().map_or_else(
+            || crate::unridden_pins::Manifest::pinned().runtime(server).version.clone(),
+            |m| m.required_version().to_owned(),
+        );
         let installed = local.as_ref().and_then(|m| m.recorded_version());
         let mut worker = make(ComponentId::Sidepull, installed);
         worker.required = Some(required.clone());
-        if local.as_ref().is_some_and(|m| m.owns_ready_worker()) {
-            worker.running = Some(required.clone());
-        }
-        worker.pair(&required, local.as_ref().is_some_and(|m| m.rejection().is_some()));
+        worker.running = local.as_ref().and_then(|m| m.running_version());
+        worker.pair(&required, server, local.as_ref().is_some_and(|m| m.rejection().is_some()));
         if let Some(manager) = &local
             && manager.checking_pair()
         {
@@ -408,17 +413,33 @@ mod tests {
         for case in 0..4 {
             for (required, rejected) in [("0.6.1", true), ("0.7.0", false)] {
                 let mut broken = worker(case);
-                broken.pair(required, rejected);
+                broken.pair(required, UnriddenServer::Linked, rejected);
                 assert!(broken.reason.is_some_and(|r| r.starts_with("Local needs repair.")));
                 assert_eq!(broken.error, worker(case).error);
             }
             let mut sound = worker(case);
-            sound.pair("0.6.1", false);
+            sound.pair("0.6.1", UnriddenServer::Linked, false);
             if case == 0 {
                 assert!(sound.reason.is_some_and(|r| r.starts_with("The worker version is selected")));
             } else {
                 assert_eq!(sound.reason, worker(case).reason);
             }
         }
+    }
+
+    #[test]
+    fn a_newer_worker_waits_for_inspan_only_on_the_linked_server() {
+        let reason = |installed: &str, required: &str, server| {
+            let mut check = Discovery::default();
+            check.record(Version::parse("0.10.3").as_ref());
+            let mut worker = Component::from_check(ComponentId::Sidepull, check, true, Version::parse(installed));
+            worker.pair(required, server, false);
+            worker.reason.unwrap()
+        };
+        let (linked, python) = (UnriddenServer::Linked, UnriddenServer::Python);
+        assert!(reason("0.6.1", "0.6.1", linked).starts_with("Waiting for a compatible Inspan release."));
+        assert!(reason("0.6.1", "0.6.1", python).starts_with("The Python server stays on Sidepull 0.6.1."));
+        assert!(reason("0.10.3", "0.10.3", linked).starts_with("The worker version is selected by Inspan."));
+        assert!(reason("0.6.1", "0.10.3", linked).starts_with("Local needs repair."));
     }
 }

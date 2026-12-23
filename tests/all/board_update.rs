@@ -531,7 +531,9 @@ async fn component_checks_obey_consent_and_do_not_start_updates() {
     assert_eq!(view["checksEnabled"], false);
     assert_eq!(view["components"].as_array().unwrap().len(), 3);
     assert_eq!(view["components"][0]["installed"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(view["components"][1]["required"], inspan::unridden_pins::Manifest::pinned().runtime.version);
+    let pins = inspan::unridden_pins::Manifest::pinned();
+    let server = inspan::unridden_run::UnriddenRunConfig::default().effective_server();
+    assert_eq!(view["components"][1]["required"], pins.runtime(server).version);
     for item in view["components"].as_array().unwrap() {
         assert!(item["latest"].is_null());
         assert_eq!(item["action"], "unavailable");

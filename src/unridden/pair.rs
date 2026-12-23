@@ -90,10 +90,10 @@ async fn hash(path: &Path) -> Result<String> {
 }
 
 impl Manager {
-    /// How the worker's files differ from the ones Inspan pins, or `None` when they match. A file that can't be read
-    /// is an error, since it may still be the right one.
-    async fn worker_mismatch(&self, runtime: &Path, archive: &str) -> Result<Option<String>> {
-        let pins = &self.manifest.runtime;
+    /// How the worker's files differ from the ones Inspan pins for `server`, or `None` when they match. A file that
+    /// can't be read is an error, since it may still be the right one.
+    async fn worker_mismatch(&self, server: UnriddenServer, runtime: &Path, archive: &str) -> Result<Option<String>> {
+        let pins = self.manifest.runtime(server);
         let worker = pins.workers.iter().find(|w| w.artifact.sha256 == archive).context("unrecognized archive")?;
         let Some(expected) = &worker.manifest_sha256 else { return Ok(None) };
         let differs = |what: &str| Ok(Some(format!("the worker's {what} does not match Sidepull {}", pins.version)));
@@ -115,8 +115,8 @@ impl Manager {
 
     /// Checks the worker's files and, when they differ from the pinned ones, marks the runtime as rejected so the
     /// next install builds another.
-    pub(crate) async fn verify_worker(&self, runtime: &Path, archive: &str) -> Result<()> {
-        let checked = self.worker_mismatch(runtime, archive).await;
+    pub(crate) async fn verify_worker(&self, server: UnriddenServer, runtime: &Path, archive: &str) -> Result<()> {
+        let checked = self.worker_mismatch(server, runtime, archive).await;
         let Some(why) = checked.context("could not check the Sidepull worker's files. Start Local again to retry")?
         else {
             return Ok(());
@@ -185,7 +185,7 @@ impl Manager {
             self.checked_plan(pin, Some(quant.clone()), u64::MAX, true).await.map_err(|e| anyhow!("{e}"))?;
         if plan.runtime.is_none()
             && let Some(rt) = self.runtime_ready_for(&original, plan.server)
-            && let Some(why) = self.worker_mismatch(&self.runtime_dir(&rt.dir), &rt.worker).await?
+            && let Some(why) = self.worker_mismatch(plan.server, &self.runtime_dir(&rt.dir), &rt.worker).await?
         {
             tracing::warn!("staging another Sidepull runtime: {why}");
             (plan, checked) =
@@ -194,7 +194,9 @@ impl Manager {
         ensure!(original == checked && !plan.fetch_model, "the selected model changed during staging");
         let replacement = self.stage_runtime(&plan, &original).await?;
         let staged = async {
-            if let Some(why) = self.worker_mismatch(&self.runtime_dir(&replacement.dir), &replacement.worker).await? {
+            if let Some(why) =
+                self.worker_mismatch(plan.server, &self.runtime_dir(&replacement.dir), &replacement.worker).await?
+            {
                 bail!(why);
             }
             self.check_install(&plan, &original, &cfg.device, cfg.effective_server())
@@ -238,10 +240,10 @@ impl Manager {
         let rt = self.runtime_ready_for(&next, server).context("the staged Sidepull runtime is incomplete")?;
         let platform = self.host.probe(&self.root).await.platform;
         ensure!(
-            self.manifest.runtime.worker(&platform, rt.flavor).is_some_and(|a| a.sha256 == rt.worker),
+            self.manifest.runtime(server).worker(&platform, rt.flavor).is_some_and(|a| a.sha256 == rt.worker),
             "the staged worker does not match this platform"
         );
-        self.verify_worker(&self.runtime_dir(&rt.dir), &rt.worker).await?;
+        self.verify_worker(server, &self.runtime_dir(&rt.dir), &rt.worker).await?;
         let pin = next.active.as_deref().and_then(|id| self.manifest.model(id)).context("missing active model")?;
         ensure!(self.model_ready(&next, pin), "weights changed after staging");
         pair.phase = if pair.active { Phase::Testing } else { Phase::Deferred };
@@ -356,7 +358,7 @@ impl Manager {
     }
 
     pub(crate) fn built_for(&self, server: UnriddenServer) -> bool {
-        server == UnriddenServer::Linked || self.read_record().runtime.is_some_and(|rt| rt.server == server)
+        self.read_record().runtime.map_or(server == UnriddenServer::Linked, |rt| self.pinned_for(&rt, server))
     }
 
     pub(crate) async fn postpone_pair(&self) {

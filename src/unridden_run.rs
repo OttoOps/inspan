@@ -50,6 +50,20 @@ impl UnriddenServer {
         }
     }
 
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            UnriddenServer::Linked => "linked",
+            UnriddenServer::Python => "Python",
+        }
+    }
+
+    pub(crate) const fn other(self) -> Self {
+        match self {
+            UnriddenServer::Linked => UnriddenServer::Python,
+            UnriddenServer::Python => UnriddenServer::Linked,
+        }
+    }
+
     pub const fn linked_available() -> bool {
         cfg!(all(unix, feature = "unridden"))
     }
@@ -584,6 +598,7 @@ struct Process {
     glancing: Arc<AtomicBool>,
     prepared: Option<PreparedActivity>,
     worker: String,
+    version: String,
     server: UnriddenServer,
     stop: watch::Sender<bool>,
     exit: watch::Sender<Option<String>>,
@@ -828,6 +843,13 @@ impl Manager {
         matches!(self.runtime().snapshot(), (Phase::Ready, Some(_)))
     }
 
+    pub(crate) fn running_version(&self) -> Option<String> {
+        match self.runtime().snapshot() {
+            (Phase::Ready, Some(p)) => Some(p.version.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) async fn prepare_activity(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> bool {
         match self.runtime().snapshot() {
             (Phase::Idle | Phase::Contended, _) => detach(self.clone().start_if_idle(cfg.clone())).await,
@@ -1015,12 +1037,12 @@ impl Manager {
             Ok(probe) => probe,
             Err(why) => return Spawned::Refused(why),
         };
-        if let Err(why) = self.verify_worker(&spec.runtime, &spec.worker).await {
+        if let Err(why) = self.verify_worker(server, &spec.runtime, &spec.worker).await {
             return Spawned::Refused(format!("{why:#}"));
         }
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
         let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
-        let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
+        let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs(server)) {
             Ok(d) => d,
             Err(why) => return Spawned::Refused(why),
         };
@@ -1101,6 +1123,7 @@ impl Manager {
             serving: Arc::default(),
             glancing: Arc::default(),
             worker: spec.worker.clone(),
+            version: spec.installed.version.clone(),
             server: spec.server,
             prepared,
             stop: watch::channel(false).0,
