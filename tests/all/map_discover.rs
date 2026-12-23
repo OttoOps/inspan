@@ -7,6 +7,7 @@ use crate::map_run::{
 };
 use inspan::app::ToolOutput;
 use inspan::board::BOARD;
+use inspan::fake::{Gate, Rule};
 use inspan::store::JiraRequest;
 use serde_json::{Value, json};
 
@@ -253,13 +254,19 @@ async fn a_refused_failed_or_partial_answer_blocks_the_start_until_a_retry_reads
     answer_key(&h, false, b, json!({ "issue": issues[b], "truncated": ["description"] })).await;
     let cut = discover(&h).await;
     assert_eq!((&cut["status"], parts(&cut, "failed")), (&json!("incomplete"), candidates(&[b])), "{cut:#}");
+    assert_eq!(cut["membershipConfirmed"], true, "{b} still names the map as its parent: {cut:#}");
+    assert!(cut["next"].as_str().unwrap().contains("holds each one"), "{cut:#}");
+    let held = preview(&h, &map_url()).await;
+    assert_eq!((keys(&held["skipped"]), &held["skipped"][0]["reason"]), (vec![b], &json!("unread")));
     retry(&h).await;
     answer_key(&h, false, b, json!({ "issue": issues[b] })).await;
     assert_eq!(discover(&h).await["status"], "complete");
     assert_eq!(retry(&h).await["status"], "complete", "a retry asks for nothing that was read in full");
     assert!(open(&h).is_empty());
     assert_started_nothing(&h);
-    assert_eq!(keys(&preview(&h, &map_url()).await["start"]), [a]);
+    let full = preview(&h, &map_url()).await;
+    assert_eq!((keys(&full["start"]), keys(&full["wait"])), (vec![a], vec![b]), "{full:#}");
+    assert_eq!(held["membership"], full["membership"], "the held child was already a member");
 }
 
 #[tokio::test]
@@ -337,6 +344,86 @@ async fn a_restart_mid_discovery_keeps_its_requests_and_never_launches_a_child_t
     let again = result(&start(&h, &map_url(), &p["membership"]).await);
     assert_eq!(again["reused"], true, "{again:#}");
     assert_eq!((launched(&h), runs(&h).len()), (vec![a.to_string()], 1));
+
+    h.clock.advance_minutes(6);
+    let unlisted = Issues::from([(MAP, map_issue(&[a])), (a, issues[a].clone()), (b, issues[b].clone())]);
+    let mut whole = vec![part("map", MAP), part("backlinks", MAP)];
+    whole.extend(candidates(&[a, b]));
+    assert_eq!(parts(&discovered(&h, &unlisted, &[]).await, "read"), whole, "the run's own children are read too");
+}
+
+#[tokio::test]
+async fn a_failed_refresh_of_the_map_serves_the_older_answer_and_keeps_the_start_unavailable() {
+    let h = connector_only();
+    map_ticket(&h, "running").await;
+    let a = "PROJ-2";
+    let issues = Issues::from([(MAP, map_issue(&[a])), (a, child_issue(a, &[]))]);
+    assert_eq!(discovered(&h, &issues, &[]).await["status"], "complete");
+    let approved = preview(&h, &map_url()).await["membership"].clone();
+
+    h.clock.advance_minutes(6);
+    assert_eq!(discover(&h).await["asked"].as_array().unwrap().len(), 3);
+    answer_key(&h, false, MAP, json!({ "error": "failed" })).await;
+    answer_found(&h, &issues, None, &[], true).await;
+    let old = discover(&h).await;
+    assert_eq!((&old["status"], &old["membershipConfirmed"]), (&json!("incomplete"), &json!(false)), "{old:#}");
+    assert_eq!((parts(&old, "failed"), &old["failed"][0]["verdict"]), (vec![part("map", MAP)], &json!("stale")));
+    let early = start(&h, &map_url(), &approved).await;
+    assert!(err_text(&early).contains("was not read in full"), "{}", early.text);
+    assert_started_nothing(&h);
+
+    assert_eq!(parts(&retry(&h).await, "asked"), [part("map", MAP)]);
+    assert_eq!(discovered(&h, &issues, &[]).await["status"], "complete");
+    result(&start(&h, &map_url(), &approved).await);
+    assert_eq!(launched(&h), [a]);
+}
+
+#[tokio::test]
+async fn a_discovery_that_fails_after_its_caller_left_puts_no_card_on_the_board() {
+    let h = connector_only();
+    map_ticket(&h, "idle").await;
+    let a = "PROJ-2";
+    ticket(&h, "mcp:a", "idle", json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a })).await;
+    h.app.wf.read_jira_for(a, Some("mcp:a".into())).await.unwrap();
+    let request = open(&h).remove(0).id;
+    h.app.store.jira_answer_apply(&request, i64::MAX, "not an answer", 256).unwrap();
+    discover(&h).await;
+    answer_key(&h, false, MAP, json!({ "issue": map_issue(&[a]) })).await;
+
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").gate(&gate));
+    tokio::select! {
+        _ = h.wf(THREAD, "flow.discover", json!({ "epic": map_url() })) => panic!("the search's wake was not held"),
+        _ = gate.arrived() => {}
+    }
+    gate.release();
+    h.wf_err(THREAD, "flow.discover", json!({ "epic": map_url() })).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_started_nothing(&h);
+}
+
+#[tokio::test]
+async fn a_request_another_thread_answers_during_a_discovery_is_not_left_waiting() {
+    let h = connector_only();
+    map_ticket(&h, "idle").await;
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    ticket(&h, "mcp:a", "idle", json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a })).await;
+    h.app.wf.read_jira_for(a, Some("mcp:a".into())).await.unwrap();
+    let issues = Issues::from([(MAP, map_issue(&[a])), (a, child_issue(a, &[])), (b, child_issue(b, &[]))]);
+    discover(&h).await;
+    answer_key(&h, false, MAP, json!({ "issue": issues[MAP] })).await;
+    discover(&h).await;
+    answer_found(&h, &issues, Some(&[]), &[b], true).await;
+
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").gate(&gate));
+    let (found, ()) = tokio::join!(discover(&h), async {
+        gate.arrived().await;
+        answer_key(&h, false, a, json!({ "issue": issues[a] })).await;
+        gate.release();
+    });
+    assert_eq!(parts(&found, "asked"), candidates(&[b]), "{a} was answered while {b} was being asked: {found:#}");
+    assert!(parts(&found, "read").contains(&part("candidate", a)), "{found:#}");
 }
 
 #[tokio::test]

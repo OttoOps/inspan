@@ -982,7 +982,11 @@ class WorkProfileTests(unittest.TestCase):
         self.assertIn("then discover again", offer[waiting:incomplete])
         self.assertIn("`waitsOn`", offer[waiting:incomplete])
         self.assertRegex(offer[incomplete:complete], r"Only after the user's `\"retry\"`, pass `retry: true`")
-        self.assertIn("discover the map as below first, then ask for **Retry**", offer)
+        self.assertIn(
+            "discover the map as below first, with `retry: true` once the user has corrected what failed. "
+            "Then ask for **Retry**",
+            offer,
+        )
         self.assertIn("with `retry: true` on its first discovery", answer.partition("For other answers")[0])
         start = answer[answer.index('- `"start run"`'):answer.index('- `"split serially"`')]
         self.assertLess(start.index("discover again until `complete`"), start.index("wf.flow.start("))
