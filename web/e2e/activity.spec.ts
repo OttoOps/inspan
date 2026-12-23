@@ -102,7 +102,7 @@ for (const theme of ["dark", "light"] as const) {
     const fin = pane(page, "finished");
     await expect(fin.getByRole("tab", { name: "Done, 2" })).toHaveAttribute("aria-selected", "true");
     await expect(fin.getByRole("list", { name: "Done tickets" }).getByRole("listitem")).toHaveCount(2);
-    for (const sel of [".af-msg", ".af-sub", ".af-act", ".fin-t", ".fin-age", ".pane-summary"]) {
+    for (const sel of [".af-msg", ".af-sub", ".af-act", ".fin-t", ".fin-age", ".hl-h", ".hl-sub"]) {
       expect(await contrast(page.locator(sel).first())).toBeGreaterThanOrEqual(4.5);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
@@ -200,11 +200,153 @@ test.describe("Activity and Finished window sizes", () => {
       expect(b.scrolls).toBe(fixed ? "hidden" : "auto");
     });
   }
+
+  for (const [w, h, finished] of [
+    [1440, 900, true],
+    [1440, 900, false],
+    [1000, 800, true],
+    [1000, 650, true],
+  ] as const) {
+    test(`reaches the last row at ${w} by ${h} with ${finished ? "work to settle" : "nothing to settle"}`, async ({ page }) => {
+      const many = Array.from({ length: 30 }, (_, i) => ev(`m${100 - i}`, `widgets#${20 + i}`, 20 + i, `step ${i} done`, i + 1));
+      await page.setViewportSize({ width: w, height: h });
+      await serveBoard(page, state({ feed: many, ...(finished ? null : { tree: [ticket(9, { status: "running" })], settled: { tickets: [], asks: [] }, counts: { cards: 0, tickets: 1, running: 1, settled: 0, newIssues: 0 } }) }));
+      await openActivity(page);
+      const last = pane(page, "activity").locator(".af-row").last();
+      await last.hover();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      if (h >= 700) await expect(pane(page, "finished").getByRole("tablist")).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  test("ends the Finished rail with its last ticket", async ({ page }) => {
+    const many = Array.from({ length: 30 }, (_, i) => ev(`m${100 - i}`, `widgets#${20 + i}`, 20 + i, `step ${i} done`, i + 1));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await serveBoard(page, state({ feed: many }));
+    await openActivity(page);
+    const rail = (await pane(page, "finished").boundingBox())!;
+    const last = (await pane(page, "finished").locator(".fin-row").last().boundingBox())!;
+    expect(rail.y + rail.height - (last.y + last.height)).toBeLessThan(24);
+  });
+});
+
+test.describe("the last hour in lanes", () => {
+  const moved = (kind: "merge" | "start", n: number, mins: number) => ({
+    id: `${kind}:${n}`,
+    kind,
+    observedAt: ago(mins),
+    mergedAt: kind === "merge" ? ago(mins) : null,
+    pr: kind === "merge" ? { forge: "github", repo: "acme/widgets", number: n + 40, reference: `acme/widgets#${n + 40}`, url: `https://github.com/acme/widgets/pull/${n + 40}` } : null,
+    tickets: [{ thread: `th-${n}`, missing: false, label: `widgets#${n}`, issue: `acme/widgets#${n}`, part: null, initiative: null, done: kind === "merge" }],
+    repo: "acme/widgets",
+    project: null,
+  });
+  const hour = (events: ReturnType<typeof moved>[]) => {
+    const of = (kind: string) => ({ total: events.filter((e) => e.kind === kind).length, shown: events.filter((e) => e.kind === kind).length });
+    return { status: "complete", windowMins: 60, from: ago(60), asOf: ago(0), recordedSince: ago(240), observedThrough: ago(0), staleAfter: ago(-30), gaps: [], merges: of("merge"), starts: of("start"), truncated: false, events };
+  };
+  const busy = (over: Record<string, unknown> = {}) => {
+    const [blocker, gate] = gateCards(2, 1);
+    return state({
+      cards: [
+        { ...blocker, id: "stuck", ticket: "th-9", label: "widgets#9", at: ago(20) },
+        { ...gate, id: "merge", ticket: "th-20", label: "widgets#20", at: ago(8) },
+      ],
+      history: hour([moved("merge", 12, 30), moved("merge", 13, 12), moved("start", 9, 40)]),
+      ...over,
+    });
+  };
+  const openHour = async (page: Page, over: Record<string, unknown> = {}) => {
+    await liveStream(page, busy(over));
+    await serveBoard(page, busy(over));
+    await openActivity(page);
+  };
+  const lane = (page: Page, name: string) => pane(page, "activity").locator(".hl-lane", { has: page.getByRole("button", { name }) });
+
+  test("puts one mark per event in its lane and draws open work through to now", async ({ page }) => {
+    await openHour(page);
+    const names = pane(page, "activity").locator(".hl-name");
+    await expect(names).toHaveText(["Broken1", "Merged2", "Waiting1", "Started1"]);
+    for (const [name, marks, trails] of [
+      ["Broken, 1", 1, 1],
+      ["Merged, 2", 2, 0],
+      ["Waiting, 1", 1, 1],
+      ["Started, 1", 1, 0],
+    ] as const) {
+      await expect(lane(page, name).locator(".hl-mark")).toHaveCount(marks);
+      await expect(lane(page, name).locator(".hl-wait")).toHaveCount(trails);
+    }
+    await expect(pane(page, "activity").getByText("Nothing failing now")).toHaveCount(0);
+    const x = async (name: string, i: number) => {
+      const b = (await lane(page, name).locator(".hl-mark .hl-shape").nth(i).boundingBox())!;
+      return b.x + b.width / 2;
+    };
+    expect(await x("Merged, 2", 1)).toBeLessThan(await x("Broken, 1", 0));
+    expect(await x("Broken, 1", 0)).toBeLessThan(await x("Merged, 2", 0));
+    expect(await x("Merged, 2", 0)).toBeLessThan(await x("Waiting, 1", 0));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  });
+
+  for (const theme of ["dark", "light"] as const) {
+    test(`keeps lane names, counts and the clock readable in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await openHour(page);
+      const board = pane(page, "activity").locator(".hl-board");
+      for (const kind of ["fail", "done", "need", "start"]) {
+        for (const part of [".hl-word", ".hl-n"]) expect(await contrast(board.locator(`.hl-lane[data-kind="${kind}"] ${part}`))).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+
+  test("says when nothing is failing", async ({ page }) => {
+    await openHour(page, { cards: [] });
+    await expect(pane(page, "activity").getByText("Nothing failing now")).toBeVisible();
+    await expect(pane(page, "activity").locator(".hl-name")).toHaveText(["Merged2", "Started1"]);
+  });
+
+  test("opens a lane into its list, answers from it and shows a row", async ({ page, isMobile }) => {
+    await openHour(page);
+    const feed = pane(page, "activity");
+    const merged = feed.getByRole("button", { name: "Merged, 2" });
+    if (isMobile) expect((await merged.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await merged.click();
+    const list = feed.getByRole("list", { name: "Merged" });
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    await expect(list.getByRole("link", { name: "Open widgets#52" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/52");
+    await list.getByRole("button", { name: /^Show the row for widgets#52/ }).click();
+    await expect(feed.locator('.af-row[data-key="m3"]')).toBeFocused();
+    await feed.getByRole("button", { name: "Waiting, 1" }).click();
+    await expect(list).toHaveCount(0);
+    await feed.getByRole("button", { name: /^Answer widgets#20/ }).click();
+    await expect(page.locator('[data-card="merge"]')).toBeFocused();
+  });
+
+  test("names a mark on hover and from the arrow keys without moving the page", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone opens the lane's list instead");
+    await openHour(page);
+    const feed = pane(page, "activity");
+    const top = async () => (await feed.locator(".af-row").first().boundingBox())!.y;
+    const at = await top();
+    await lane(page, "Merged, 2").locator(".hl-mark").first().hover();
+    await expect(feed.locator(".hl-aim")).toContainText("Wire export");
+    expect(await top()).toBe(at);
+    await page.mouse.move(0, 0);
+    await expect(feed.locator(".hl-aim")).toBeEmpty();
+    const track = lane(page, "Merged, 2").getByRole("group", { name: /^Merged over time/ });
+    await track.focus();
+    await page.keyboard.press("Home");
+    await expect(feed.locator(".hl-aim")).toContainText("Add retry");
+    await page.keyboard.press("ArrowRight");
+    await expect(feed.locator(".hl-aim")).toContainText("Wire export");
+    expect(await top()).toBe(at);
+    await page.keyboard.press("Escape");
+    await expect(feed.locator(".hl-aim")).toBeEmpty();
+  });
 });
 
 test("Settle, Settle all done, search and Restore post to the board", async ({ page }) => {
   const seen = await serveActions(page);
-  await serveBoard(page, state());
+  await serveBoard(page, state({ counts: { cards: 0, tickets: 3, running: 1, settled: 9, newIssues: 0 } }));
   await openActivity(page);
   const fin = pane(page, "finished");
   await fin.getByRole("button", { name: "Settle widgets#13" }).click();
@@ -214,7 +356,7 @@ test("Settle, Settle all done, search and Restore post to the board", async ({ p
   await fin.getByRole("searchbox", { name: "Search Done and Settled" }).fill("export");
   await expect(fin.getByRole("list", { name: "Done tickets" }).getByRole("listitem")).toHaveCount(1);
   await fin.getByRole("searchbox", { name: "Search Done and Settled" }).fill("");
-  await fin.getByRole("tab", { name: "Settled, 2" }).click();
+  await fin.getByRole("tab", { name: "Settled, 9" }).click();
   await expect(page).toHaveURL(/#activity-settled$/);
   await expect(fin.getByText("settled 1h 30m")).toBeVisible();
   await fin.getByRole("button", { name: "Restore widgets#5" }).click();
@@ -236,8 +378,10 @@ test("holds new activity while the list is scrolled away from the top", async ({
   await openActivity(page);
   const list = pane(page, "activity").locator(".af-list");
   await list.evaluate((el) => {
-    el.scrollTop = 400;
-    el.dispatchEvent(new Event("scroll"));
+    let box: HTMLElement = el as HTMLElement;
+    while (box.scrollHeight <= box.clientHeight || getComputedStyle(box).overflowY !== "auto") box = box.parentElement!;
+    box.scrollTop = 600;
+    box.dispatchEvent(new Event("scroll"));
   });
   await page.mouse.move(0, 0);
   await emit(state({ feed: [ev("m200", "widgets#9", 9, "opened PR 90", 0), ...many] }));

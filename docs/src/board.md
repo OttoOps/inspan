@@ -188,9 +188,10 @@ Restore, and folding and expanding other panes. **Reset** on Stacked Dispatch fi
 a preset you saved puts back its saved sizes. Triage fills the window as
 one pane, and Queue & Graph stacks its panels and scrolls as one page.
 Activity & Settled sets Activity and Finished side by side when the window
-is wider than 1120 px and at least 600 px tall. When it is at least 641 px
-wide and 700 px tall, they stack and each scrolls its own list. Otherwise
-the view scrolls as one page.
+is at least 1080 px wide and there is finished work to show, and stacks them
+otherwise. Each scrolls its own list in a window at least 1080 px wide and
+600 px tall, or 641 px wide and 700 px tall. In a smaller one the view
+scrolls as one page.
 
 Each Dispatch pane has Collapse and Maximize buttons in its header, in both
 layouts. A folded pane shrinks to its header, which keeps its title and live
@@ -1087,10 +1088,18 @@ bottom:
   you open it: where ticket launches go, over a time range you pick.
   [The routing panel](#the-routing-panel) covers what it shows.
 
-**Activity & Settled** opens with what changed since you last looked, or in the
-last hour, such as `3 tickets changed`. Under it, each kind of change, such as
-`3 merged` or `4 started`, opens the list of what it counts. When nothing
-changed it says so. Below are the activity feed and the finished tickets:
+**Activity & Settled** opens with the last hour, or the time since you last
+looked, on one clock. Each kind of event has its own lane: Broken, Merged,
+Waiting and Started. The number beside a lane is the number of marks in it, and
+a lane with nothing in it is left out. A broken or waiting mark draws a line to
+Now, because it is still open. A plus after the number, such as `5+`, means the
+board's record does not cover the whole time. Point at a mark, or focus the lane
+and use the arrow keys, to read what it was. Press the lane's name for the list,
+with links to the pull requests and an Answer button for what waits on you. A
+dashed line marks your last look. `Nothing failing now` appears when no ticket
+has failed, no blocker is due and no update says broken. It is left out while
+the board is offline or filtered, when it could not know. When nothing changed,
+the view says so. Below are the activity feed and the finished tickets:
 
 - **Activity.** Notes and events from tickets, the latest `board.feed` (50)
   of them, under the ticket and worker that sent them. Runs from the same
@@ -1108,7 +1117,10 @@ changed it says so. Below are the activity feed and the finished tickets:
   latest message supplies the chip in Issues in progress and in
   [Glance](#glance)'s initiative rows, even if an older note gets its label
   later. Unclear answers, timeouts and errors leave the label blank.
-- **Finished,** with Done and Settled tabs and one search box over both. Done
+- **Finished,** with Done and Settled tabs, and one search box over both once
+  there are more than five items. It sits beside the feed when the window is
+  wide enough and there is something in it, and folds to one line when there is
+  not. Done
   holds the tickets that finished and wait for you to settle them, with
   Settle all done. The search matches a finished ticket's label, title and
   repository, and a settled ticket or ask's label, question and answer.

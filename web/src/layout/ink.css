@@ -24,14 +24,13 @@
 .ico.ico-solid { fill: currentColor; stroke: none; }
 
 @supports (color: oklch(from red l c h)) {
-  :root[data-theme="light"] :is(.mark-ico, .ico-solid, .jr > i, .af-chrono-node > *, .af-lane-pt > *, .af-key > *) {
+  :root[data-theme="light"] :is(.mark-ico, .ico-solid, .jr > i, .hl-shape) {
     color: oklch(from currentColor max(l, min(l + min(c * 1.4, 0.13), 0.62)) calc(c * 1.3) h);
   }
 }
 :root[data-theme="light"] :is(.dc-cells, .ini-bar, .run-bar, .ni-room-svg, .ni-sev, .cap-cells) {
   --need: var(--need-mark); --fail: var(--fail-mark); --done: var(--done-mark); --accent: var(--run-mark); --pause: var(--pause-mark);
 }
-:root[data-theme="light"] .af-node-fail { stroke: var(--surface); }
 
 :root[data-theme="light"] .app:not([data-view="dispatch"]) > .main { background: var(--bg); }
 :root[data-theme="light"] .app:not(:has(.glance-home:not(:empty))) .pane { background: var(--surface); border-color: var(--hairline); }

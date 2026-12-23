@@ -10,7 +10,7 @@ import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useBoard } from "../store/react";
-import { activityLabel, eventLine, eventVerb, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
+import { activityLabel, doneTickets, eventLine, eventVerb, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
 import { AskLink, askTone, useAskJump } from "./AskLink";
 import { useAttention } from "./attention";
 import { digest, feedTime, isFresh, isRoutine, movedSince, routineText, sinceOf } from "./digest";
@@ -24,11 +24,12 @@ import { useMovement } from "./movement";
 import { RefText, RefTime } from "./RefChip";
 import { age, plain } from "./needs";
 import { useSense } from "./sense";
-import { buildActivityStory, type GapNote, type StoryRowMeta, type StoryTone } from "./story";
-import { titleOf, type Ticket } from "./tickets";
-import { HourLoom, TicketLane } from "./TimeTrack";
+import { ticketRef, refIndex } from "./refs";
+import { buildActivityStory, markToTone, ticketForFeed, transitionText, type GapNote, type StoryRowMeta } from "./story";
+import { ticketsOf, type Ticket } from "./tickets";
+import { HourLanes } from "./HourLanes";
 import { useOptionalComposer } from "../launch/ComposerProvider";
-import { CalmPlate, EmptyLoomAxis, useClearFilterAction } from "./Calm";
+import { CalmPlate, useClearFilterAction } from "./Calm";
 import { isBoardVirgin, offlineStamp } from "./calm";
 import "../layout/peek.css";
 import "./activity.css";
@@ -118,9 +119,6 @@ function rowClick(e: MouseEvent<HTMLLIElement>) {
 interface RowProps {
   g: FeedGroup;
   meta: StoryRowMeta;
-  windowStart: number;
-  windowEnd: number;
-  visitX: number | null;
   tickets: readonly Ticket[];
   now: number;
   open: boolean;
@@ -132,9 +130,10 @@ interface RowProps {
   onHoverTicket: (ticket: string | null) => void;
   request: PlacedCard | undefined;
   jump: ReturnType<typeof useAskJump>;
+  isDone: boolean;
 }
 
-function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFlip, arrive, fresh, latest, lit, onHoverTicket, request, jump }: RowProps) {
+function Row({ g, meta, tickets, now, open, onFlip, arrive, fresh, latest, lit, onHoverTicket, request, jump, isDone }: RowProps) {
   const { current, inspect } = useInspector();
   const names = useSense()?.names;
   const f = g.rows[0] as FeedEntry;
@@ -142,40 +141,47 @@ function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFl
   const n = g.rows.length - 1;
   const from = g.rows.every((r) => r.label === f.label) ? sub || ticket : ticket;
   const history = `${open ? "Hide" : "Show"} ${n} earlier from ${from}`;
-  const t = g.ticket ? tickets.find((x) => x.thread === g.ticket) : undefined;
-  const title = t ? titleOf(t) : "";
   const move = movedNote(f);
+  const t = ticketForFeed(f, tickets, move?.item);
+  const thread = g.ticket ?? t?.thread ?? null;
+  const title = meta.title;
   const broken = meta.tone === "fail";
   const lead = latest || broken || (!!request && askTone(request) === "fail");
   const event = move?.update ?? (!lead && !request ? eventLine(feedHead(f.head, sub)) : null);
-  const inline = !!event && !n && !!move;
+  const inline = !!event && !n && !!move && !title;
   const phase = f.kind === "note" ? activityLabel(f.activity) : null;
-  const showLineAtRest = !!request || broken || meta.tone === "done";
+  const showLineAtRest = !!request || broken || meta.tone === "done" || !!meta.liveNote;
   const tail = meta.steps.at(-1);
   const since = tail && tail.at > feedTime(f) ? tail.label : null;
-  const verb = lead || request || inline || showLineAtRest ? null : since ?? eventVerb(event) ?? (f.activity === "review" && phase ? "In review" : phase);
-  const quiet = !!t && !!title && !lead && !request;
+  const said = f.activity === "review" && phase ? "In review" : phase;
+  const quiet = !!title && !lead && !request && !meta.liveNote && !move;
+  const verb = lead || request || inline || showLineAtRest || move ? null : since ?? eventVerb(event) ?? (quiet ? said : null);
   const hasPath = meta.steps.length >= 2;
+  const firstStep = meta.steps[0];
+  const lastStep = meta.steps[meta.steps.length - 1];
+  const pathText = hasPath && firstStep && lastStep ? transitionText(firstStep, lastStep) : null;
   const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} rest={showLineAtRest} />;
   const short = names?.[title];
-  const who = t && g.ticket ? (
+  const displayRef = move?.item ?? ticket;
+  const settle = isDone && meta.tone === "done" ? <span className="af-settle-tag">to settle</span> : null;
+  const who = t && thread ? (
     <button
       type="button"
       className="af-who"
       data-rest=""
       data-lone={title ? undefined : ""}
-      title={ticket}
-      aria-label={`Inspect ${ticket}`}
-      onClick={(e) => inspect({ kind: "ticket", key: g.ticket as string, worker: null }, e.currentTarget)}
+      title={displayRef}
+      aria-label={`Inspect ${displayRef}`}
+      onClick={(e) => inspect({ kind: "ticket", key: thread, worker: null }, e.currentTarget)}
     >
-      {ticket}
+      {displayRef}
     </button>
   ) : (
-    <span className="af-who" data-lone={title ? undefined : ""} title={ticket}>
-      {move?.item ?? ticket}
+    <span className="af-who" data-rest="" data-lone={title ? undefined : ""} title={displayRef}>
+      {displayRef}
     </span>
   );
-  const earlier = n && !hasPath ? (
+  const earlier = n ? (
     <button
       type="button"
       className="af-more af-history"
@@ -194,18 +200,18 @@ function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFl
       data-tone={meta.tone}
       data-quiet={quiet ? "" : undefined}
       data-open={open ? "" : undefined}
-      data-inspected={g.ticket && isInspected(current, { kind: "ticket", key: g.ticket, worker: null }) ? "true" : undefined}
+      data-inspected={thread && isInspected(current, { kind: "ticket", key: thread, worker: null }) ? "true" : undefined}
       data-inline={inline ? "" : undefined}
       data-key={g.key}
-      data-ticket={g.ticket ?? undefined}
+      data-ticket={thread ?? undefined}
       data-fresh={fresh ? "" : undefined}
       data-arrive={arrive ? "" : undefined}
       data-lit={lit ? "" : undefined}
       onClick={rowClick}
-      onMouseEnter={() => { if (g.ticket) onHoverTicket(g.ticket); }}
-      onMouseLeave={() => { if (g.ticket) onHoverTicket(null); }}
-      onFocus={() => { if (g.ticket) onHoverTicket(g.ticket); }}
-      onBlur={(e) => { if (g.ticket && !e.currentTarget.contains(e.relatedTarget as Node | null)) onHoverTicket(null); }}
+      onMouseEnter={() => { if (thread) onHoverTicket(thread); }}
+      onMouseLeave={() => { if (thread) onHoverTicket(null); }}
+      onFocus={() => { if (thread) onHoverTicket(thread); }}
+      onBlur={(e) => { if (thread && !e.currentTarget.contains(e.relatedTarget as Node | null)) onHoverTicket(null); }}
     >
       <span className="af-mk" data-tone={meta.tone} title={meta.word}>
         {meta.mark ? <Mark state={meta.mark} word={meta.word} /> : <Icon name="activity" small />}
@@ -214,9 +220,10 @@ function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFl
         <div className="af-1">
           {title ? <span className="af-name">{short ? <ShortName full={title} short={short} /> : <TaskTitle text={title} />}</span> : null}
           {quiet ? null : who}
-          {verb && !quiet ? <span className="af-verb">{verb}</span> : null}
+          {meta.liveNote ? <span className="af-live-note" data-tone={meta.liveNote === "Idle now" ? "idle" : meta.tone}>{meta.liveNote}</span> : null}
+          {verb && !quiet && !meta.liveNote ? <span className="af-verb">{verb}</span> : null}
+          {settle}
           {request ? <AskLink card={request} target={ticket} jump={jump} showChoice /> : null}
-          {quiet ? null : earlier}
           {inline ? line : null}
         </div>
         {quiet ? (
@@ -225,7 +232,6 @@ function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFl
             {verb ? <span className="af-verb num" data-rest="">{verb}</span> : null}
             {sub && sub !== ONLY_PR ? <span className="af-sub" title={sub}>{sub}</span> : null}
             {line}
-            {earlier}
           </div>
         ) : inline ? null : (
           line
@@ -237,17 +243,10 @@ function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFl
         ) : null}
         <Exits>{open && n ? <Entries key="earlier" rows={g.rows.slice(1)} tickets={tickets} now={now} label={f.label ?? null} /> : null}</Exits>
       </div>
-      <TicketLane
-        steps={meta.steps}
-        windowStart={windowStart}
-        windowEnd={windowEnd}
-        visitX={visitX}
-        now={now}
-        n={n}
-        open={open}
-        history={history}
-        onFlip={() => onFlip(g)}
-      />
+      <div className="af-side">
+        {pathText ? <span className="af-trans num" data-tone={meta.tone}>{pathText}</span> : null}
+        {earlier}
+      </div>
       <When f={f} now={now} />
     </li>
   );
@@ -270,6 +269,7 @@ export function Activity() {
   const composer = useOptionalComposer();
   const clearFilter = useClearFilterAction();
   const tickets = useMemo(() => pool(board), [board]);
+  const doneThreads = useMemo(() => new Set(doneTickets(board).map((t) => t.thread).filter((x): x is string => !!x)), [board]);
   const base = useRef<ReadonlySet<string> | null>(null);
   if (!base.current && board) base.current = new Set(all.map(feedKey));
   const groups = digest(feed.filter((f) => !isRoutine(f)), base.current ?? new Set());
@@ -277,20 +277,20 @@ export function Activity() {
   const [said, setSaid] = useState("");
   const [hoveredTicket, setHoveredTicket] = useState<string | null>(null);
   const [scrubTicket, setScrubTicket] = useState<string | null>(null);
-  const [toneFilter, setToneFilter] = useState<StoryTone | null>(null);
   const jump = useAskJump(setSaid);
   const reveal = useRevealPane();
   const { movement, links } = useMovement();
   const { due, snoozed } = useAttention() ?? {};
   const asleep = useMemo(() => new Set((snoozed ?? []).map(cardThread).filter((id): id is string => !!id)), [snoozed]);
+  const filteredDue = useMemo(() => (due ?? []).filter((c) => filter.card(c)), [due, filter]);
   const requests = useMemo(() => {
     const byTicket = new Map<string, PlacedCard | undefined>();
-    for (const card of due ?? []) {
+    for (const card of filteredDue) {
       const id = cardThread(card);
-      if (id && filter.card(card)) byTicket.set(id, byTicket.has(id) ? undefined : card);
+      if (id) byTicket.set(id, byTicket.has(id) ? undefined : card);
     }
     return byTicket;
-  }, [due, filter]);
+  }, [filteredDue]);
   const edge = useLiveEdge<HTMLOListElement>();
   const shown = useRef<readonly FeedGroup[] | null>(null);
   const sig = useRef<string | null>(null);
@@ -315,32 +315,14 @@ export function Activity() {
   });
   const since = useMemo(() => sinceOf(look, now), [look, now]);
   const moves = useMemo(() => movedSince(movement, since), [movement, since]);
-  const askedCount = useMemo(
-    () => (due ?? []).filter((c) => filter.card(c) && Date.parse(c.at) > since.from).length,
-    [due, filter, since.from],
-  );
-
+  const failing = useMemo(() => {
+    if (!board) return [];
+    const ix = refIndex(board);
+    return ticketsOf(board.tree).filter((t) => !t.done && filter.ticket(t) && markToTone(ticketRef(ix, t).mk) === "fail");
+  }, [board, filter]);
   const story = useMemo(
-    () =>
-      buildActivityStory({
-        board,
-        groups: visible,
-        allFeed: feed,
-        tickets,
-        requests,
-        asleep,
-        movement,
-        moves,
-        since,
-        now,
-        askedCount,
-      }),
-    [board, visible, feed, tickets, requests, asleep, movement, moves, since, now, askedCount],
-  );
-
-  const displayed = useMemo(
-    () => (toneFilter ? visible.filter((g) => story.rows.get(g.key)?.tone === toneFilter) : visible),
-    [visible, toneFilter, story.rows],
+    () => buildActivityStory({ board, flow: flowData, groups: visible, allFeed: feed, tickets, failing, requests, due: filteredDue, asleep, movement, moves, links, since, now }),
+    [board, flowData, visible, feed, tickets, failing, requests, filteredDue, asleep, movement, moves, links, since, now],
   );
 
   const known = seen.current;
@@ -350,7 +332,7 @@ export function Activity() {
   });
 
   const pane = useRef<HTMLDivElement>(null);
-  useGlide({ root: pane, rows: ".af-list > [data-key]", signature: `${displayed.map((g) => g.key).join("\n")}|${opened.join()}`, cue: ".af-mk .mark", paused: !known || !edge.live, push: opened });
+  useGlide({ root: pane, rows: ".af-list > [data-key]", signature: `${visible.map((g) => g.key).join("\n")}|${opened.join()}`, cue: ".af-mk .mark", paused: !known || !edge.live, push: opened });
 
   const openSet = useMemo(() => new Set(opened), [opened]);
   const flip = useCallback(
@@ -372,12 +354,14 @@ export function Activity() {
     bump();
   };
 
-  const jumpRow = useCallback((groupKey: string) => {
+  const toRow = useCallback((groupKey: string) => {
     const el = edge.el()?.querySelector<HTMLElement>(`.af-row[data-key="${CSS.escape(groupKey)}"]`);
     if (!el) return;
     el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     focusStop(el);
   }, [edge]);
+
+  const toFinished = useCallback(() => reveal("finished"), [reveal]);
 
   useLayoutEffect(() => {
     if (!landFirst.current) return;
@@ -387,28 +371,27 @@ export function Activity() {
   });
 
   const n = hold.held;
-  const cut = displayed.findIndex((g) => !isFresh(g, since));
-  const showHead = visible.length > 0 || (movement?.events.length ?? 0) > 0;
+  const cut = visible.findIndex((g) => !isFresh(g, since));
+  const showHead = visible.length > 0 || story.lanes.some((l) => l.items.length > 0);
+
   return (
     <div ref={pane} className="af-pane">
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
       {showHead ? (
-        <HourLoom
+        <HourLanes
           story={story}
           since={since}
           now={now}
           full={all.length >= FEED_CAP}
-          moves={moves}
-          links={links}
-          tickets={tickets}
+          sound={story.sound && !offline && !filter.on}
           activeTicket={scrubTicket ?? hoveredTicket}
-          onScrubTicket={setScrubTicket}
-          onJumpRow={jumpRow}
-          onJumpNeeds={() => reveal("needs")}
-          toneFilter={toneFilter}
-          onToneFilter={setToneFilter}
+          onScrub={setScrubTicket}
+          onRow={toRow}
+          onAsk={jump}
+          toSettle={doneThreads.size}
+          onSettle={toFinished}
         />
       ) : null}
       {n ? (
@@ -416,7 +399,7 @@ export function Activity() {
           {n} new
         </button>
       ) : null}
-      {displayed.length || routine.length ? (
+      {visible.length || routine.length ? (
         <ol
           ref={edge.ref}
           className="af-list"
@@ -424,8 +407,8 @@ export function Activity() {
           data-held={n ? "" : undefined}
           {...edge.props}
         >
-          {story.topSilence && !toneFilter ? <GapRow id="af-gap-top" gap={story.topSilence} /> : null}
-          {displayed.map((g, i) => {
+          {story.topSilence ? <GapRow id="af-gap-top" gap={story.topSilence} /> : null}
+          {visible.map((g, i) => {
             const meta = story.rows.get(g.key)!;
             const atCut = i > 0 && i === cut;
             return (
@@ -433,17 +416,14 @@ export function Activity() {
                 {atCut ? (
                   <li className="af-then" data-key="af-then">
                     <span>Earlier</span>
-                    {meta.gapBefore && !toneFilter ? <span className="af-then-gap num">{meta.gapBefore.label}</span> : null}
+                    {meta.gapBefore ? <span className="af-then-gap num">{meta.gapBefore.label}</span> : null}
                   </li>
-                ) : meta.gapBefore && !toneFilter ? (
+                ) : meta.gapBefore ? (
                   <GapRow id={`af-gap-${g.key}`} gap={meta.gapBefore} />
                 ) : null}
                 <Row
                   g={g}
                   meta={meta}
-                  windowStart={story.windowStart}
-                  windowEnd={story.windowEnd}
-                  visitX={story.visitX}
                   request={g.ticket ? requests.get(g.ticket) : undefined}
                   jump={jump}
                   tickets={tickets}
@@ -453,8 +433,9 @@ export function Activity() {
                   arrive={arriving.has(g.key)}
                   fresh={meta.fresh}
                   latest={i === 0}
-                  lit={scrubTicket !== null && g.ticket === scrubTicket}
+                  lit={scrubTicket !== null && meta.ticket === scrubTicket}
                   onHoverTicket={setHoveredTicket}
+                  isDone={!!meta.ticket && doneThreads.has(meta.ticket)}
                 />
               </Fragment>
             );
@@ -484,25 +465,14 @@ export function Activity() {
           detail="Live updates resume once the board reconnects."
           meta={offlineStamp(lastLiveAt)}
         />
-      ) : all.length || filter.on || toneFilter ? (
+      ) : all.length || filter.on ? (
         <CalmPlate
           kind="filtered"
           size="compact"
           className="af-empty"
           title="No activity matches the filter."
           meta={all.length ? `${all.length} hidden` : undefined}
-          action={
-            toneFilter
-              ? { label: "Show all activity", onClick: () => setToneFilter(null) }
-              : clearFilter
-          }
-          secondary={
-            toneFilter && filter.on && clearFilter ? (
-              <button type="button" className="cm-btn" onClick={(e) => clearFilter.onClick(e.currentTarget)}>
-                {clearFilter.label}
-              </button>
-            ) : null
-          }
+          action={clearFilter}
         />
       ) : isBoardVirgin(board, flowData) ? (
         <CalmPlate
@@ -510,9 +480,8 @@ export function Activity() {
           size="compact"
           icon="activity"
           className="af-empty"
-          visual={<EmptyLoomAxis />}
           title="No activity yet."
-          detail="Merges, launches, and worker updates plot across the last hour."
+          detail="When workers start, open PRs, or merge, events appear here."
           action={composer ? { label: "Launch an issue", onClick: (el) => composer.show("launch", el) } : null}
         />
       ) : (
@@ -520,12 +489,11 @@ export function Activity() {
           kind="clear"
           size="compact"
           className="af-empty"
-          visual={<EmptyLoomAxis />}
-          title="No activity yet."
+          title="Quiet across the last hour."
           detail={
             board.capacity?.activeRunningWorkers
               ? `${board.capacity.activeRunningWorkers} running now. Updates appear as workers report.`
-              : "Quiet across the last hour."
+              : "No updates in the feed."
           }
           action={board.openTickets > 0 ? { label: "Open Dispatch", onClick: () => reveal("issues") } : null}
         />
