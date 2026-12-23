@@ -186,8 +186,9 @@ impl Manager {
         ensure!(now == pair.original || now == next, "Local changed after staging");
         let server = if pair.phase == Phase::Prepared { cfg.effective_server() } else { pair.replacement.server };
         let rt = self.runtime_ready_for(&next, server).context("the staged Sidepull runtime is incomplete")?;
+        let platform = self.host.probe(&self.root).await.platform;
         ensure!(
-            self.manifest.runtime.worker(&host_platform(), rt.flavor).is_some_and(|a| a.sha256 == rt.worker),
+            self.manifest.runtime.worker(&platform, rt.flavor).is_some_and(|a| a.sha256 == rt.worker),
             "the staged worker does not match this platform"
         );
         self.verify_worker(&self.runtime_dir(&rt.dir), &rt.worker).await?;
