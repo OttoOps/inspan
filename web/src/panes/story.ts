@@ -1,24 +1,21 @@
 import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { FeedEntry, FeedGroup } from "./activity";
 import { activityLabel, eventLine, eventVerb, feedHead, feedKey, movedNote } from "./activity";
 import { askTone } from "./AskLink";
 import { feedTime, isFresh, type Moves, type Since } from "./digest";
+import { lanesOf, type HourLane } from "./lanes";
 import type { MarkState } from "./Mark";
-import type { Movement } from "./movement";
-import { agoText } from "./needs";
+import type { Links, Movement } from "./movement";
+import { age } from "./needs";
 import { refIndex, ticketRef } from "./refs";
-import { titleOf, type Ticket } from "./tickets";
+import type { Ticket } from "./tickets";
+import { titlesOf } from "./titles";
 
 export const HOUR_MS = 3_600_000;
 export const QUIET_GAP_MS = 15 * 60_000;
-
-export const TRACK_W = 232;
-export const GUTTER_END = 30;
-export const BREAK_X = 34;
-export const AXIS_START = 42;
-export const AXIS_END = 224;
 
 export type StoryTone = "fail" | "need" | "done" | "pause" | "move";
 
@@ -29,20 +26,6 @@ export interface StoryStep {
   label: string;
   tone: StoryTone;
   source: "feed" | "history";
-  inHour: boolean;
-  entry?: FeedEntry;
-}
-
-export interface ChronoDot {
-  id: string;
-  at: number;
-  x: number;
-  tone: StoryTone;
-  ticket: string | null;
-  groupKey: string | null;
-  title: string;
-  summary: string;
-  stack: number;
 }
 
 export interface GapNote {
@@ -51,51 +34,41 @@ export interface GapNote {
   tier: "short" | "medium" | "long";
 }
 
-export interface HourVerdict {
-  headline: string;
-  headlineTone: StoryTone | "quiet";
-  broken: number;
-  needs: number;
-  merged: number;
-  started: number;
-  changed: number;
-  lastLifeAt: number | null;
-  lastLifeTone: StoryTone | "quiet";
-  silentMs: number;
-}
-
 export interface StoryRowMeta {
   groupKey: string;
   ticket: string | null;
+  title: string;
+  ref: string;
   tone: StoryTone;
   mark: MarkState | null;
   word: string;
   steps: StoryStep[];
   gapBefore: GapNote | null;
   fresh: boolean;
+  liveNote: string | null;
 }
 
 export interface ActivityStoryModel {
   windowStart: number;
   windowEnd: number;
-  visitX: number | null;
-  dots: ChronoDot[];
-  verdict: HourVerdict;
+  visitAt: number | null;
+  lanes: HourLane[];
+  headline: string;
+  headlineTone: StoryTone | "quiet";
+  changed: number;
+  sound: boolean;
+  lastLifeAt: number | null;
+  lastLifeTone: StoryTone | "quiet";
+  silentMs: number;
   rows: Map<string, StoryRowMeta>;
   topSilence: GapNote | null;
 }
 
 const FAIL_RE = /\b(failed|refused|rejected|crashed|unconfirmed|denied|timed out|oom)\b/i;
-const MERGE_RE = /^Merged\b/i;
+const MERGE_RE = /^Merged (?:\[\[pr:([^\]\s]+[#!]\d+)\]\]|([\w./-]*[#!]\d+)\b)/i;
 const LAUNCH_RE = /\b(launched|started|queued)\b/i;
 const REVIEW_RE = /\b(review|checks passed|checks green|fixes committed)\b/i;
 const WAIT_RE = /\b(waiting for|queued|device checks|resume check)\b/i;
-
-export function trackX(at: number, windowStart: number, windowEnd: number): number {
-  if (at < windowStart) return 16;
-  const frac = Math.max(0, Math.min(1, (at - windowStart) / Math.max(1, windowEnd - windowStart)));
-  return AXIS_START + frac * (AXIS_END - AXIS_START);
-}
 
 export function markToTone(mk: MarkState | null | undefined, asleep = false): StoryTone {
   if (!mk) return "move";
@@ -107,10 +80,42 @@ export function markToTone(mk: MarkState | null | undefined, asleep = false): St
 }
 
 export function entryTone(f: FeedEntry): StoryTone {
-  const head = f.head ?? "";
-  if (MERGE_RE.test(head.trim())) return "done";
-  if (FAIL_RE.test(head)) return "fail";
-  return "move";
+  const head = (f.head ?? "").trim();
+  if (MERGE_RE.test(head)) return "done";
+  return FAIL_RE.test(head) ? "fail" : "move";
+}
+
+export interface MergeNote {
+  pr: string;
+  commit: string | null;
+  method: string | null;
+}
+
+export function mergeNote(f: Pick<FeedEntry, "head" | "repo">): MergeNote | null {
+  const text = (f.head ?? "").trim();
+  const hit = MERGE_RE.exec(text);
+  const ref = hit?.[1] ?? hit?.[2];
+  if (!ref) return null;
+  const home = f.repo ?? "";
+  const cut = ref.search(/[#!]/);
+  const own = ref.slice(0, cut).toLowerCase();
+  const local = !own || (!own.includes("/") && home.toLowerCase().endsWith(`/${own}`));
+  const commit = /\bat (?:\[\[commit:)?([0-9a-f]{7,40})\b/i.exec(text)?.[1]?.slice(0, 7) ?? null;
+  const how = /(?:\(|\bby )(rebase|squash|merge)\b/i.exec(text)?.[1]?.toLowerCase() ?? null;
+  return { pr: home && local ? `${home}${ref.slice(cut)}` : ref, commit, method: how };
+}
+
+export function ticketForFeed(f: FeedEntry, tickets: readonly Ticket[], moveItem?: string | null): Ticket | undefined {
+  const byThread = f.ticket ? tickets.find((x) => x.thread === f.ticket) : undefined;
+  if (byThread) return byThread;
+  for (const said of [moveItem, f.ticketLabel, f.label]) {
+    if (!said || said === "board") continue;
+    for (const c of new Set([said, said.split(/\s+/)[0]])) {
+      const hits = tickets.filter((x) => x.label === c && (!f.repo || !x.repo || x.repo === f.repo));
+      if (hits.length === 1) return hits[0];
+    }
+  }
+  return undefined;
 }
 
 export function stepStage(f: FeedEntry, sub: string): string {
@@ -120,10 +125,8 @@ export function stepStage(f: FeedEntry, sub: string): string {
   const ev = eventLine(head);
   const verb = eventVerb(ev);
   if (verb) return verb;
-  if (MERGE_RE.test(head)) {
-    const pr = /#(\d+)/.exec(head);
-    return pr ? `Merged #${pr[1]}` : "Merged";
-  }
+  const merged = MERGE_RE.exec(head);
+  if (merged) return `Merged ${/[#!]\d+$/.exec(merged[1] ?? merged[2] ?? "")?.[0] ?? ""}`.trim();
   if (FAIL_RE.test(head)) {
     if (/refused/i.test(head)) return "Refused";
     if (/rejected/i.test(head)) return "Rejected";
@@ -147,6 +150,15 @@ export function stepStage(f: FeedEntry, sub: string): string {
   return "Updated";
 }
 
+export function transitionText(first: StoryStep, last: StoryStep): string {
+  const span = first.iso ? age(first.iso, last.at) : "";
+  const took = span === "now" ? "<1m" : span;
+  if (first.label === last.label) {
+    return took ? `${last.label} · ${took}` : last.label;
+  }
+  return took ? `${first.label} → ${last.label} · ${took}` : `${first.label} → ${last.label}`;
+}
+
 export function formatGap(ms: number): GapNote | null {
   if (ms < QUIET_GAP_MS) return null;
   const mins = Math.round(ms / 60_000);
@@ -155,16 +167,6 @@ export function formatGap(ms: number): GapNote | null {
   const span = hrs ? (rem ? `${hrs}h ${rem}m` : `${hrs}h`) : `${mins}m`;
   const tier: GapNote["tier"] = mins >= 60 ? "long" : mins >= 30 ? "medium" : "short";
   return { ms, label: `${span} quiet`, tier };
-}
-
-function historyTicketThread(e: HistoryEvent): string | null {
-  return e.tickets.find((t) => !t.missing)?.thread ?? e.tickets[0]?.thread ?? null;
-}
-
-function historyLabel(e: HistoryEvent, tickets: readonly Ticket[]): string {
-  const th = historyTicketThread(e);
-  const t = th ? tickets.find((x) => x.thread === th) : undefined;
-  return t ? titleOf(t) || t.label : e.tickets[0]?.label ?? e.pr?.reference ?? "Ticket";
 }
 
 function dedupeNearby(steps: StoryStep[]): StoryStep[] {
@@ -181,255 +183,129 @@ function dedupeNearby(steps: StoryStep[]): StoryStep[] {
   return out;
 }
 
+function liveWord(mk: MarkState | null, word: string, t: Ticket | undefined): string | null {
+  if (!t) return null;
+  if (mk === "run") return "Running now";
+  if (mk === "done") return "Done now";
+  if (mk === "pause") return word === "paused" ? "Paused now" : "Silent now";
+  if (mk === "need") return "Waiting on you";
+  if (mk === "wait" && word === "snoozed") return "Snoozed";
+  if (t.status === "idle") return "Idle now";
+  return null;
+}
+
 export function buildActivityStory(opts: {
   board: BoardState | null;
+  flow?: FlowView | null;
   groups: readonly FeedGroup[];
   allFeed: readonly FeedEntry[];
   tickets: readonly Ticket[];
+  failing?: readonly Ticket[];
   requests: ReadonlyMap<string, PlacedCard | undefined>;
+  due?: readonly PlacedCard[];
   asleep: ReadonlySet<string>;
   movement: Movement | null;
   moves: Moves | null;
+  links: Links;
   since: Since;
   now: number;
-  askedCount: number;
 }): ActivityStoryModel {
-  const { board, groups, allFeed, tickets, requests, asleep, movement, moves, since, now, askedCount } = opts;
+  const { board, flow, groups, allFeed, tickets, failing = [], requests, due = [], asleep, movement, moves, links, since, now } = opts;
   const ix = board ? refIndex(board) : null;
-  const windowEnd = now;
+  const titles = titlesOf(board, flow, tickets);
   const windowStart = now - HOUR_MS;
-  const visitX = since.at !== null && since.from >= windowStart && since.from <= windowEnd ? trackX(since.from, windowStart, windowEnd) : null;
+  const visitAt = since.at !== null && since.from >= windowStart && since.from <= now ? since.from : null;
 
-  const historyEvents = movement && movement.state !== "unknown" ? movement.events : [];
-  const historyByTicket = new Map<string, HistoryEvent[]>();
-  for (const e of historyEvents) {
-    for (const tk of e.tickets) {
-      if (!tk.thread) continue;
-      const list = historyByTicket.get(tk.thread) ?? [];
-      list.push(e);
-      historyByTicket.set(tk.thread, list);
-    }
-  }
-
-  const allTimestamps: number[] = [];
-  for (const f of allFeed) {
-    const t = feedTime(f);
-    if (t) allTimestamps.push(t);
-  }
-  for (const e of historyEvents) {
-    const t = Date.parse(e.observedAt);
-    if (Number.isFinite(t)) allTimestamps.push(t);
-  }
+  const events = movement && movement.state !== "unknown" ? movement.events : [];
+  const eventsOf = new Map<string, HistoryEvent[]>();
+  for (const e of events) for (const tk of e.tickets) if (tk.thread) eventsOf.set(tk.thread, [...(eventsOf.get(tk.thread) ?? []), e]);
+  const times = [...allFeed.map(feedTime), ...events.map((e) => Date.parse(e.observedAt))].filter((t) => t > 0);
 
   const rows = new Map<string, StoryRowMeta>();
-  const groupByTicket = new Map<string, string>();
-  for (const g of groups) {
-    if (g.ticket && !groupByTicket.has(g.ticket)) groupByTicket.set(g.ticket, g.key);
-  }
-
-  const rawDots: Omit<ChronoDot, "stack">[] = [];
-  const seenDotKeys = new Set<string>();
-
-  let brokenCount = 0;
-  const brokenTickets = new Set<string>();
   const freshTickets = new Set<string>();
-  let freshUngrouped = 0;
+  let freshNotices = 0;
 
-  for (let i = 0; i < groups.length; i++) {
-    const g = groups[i]!;
+  groups.forEach((g, i) => {
     const latest = g.rows[0]!;
-    const t = g.ticket ? tickets.find((x) => x.thread === g.ticket) : undefined;
-    const ref = ix && t ? ticketRef(ix, t) : null;
-    const req = g.ticket ? requests.get(g.ticket) : undefined;
-    const isAsleep = !!g.ticket && asleep.has(g.ticket) && !req;
+    const move = movedNote(latest);
+    const t = ticketForFeed(latest, tickets, move?.item);
+    const thread = g.ticket ?? t?.thread ?? null;
+    const mark = ix && t ? ticketRef(ix, t) : null;
+    const req = thread ? requests.get(thread) : undefined;
+    const snoozed = !!thread && asleep.has(thread) && !req;
+    const tone = req && askTone(req) === "fail" ? "fail" : mark ? markToTone(mark.mk, snoozed) : entryTone(latest);
     const fresh = isFresh(g, since);
+    if (fresh && thread) freshTickets.add(thread);
+    else if (fresh) freshNotices += 1;
 
-    let tone: StoryTone;
-    if (req && askTone(req) === "fail") tone = "fail";
-    else if (ref) tone = markToTone(ref.mk, isAsleep);
-    else tone = entryTone(latest);
-
-    if (tone === "fail") {
-      if (g.ticket) brokenTickets.add(g.ticket);
-      else brokenCount += 1;
+    const steps: StoryStep[] = g.rows.map((r, idx) => ({
+      key: feedKey(r),
+      at: feedTime(r),
+      iso: r.iso ?? null,
+      label: stepStage(r, ""),
+      tone: idx === 0 ? tone : entryTone(r),
+      source: "feed",
+    }));
+    for (const e of thread ? (eventsOf.get(thread) ?? []) : []) {
+      const at = Date.parse(e.observedAt);
+      if (!Number.isFinite(at)) continue;
+      const merge = e.kind === "merge";
+      const pr = e.pr?.reference ? /[#!]\d+$/.exec(e.pr.reference)?.[0] : null;
+      steps.push({ key: `hist:${e.id}`, at, iso: e.observedAt, label: merge ? (pr ? `Merged ${pr}` : "Merged") : "Started", tone: merge ? "done" : "move", source: "history" });
     }
 
-    if (fresh) {
-      if (g.ticket) freshTickets.add(g.ticket);
-      else freshUngrouped += 1;
-    }
-
-    const rawSteps: StoryStep[] = g.rows.map((r, idx) => {
-      const at = feedTime(r);
-      const isHead = idx === 0;
-      const stepTone: StoryTone = isHead ? tone : entryTone(r);
-      return {
-        key: feedKey(r),
-        at,
-        iso: r.iso ?? null,
-        label: stepStage(r, ""),
-        tone: stepTone,
-        source: "feed",
-        inHour: at >= windowStart,
-        entry: r,
-      };
-    });
-
-    if (g.ticket) {
-      for (const he of historyByTicket.get(g.ticket) ?? []) {
-        const at = Date.parse(he.observedAt);
-        if (!Number.isFinite(at)) continue;
-        rawSteps.push({
-          key: `hist:${he.id}`,
-          at,
-          iso: he.observedAt,
-          label: he.kind === "merge" ? (he.pr?.reference ? `Merged #${he.pr.reference.split("#").pop()}` : "Merged") : "Started",
-          tone: he.kind === "merge" ? "done" : "move",
-          source: "history",
-          inHour: at >= windowStart,
-        });
-      }
-    }
-
-    const steps = dedupeNearby(rawSteps);
-
-    let gapBefore: GapNote | null = null;
-    if (i > 0) {
-      const prevAt = feedTime(groups[i - 1]!.rows[0]);
-      const currAt = feedTime(latest);
-      if (prevAt > 0 && currAt > 0 && prevAt > currAt) {
-        const gapMs = prevAt - currAt;
-        if (gapMs >= QUIET_GAP_MS) {
-          const hadInner = allTimestamps.some((ts) => ts > currAt + 30_000 && ts < prevAt - 30_000);
-          if (!hadInner) gapBefore = formatGap(gapMs);
-        }
-      }
-    }
-
-    const fallbackMark: MarkState | null =
-      tone === "fail" ? "fail" : tone === "done" ? "done" : tone === "need" ? "need" : tone === "pause" ? "pause" : null;
+    const prevAt = i ? feedTime(groups[i - 1]!.rows[0]) : 0;
+    const at = feedTime(latest);
+    const alone = prevAt > 0 && at > 0 && !times.some((ts) => ts > at + 30_000 && ts < prevAt - 30_000);
+    const wordOf = { fail: "failed", done: "merged", need: "needs you", pause: "silent", move: "activity" } as const;
+    const mk = mark ? (mark.mk === "need" && snoozed ? "wait" : mark.mk) : tone === "move" ? null : tone;
+    const word = mark ? (mark.mk === "need" && snoozed ? "snoozed" : mark.word) : wordOf[tone];
+    const ref = move?.item ?? t?.label ?? latest.ticketLabel ?? latest.label ?? "";
 
     rows.set(g.key, {
       groupKey: g.key,
-      ticket: g.ticket,
+      ticket: thread,
+      title: titles({ thread, repo: latest.repo, ref }) || (latest.ticketTitle?.trim() ?? ""),
+      ref,
       tone,
-      mark: ref ? (ref.mk === "need" && isAsleep ? "wait" : ref.mk) : fallbackMark,
-      word: ref ? (ref.mk === "need" && isAsleep ? "snoozed" : ref.word) : tone === "fail" ? "failed" : tone === "done" ? "done" : "activity",
-      steps,
-      gapBefore,
+      mark: mk,
+      word,
+      steps: dedupeNearby(steps),
+      gapBefore: alone ? formatGap(prevAt - at) : null,
       fresh,
+      liveNote: tone !== "fail" && FAIL_RE.test(latest.head ?? "") ? liveWord(mk, word, t) : null,
     });
-
-    const title = t ? titleOf(t) || t.label : movedNote(latest)?.item ?? latest.ticketLabel ?? latest.label ?? "Board";
-    for (const s of steps) {
-      if (s.at < windowStart || s.at > windowEnd) continue;
-      const dKey = `${g.ticket ?? g.key}:${Math.round(s.at / 60_000)}:${s.tone}`;
-      if (seenDotKeys.has(dKey)) continue;
-      seenDotKeys.add(dKey);
-      rawDots.push({
-        id: s.key,
-        at: s.at,
-        x: trackX(s.at, windowStart, windowEnd),
-        tone: s.tone,
-        ticket: g.ticket,
-        groupKey: g.key,
-        title,
-        summary: `${s.label} · ${agoText(new Date(s.at).toISOString(), now)}`,
-      });
-    }
-  }
-
-  for (const he of historyEvents) {
-    const at = Date.parse(he.observedAt);
-    if (!Number.isFinite(at) || at < windowStart || at > windowEnd) continue;
-    const th = historyTicketThread(he);
-    const tone: StoryTone = he.kind === "merge" ? "done" : "move";
-    const dKey = `${th ?? he.id}:${Math.round(at / 60_000)}:${tone}`;
-    if (seenDotKeys.has(dKey)) continue;
-    seenDotKeys.add(dKey);
-    const label = historyLabel(he, tickets);
-    const what = he.kind === "merge" ? (he.pr?.reference ? `Merged #${he.pr.reference.split("#").pop()}` : "Merged") : "Started";
-    rawDots.push({
-      id: `h:${he.id}`,
-      at,
-      x: trackX(at, windowStart, windowEnd),
-      tone,
-      ticket: th,
-      groupKey: th ? (groupByTicket.get(th) ?? null) : null,
-      title: label,
-      summary: `${what} · ${agoText(he.observedAt, now)}`,
-    });
-  }
-
-  rawDots.sort((a, b) => a.at - b.at);
-  const bucketCounts = new Map<string, number>();
-  const dots: ChronoDot[] = rawDots.map((d) => {
-    const slot = Math.floor(((d.x - AXIS_START) / Math.max(1, AXIS_END - AXIS_START)) * 28);
-    const band = d.tone === "fail" ? "down" : d.tone === "need" ? "mid" : "up";
-    const bk = `${band}:${slot}`;
-    const stack = bucketCounts.get(bk) ?? 0;
-    bucketCounts.set(bk, stack + 1);
-    return { ...d, stack };
   });
 
-  const broken = brokenTickets.size + brokenCount;
-  const merged = moves ? moves.merges.length : groups.filter((g) => g.rows.some((f) => feedTime(f) > since.from && MERGE_RE.test(f.head ?? ""))).length;
-  const started = moves ? moves.starts.length : 0;
-  const changed = freshTickets.size || freshUngrouped;
+  const lanes = lanesOf({ groups, rows, feed: allFeed, tickets, failing, due, movement, moves, links, titles, since, now });
+  const changed = freshTickets.size || freshNotices;
 
   const newestFeed = feedTime(groups[0]?.rows[0]);
-  const newestHistory = historyEvents.reduce((m, e) => Math.max(m, Date.parse(e.observedAt) || 0), 0);
-  const lastLifeAt = newestFeed && newestFeed >= windowStart ? newestFeed : Math.max(newestFeed, newestHistory) || null;
+  const newestEvent = events.reduce((m, e) => Math.max(m, Date.parse(e.observedAt) || 0), 0);
+  const lastLifeAt = newestFeed >= windowStart && newestFeed ? newestFeed : Math.max(newestFeed, newestEvent) || null;
   const silentMs = lastLifeAt ? Math.max(0, now - lastLifeAt) : 0;
-  const topRowTone = groups[0] ? (rows.get(groups[0].key)?.tone ?? "move") : "move";
-  const lastLifeTone: StoryTone | "quiet" = !lastLifeAt ? "quiet" : silentMs >= HOUR_MS ? "pause" : newestFeed === lastLifeAt ? topRowTone : "move";
+  const topTone = groups[0] ? (rows.get(groups[0].key)?.tone ?? "move") : "move";
 
-  const topSilence = lastLifeAt && silentMs >= QUIET_GAP_MS ? formatGap(silentMs) : null;
-
-  let headline = "";
-  let headlineTone: StoryTone | "quiet" = "move";
-  if (!groups.length && !historyEvents.length) {
-    headline = "Quiet";
-    headlineTone = "quiet";
-  } else if (broken > 0 && merged > 0) {
-    headline = `${merged} merged, ${broken} broken`;
-    headlineTone = "fail";
-  } else if (broken > 0) {
-    headline = `${broken} broken`;
-    headlineTone = "fail";
-  } else if (merged > 0) {
-    headline = `${merged} merged`;
-    headlineTone = "done";
-  } else if (changed > 0) {
-    const word = freshTickets.size ? (changed === 1 ? "ticket" : "tickets") : changed === 1 ? "notice" : "notices";
-    headline = `${changed} ${word} changed`;
-    headlineTone = askedCount > 0 ? "need" : "move";
-  } else if (since.at !== null) {
-    headline = "Nothing new";
-    headlineTone = "done";
-  } else {
-    headline = "Quiet";
-    headlineTone = "quiet";
-  }
+  const [headline, headlineTone]: [string, StoryTone | "quiet"] =
+    changed > 0
+      ? [`${changed} ${freshTickets.size ? (changed === 1 ? "ticket" : "tickets") : changed === 1 ? "notice" : "notices"} changed`, "move"]
+      : since.at !== null && (groups.length || events.length)
+        ? ["Nothing new", "done"]
+        : ["Quiet", "quiet"];
 
   return {
     windowStart,
-    windowEnd,
-    visitX,
-    dots,
-    verdict: {
-      headline,
-      headlineTone,
-      broken,
-      needs: askedCount,
-      merged,
-      started,
-      changed,
-      lastLifeAt,
-      lastLifeTone,
-      silentMs,
-    },
+    windowEnd: now,
+    visitAt,
+    lanes,
+    headline,
+    headlineTone,
+    changed,
+    sound: !lanes[0]!.items.length,
+    lastLifeAt,
+    lastLifeTone: !lastLifeAt ? "quiet" : silentMs >= HOUR_MS ? "pause" : newestFeed === lastLifeAt ? topTone : "move",
+    silentMs,
     rows,
-    topSilence,
+    topSilence: lastLifeAt ? formatGap(silentMs) : null,
   };
 }

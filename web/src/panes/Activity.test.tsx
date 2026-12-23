@@ -88,7 +88,7 @@ describe("Activity pane", () => {
     await mount(feed(ev("q1", "widgets#9", "th-9", "waiting on review", 1), ev("q2", "widgets#12 PR 1/2", "th-12", long, 2), ev("q3", "widgets#12 PR 1/2", "th-12", "review started", 5)));
     const quiet = rows()[1]!;
     expect(quiet).toHaveAttribute("data-quiet");
-    expect(quiet.querySelector(".af-lane .af-history")).not.toBeNull();
+    expect(quiet.querySelector(".af-side .af-history")).not.toBeNull();
     expect(quiet.querySelector(".af-peek > .af-update")).toHaveAttribute("data-touch", "on");
   });
 
@@ -236,7 +236,7 @@ describe("Activity pane", () => {
 
   it("says when the feed is empty", async () => {
     await mount(feed());
-    expect(screen.getByText("No activity yet.")).toBeInTheDocument();
+    expect(screen.getByText("Quiet across the last hour.")).toBeInTheDocument();
     expect(screen.getByTestId("summary")).toHaveTextContent("- Quiet");
   });
 
@@ -272,17 +272,27 @@ describe("Activity pane", () => {
 
   it("shows silence breaks, last sign of life, and keyboard scrubbing on the hour timeline", async () => {
     const entries = [
-      ev("m2", "widgets#12", "th-12", "Checks green", 3),
+      ev("m2", "widgets#12", "th-12", "Merged [[pr:widgets#81]] at [[commit:f1023ce]] (squash)", 3),
       ev("m1", "widgets#9", "th-9", "Started worker", 38),
     ];
     await mount(feed(...entries));
     expect(document.querySelector(".af-life")).toHaveTextContent("Latest");
     expect(document.querySelector(".af-life")).toHaveTextContent("3m");
     expect(document.querySelector(".af-gap")).toHaveTextContent("35m quiet");
-    const strip = screen.getByRole("group", { name: /Last hour timeline/ });
-    fireEvent.keyDown(strip, { key: "ArrowLeft" });
-    expect(document.querySelector(".af-chrono-tip")).not.toBeNull();
-    fireEvent.keyDown(strip, { key: "Escape" });
-    expect(document.querySelector(".af-chrono-tip")).toBeNull();
+    const laneTrack = screen.getByRole("group", { name: /^Merged over time/ });
+    fireEvent.keyDown(laneTrack, { key: "ArrowLeft" });
+    expect(document.querySelector(".hl-aim")).toHaveTextContent("widgets#81");
+    fireEvent.keyDown(laneTrack, { key: "Escape" });
+    expect(document.querySelector(".hl-aim")).toBeEmptyDOMElement();
+  });
+
+  it("shows the ticket title for a board move note when the ticket is on the board", async () => {
+    const state = boardState({
+      tree: [ticket(12, { title: "Fold finished branches" })],
+      feed: [{ handle: "mv1", label: "board", head: "Moved widgets#12 from worker-1 to th-x on worker-2 (load)", iso: minsAgo(4) }] as unknown as JsonValue[],
+    });
+    await mount(state);
+    expect(rows()[0]).toHaveTextContent("Fold finished branches");
+    expect(rows()[0]).toHaveTextContent("Moved · worker-1 → worker-2");
   });
 });

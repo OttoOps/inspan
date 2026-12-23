@@ -12,7 +12,7 @@ import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { ArchiveAction, TicketAction } from "../store/store";
-import { askRefAt, canSettleAll, closedAskCount, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
+import { askRefAt, canSettleAll, closedAskCount, doneFind, doneTickets, feedOf, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { lastAt, prChip, type PrChip } from "./issues";
@@ -25,6 +25,7 @@ import { ctlItem, linkItem, openChange } from "./rowItems";
 import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
+import { mergeNote, type MergeNote } from "./story";
 import { titleOf, type Ticket } from "./tickets";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { isBoardVirgin, offlineStamp } from "./calm";
@@ -32,6 +33,7 @@ import "./activity.css";
 
 export type FinishedTab = "done" | "settled";
 const TABS: readonly FinishedTab[] = ["done", "settled"];
+const FEW_FINISHED = 5;
 const TAB_WORD: Record<FinishedTab, string> = { done: "Done", settled: "Settled" };
 export const FINISHED_TAB_KEY = "finished:tab";
 
@@ -80,6 +82,7 @@ export function settledWord(reply: unknown): string {
 interface Ctx {
   now: number;
   busy: ReadonlySet<string>;
+  mergeDetails: ReadonlyMap<string, MergeNote>;
   act: (key: string, a: TicketAction, done: string, aria: string) => void;
   archive: (key: string, a: ArchiveAction, done: Said, aria: string) => void;
 }
@@ -103,14 +106,18 @@ function Busy({ k, ctx, text, aria, onGo, quiet = false }: { k: string; ctx: Ctx
   );
 }
 
-function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
+function Pr({ chip, owner, detail }: { chip: PrChip | null; owner: string; detail?: MergeNote }) {
   if (!chip) return null;
   const name = `${changeRef(chip.pr)} ${chip.said}`;
   const tag = forgeTag(chip.pr.url);
+  const extra = [detail?.commit, detail?.method].filter(Boolean).join(" · ");
   return (
-    <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
-      <Mark state={chip.mark} word={`${changeRef(chip.pr)} ${chip.word}`} />
-    </a>
+    <>
+      <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
+        <Mark state={chip.mark} word={`${changeRef(chip.pr)} ${chip.word}`} />
+      </a>
+      {extra ? <span className="fin-pr-extra num">{extra}</span> : null}
+    </>
   );
 }
 
@@ -159,6 +166,7 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
   const change = prChip(t.pr);
   const issue = ids?.issue && ids.issue.url === issueUrl(t.label, t.repo) ? ids.issue : null;
   const related = ids && { ...ids, issue: issue ? null : ids.issue, pr: ids.pr?.url === change?.pr.url ? null : ids.pr };
+  const detail = t.thread ? ctx.mergeDetails.get(t.thread) : undefined;
   return (
     <div
       role="listitem"
@@ -173,7 +181,6 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
         <Mark state="done" word="done" />
       </span>
       <div className="fin-1">
-        <Label t={t} />
         {target ? (
           <button type="button" className="fin-t" aria-label={`Inspect ${t.label}${title ? `: ${title}` : ""}`} onClick={(e) => inspect(target, e.currentTarget)}>
             {title || "Inspect"}
@@ -181,11 +188,12 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
         ) : title ? (
           <span className="fin-t">{title}</span>
         ) : null}
-        <Pr chip={change} owner={t.label} />
-        <span className="fin-ids peek">
+        <span className="fin-meta">
+          <Label t={t} />
+          <Pr chip={change} owner={t.label} detail={detail} />
           {issue ? (
             <a
-              className="fin-source"
+              className="fin-source peek"
               href={issue.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -195,7 +203,9 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
               <Icon name="open" small />
             </a>
           ) : null}
-          <IdChips ids={related} owner={t.label} repo={t.repo ?? null} />
+          <span className="fin-ids peek">
+            <IdChips ids={related} owner={t.label} repo={t.repo ?? null} />
+          </span>
         </span>
       </div>
       <span className="fin-age num" title={at.iso ?? at.local ?? undefined}>
@@ -231,13 +241,15 @@ function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
         <Mark state="done" word="settled" />
       </span>
       <div className="fin-1">
-        <Label t={t} />
         {target ? (
           <button type="button" className="fin-t" aria-label={`Inspect ${t.label}`} onClick={(e) => inspect(target, e.currentTarget)}>
             {titleOf(t) || "Inspect"}
           </button>
         ) : null}
-        <Pr chip={prChip(t.pr)} owner={t.label} />
+        <span className="fin-meta">
+          <Label t={t} />
+          <Pr chip={prChip(t.pr)} owner={t.label} />
+        </span>
       </div>
       <span className="fin-age num" title={iso ?? t.settledAt ?? undefined}>
         settled {iso ? age(iso, ctx.now) : (t.settledAt ?? "")}
@@ -327,7 +339,15 @@ function useFinished(q: string) {
     return filter.on ? items.filter((it) => filter.settled(it)) : items;
   }, [board, q, filter]);
   const settledTotal = board ? board.settled.tickets.length + board.settled.asks.length : 0;
-  return { board, filter, allDone, done, settled, settledTotal };
+  const mergeDetails = useMemo(() => {
+    const map = new Map<string, MergeNote>();
+    for (const f of feedOf(board)) {
+      const note = f.ticket ? mergeNote(f) : null;
+      if (f.ticket && note?.commit && !map.has(f.ticket)) map.set(f.ticket, note);
+    }
+    return map;
+  }, [board]);
+  return { board, filter, allDone, done, settled, settledTotal, mergeDetails };
 }
 
 export function useFinishedTab() {
@@ -513,7 +533,8 @@ export function Finished() {
   const [err, setErr] = usePaneMemory<string | null>("finished:error", null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
-  const { board, filter, allDone, done, settled, settledTotal } = useFinished(q);
+  const [finding, setFinding] = useState(false);
+  const { board, filter, allDone, done, settled, settledTotal, mergeDetails } = useFinished(q);
   const ids = useId();
   const pane = useRef<HTMLDivElement>(null);
   const [menuOn, menu] = useRowMenu(".fin-row", doneMenu);
@@ -558,6 +579,7 @@ export function Finished() {
   const ctx: Ctx = {
     now,
     busy,
+    mergeDetails,
     act: (key, a, ok, aria) => run(key, () => store.ticketAction(a), ok, aria),
     archive: (key, a, ok, aria) => run(key, () => store.archiveAction(a), ok, aria),
   };
@@ -596,11 +618,13 @@ export function Finished() {
   const clearFilter = useClearFilterAction();
   const virgin = isBoardVirgin(board, flowData);
   const searching = q.trim() !== "";
+  const hasAny = allDone.length > 0 || settledTotal > 0 || searching || canSettleAll(board);
+  const findable = finding || searching || allDone.length + (board?.counts.settled || settledTotal) > FEW_FINISHED;
   const doneEmpty = allDone.length ? `No finished tickets match ${searching ? "the search." : "the filter."}` : "Nothing to settle.";
   const settledEmpty = settledTotal ? "Nothing matches the filter." : "Nothing settled yet.";
 
   return (
-    <div ref={pane} className="fin-pane">
+    <div ref={pane} className="fin-pane" data-empty={hasAny ? undefined : ""}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -625,31 +649,32 @@ export function Finished() {
             </button>
           ))}
         </div>
+        {findable ? (
+          <label className="fin-find">
+            <span className="sr">Search Done and Settled</span>
+            <input
+              type="search"
+              className="fin-input"
+              data-reload-safe=""
+              placeholder="Search finished work"
+              autoComplete="off"
+              value={q}
+              onFocus={() => setFinding(true)}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && q) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQ("");
+                }
+              }}
+            />
+          </label>
+        ) : null}
+        <DismissedRoute />
         {tab === "done" && canSettleAll(board) ? (
           <Busy k="settleDone:" ctx={ctx} text="Settle all done" aria="Settle all done" onGo={() => ctx.archive("settleDone:", { kind: "settleDone" }, settledWord, "Settle all done")} />
         ) : null}
-      </div>
-      <div className="fin-findrow">
-        <label className="fin-find">
-          <span className="sr">Search Done and Settled</span>
-          <input
-            type="search"
-            className="fin-input"
-            data-reload-safe=""
-            placeholder="Search finished work"
-            autoComplete="off"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && q) {
-                e.preventDefault();
-                e.stopPropagation();
-                setQ("");
-              }
-            }}
-          />
-        </label>
-        <DismissedRoute />
       </div>
       {err ? (
         <p className="fin-err" role="alert">
@@ -683,22 +708,16 @@ export function Finished() {
                   action={searching ? { label: "Clear search", onClick: () => setQ("") } : clearFilter}
                 />
               ) : virgin ? (
-                <CalmPlate
-                  kind="empty"
-                  size="compact"
-                  icon="finished"
-                  title={doneEmpty}
-                  detail="Merged tickets appear here to review and settle."
-                />
+                <div className="fin-quiet-line">
+                  <span className="fin-quiet-txt">Merged tickets appear here to review and settle.</span>
+                </div>
               ) : (
-                <div className="fin-clear cm-fin-clear">
+                <div className="fin-quiet-line">
                   <Mark state="done" word="caught up" />
-                  <div className="cm-fin-body">
-                    <p className="pane-note">{doneEmpty}</p>
-                    {board.openTickets > 0 ? (
-                      <p className="cm-detail">{board.openTickets} open {board.openTickets === 1 ? "ticket" : "tickets"} in progress.</p>
-                    ) : null}
-                  </div>
+                  <span className="fin-quiet-txt">
+                    <span>{doneEmpty}</span>
+                    {board.openTickets > 0 ? ` ${board.openTickets} open ${board.openTickets === 1 ? "ticket" : "tickets"} in progress.` : null}
+                  </span>
                   {settledTotal > 0 ? (
                     <button type="button" className="cm-btn" onClick={() => pick("settled")}>
                       Settled <span className="cm-btn-n num">{settledTotal}</span>
@@ -765,7 +784,7 @@ export function useFinishedSummary(): PaneSummary {
     const count = filter.on ? filter.count(n, all.length) : all.length || null;
     if (!all.length) {
       const asks = closedAskCount(board);
-      return { count, text: asks ? `${asks} ${asks === 1 ? "question" : "questions"} to settle` : "Nothing to settle", urgency: null };
+      return { count, text: asks ? `${asks} ${asks === 1 ? "question" : "questions"} to settle` : "", urgency: null };
     }
     return { count, text: n ? `${n} to settle` : "None match", urgency: null };
   }, [board, filter]);

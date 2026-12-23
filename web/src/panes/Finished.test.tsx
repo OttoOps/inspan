@@ -129,7 +129,7 @@ describe("Finished pane", () => {
   });
 
   it("searches Done and Settled and says when nothing matches", async () => {
-    const { user } = await mount(archive());
+    const { user } = await mount(archive({ counts: { cards: 0, tickets: 3, running: 1, settled: 9, newIssues: 0, closedAsks: 0 } }));
     const find = screen.getByRole("searchbox", { name: "Search Done and Settled" });
     await user.type(find, "gizmo");
     expect(within(doneList()).getAllByRole("listitem")).toHaveLength(1);
@@ -139,6 +139,17 @@ describe("Finished pane", () => {
     expect(screen.getByText("No finished tickets match the search.")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(find).toHaveValue("");
+  });
+
+  it("offers search once more than five items are finished, and keeps it while someone is using it", async () => {
+    const many = (settled: number) => archive({ counts: { cards: 0, tickets: 3, running: 1, settled, newIssues: 0, closedAsks: 0 } });
+    const { emit, user } = await mount(many(3));
+    expect(screen.queryByRole("searchbox", { name: "Search Done and Settled" })).toBeNull();
+    await emit(many(4));
+    const find = screen.getByRole("searchbox", { name: "Search Done and Settled" });
+    await user.click(find);
+    await emit(many(3));
+    expect(find).toHaveFocus();
   });
 
   it("shows settled tickets and asks with Restore", async () => {
