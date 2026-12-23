@@ -2052,6 +2052,11 @@ async fn paired_update_defers_a_stopped_worker_until_the_next_requested_start() 
     next.resume_pair().await.unwrap();
     pair_phase(&l.f, "deferred").await;
     assert_eq!(next.worker().state, WorkerState::Stopped);
+    let before = next.installed().unwrap();
+    assert!(next.install("large", None).await.is_err());
+    assert!(next.activate("small").await.is_err());
+    assert!(next.remove_model("small").await.is_err());
+    assert_eq!(next.installed(), Some(before));
     let cfg = &l.f.h.app.wf.config().decisions.unridden;
     next.start_worker(cfg).await;
     pair_phase(&l.f, "healthy").await;
@@ -2083,4 +2088,34 @@ async fn a_model_change_during_staging_is_preserved() {
     let now = std::fs::read(l.f.root().join("install.json")).unwrap();
     assert!(next.resume_pair().await.is_err());
     assert_eq!(now, std::fs::read(l.f.root().join("install.json")).unwrap());
+}
+
+#[tokio::test]
+async fn explicit_removal_of_a_deferred_pair_leaves_no_pending_health_check() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, false, false).await;
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "deferred").await;
+    next.remove_all().await.unwrap();
+    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(next.installed().is_none());
+    next.resume_pair().await.unwrap();
+    assert!(next.worker().pid.is_none());
+}
+
+#[tokio::test]
+async fn a_deferred_pair_that_cannot_launch_restores_the_old_installation() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let original = l.f.manager.installed().unwrap();
+    let next = paired_target(&l, false, false).await;
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "deferred").await;
+    let record: Value = serde_json::from_slice(&std::fs::read(l.f.root().join("install.json")).unwrap()).unwrap();
+    let runtime = l.f.root().join("runtime").join(record["runtime"]["dir"].as_str().unwrap());
+    std::fs::remove_file(runtime.join("venv/bin/python")).unwrap();
+    next.start_worker(&l.f.h.app.wf.config().decisions.unridden).await;
+    pair_phase(&l.f, "failed").await;
+    assert_eq!(l.f.manager.installed().unwrap(), original);
+    ready(&l).await;
+    l.f.manager.shutdown_worker().await;
 }

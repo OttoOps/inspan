@@ -918,6 +918,17 @@ impl Manager {
     }
 
     async fn launch(self: &Arc<Self>, cfg: &UnriddenRunConfig) {
+        if self.runtime().closing.load(Ordering::SeqCst) {
+            self.runtime().set(|s| s.phase = Phase::Stopped);
+            return;
+        }
+        let deferred = match self.begin_deferred_check().await {
+            Ok(deferred) => deferred,
+            Err(e) => {
+                self.runtime().set(|s| s.phase = Phase::Failed(e.to_string()));
+                return;
+            }
+        };
         let mut cfg = cfg.clone();
         let mut retried = false;
         let spawned = loop {
@@ -946,6 +957,10 @@ impl Manager {
             cfg = self.worker_config();
             retried = true;
         };
+        if deferred && !matches!(spawned, Spawned::Started(_)) {
+            let m = self.clone();
+            tokio::spawn(async move { m.check_pair(false).await });
+        }
         match spawned {
             Spawned::Started(p) => {
                 self.runtime().set(|s| {
