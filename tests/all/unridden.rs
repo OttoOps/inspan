@@ -14,7 +14,7 @@ use inspan::t3::BoxFut;
 use inspan::unridden::{Host, JobStage, Manager, Probe, Refused};
 use inspan::unridden_pins::{
     Artifact, Flavor, GEMMA_API_MODEL, GIB, HardwareRequirement, LINUX_X64, MACOS_ARM64, MACOS_X64, Manifest, Model,
-    NVFP4, Quant, Runtime, Shard, UD_Q4_K_XL, Worker,
+    NVFP4, PythonRuntime, Quant, Runtime, Shard, UD_Q4_K_XL, Worker,
 };
 use inspan::unridden_run::UnriddenServer;
 use reqwest::Method;
@@ -43,6 +43,10 @@ pub(crate) struct Release {
 impl Release {
     fn put(&self, path: &str, bytes: Vec<u8>) {
         self.files.lock().unwrap().insert(path.into(), (bytes, Mode::Normal));
+    }
+
+    fn take(&self, path: &str) -> Vec<u8> {
+        self.files.lock().unwrap().remove(path).unwrap().0
     }
 
     pub(crate) fn mode(&self, path: &str, mode: Mode) {
@@ -204,6 +208,22 @@ const INTEL_MAC: &str = "Apple Silicon (macos-arm64) only";
 pub(crate) const PAIR_API: &str = "local-pair-unridden-v1";
 pub(crate) const ENGRAM: &str = "pair-engram.gguf_file";
 pub(crate) const DUO_API: &str = "local-duo-unridden-v1";
+pub(crate) const RUST_ONLY: &str = "0.10.3";
+
+fn build_json(release: &str) -> String {
+    json!({ "release": release, "executable_sha256": sha(b"elf") }).to_string()
+}
+
+fn worker_bundle(build: &str, exe: Option<&[u8]>) -> Vec<u8> {
+    let mut files: Vec<(&str, &[u8], bool)> =
+        vec![("build.json", build.as_bytes(), false), ("runtime/libggml.so", b"so", false)];
+    let mut top = vec!["build.json", "runtime"];
+    if let Some(exe) = exe {
+        files.push(("build/unridden-worker", exe, true));
+        top.push("build");
+    }
+    tarball(&files, &top)
+}
 
 fn ud(file: &str, metal_memory: u64, artifact: Artifact, shards: Vec<Shard>) -> Quant {
     Quant {
@@ -266,15 +286,9 @@ impl Fixture {
         let source = tarball(&[("unridden-c/uv.lock", b"lock", false)], &["unridden-c"]);
         let uv = tarball(&[("uv-x/uv", UV, true)], &["uv-x"]);
         let mac_uv = tarball(&[("uv-aarch64-apple-darwin/uv", UV, true)], &["uv-aarch64-apple-darwin"]);
-        let worker = |exe: bool| {
-            let mut files: Vec<(&str, &[u8], bool)> =
-                vec![("build.json", b"{}", false), ("runtime/libggml.so", b"so", false)];
-            if exe {
-                files.push(("build/unridden-worker", b"elf", true));
-            }
-            tarball(&files, &if exe { vec!["build.json", "build", "runtime"] } else { vec!["build.json", "runtime"] })
-        };
-        let (cpu, cuda, cuda12, metal) = (worker(true), worker(false), worker(true), worker(true));
+        let worker = |exe| worker_bundle(&build_json("0.4.0"), exe);
+        let (elf, cuda) = (worker(Some(b"elf")), worker(None));
+        let (cpu, cuda12, metal) = (elf.clone(), elf.clone(), elf);
         let small: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let large: Vec<u8> = (0..300_000u32).map(|i| (i % 241) as u8).collect();
         let pair: Vec<u8> = (0..150_000u32).map(|i| (i % 239) as u8).collect();
@@ -291,44 +305,33 @@ impl Fixture {
                 license: "Apache-2.0".into(),
             }
         };
+        let worker = |platform: &str, flavor: Flavor, bytes: &[u8]| {
+            let id = format!("worker-{}", flavor.as_str());
+            let artifact = art(&id, &format!("/{id}.tar.gz"), bytes);
+            Worker { platform: platform.into(), flavor, artifact, manifest_sha256: None }
+        };
+        let runtime = Runtime {
+            version: "0.4.0".into(),
+            commit: "c".into(),
+            glibc: Some((2, 39)),
+            macos: Some((14, 0)),
+            cuda_archs: vec![(8, 9), (12, 0)],
+            workers: vec![
+                worker(LINUX_X64, Flavor::Cpu, &cpu),
+                worker(LINUX_X64, Flavor::Cuda12, &cuda12),
+                worker(LINUX_X64, Flavor::Cuda13, &cuda),
+                worker(MACOS_ARM64, Flavor::Metal, &metal),
+            ],
+        };
         let manifest = Manifest {
-            runtime: Runtime {
-                version: "0.4.0".into(),
-                commit: "c".into(),
+            linked: runtime.clone(),
+            python: PythonRuntime {
+                runtime,
                 python: "3.12".into(),
-                glibc: Some((2, 39)),
-                macos: Some((14, 0)),
-                cuda_archs: vec![(8, 9), (12, 0)],
                 source: art("source", "/source.tar.gz", &source),
                 uv: vec![
                     (LINUX_X64.into(), art("uv", "/uv.tar.gz", &uv)),
                     (MACOS_ARM64.into(), art("uv", "/uv-macos.tar.gz", &mac_uv)),
-                ],
-                workers: vec![
-                    Worker {
-                        platform: LINUX_X64.into(),
-                        flavor: Flavor::Cpu,
-                        artifact: art("worker-cpu", "/worker-cpu.tar.gz", &cpu),
-                        manifest_sha256: None,
-                    },
-                    Worker {
-                        platform: LINUX_X64.into(),
-                        flavor: Flavor::Cuda12,
-                        artifact: art("worker-cuda12", "/worker-cuda12.tar.gz", &cuda12),
-                        manifest_sha256: None,
-                    },
-                    Worker {
-                        platform: LINUX_X64.into(),
-                        flavor: Flavor::Cuda13,
-                        artifact: art("worker-cuda13", "/worker-cuda13.tar.gz", &cuda),
-                        manifest_sha256: None,
-                    },
-                    Worker {
-                        platform: MACOS_ARM64.into(),
-                        flavor: Flavor::Metal,
-                        artifact: art("worker-metal", "/worker-metal.tar.gz", &metal),
-                        manifest_sha256: None,
-                    },
                 ],
             },
             models: vec![
@@ -410,6 +413,39 @@ impl Fixture {
         self.h.dir.path().join("unridden")
     }
 
+    /// The manifest of a later Inspan: the linked server moved to a Sidepull release that ships no Python files, and
+    /// the Python server stayed where it was. Every worker's `build.json` is checked, as in a compiled manifest.
+    pub(crate) fn rust_only(&self) -> Manifest {
+        self.rust_only_with(b"elf", &build_json(RUST_ONLY))
+    }
+
+    pub(crate) fn rust_only_with(&self, exe: &[u8], build: &str) -> Manifest {
+        let mut manifest = self.manifest.clone();
+        let host = manifest.python.source.url.strip_suffix("/source.tar.gz").unwrap().to_string();
+        let bundle = worker_bundle(build, Some(exe));
+        let digest = sha(&bundle);
+        manifest.linked.version = RUST_ONLY.into();
+        manifest.linked.commit = "rust".into();
+        for w in &mut manifest.linked.workers {
+            let path = format!("/rust-{}.tar.gz", w.artifact.id);
+            w.artifact.url = format!("{host}{path}");
+            w.artifact.size = bundle.len() as u64;
+            w.artifact.sha256 = digest.clone();
+            w.manifest_sha256 = Some(sha(build.as_bytes()));
+            self.release.put(&path, bundle.clone());
+        }
+        for w in &mut manifest.python.runtime.workers {
+            w.manifest_sha256 = Some(sha(build_json("0.4.0").as_bytes()));
+        }
+        manifest
+    }
+
+    pub(crate) fn adopt(&mut self, manifest: Manifest) {
+        self.h.app.wf.set_unridden(Manager::with(self.root(), manifest.clone(), self.host.clone()));
+        self.manager = self.h.app.wf.unridden().unwrap();
+        self.manifest = manifest;
+    }
+
     pub(crate) async fn install(&self, model: &str) -> inspan::unridden::UnriddenJob {
         self.install_quant(model, None).await
     }
@@ -450,7 +486,7 @@ impl Fixture {
         self.root().join("downloads").join(sha(bytes))
     }
 
-    fn record(&self) -> Value {
+    pub(crate) fn record(&self) -> Value {
         serde_json::from_slice(&std::fs::read(self.root().join("install.json")).unwrap()).unwrap()
     }
 
@@ -472,18 +508,15 @@ impl Fixture {
     }
 
     /// Publishes a CPU worker bundle whose installed files inspan checks against its `build.json`.
-    pub(crate) fn publish_checked_worker(&mut self, build: &[u8], executable: &[u8]) {
-        let files = [
-            ("build.json", build, false),
-            ("build/unridden-worker", executable, true),
-            ("runtime/libggml.so", b"so".as_slice(), false),
-        ];
-        let bundle = tarball(&files, &["build.json", "build", "runtime"]);
-        let worker = self.manifest.runtime.workers.iter_mut().find(|w| w.flavor == Flavor::Cpu).unwrap();
-        worker.artifact.url = worker.artifact.url.replace("/worker-cpu.tar.gz", "/worker-checked.tar.gz");
-        worker.artifact.size = bundle.len() as u64;
-        worker.artifact.sha256 = sha(&bundle);
-        worker.manifest_sha256 = Some(sha(build));
+    pub(crate) fn publish_checked_worker(&mut self, build: &str, executable: &[u8]) {
+        let bundle = worker_bundle(build, Some(executable));
+        for runtime in [&mut self.manifest.linked, &mut self.manifest.python.runtime] {
+            let worker = runtime.workers.iter_mut().find(|w| w.flavor == Flavor::Cpu).unwrap();
+            worker.artifact.url = worker.artifact.url.replace("/worker-cpu.tar.gz", "/worker-checked.tar.gz");
+            worker.artifact.size = bundle.len() as u64;
+            worker.artifact.sha256 = sha(&bundle);
+            worker.manifest_sha256 = Some(sha(build.as_bytes()));
+        }
         self.release.put("/worker-checked.tar.gz", bundle);
     }
 
@@ -2123,9 +2156,10 @@ async fn a_named_gpu_needs_a_compatible_driver_on_linux_and_is_refused_on_a_mac(
 #[tokio::test]
 async fn a_driver_downgrade_blocks_cuda13_activation_and_launch_until_repair() {
     let mut f = mixed_gpus("GPU-1").await;
-    let runtime = &mut f.manifest.runtime;
-    let working = runtime.worker(LINUX_X64, Flavor::Cuda12).unwrap().clone();
-    runtime.workers.iter_mut().find(|w| w.flavor == Flavor::Cuda13).unwrap().artifact = working;
+    for runtime in [&mut f.manifest.linked, &mut f.manifest.python.runtime] {
+        let working = runtime.worker(LINUX_X64, Flavor::Cuda12).unwrap().clone();
+        runtime.workers.iter_mut().find(|w| w.flavor == Flavor::Cuda13).unwrap().artifact = working;
+    }
     f.h.app.wf.set_unridden(Manager::with(f.root(), f.manifest.clone(), f.host.clone()));
     f.manager = f.h.app.wf.unridden().unwrap();
     f.host.set(|p| p.driver = Some((590, 1)));
@@ -2697,7 +2731,7 @@ async fn a_worker_bundle_without_an_executable_worker_installs_nothing() {
         &["build.json", "build", "runtime"],
     );
     f.release.put("/worker-noexec.tar.gz", bundle.clone());
-    for w in f.manifest.runtime.workers.iter_mut().filter(|w| w.flavor == Flavor::Cpu) {
+    for w in f.manifest.linked.workers.iter_mut().filter(|w| w.flavor == Flavor::Cpu) {
         w.artifact.url = w.artifact.url.replace("/worker-cpu.tar.gz", "/worker-noexec.tar.gz");
         w.artifact.size = bundle.len() as u64;
         w.artifact.sha256 = sha(&bundle);
@@ -2812,6 +2846,237 @@ async fn removing_a_python_free_runtime_clears_it_and_keeps_user_files() {
     assert!(!rt.exists() && !f.small_file().exists() && !f.root().join("install.json").exists());
     assert_eq!(std::fs::read(&note).unwrap(), b"keep");
     assert_eq!(std::fs::read(&extra).unwrap(), b"keep");
+}
+
+/// The configured servers a build can run: its default, and Python by choice. Without the linked provider both are
+/// Python.
+fn configured() -> [Option<UnriddenServer>; 2] {
+    [None, Some(UnriddenServer::Python)]
+}
+
+fn served_by(server: Option<UnriddenServer>) -> Config {
+    let unridden = inspan::unridden_run::UnriddenRunConfig { server, ..Default::default() };
+    Config { decisions: DecisionsConfig { unridden, ..Default::default() }, ..Config::default() }
+}
+
+/// What an install fetches for `server` after the linked pin moved to a Rust-only release.
+fn rust_only_files(server: UnriddenServer) -> &'static [&'static str] {
+    match server {
+        UnriddenServer::Linked => &["/rust-worker-cpu.tar.gz"],
+        UnriddenServer::Python => &["/source.tar.gz", "/uv.tar.gz", "/worker-cpu.tar.gz"],
+    }
+}
+
+fn pinned_version(server: UnriddenServer) -> &'static str {
+    if server == UnriddenServer::Linked { RUST_ONLY } else { "0.4.0" }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_rust_only_linked_release_installs_and_repairs_each_server_from_its_own_files() {
+    for choice in configured() {
+        let mut f = Fixture::with(served_by(choice)).await;
+        f.adopt(f.rust_only());
+        let server = choice.unwrap_or_default().effective();
+        let (files, version) = (rust_only_files(server), pinned_version(server));
+
+        let fresh = f.manager.status().await;
+        assert_eq!((fresh.server, fresh.version.as_str()), (server, version));
+        assert!(fresh.supported && fresh.builds_runtime, "{fresh:?}");
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.fetched(), [files, &["/small.gguf"]].concat(), "{server:?}");
+        assert_eq!(f.manager.installed().unwrap().version, version);
+        let before = f.record();
+        assert_eq!((&before["runtime"]["server"], &before["active"]), (&json!(server), &json!("small")));
+        let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+        assert_eq!(runtime.join("venv").exists(), server == UnriddenServer::Python);
+
+        let lost = if server == UnriddenServer::Linked { "worker/build/unridden-worker" } else { "venv/bin/python" };
+        std::fs::remove_file(runtime.join(lost)).unwrap();
+        let broken = f.manager.status().await;
+        assert!(broken.runtime.is_none() && broken.builds_runtime && broken.models[0].installed, "{broken:?}");
+        let fetched = f.downloads();
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.fetched()[fetched..], *files, "{server:?}");
+        let after = f.record();
+        assert_eq!((&after["models"], &after["active"]), (&before["models"], &before["active"]));
+        assert_eq!(f.manager.installed().unwrap().version, version);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_missing_file_fails_the_install_before_it_replaces_the_working_runtime() {
+    for choice in configured() {
+        let mut f = Fixture::with(served_by(choice)).await;
+        f.adopt(f.rust_only());
+        let server = choice.unwrap_or_default().effective();
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        let (record, runtimes, installed) = (f.record(), f.runtimes(), f.manager.installed());
+
+        f.host.set(|p| {
+            p.driver = Some((570, 1));
+            p.compute = Some((8, 9));
+        });
+        *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
+        for file in rust_only_files(server) {
+            let path = file.replace("worker-cpu", "worker-cuda12");
+            let bytes = f.release.take(&path);
+            let job = f.install("small").await;
+            assert_eq!(job.stage, JobStage::Failed, "{path}: {job:?}");
+            assert!(job.error.unwrap().contains("HTTP 404"), "{path}");
+            assert_eq!(
+                (f.record(), f.runtimes(), f.manager.installed()),
+                (record.clone(), runtimes.clone(), installed.clone())
+            );
+            f.release.put(&path, bytes);
+        }
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn moving_the_linked_pin_and_back_changes_only_the_linked_runtime() {
+    for choice in configured() {
+        let mut f = Fixture::with(served_by(choice)).await;
+        let server = choice.unwrap_or_default().effective();
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.install("large").await.stage, JobStage::Done);
+        f.manager.activate("large").await.unwrap();
+        let (before, old) = (f.record(), f.manifest.clone());
+
+        for (manifest, version, worker) in
+            [(f.rust_only(), RUST_ONLY, "/rust-worker-cpu.tar.gz"), (old, "0.4.0", "/worker-cpu.tar.gz")]
+        {
+            f.adopt(manifest);
+            let moved = f.manager.status().await;
+            let kept = server == UnriddenServer::Python;
+            assert_eq!((moved.runtime.is_some(), moved.builds_runtime), (kept, !kept), "{moved:?}");
+            assert_eq!(moved.active.as_deref(), Some("large"));
+            assert!(moved.models.iter().all(|m| m.installed), "{moved:?}");
+            let fetched = f.downloads();
+            assert_eq!(f.install("large").await.stage, JobStage::Done);
+            if kept {
+                assert_eq!((f.downloads(), f.record()), (fetched, before.clone()), "Python never moves");
+            } else {
+                assert_eq!(f.fetched()[fetched..], [worker]);
+                assert_eq!(f.manager.installed().unwrap().version, version);
+            }
+            let now = f.record();
+            assert_eq!((&now["models"], &now["active"]), (&before["models"], &before["active"]));
+            assert_eq!(f.runtimes().len(), 1);
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
+async fn a_python_install_serves_the_linked_server_only_while_both_pin_one_release() {
+    let mut f = Fixture::with(served_by(Some(UnriddenServer::Python))).await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    f.adopt(f.rust_only());
+    let python = f.runtimes();
+
+    set_server(&f, UnriddenServer::Linked).await;
+    let status = f.manager.status().await;
+    assert!(status.runtime.is_none() && status.builds_runtime && status.models[0].installed, "{status:?}");
+    assert_eq!(status.version, RUST_ONLY);
+    let bundle = f.release.take("/rust-worker-cpu.tar.gz");
+    assert_eq!(f.install("small").await.stage, JobStage::Failed);
+    set_server(&f, UnriddenServer::Python).await;
+    assert_eq!(f.runtimes(), python);
+    assert!(f.manager.installed().is_some(), "a failed switch keeps the Python server working");
+    f.release.put("/rust-worker-cpu.tar.gz", bundle);
+
+    for server in [UnriddenServer::Linked, UnriddenServer::Python] {
+        set_server(&f, server).await;
+        assert!(f.manager.installed().is_none());
+        let fetched = f.downloads();
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.fetched()[fetched..], *rust_only_files(server));
+        assert_eq!(f.manager.installed().unwrap().version, pinned_version(server));
+        assert_eq!(f.runtimes().len(), 1);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_its_release_cannot_serve_is_refused_and_settings_names_the_other_one() {
+    let linked = UnriddenServer::linked_available();
+    let advice = |other: &str| format!("Set decisions.unridden.server to \"{other}\" to use it.");
+    type Break = fn(&mut Manifest);
+    let cases: [(&str, UnriddenServer, Break, &str); 5] = [
+        (
+            "no linked worker",
+            UnriddenServer::Linked,
+            |m| m.linked.workers.retain(|w| w.platform != LINUX_X64),
+            "Sidepull 0.10.3 publishes no worker bundle for linux-x64",
+        ),
+        ("a newer glibc", UnriddenServer::Linked, |m| m.linked.glibc = Some((2, 41)), "glibc 2.41"),
+        (
+            "no linked flavor",
+            UnriddenServer::Linked,
+            |m| m.linked.workers.retain(|w| w.flavor != Flavor::Cpu),
+            "Sidepull 0.10.3 publishes no cpu worker for linux-x64",
+        ),
+        (
+            "no Python worker",
+            UnriddenServer::Python,
+            |m| m.python.runtime.workers.clear(),
+            "Sidepull 0.4.0 publishes no worker bundle for linux-x64",
+        ),
+        ("no uv", UnriddenServer::Python, |m| m.python.uv.clear(), "inspan pins no uv for linux-x64"),
+    ];
+    for (what, server, without, says) in cases {
+        if server.effective() != server {
+            continue;
+        }
+        let mut f = Fixture::with(served_by(Some(server))).await;
+        let mut manifest = f.rust_only();
+        without(&mut manifest);
+        f.adopt(manifest);
+        let status = f.manager.status().await;
+        let why = status.refused.clone().unwrap();
+        assert!(!status.supported && !status.builds_runtime && why.contains(says), "{what}: {why}");
+        let other = if server == UnriddenServer::Linked { UnriddenServer::Python } else { UnriddenServer::Linked };
+        assert_eq!(why.contains(&advice(other.as_str())), linked, "{what}: {why}");
+        let refused = f.manager.install("small", None).await.unwrap_err();
+        assert!(matches!(&refused, Refused::Unsupported(e) if *e == why), "{what}: {refused}");
+        assert_eq!(f.downloads(), 0, "{what}");
+        if linked {
+            set_server(&f, other).await;
+            assert!(f.manager.status().await.supported, "{what}");
+            assert_eq!(f.install("small").await.stage, JobStage::Done, "{what}");
+        }
+    }
+
+    let mut f = Fixture::with(served_by(None)).await;
+    f.adopt(f.rust_only());
+    f.host.set(|p| p.platform = "windows-x64".into());
+    let why = f.manager.status().await.refused.unwrap();
+    assert!(!why.contains("decisions.unridden.server"), "neither server runs here: {why}");
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
+async fn each_server_matches_a_gpu_against_its_own_workers() {
+    let mut f = Fixture::with(served_by(Some(UnriddenServer::Python))).await;
+    let mut manifest = f.rust_only();
+    manifest.linked.cuda_archs.push((10, 0));
+    f.adopt(manifest);
+    f.host.set(|p| {
+        p.driver = Some((570, 1));
+        p.compute = Some((10, 0));
+    });
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (10, 0))]);
+    for (server, flavor) in [(UnriddenServer::Python, Flavor::Cpu), (UnriddenServer::Linked, Flavor::Cuda12)] {
+        set_server(&f, server).await;
+        assert_eq!(f.manager.status().await.flavor, Some(flavor), "{server:?}");
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.manager.installed().unwrap().flavor, flavor, "{server:?}");
+    }
 }
 
 #[cfg(not(feature = "unridden"))]

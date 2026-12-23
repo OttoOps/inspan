@@ -10,12 +10,12 @@ use inspan::config::Config;
 use inspan::decide::{Decide, DecideError, DecisionProvider, DecisionsConfig, Query, Verdict};
 use inspan::typesafe::Client;
 use inspan::unridden::JobStage;
-use inspan::unridden_pins::{GEMMA_API_MODEL, LINUX_X64, MACOS_X64};
+use inspan::unridden_pins::{GEMMA_API_MODEL, LINUX_X64, MACOS_X64, Manifest};
 use inspan::unridden_run::{UnriddenRunConfig, UnriddenServer, UnriddenWorker, WorkerState};
 use serde_json::{Value, json};
 
 use crate::typesafe::{MARKER, Mock, enabled, noul_answer, ok, start};
-use crate::unridden::{Board, Fixture, PAIR_API};
+use crate::unridden::{Board, Fixture, PAIR_API, RUST_ONLY};
 
 const SECRET: &str = "private state text";
 
@@ -1247,7 +1247,7 @@ mod linked {
         l.f.manager.remove_all().await.unwrap();
         let executable = std::fs::read(env!("CARGO_BIN_EXE_inspan-fake-unridden")).unwrap();
         let build = native_build(&executable, true).to_string();
-        l.f.publish_checked_worker(build.as_bytes(), &executable);
+        l.f.publish_checked_worker(&build, &executable);
         l.f.h.app.wf.set_unridden(inspan::unridden::Manager::with(l.f.root(), l.f.manifest.clone(), l.f.host.clone()));
         l.f.manager = l.f.h.app.wf.unridden().unwrap();
         assert_eq!(l.f.install("small").await.stage, JobStage::Done);
@@ -1272,10 +1272,7 @@ mod linked {
     }
 
     fn updated_host(f: &Fixture) -> Arc<inspan::unridden::Manager> {
-        Arc::new(
-            inspan::unridden::Manager::with(f.root(), f.manifest.clone(), f.host.clone())
-                .bound(f.h.app.wf.config_changes()),
-        )
+        host_with(f, f.manifest.clone())
     }
 
     #[tokio::test]
@@ -2165,6 +2162,113 @@ mod linked {
     }
 
     #[tokio::test]
+    async fn a_rust_only_release_replaces_the_linked_worker_only_after_it_answers() {
+        let native = std::fs::read(env!("CARGO_BIN_EXE_inspan-fake-unridden")).unwrap();
+        for (active, answers) in [(true, true), (false, true), (true, false), (false, false)] {
+            let (l, dir) = linked_setup(r#"shift; exec "$0" "$@""#, false, GEMMA_API_MODEL, false, false).await;
+            let f = &l.f;
+            let serves = json!({ "modelId": GEMMA_API_MODEL }).to_string();
+            std::fs::write(dir.join("control.json"), &serves).unwrap();
+            if active {
+                ready(&l).await;
+            }
+            let (original, first) = (f.record(), f.downloads());
+
+            let next = host_with(f, f.rust_only_with(&native, &native_build(&native, false).to_string()));
+            next.prepare_pair(active, None, None).await.unwrap();
+            assert_eq!(f.fetched()[first..], ["/rust-worker-cpu.tar.gz"]);
+            assert_eq!(f.record(), original);
+            assert_eq!(f.manager.worker().pid.is_some(), active, "staging leaves the worker alone");
+            let staged = f.root().join("runtime").join(pair(f)["replacement"]["dir"].as_str().unwrap());
+            assert!(["venv", "source", "uv"].iter().all(|python| !staged.join(python).exists()));
+            let control = if answers { serves } else { json!({ "modelId": "another-model" }).to_string() };
+            std::fs::write(staged.join("worker/control.json"), control).unwrap();
+
+            f.manager.stop_worker().await;
+            next.resume_pair().await.unwrap();
+            let cfg = f.h.app.wf.unridden_run_config();
+            if !active {
+                pair_phase(f, "deferred").await;
+                assert_eq!(next.worker().state, WorkerState::Stopped);
+                next.start_worker(&cfg).await;
+            }
+            pair_phase(f, if answers { "healthy" } else { "failed" }).await;
+            let now = f.record();
+            if answers {
+                assert_eq!(next.installed().unwrap().version, RUST_ONLY);
+                assert_eq!((&now["models"], &now["active"]), (&original["models"], &original["active"]));
+                assert!(next.test_worker(&cfg).await.ok);
+            } else {
+                assert_eq!(now, original);
+                ready(&l).await;
+                assert!(f.manager.test_worker(&cfg).await.ok);
+            }
+            next.shutdown_worker().await;
+            f.manager.shutdown_worker().await;
+            l.no_hosted_request();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_gives_a_python_install_on_the_linked_server_a_worker_without_python() {
+        let native = std::fs::read(env!("CARGO_BIN_EXE_inspan-fake-unridden")).unwrap();
+        let script = r#"shift; exec "$0" "$@""#;
+        let l = Local::new(UnriddenRunConfig {
+            device: "cpu".into(),
+            launcher: vec!["/bin/sh".into(), "-c".into(), script.into(), env!("CARGO_BIN_EXE_inspan").into()],
+            ..Default::default()
+        })
+        .await;
+        let f = &l.f;
+        crate::unridden::set_server(f, UnriddenServer::Linked).await;
+        let (original, first) = (f.record(), f.downloads());
+        assert_eq!(original["runtime"]["server"], "python");
+
+        let next = host_with(f, f.rust_only_with(&native, &native_build(&native, false).to_string()));
+        next.prepare_pair(false, None, None).await.unwrap();
+        assert_eq!(f.fetched()[first..], ["/rust-worker-cpu.tar.gz"]);
+        assert_eq!(f.record(), original);
+        let staged = f.root().join("runtime").join(pair(f)["replacement"]["dir"].as_str().unwrap());
+        assert!(["venv", "source", "uv"].iter().all(|python| !staged.join(python).exists()));
+        let serves = json!({ "modelId": GEMMA_API_MODEL }).to_string();
+        std::fs::write(staged.join("worker/control.json"), serves).unwrap();
+
+        next.resume_pair().await.unwrap();
+        let cfg = f.h.app.wf.unridden_run_config();
+        next.start_worker(&cfg).await;
+        pair_phase(f, "healthy").await;
+        let now = f.record();
+        assert_eq!((&now["runtime"]["server"], &now["runtime"]["version"]), (&json!("linked"), &json!(RUST_ONLY)));
+        assert_eq!((&now["models"], &now["active"]), (&original["models"], &original["active"]));
+        assert!(next.test_worker(&cfg).await.ok);
+        next.shutdown_worker().await;
+        l.no_hosted_request();
+    }
+
+    #[tokio::test]
+    async fn switching_to_a_moved_linked_server_keeps_a_pending_python_check() {
+        let l = Local::new(UnriddenRunConfig::default()).await;
+        let f = &l.f;
+        let original = f.record();
+        let next = host_with(f, f.rust_only());
+        next.prepare_pair(false, None, None).await.unwrap();
+        next.resume_pair().await.unwrap();
+        pair_phase(f, "deferred").await;
+
+        crate::unridden::set_server(f, UnriddenServer::Linked).await;
+        next.start_worker(&f.h.app.wf.unridden_run_config()).await;
+        assert_eq!(pair(f)["phase"], "deferred");
+        assert_eq!(next.worker().state, WorkerState::Unavailable);
+        assert_eq!(f.record(), original);
+
+        crate::unridden::set_server(f, UnriddenServer::Python).await;
+        next.start_worker(&f.h.app.wf.unridden_run_config()).await;
+        pair_phase(f, "healthy").await;
+        assert_eq!(f.record(), original);
+        next.shutdown_worker().await;
+    }
+
+    #[tokio::test]
     async fn linked_glimmer_without_prepared_opt_in_serves_v1_only_without_capability() {
         let (l, dir) =
             linked_setup(r#"shift; exec "$0" "$@""#, false, "local-muse-glimmer-unridden-v1", true, false).await;
@@ -2201,8 +2305,14 @@ mod linked {
 
 fn paired_host(f: &Fixture) -> Arc<inspan::unridden::Manager> {
     let mut manifest = f.manifest.clone();
-    manifest.runtime.version = "0.5.0".into();
-    manifest.runtime.commit = "next".into();
+    for runtime in [&mut manifest.linked, &mut manifest.python.runtime] {
+        runtime.version = "0.5.0".into();
+        runtime.commit = "next".into();
+    }
+    host_with(f, manifest)
+}
+
+fn host_with(f: &Fixture, manifest: Manifest) -> Arc<inspan::unridden::Manager> {
     Arc::new(inspan::unridden::Manager::with(f.root(), manifest, f.host.clone()).bound(f.h.app.wf.config_changes()))
 }
 
@@ -2333,6 +2443,86 @@ async fn a_paired_worker_that_starts_but_fails_a_decision_restores_the_original_
 }
 
 #[tokio::test]
+async fn an_update_that_moves_only_the_linked_pin_keeps_the_python_runtime() {
+    for (active, answers) in [(true, true), (false, true), (true, false), (false, false)] {
+        let l = Local::new(UnriddenRunConfig::default()).await;
+        let f = &l.f;
+        if active {
+            ready(&l).await;
+        }
+        let (original, runtimes, first) = (f.record(), f.runtimes(), f.downloads());
+        let next = host_with(f, f.rust_only());
+        next.prepare_pair(active, None, None).await.unwrap();
+        assert_eq!((f.downloads(), f.runtimes()), (first, runtimes.clone()), "Python stages nothing");
+        assert_eq!(pair(f)["replacement"], original["runtime"]);
+
+        f.manager.stop_worker().await;
+        control(f, if answers { json!({}) } else { json!({ "status": 529, "code": "unavailable" }) });
+        next.resume_pair().await.unwrap();
+        let cfg = f.h.app.wf.unridden_run_config();
+        if !active {
+            pair_phase(f, "deferred").await;
+            assert_eq!(next.worker().state, WorkerState::Stopped);
+            next.start_worker(&cfg).await;
+        }
+        pair_phase(f, if answers { "healthy" } else { "failed" }).await;
+        assert_eq!((f.record(), f.runtimes()), (original, runtimes));
+        if answers {
+            assert!(next.test_worker(&cfg).await.ok);
+        } else {
+            control(f, json!({}));
+            ready(&l).await;
+            assert!(f.manager.test_worker(&cfg).await.ok);
+        }
+        next.shutdown_worker().await;
+        f.manager.shutdown_worker().await;
+        l.no_hosted_request();
+    }
+}
+
+#[tokio::test]
+async fn components_report_the_worker_the_selected_server_needs_and_the_one_that_runs() {
+    let mut l = Local::new(UnriddenRunConfig::default()).await;
+    let manifest = l.f.rust_only();
+    l.f.adopt(manifest);
+    ready(&l).await;
+    let b = Board::on(l.f).await;
+    let worker = || async { b.send("GET", "/api/settings/components", None).await.1["components"][1].clone() };
+    let python = worker().await;
+    assert_eq!([&python["installed"], &python["running"], &python["required"]], ["0.4.0", "0.4.0", "0.4.0"]);
+    if UnriddenServer::linked_available() {
+        crate::unridden::set_server(&b.f, UnriddenServer::Linked).await;
+        let linked = worker().await;
+        assert_eq!([&linked["installed"], &linked["required"]], ["0.4.0", RUST_ONLY]);
+    }
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_changed_worker_is_refused_against_its_own_servers_release() {
+    let mut servers = vec![(UnriddenServer::Python, "0.4.0")];
+    if UnriddenServer::linked_available() {
+        servers.push((UnriddenServer::Linked, RUST_ONLY));
+    }
+    for (server, version) in servers {
+        let keys = tempfile::tempdir().unwrap();
+        let run = UnriddenRunConfig { server: Some(server), ..Default::default() };
+        let mut f = Fixture::with(local(keys.path(), run, false)).await;
+        f.adopt(f.rust_only());
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        let worker = f.root().join("runtime").join(&f.runtimes()[0]).join("worker");
+        std::fs::write(worker.join("build/unridden-worker"), b"changed").unwrap();
+        f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+        let view = until(&f, WorkerState::Unavailable).await;
+        let why = view.reason.unwrap();
+        assert!(
+            why.contains(&format!("the worker's executable does not match Sidepull {version}")),
+            "{server:?}: {why}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_model_change_during_staging_is_preserved() {
     let l = Local::new(UnriddenRunConfig::default()).await;
     let next = paired_target(&l, false, false).await;
@@ -2438,12 +2628,14 @@ async fn a_settings_change_while_the_check_is_pending_keeps_the_new_pair() {
     staged_control(&l.f, json!({ "startupMs": 1500 }));
     restarted.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
     pair_phase(&l.f, "testing").await;
-    crate::unridden::set_server(&l.f, UnriddenServer::Linked).await;
-    pair_phase(&l.f, "deferred").await;
-    assert_eq!(restarted.installed().unwrap().version, "0.5.0");
+    if UnriddenServer::linked_available() {
+        crate::unridden::set_server(&l.f, UnriddenServer::Linked).await;
+        pair_phase(&l.f, "deferred").await;
+        assert_eq!(restarted.installed().unwrap().version, "0.5.0");
+        crate::unridden::set_server(&l.f, UnriddenServer::Python).await;
+    }
 
     staged_control(&l.f, json!({}));
-    crate::unridden::set_server(&l.f, UnriddenServer::Python).await;
     starts_healthy(&l, &restarted).await;
 }
 
