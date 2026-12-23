@@ -1122,7 +1122,7 @@ esac
         svc.env.inspan(&["update", "--state-dir", state.to_str().unwrap(), "--port", &svc.port.to_string()])
     }
 
-    async fn updated_with_local(after_restart: &str) -> (Output, Service, Vec<u8>) {
+    fn stages_local(after_restart: &str) -> String {
         let staged = r#"case "$1" in
   component-worker)
     PATH=/usr/bin:/bin
@@ -1133,9 +1133,12 @@ esac
 esac
 case "$1" in"#
             .replace("@AFTER@", after_restart);
-        let svc = installed(&STUB.replacen("case \"$1\" in", &staged, 1), None).await;
+        STUB.replacen("case \"$1\" in", &staged, 1)
+    }
+
+    fn offer_handoff(svc: &Service) {
         write_gh(&svc.env, "exit 0");
-        let root = local_is_active(&svc);
+        let root = local_is_active(svc);
         let settings = serde_json::to_vec(&inspan::unridden_run::UnriddenRunConfig::default()).unwrap();
         let original: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("install.json")).unwrap()).unwrap();
@@ -1151,13 +1154,79 @@ case "$1" in"#
                 "server": "linked", "source": "", "uv": "", "worker": "f".repeat(64),
             },
             "settings": hex(&settings),
+            "healthTimeoutSecs": 1,
             "active": false,
             "phase": "prepared",
         });
         std::fs::write(root.join("staged.json"), pair.to_string()).unwrap();
+    }
+
+    async fn updated_with_local(after_restart: &str) -> (Output, Service, Vec<u8>) {
+        let svc = installed(&stages_local(after_restart), None).await;
+        offer_handoff(&svc);
         let before = std::fs::read(&svc.env.bin).unwrap();
         let (out, svc) = tokio::task::spawn_blocking(move || (update_here(&svc), svc)).await.unwrap();
         (out, svc, before)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_local_check_that_outlasts_its_own_deadline_rolls_back() {
+        let (out, svc, before) = updated_with_local("s/prepared/testing/").await;
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("timed out checking the new Local worker"), "{t}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    const BEFORE_PAIRS: &str =
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'inspan 0.0.1' ;;\n  skills) ;;\n  *) exit 2 ;;\nesac\n";
+
+    async fn go_back_with_local(pending: Option<&str>) -> (Output, Env) {
+        let (env, _releases) = publishing("0.0.1", BEFORE_PAIRS).await;
+        write_gh(&env, "exit 0");
+        let root = env.state().join("unridden");
+        std::fs::create_dir_all(&root).unwrap();
+        let record = serde_json::json!({ "runtime": null, "models": {}, "active": "small" });
+        std::fs::write(root.join("install.json"), record.to_string()).unwrap();
+        if let Some(phase) = pending {
+            let pair = serde_json::json!({
+                "id": "earlier", "binary": "b", "target": env!("CARGO_PKG_VERSION"), "previous": "0.0.0",
+                "previousHash": "p", "original": record, "settings": "s", "healthTimeoutSecs": 1, "active": false,
+                "phase": phase,
+                "replacement": {
+                    "version": "0.0.1", "commit": "next", "flavor": "cpu",
+                    "dir": "0.0.1-cpu-0123456789abcdef01234567", "server": "linked", "source": "", "uv": "",
+                    "worker": "f".repeat(64),
+                },
+            });
+            std::fs::write(root.join("paired-update.json"), pair.to_string()).unwrap();
+        }
+        let args = ["update", "--no-restart", "--port", "9", "--version", "v0.0.1"];
+        let out = tokio::task::block_in_place(|| env.inspan(&args));
+        (out, env)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn going_back_to_a_release_that_cannot_prepare_local_still_installs_it() {
+        for pending in [None, Some("healthy")] {
+            let (out, env) = go_back_with_local(pending).await;
+            let t = text(&out);
+            assert!(out.status.success(), "{t}");
+            assert!(t.contains("choose Repair runtime in Settings"), "{t}");
+            assert_eq!(std::fs::read_to_string(&env.bin).unwrap(), BEFORE_PAIRS);
+            assert!(!env.state().join("unridden/paired-update.json").exists());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn going_back_waits_for_a_pending_local_check() {
+        let (out, env) = go_back_with_local(Some("deferred")).await;
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("complete its pending health check"), "{t}");
+        assert!(env.state().join("unridden/paired-update.json").exists());
+        assert_ne!(std::fs::read(&env.bin).unwrap(), BEFORE_PAIRS.as_bytes());
     }
 
     #[tokio::test(flavor = "multi_thread")]

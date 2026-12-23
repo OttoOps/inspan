@@ -3,6 +3,7 @@ use crate::unridden_run::WorkerState;
 use anyhow::{bail, ensure};
 
 const PAIR: &str = "paired-update.json";
+const HEALTH_MARGIN_SECS: u64 = 60;
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +28,7 @@ struct Pair {
     original: Record,
     replacement: RuntimeRecord,
     settings: String,
+    health_timeout_secs: u64,
     active: bool,
     phase: Phase,
 }
@@ -167,6 +169,7 @@ impl Manager {
             original,
             replacement,
             settings: settings(&cfg)?,
+            health_timeout_secs: cfg.startup_timeout_secs + cfg.timeout_secs + HEALTH_MARGIN_SECS,
             active,
             phase: Phase::Prepared,
         };
@@ -174,7 +177,6 @@ impl Manager {
     }
 
     async fn activate_pair(&self, pair: &mut Pair) -> Result<()> {
-        let _idle = self.take_worker_lease().await?.context("the previous worker is still running")?;
         ensure!(hash(&std::env::current_exe()?).await? == pair.binary, "the staged host changed");
         let cfg = self.worker_config();
         ensure!(
@@ -368,14 +370,39 @@ pub(crate) fn installed(state: &Path) -> Result<bool> {
     Ok(manager.load_record()?.active.is_some())
 }
 
+pub(crate) fn clear_for_downgrade(state: &Path) -> Result<()> {
+    let dir = state.join(FOLDER);
+    if no_pending_check(&dir)? {
+        std::fs::remove_file(dir.join(PAIR)).context("dropping a finished Local update")?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn can_stage(new: &Path) -> Result<bool> {
+    let run = tokio::process::Command::new(new)
+        .args(["component-worker", "prepare", "--help"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let status =
+        tokio::time::timeout(Duration::from_secs(30), run).await.context("the target Inspan did not answer")?;
+    Ok(status?.success())
+}
+
+fn no_pending_check(dir: &Path) -> Result<bool> {
+    let Some(pair) = Pair::read(dir)? else { return Ok(false) };
+    ensure!(
+        !matches!(pair.phase, Phase::Deferred | Phase::Testing),
+        "start Local and complete its pending health check before installing another release"
+    );
+    Ok(true)
+}
+
 pub(crate) async fn stage(state: &Path, old: &Path, new: &Path, version: &str) -> Result<String> {
     let dir = state.join(FOLDER);
-    if let Some(pair) = Pair::read(&dir)? {
-        ensure!(
-            !matches!(pair.phase, Phase::Deferred | Phase::Testing),
-            "start Local and complete its pending health check before installing another release"
-        );
-    }
+    no_pending_check(&dir)?;
     let previous_hash = hash(old).await?;
     let run = tokio::process::Command::new(new)
         .args(["component-worker", "prepare", "--state-dir"])
@@ -404,6 +431,10 @@ impl crate::wf::Wf {
         use crate::auto_update::MayRestart;
         let updater = self.updater().context("no updater")?;
         ensure!(crate::upgrade::update_lock_held(&updater.state_dir)?, "no running update");
+        if self.automatic_update_called_off() {
+            self.drain.release();
+            return Ok(MayRestart::Cancel);
+        }
         let m = self.unridden().context("no Local provider")?;
         let Some(_held) = m.try_lock().await? else {
             self.drain.release();
@@ -437,7 +468,7 @@ impl crate::wf::Wf {
 
 pub(crate) async fn wait_for_health(state: &Path, handoff: &str) -> Result<bool> {
     let root = state.join(FOLDER);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    let started = tokio::time::Instant::now();
     loop {
         let pair = Pair::read(&root)?.context("missing Sidepull health result")?;
         ensure!(pair.id == handoff, "the Sidepull handoff changed");
@@ -447,7 +478,8 @@ pub(crate) async fn wait_for_health(state: &Path, handoff: &str) -> Result<bool>
             Phase::Failed => bail!("the new Local worker failed its decision check"),
             _ => {}
         }
-        ensure!(tokio::time::Instant::now() < deadline, "timed out checking the new Local worker");
+        let budget = Duration::from_secs(pair.health_timeout_secs);
+        ensure!(started.elapsed() < budget, "timed out checking the new Local worker");
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }

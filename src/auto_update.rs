@@ -178,6 +178,12 @@ impl Wf {
         })
     }
 
+    pub(crate) fn automatic_update_called_off(&self) -> bool {
+        let running = self.update_progress().filter(|p| p.automatic && !p.stage.finished());
+        running.is_some_and(|p| locked(&self.auto.stop_waiting).as_ref() != Some(&p.id))
+            && !self.config().installs_releases()
+    }
+
     pub fn may_restart(&self, id: &str) -> Option<MayRestart> {
         let p = self.update_progress().filter(|p| p.id == id && !p.stage.finished())?;
         if p.automatic {
