@@ -273,7 +273,8 @@ room for what is moving, what went silent and what comes next.
   pull request counts as that pull request, whichever of its workers opened
   it. The ticket's row shows its first two broken pull requests and a `+1`
   that opens the ticket for the rest.
-- **PRs in progress** keeps the pull requests of one ticket together. Those
+- **PRs in progress** keeps the pull requests of one ticket together, also
+  when one of them needs you and moves to the top. Those
   with the same title are told apart by part (`PR 1/2`, `└ PR 2/2`) beside
   their number. `Merged` counts merged pull requests on open tickets and shows
   no number at zero.
@@ -634,8 +635,9 @@ the same things.
   initiatives, then healthy ones by execution slots used and nearest due date. Inside a
   group, rows sort blocked, needs you, failed, running, launching, waiting,
   paused, idle.
-  A group with an open card or a failed ticket starts open. Healthy and quiet
-  groups start folded, and a folded header still names the initiative, its
+  A group with an open card or a failed ticket starts open. In Initiative,
+  other groups open by themselves while they fit whole, pull requests to fix
+  first. A folded header still names the initiative, its
   ticket count, the state tally, done of total when the flow knows it, and
   the tickets it holds. Open or folded, the header ends with the initiative's
   status, such as `Advancing`, or `Stalled` with `6h`; point at it for the
@@ -650,11 +652,11 @@ the same things.
   as it did when you clicked. The hand setting ends when a card that was open
   in the group when you clicked resolves, and the group goes back to its
   default, so a card that arrives later opens it again. Expand
-  all opens every group. Fold healthy puts the Initiative defaults back. In
-  State and Repo, where every group starts open, Fold healthy folds each group
-  with no blocked, failed or needs-you ticket and keeps the rest open. An idle
-  Standalone ticket with no card folds into a one-line `1 idle` row that opens
-  in place.
+  all opens every group, and Fold healthy folds each group with no blocked,
+  failed or needs-you ticket. Both count as set by hand, so a folded group
+  does not open by itself when there is room. In State and Repo every group
+  starts open. An idle Standalone ticket with no card and no broken pull
+  request folds into a one-line `1 idle` row that opens in place.
 
   An epic's watcher ticket, the one that watches its run, leads its group with
   an `epic watcher · run-1` chip. While grouped by initiative and with no

@@ -342,7 +342,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
     }
     direct.push(r);
   }
-  if (g.kind === AD_HOC) for (const r of direct) r.quiet = r.st === "idle" && !r.cards.length;
+  if (g.kind === AD_HOC) for (const r of direct) r.quiet = r.st === "idle" && !r.cards.length && !troubleOf(r);
   const out: IssueItem[] = lead.map((r) => ({ r }));
   const placed = new Set<string>();
   for (const r of sorted) {

@@ -552,9 +552,10 @@ describe("PRs in progress pane", () => {
 
     it("lands on the first urgent arrival in display order, preserving removed rows while held", async () => {
       const gizmo = ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", pr: pr(90, { verdict: "checksFailing" }) });
+      const third = ticket(41, { issue: "acme/ledger#41", label: "ledger#41", repo: "acme/ledger", pr: pr(97, { verdict: "failing" }) });
       const { emit } = await mount({ tree: ledger(pr(95), pr(96)) });
       fireEvent.pointerEnter(list());
-      await emit(boardState({ rev: 2, tree: [...ledger(pr(95), pr(96), pr(97, { verdict: "failing" })), gizmo] }));
+      await emit(boardState({ rev: 2, tree: [...ledger(pr(95), pr(96)), third, gizmo] }));
       fireEvent.click(newButton()!);
       const first = document.querySelector(".pr-row[data-priority]")!;
       expect(first).toHaveFocus();
@@ -860,6 +861,23 @@ describe("PRs in progress pane", () => {
       await mount({ tree: [split, other], cards: [card({ kind: "gate", ticket: "th-101", text: "Merge [[pr:widgets#150]]?" })] });
       const keys = [...document.querySelectorAll<HTMLElement>(".pr-row[data-priority]")].map((r) => r.dataset.key);
       expect(keys).toEqual([url(150), url(153), "pr:https://github.com/acme/gizmo/pull/90"]);
+    });
+
+    it("brings a ticket's other pull requests along when one of them moves to the top, but not its workers without one", async () => {
+      const split = ticket(101, {
+        title: "Split the write path",
+        workers: [
+          worker("w-1", { label: "widgets#101 PR 1/3", upAt: minsAgo(9), pr: pr(150, { verdict: "checksFailing" }) }),
+          worker("w-2", { label: "widgets#101 PR 2/3", upAt: minsAgo(5), pr: pr(153, { verdict: "draft" }) }),
+          worker("w-3", { label: "widgets#101 PR 3/3", status: "running", upAt: minsAgo(2) }),
+        ],
+      });
+      const calm = ticket(102, { title: "Batch conflicts", workers: [worker("w-4", { upAt: minsAgo(1), pr: pr(151, { verdict: "open" }) })] });
+      const gizmo = ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", title: "Gizmo fix", pr: pr(90, { url: "https://github.com/acme/gizmo/pull/90", verdict: "checksFailing" }) });
+      await mount({ tree: [split, calm, gizmo] });
+      expect([...document.querySelectorAll<HTMLElement>(".pr-row[data-priority]")].map((r) => r.dataset.key)).toEqual([url(150), url(153), "pr:https://github.com/acme/gizmo/pull/90"]);
+      expect(document.querySelector(".pr-rest")).toHaveTextContent("By project · 1 PR · 1 worker");
+      expect(document.querySelectorAll(`[data-key="${url(153)}"]`)).toHaveLength(1);
     });
 
     it("keeps the pull requests of one ticket together across states and says its step once", async () => {

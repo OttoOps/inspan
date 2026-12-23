@@ -119,12 +119,23 @@ export function heldQueue(was: QueuePreview, flow: FlowView | null): QueuePrevie
   return { next, following, sharedStatus: was.split ? null : commonStatus([next, ...following].filter((x) => !x.gone)), split: was.split };
 }
 
+const triageSays = (n: number) => (n === 1 ? "Triage 1 report" : `Triage ${n} reports`);
+const settleSays = (n: number) => (n === 1 ? "Settle 1 finished" : `Settle ${n} finished`);
+const queueSays = (n: number) => `${n} ready in Queue`;
+
+function heldAction(was: NextAction | null, live: CalmSummary, flow: FlowView | null): NextAction | null {
+  if (was?.kind === "triage") return { ...was, count: live.triageCount, label: triageSays(live.triageCount) };
+  if (was?.kind === "settle") return { ...was, count: live.away.doneToSettle, label: settleSays(live.away.doneToSettle) };
+  if (was?.kind === "queue") return readable(flow) ? { ...was, count: flow.queue.length, label: queueSays(flow.queue.length) } : { ...was, count: 0, label: "Open Queue" };
+  return was && live.nextAction?.kind === was.kind ? live.nextAction : was;
+}
+
 export function heldSummary(was: CalmSummary, live: CalmSummary, flow: FlowView | null): CalmSummary {
   return {
     ...live,
     virgin: was.virgin,
     flowReady: was.flowReady && heldQueue(was.flowReady, flow),
-    nextAction: was.nextAction && live.nextAction?.kind === was.nextAction.kind ? live.nextAction : was.nextAction,
+    nextAction: heldAction(was.nextAction, live, flow),
   };
 }
 
@@ -188,7 +199,7 @@ function collectOpenPrs(open: readonly Ticket[]) {
     if (!prev || rank(verdict) > rank(prev)) seen.set(url, verdict);
   };
   for (const t of open) {
-    const prs = [t.pr, ...(t.workers ?? []).flatMap((w) => [w.pr, ...(w.otherPrs ?? [])])];
+    const prs = [t, ...(t.workers ?? [])].flatMap((w) => [w.pr, ...(w.otherPrs ?? [])]);
     for (const raw of prs) {
       const pr = livePr(raw);
       if (!pr) continue;
@@ -288,7 +299,7 @@ export function calmSummary(
   const free = board.capacity?.activeWorkFree ?? Math.max(0, cap - used);
   const slots: SlotSummary = { used, cap, free };
 
-  const flowReadyCount = board.flow && flow?.enabled ? flow.queue.length : 0;
+  const flowReadyCount = board.flow && readable(flow) ? flow.queue.length : 0;
   const flowReady = board.flow ? queuePreviewOf(flow) : null;
 
   let nextAction: NextAction | null = null;
@@ -301,21 +312,21 @@ export function calmSummary(
   } else if (triageCount > 0) {
     nextAction = {
       kind: "triage",
-      label: triageCount === 1 ? "Triage 1 report" : `Triage ${triageCount} reports`,
+      label: triageSays(triageCount),
       count: triageCount,
       pane: "newIssues",
     };
   } else if (done.length > 0) {
     nextAction = {
       kind: "settle",
-      label: done.length === 1 ? "Settle 1 finished" : `Settle ${done.length} finished`,
+      label: settleSays(done.length),
       count: done.length,
       pane: "finished",
     };
   } else if (flowReadyCount > 0) {
     nextAction = {
       kind: "queue",
-      label: flowReadyCount === 1 ? "1 ready in Queue" : `${flowReadyCount} ready in Queue`,
+      label: queueSays(flowReadyCount),
       count: flowReadyCount,
       pane: "flow",
     };
