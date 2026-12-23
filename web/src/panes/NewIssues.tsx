@@ -524,9 +524,8 @@ function Row({
   const tip = [i.title, i.note].filter(Boolean).join("\n\n") || undefined;
   const topRelated = related[0] ?? null;
 
-  const pending = useBoard(s => s.swipes.some(entry => entry.key === i.id && "sending" in entry));
   const online = useBoard(s => s.connection === "live");
-  const { preview, handlers } = useIssueSwipe(i, online && !stale && !launching && !flipping && !pending, L.canLaunch, L.flipStep, step => {
+  const { preview, handlers } = useIssueSwipe(i, online && !stale && !launching && !flipping, L.canLaunch, L.flipStep, step => {
     return act(i, step, step === "launch" ? L.launchSaid : L.flipSaid, true);
   });
 
@@ -546,8 +545,6 @@ function Row({
 
   return (
     <div
-      inert={pending}
-      aria-busy={pending || undefined}
       role="listitem"
       className="ni-row peeks"
       data-key={i.id}
@@ -1003,9 +1000,14 @@ export function NewIssues() {
   const hold = held.current;
   const tally = hold.counts;
   const globalTally = hold.globalCounts;
-  const heldRows = useMemo(() => hold.groups.flatMap((g) => g.rows), [hold.groups]);
-  const clearShortcuts = !dismissed && show === "triage" && !filter.on && !heldRows.length;
-  const heldIds = new Set(heldRows.map((i) => i.id));
+  const swipes = useBoard(s => s.swipes);
+  const pending = useMemo(() => new Set(swipes.flatMap(s => "sending" in s ? [s.key] : [])), [swipes]);
+  const listedGroups = useMemo(() => pending.size
+    ? hold.groups.map(g => ({ ...g, rows: g.rows.filter(i => !pending.has(i.id)) })).filter(g => g.rows.length)
+    : hold.groups, [hold.groups, pending]);
+  const heldRows = useMemo(() => listedGroups.flatMap((g) => g.rows), [listedGroups]);
+  const heldIds = useMemo(() => new Set(hold.groups.flatMap(g => g.rows.map(i => i.id))), [hold.groups]);
+  const clearShortcuts = !dismissed && show === "triage" && !filter.on && !heldIds.size;
   const sortedIds = clearShortcuts ? new Set([...hold.open, ...hold.dismissed].map((i) => i.id)) : null;
   const listing = groups.some((g) => g.rows.length > 0);
   const waiting = holding
@@ -1020,7 +1022,7 @@ export function NewIssues() {
     setRevealed(waiting);
     bump();
   };
-  const shown: ShownGroup[] = held.current.groups.map((g) => ({
+  const shown: ShownGroup[] = listedGroups.map((g) => ({
     id: g.id,
     name: g.name,
     rows: g.rows.map((old) => {
@@ -1070,7 +1072,9 @@ export function NewIssues() {
 
   const pinnedId = isHeld && pinned.current?.hold === hold ? pinned.current.id : null;
   const shownAs = (id: string | null | undefined) => (id ? allShown.find((r) => r.i.id === id && (isHeld || !r.gone)) : undefined);
-  const resolvedActive = activeId === null && narrow ? null : (shownAs(activeId) ?? shownAs(pinnedId) ?? visibleShown[0] ?? null);
+  const chosen = activeId ?? pinnedId ?? hold.groups[0]?.rows[0]?.id;
+  const collapsed = narrow && (activeId === null || (chosen !== undefined && pending.has(chosen)));
+  const resolvedActive = collapsed ? null : (shownAs(activeId) ?? shownAs(pinnedId) ?? visibleShown[0] ?? null);
   pinned.current = resolvedActive ? { hold, id: resolvedActive.i.id } : null;
   const activeIdx = !resolvedActive ? 0 : resolvedActive.gone ? allShown.slice(0, allShown.indexOf(resolvedActive)).filter((r) => !r.gone).length : (visibleIndexById.get(resolvedActive.i.id) ?? 0);
 
@@ -1568,7 +1572,13 @@ export function NewIssues() {
   const prevShape = useRef(shapeKey);
   const regrouped = prevShape.current !== shapeKey;
   prevShape.current = shapeKey;
-  useGlide({ root: pane, rows: ".ni-row[data-key]", signature: `${shapeKey}|${shown.map((g) => `${g.id}:${g.rows.map((r) => r.i.id).join()}`).join("|")}`, paused: holding || regrouped });
+  useGlide({
+    root: pane,
+    rows: ".ni-hd[data-group], .ni-row[data-key]",
+    signature: `${shapeKey}|${shown.map((g) => `${g.id}:${g.rows.map((r) => r.i.id).join()}`).join("|")}`,
+    paused: holding || regrouped,
+    push: JSON.stringify([...pending]),
+  });
   const offline = useBoard((s) => s.connection !== "live");
   const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
   const composer = useOptionalComposer();
@@ -1717,7 +1727,9 @@ export function NewIssues() {
   const activeFails = [batchFails.dismiss, batchFails.restore].filter((x): x is BatchFailState => x !== null);
   const hasBars = Boolean(scopeLine || visibleSelected.length || batchDone || activeFails.length || err);
 
-  const empty = dismissed
+  const empty = !heldRows.length && heldIds.size
+    ? "Swipe actions in progress."
+    : dismissed
     ? gone.length
       ? `No dismissed issues match the filter (${gone.length} dismissed globally).`
       : "No dismissed issues."
@@ -1842,7 +1854,7 @@ export function NewIssues() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} now={now} room={room} showRoom={narrow && !activeItem} onLane={toLane} clear={reports ? <SortedLead reports={reports} /> : null} right={topControls} />
+      <TriageLead groups={listedGroups} by={by} show={show} dismissed={dismissed} now={now} room={room} showRoom={narrow && !activeItem} onLane={toLane} clear={reports ? <SortedLead reports={reports} /> : null} right={topControls} />
       {hasBars || heldBarsH.current > 0 ? (
         <div ref={barsRef} className="ni-bars">
           {scopeLine ? (
