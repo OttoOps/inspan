@@ -109,9 +109,9 @@ export function QueueLead() {
   );
   const pair = useMemo(() => ({ lead: computed, v: fresh }), [computed, fresh]);
   const shown = useSteady(pair);
-  const now = useSteady(computed, PRESS_ONLY);
-  const lead = lastRead(shown.lead, now, cards ?? NO_CARDS);
-  const v = shown.v;
+  const now = useSteady(pair, PRESS_ONLY);
+  const lead = lastRead(shown.lead, now.lead, cards ?? NO_CARDS);
+  const v = lead === now.lead ? now.v : shown.v;
   const mapNow = useMemo(() => (computed.slots && fresh ? { v: fresh, slots: computed.slots } : null), [computed, fresh]);
   const map = useSteady(mapNow, PRESS_ONLY);
 

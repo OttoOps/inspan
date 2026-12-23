@@ -77,7 +77,6 @@ import {
   type NewLabels,
   type NewGroup,
   type NewShow,
-  type PrimaryActionKind,
   type RouteView,
 } from "./newIssues";
 import { CardGo } from "./RefChip";
@@ -329,7 +328,7 @@ export function RouteAct({
   const shape = stale && frozen ? frozen : shapeOf(r, hop);
   if (shape.el === "text")
     return (
-      <span className="ni-route-t" data-route={r.kind} title={i.why}>
+      <span className="ni-route-t" data-route={r.kind} title={r.why || undefined}>
         {shape.word}
       </span>
     );
@@ -353,7 +352,7 @@ export function RouteAct({
         data-route={r.kind}
         data-ask={r.kind === "card" ? r.id : r.kind === "run" && r.id ? `${RUN_ASK}${r.id}` : undefined}
         aria-label={shape.said}
-        title={i.why}
+        title={r.why || undefined}
         onClick={(e) => {
           e.stopPropagation();
           hop.go(e.currentTarget);
@@ -370,7 +369,7 @@ export function RouteAct({
       </ThreadLink>
     );
   return (
-    <a className={className} data-route={r.kind} href={link?.href} target="_blank" rel="noopener noreferrer" aria-label={shape.said} title={i.why}>
+    <a className={className} data-route={r.kind} href={link?.href} target="_blank" rel="noopener noreferrer" aria-label={shape.said} title={r.why || undefined}>
       <span className="route-w">{shape.word}</span>
     </a>
   );
@@ -808,7 +807,7 @@ interface Spot {
 }
 
 interface FrozenRow {
-  primary: PrimaryActionKind;
+  labels: NewLabels;
   route: RouteShape | null;
 }
 
@@ -817,6 +816,7 @@ interface ShownRow {
   gone: boolean;
   now: string | null;
   stale: boolean;
+  labels: NewLabels;
   frozen: RouteShape | null;
 }
 
@@ -1014,7 +1014,7 @@ export function NewIssues() {
   const loose = board?.loosePrs ?? NO_LOOSE;
   const labelsFor = (i: NewIssueView) => labelsOn(i, { tickets, cards, loose });
   const shapeFor = (i: NewIssueView) => shapeOn(labelsFor(i).route);
-  const freezeRow = (i: NewIssueView): FrozenRow => ({ primary: labelsFor(i).primary, route: shapeFor(i) });
+  const freezeRow = (i: NewIssueView): FrozenRow => ({ labels: labelsFor(i), route: shapeFor(i) });
   const snap = (): Held => ({
     key: shapeKey,
     groups,
@@ -1064,20 +1064,20 @@ export function NewIssues() {
     rows: g.rows.map((old) => {
       const cur = nowById.get(old.id);
       const left = !!cur && !dismissed && !inShow(cur, show);
-      const frozen = hold.frozen.get(old.id) ?? { primary: labelsFor(old).primary, route: null };
+      const frozen = hold.frozen.get(old.id) ?? { labels: labelsFor(old), route: null };
       const stale =
-        holding &&
+        isHeld &&
         !!cur &&
         !left &&
         (cur.disposition !== old.disposition ||
           cur.reason !== old.reason ||
           Boolean(cur.github?.stale) !== Boolean(old.github?.stale) ||
           JSON.stringify(cur.route) !== JSON.stringify(old.route) ||
-          labelsFor(cur).primary !== frozen.primary ||
+          labelsFor(cur).primary !== frozen.labels.primary ||
           JSON.stringify(shapeFor(cur)) !== JSON.stringify(frozen.route) ||
           JSON.stringify(shapeFor(old)) !== JSON.stringify(frozen.route));
       const leftWord = left ? (show === "unverified" ? statusOf(cur).word : DISPOSITION_MARK[cur.disposition][1]) : null;
-      return { i: holding || !cur || left ? old : cur, gone: !cur || left, now: leftWord, stale, frozen: frozen.route };
+      return { i: holding || !cur || left ? old : cur, gone: !cur || left, now: leftWord, stale, labels: frozen.labels, frozen: frozen.route };
     }),
   }));
 
@@ -2047,7 +2047,7 @@ export function NewIssues() {
                   <Row
                     key={r.i.id}
                     i={r.i}
-                    labels={labelsFor(r.i)}
+                    labels={r.labels}
                     index={visibleIndexById.get(r.i.id) ?? 0}
                     total={visibleRows.length}
                     shared={shared.get(r.i.id)}
@@ -2152,7 +2152,7 @@ export function NewIssues() {
             <div className="ni-side">
               <TriageFocus
                 item={activeItem}
-                labels={labelsFor(activeItem)}
+                labels={resolvedActive?.labels ?? labelsFor(activeItem)}
                 index={activeIdx}
                 total={visibleRows.length}
                 rows={visibleRows}

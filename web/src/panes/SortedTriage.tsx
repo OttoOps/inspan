@@ -149,12 +149,13 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
 function Place({ place, rows, live }: { place: SortedPlace; rows: readonly SortedReport[]; live: SortedLive }) {
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<readonly string[]>([]);
+  const folds = place !== "look" && rows.length > FOLD_AT + 1;
   if (opened !== live.revealed) {
     setOpened(live.revealed);
-    if (rows.length > FOLD_AT + 1 && rows.slice(FOLD_AT).some((r) => live.revealed.includes(r.i.id))) setAll(true);
+    if (folds && rows.slice(FOLD_AT).some((r) => live.revealed.includes(r.i.id))) setAll(true);
   }
   if (!rows.length) return null;
-  const shown = all || place === "look" || rows.length <= FOLD_AT + 1 ? rows : rows.slice(0, FOLD_AT);
+  const shown = folds && !all ? rows.slice(0, FOLD_AT) : rows;
   const more = rows.length - shown.length;
   const note = noteOf(place, rows);
   return (
@@ -169,7 +170,7 @@ function Place({ place, rows, live }: { place: SortedPlace; rows: readonly Sorte
           <Row key={r.i.id} r={r} live={live} />
         ))}
       </ul>
-      {more || all ? (
+      {folds ? (
         <button type="button" className="ni-btn st-more" data-quiet="" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? "Show fewer" : `Show ${more} earlier`}
         </button>

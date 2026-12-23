@@ -4470,7 +4470,9 @@ need a second look, and the groups below each carry their count:
 
 Needs a second look comes first, in amber, and is left out when it is empty.
 When several pull requests or workers cover a report, the row, its menu and
-the inspector lead to the one that needs the look.
+the inspector lead to the one that needs the look, on a closed report too. A
+report GitHub no longer finds keeps its way to the card or work that covers it,
+and offers Review status when nothing does.
 A group of more than 11 shows its first 10 behind a "Show N earlier" button,
 except Needs a second look, which always shows every report. A closed report
 carries a neutral mark, since inspan does not know who closed the issue or

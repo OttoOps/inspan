@@ -139,6 +139,7 @@ export interface RouteView {
   thread: string | null;
   worker: string | null;
   id: string | null;
+  why: string;
 }
 
 function prButtonWord(label: string): string {
@@ -152,7 +153,7 @@ export function routeOf(i: NewIssueView): RouteView | null {
   if (!r) return null;
   const href = safeUrl(r.url);
   const t3 = safeUrl(r.link);
-  const base = { issue: i.label, kind: r.kind, label: r.label, href: null, t3, thread: r.thread, worker: null, id: r.id };
+  const base = { issue: i.label, kind: r.kind, label: r.label, href: null, t3, thread: r.thread, worker: null, id: r.id, why: i.why };
   switch (r.kind) {
     case "pr":
       return {
@@ -204,6 +205,7 @@ function coverPrRoute(i: NewIssueView, c: IssueCover): RouteView | null {
     thread: c.thread || null,
     worker: null,
     id: null,
+    why: coverOf(c)?.said ?? "",
   };
 }
 
@@ -222,6 +224,7 @@ function coverWorkRoute(i: NewIssueView, c: IssueCover): RouteView | null {
     thread: c.ticketThread || c.thread || null,
     worker: c.ticketThread ? c.thread || c.worker || null : null,
     id: null,
+    why: coverOf(c)?.said ?? "",
   };
 }
 

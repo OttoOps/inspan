@@ -91,6 +91,17 @@ describe("where a report went", () => {
     expect(only(i, [], [], loose)).toMatchObject({ place: "look", word: "PR failing CI", route: { href: url(91), word: "View PR #91" } });
     expect(labelsOn(i, board({ loose }))).toMatchObject({ primary: "route", route: { href: url(91) } });
     expect(only(i, [], [], [pr(90, { verdict: "ready" }), pr(91, { verdict: "review" })] as unknown as JsonValue[])).toMatchObject({ place: "covered", word: "PR ready", route: { href: url(90) } });
+    const shut = closed({ coveredBy: [change(90), change(91)] });
+    expect(only(shut, [], [], loose)).toMatchObject({ place: "look", word: "Work still open", route: { href: url(91) } });
+    expect(only(shut)).toMatchObject({ word: "Work still open", route: { href: url(90) } });
+  });
+
+  it("explains the action it offers, not the server's first one", () => {
+    const url = (n: number) => `https://github.com/acme/widgets/pull/${n}`;
+    const change = (n: number) => cover({ kind: "pr", worker: "", pr: { url: url(n), number: n, state: "open" }, thread: `t-${n}` });
+    const i = routed({ kind: "pr", label: "PR #90", url: url(90), thread: "t-90" }, { why: "PR #90 is open.", coveredBy: [change(90), change(91)] });
+    expect(only(i).route?.why).toBe("PR #90 is open.");
+    expect(only(i, [], [], [pr(91, { verdict: "checksFailing" })] as unknown as JsonValue[]).route?.why).toBe("PR #91 is open");
   });
 
   it("flags the covering worker that failed, not another worker on the same ticket", () => {
@@ -131,8 +142,17 @@ describe("where a report went", () => {
     expect(only(lost("failed"))).toMatchObject({ place: "closed" });
     expect(sortedReports(board({ open: [lost("failed")] })).unread).toBe(1);
     const swapped = routed({}, { github: github({ stale: { since: "2026-12-01T09:00:00Z", last: "2026-12-01T10:00:00Z", reason: "identity" } }) });
-    expect(only(swapped).route).toBeNull();
-    expect(labelsOn(swapped, board({}))).toMatchObject({ route: null, primary: "review" });
+    expect(only(swapped)).toMatchObject({ place: "look", word: "Issue changed", route: { kind: "worker", thread: "w-20" } });
+    const ended = lost("notFound");
+    const merged = cover({ kind: "merged", pr: { url: "https://github.com/acme/widgets/pull/88", number: 88, state: "merged" } });
+    expect(labelsOn({ ...ended, coveredBy: [merged] }, board({}))).toMatchObject({ route: null, primary: "review" });
+  });
+
+  it("keeps the way to a card about an issue GitHub lost", () => {
+    const stale = { since: "2026-12-01T09:00:00Z", last: "2026-12-01T10:00:00Z", reason: "notFound" as const };
+    const asked = routed({ kind: "card", label: "widgets#21", thread: null, id: "c1" }, { github: github({ stale }), why: "Card c1 asks about it." });
+    expect(only(asked)).toMatchObject({ place: "look", word: "Not found", route: { kind: "card", id: "c1" } });
+    expect(labelsOn(asked, board({}))).toMatchObject({ primary: "route", route: { word: "Answer" } });
   });
 
   it("orders closed and dismissed reports by when that happened, and leaves out reports still to triage", () => {
