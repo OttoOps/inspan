@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::client_http::REFUSED;
+use super::client_http::{EXPIRED, REFUSED};
 use super::config::{configured_secrets, resolve, resolve_reference, sole_reference, validate_name};
 use super::grants::{Grant, GrantStore, needs_login, secret_forms};
 use super::oauth::{NotRenewed, Prompt, SignIn};
@@ -136,9 +136,13 @@ impl SlotState {
         self.renewal.access.as_ref().is_some_and(|a| a.expired() || self.renewal.refused.as_ref() == Some(&a.token))
     }
 
-    fn accepted(&mut self) {
-        self.renewal.refused = None;
-        self.renewal.trial = None;
+    /// The server accepted `token`. An answer to an older one says nothing about the current one.
+    fn accepted(&mut self, token: &Secret) {
+        let current = self.renewal.access.as_ref().is_some_and(|a| a.token == *token);
+        if current && self.renewal.refused.as_ref() != Some(token) {
+            self.renewal.refused = None;
+            self.renewal.trial = None;
+        }
     }
 }
 
@@ -314,8 +318,10 @@ impl Inner {
         let count = self.set_tools(&mut st, tools);
         tracing::info!(upstream = %self.slots[idx].name(), tools = count, "upstream connected");
         st.conn = Some(conn);
-        st.renewal.access = access;
-        st.accepted();
+        st.renewal.access = access.clone();
+        if let Some(access) = access {
+            st.accepted(&access.token);
+        }
         st.connecting = None;
         st.connect_started = None;
         st.state = UpstreamState::Ready;
@@ -348,6 +354,9 @@ impl Inner {
             return (err, None);
         }
         let dropped = st.conn.take();
+        if refused.is_some() {
+            st.renewal.refused = refused;
+        }
         if matches!(source, Source::Connect(_)) {
             st.connecting = None;
             st.connect_started = None;
@@ -406,7 +415,7 @@ impl Inner {
         let access = grant.access().map_err(|why| need(&why))?;
         let refused = st.renewal.refused.as_ref() == Some(&access.token);
         if refused && (grant.refresh_token.is_none() || st.renewal.trial == st.renewal.refused) {
-            return Err(need(REFUSED));
+            return Err(need(if access.expired() { EXPIRED } else { REFUSED }));
         }
         if !refused && !access.expired() {
             self.on_trial(&mut st, &grant);
@@ -710,7 +719,6 @@ impl Inner {
         let mut st = self.slots[idx].lock();
         if st.conn.as_ref().is_some_and(|c| same(c, conn)) {
             st.timeouts = 0;
-            st.accepted();
         }
     }
 
@@ -748,6 +756,18 @@ impl Inner {
     where
         F: Future<Output = Result<T, UpstreamError>>,
     {
+        let send = async |conn: Conn| {
+            let sent = self.slots[idx].lock().renewal.access.as_ref().map(|a| a.token.clone());
+            let result = send(conn).await;
+            let answered = match &result {
+                Ok(_) => true,
+                Err(e) => !e.restarts_connection() && !matches!(e, UpstreamError::Timeout(_)),
+            };
+            if let Some(token) = sent.filter(|_| answered) {
+                self.slots[idx].lock().accepted(&token);
+            }
+            result
+        };
         let refused = match send(conn.clone()).await {
             Err(UpstreamError::Refused { token, .. }) => token,
             done => return (conn, done),
@@ -992,6 +1012,7 @@ impl Inner {
 
     async fn sign_in(&self, idx: usize, announce: impl FnOnce(Prompt) + Send) -> Result<Grant, String> {
         let hide = |secret: Secret| self.remember_issued(idx, vec![secret]);
+        self.remember_issued(idx, self.grants.secrets(self.slots[idx].name()));
         self.oauth_side(idx, &hide)?.run(announce).await
     }
 
@@ -1263,9 +1284,17 @@ impl UpstreamManager {
         live
     }
 
-    /// Waits until no token request is running, so its answer is saved. After `closed`, no other one starts.
+    /// Waits until no token request is running, and tries once more to save an answer that could not be saved. After
+    /// `closed`, no other request starts.
     async fn refreshed(&self) {
-        join_all(self.inner.slots.iter().map(|s| s.refreshing.lock())).await;
+        let each = self.inner.slots.iter().map(|slot| async move {
+            let _refreshing = slot.refreshing.lock().await;
+            let unsaved = slot.lock().renewal.unsaved.take();
+            if let Some(Err(e)) = unsaved.map(|(old, new)| self.inner.grants.replace(&old, &new)) {
+                tracing::warn!(upstream = %slot.name(), "shutdown: {e}");
+            }
+        });
+        join_all(each).await;
     }
 
     pub async fn shutdown(&self) {
@@ -1291,7 +1320,10 @@ impl UpstreamManager {
             tracing::info!(upstreams = live.len(), "shutdown: upstreams finished");
             return Vec::new();
         }
-        let left: Vec<String> = closing.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        let mut left = closing.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let renewing = self.inner.slots.iter().filter(|s| s.refreshing.try_lock().is_err());
+        left.extend(renewing.map(|s| s.name().to_string()));
+        let left = Vec::from_iter(left);
         tracing::warn!(upstreams = ?left, "shutdown: upstreams still closing at the deadline; leaving them");
         left
     }

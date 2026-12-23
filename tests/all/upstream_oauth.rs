@@ -331,6 +331,17 @@ async fn a_failed_second_sign_in_keeps_the_working_connection() {
 }
 
 #[tokio::test]
+async fn failed_sign_ins_leave_the_saved_grant_in_the_redactor() {
+    let rig = Rig::signed_in().await;
+    let up = rig.restarted();
+    rig.server.change(|s| s.decline = true);
+    for _ in 0..40 {
+        login(&up, "acme", &rig.server).await.unwrap_err();
+    }
+    rig.assert_clean(&up.redact(rig.grant().to_string()));
+}
+
+#[tokio::test]
 async fn a_logout_drops_only_its_own_upstream() {
     let (one, two) = (oauth_server::start().await, oauth_server::start().await);
     let dir = tempfile::tempdir().unwrap();
@@ -649,6 +660,46 @@ async fn a_server_that_refuses_only_calls_gets_no_refresh_loop() {
 }
 
 #[tokio::test]
+async fn a_late_answer_to_a_refused_token_does_not_bring_it_back() {
+    let rig = Rig::signed_in().await;
+    rig.server.change(|s| s.mcp_delay = Duration::from_millis(700));
+    let slow = rig.start_echo();
+    while rig.server.accepted("tools/call") == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    rig.server.change(|s| s.mcp_delay = Duration::ZERO);
+    rig.server.revoke();
+    let turn = GrantStore::under(rig.dir.path()).turn("acme").await.unwrap();
+    let refused = rig.start_echo();
+    slow.await.unwrap().unwrap();
+    assert!(!refused.is_finished());
+    drop(turn);
+    refused.await.unwrap().unwrap();
+    assert_eq!(rig.server.refreshes(), 1);
+}
+
+#[tokio::test]
+async fn a_refusal_stops_a_refresh_that_waits_for_its_turn() {
+    let rig = Rig::signed_in().await;
+    rig.server.change(|s| (s.dead_tokens, s.token) = (true, json!({"expires_in": 1})));
+    rig.server.revoke();
+    let refused = rig.start_refresh(Duration::from_millis(200)).await;
+    rig.server.change(|s| s.mcp_delay = Duration::from_millis(2500));
+    let sent = rig.server.count("POST /mcp");
+    while rig.server.count("POST /mcp") == sent {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let turn = GrantStore::under(rig.dir.path()).turn("acme").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let waiting = rig.start_echo();
+    refused.await.unwrap().unwrap_err();
+    assert!(!waiting.is_finished());
+    drop(turn);
+    waiting.await.unwrap().unwrap_err();
+    assert_eq!(rig.server.refreshes(), 1);
+}
+
+#[tokio::test]
 async fn tokens_that_are_born_expired_get_no_refresh_loop() {
     let rig = Rig::expired().await;
     rig.server.change(|s| s.token = json!({"expires_in": 0}));
@@ -657,6 +708,11 @@ async fn tokens_that_are_born_expired_get_no_refresh_loop() {
     assert!(rig.server.refreshes() <= 2, "{}", rig.server.refreshes());
     assert_eq!(rig.server.count("POST /mcp"), calls, "expired access was sent");
     rig.assert_parked(&rig.up, "expired").await;
+
+    let up = rig.restarted();
+    up.call("acme", "echo", json!({})).await.unwrap_err();
+    assert_eq!(rig.server.count("POST /mcp"), calls, "expired access was sent");
+    rig.assert_parked(&up, "expired").await;
 }
 
 #[tokio::test]
@@ -813,6 +869,10 @@ async fn a_client_authenticates_its_refreshes() {
         rig.server.change(|s| s.issuer = methods);
         rig.login().await.unwrap();
         rig.edit_grant(past.clone());
+        let configured =
+            manager(rig.dir.path(), vec![entry("acme", &rig.server.url(), json!({"client_id": "another"}))]);
+        rig.assert_parked(&configured, "http.oauth.client_id changed").await;
+        assert_eq!(rig.server.refreshes(), 0);
         rig.restarted().call("acme", "echo", json!({})).await.unwrap();
         assert_eq!(rig.server.refreshes(), 1);
     }
@@ -838,6 +898,22 @@ async fn a_refreshed_grant_that_could_not_be_saved_is_saved_later() {
 }
 
 #[tokio::test]
+async fn a_shutdown_saves_a_refreshed_grant_that_could_not_be_saved() {
+    let rig = Rig::expired().await;
+    let old = rig.grant();
+    let lock = rig.grant_path().with_file_name("changes.lock");
+    let call = rig.start_refresh(Duration::from_millis(300)).await;
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    call.await.unwrap().unwrap_err();
+    std::fs::remove_dir(&lock).unwrap();
+    assert_eq!(rig.grant(), old);
+    rig.up.shutdown().await;
+    rig.restarted().call("acme", "echo", json!({})).await.unwrap();
+    assert_eq!(rig.server.refreshes(), 1, "the spent refresh token was used again");
+}
+
+#[tokio::test]
 async fn a_shutdown_waits_for_a_running_refresh() {
     for by_deadline in [false, true] {
         let rig = Rig::expired().await;
@@ -853,6 +929,11 @@ async fn a_shutdown_waits_for_a_running_refresh() {
         rig.restarted().call("acme", "echo", json!({})).await.unwrap();
         assert_eq!(rig.server.refreshes(), 1);
     }
+
+    let rig = Rig::expired().await;
+    let _call = rig.start_refresh(Duration::from_secs(2)).await;
+    let left = rig.up.shutdown_by(tokio::time::Instant::now() + Duration::from_millis(200)).await;
+    assert_eq!(left, ["acme"]);
 }
 
 #[tokio::test]

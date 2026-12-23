@@ -62,8 +62,9 @@ turns with a file lock.
   loop, however many calls are running.
 - **Saved before used.** The new grant is on disk before any request carries its
   token. If the write fails, the upstream backs off and Inspan keeps the grant in
-  memory to save it on the next try. It doesn't spend the old refresh token again. A
-  stopping service waits, within its shutdown deadline, for a refresh that is running.
+  memory to save it on the next try, or when the service stops. It doesn't spend the
+  old refresh token again. A stopping service waits, within its shutdown deadline, for
+  a refresh that is running.
 - **A login or a logout wins.** The refresh replaces the file only if it still holds
   the grant the refresh started from. A short lock, `changes.lock`, covers that check
   and every other change to a grant. A login and a logout never wait for the token
@@ -87,7 +88,8 @@ turns with a file lock.
 - A sign-in lasts as long as the provider lets its refresh token live. The 10-minute
   catalog refresh renews access too, so an idle upstream keeps its grant alive.
 - When the token endpoint is down, an upstream with expired access is in `backoff`,
-  and a call to it can take up to 30 seconds to fail.
+  and a call to it can take up to 30 seconds to fail. A second process first waits up
+  to 40 seconds for the one that holds the lock.
 - If the connection breaks after the provider rotated the token and before Inspan read
   the answer, the new refresh token is lost. Inspan tries the old one again. Some
   providers accept it for a short time, and others end the grant.
