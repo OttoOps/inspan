@@ -48,7 +48,7 @@ import { GlanceContext, GlanceOverviewSlot, PhoneTabsContext, useGlance, Workben
 import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
-import { calmSummary, heldQueue, type QueuePreview } from "./calm";
+import { calmSummary, heldSummary, type CalmSummary } from "./calm";
 import { NeedsCalm, NeedsSingleAside } from "./Calm";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
@@ -2717,13 +2717,11 @@ export function NeedsYou() {
   useEffect(() => {
     if (!showLead) setKeepLead((k) => (k.pointer || k.focus ? { pointer: false, focus: false } : k));
   }, [showLead]);
-  const calmLive = useMemo(
-    () => (board ? calmSummary(board, flowOn && !flowError ? flow : null, attention ?? null, now) : null),
-    [board, flowOn, flowError, flow, attention, now],
-  );
-  const queueKept = useRef<QueuePreview | null>(null);
-  queueKept.current = held && queueKept.current ? heldQueue(queueKept.current, flowOn && !flowError ? flow : null) : (calmLive?.flowReady ?? null);
-  const calmData = calmLive && { ...calmLive, flowReady: queueKept.current };
+  const queue = flowOn && !flowError ? flow : null;
+  const calmLive = useMemo(() => (board ? calmSummary(board, queue, attention ?? null, now) : null), [board, queue, attention, now]);
+  const calmKept = useRef<{ summary: CalmSummary; read: boolean } | null>(null);
+  if (!held || !calmKept.current?.read) calmKept.current = calmLive && { summary: calmLive, read: !flowOn || !!flow || !!flowError };
+  const calmData = held && calmLive && calmKept.current ? heldSummary(calmKept.current.summary, calmLive, queue) : calmLive;
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(listed.flatMap((x) => ("card" in x ? [x.card.id] : [])));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));

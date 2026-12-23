@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey } from "../api/board";
+import { ApiError } from "../api/errors";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
@@ -78,6 +79,24 @@ describe("Needs you live updates", () => {
     await wait(IDLE_MS);
     expect(lead()[0]).toMatch(/^Inspect widgets#[23]: /);
     expect(screen.queryByText("Left the queue")).toBeNull();
+  });
+
+  it("keeps the focused issue when the board's only queued work goes or the queue cannot be read", async () => {
+    const queued = { repo: "acme/widgets", number: 1, label: "widgets#1", url: "https://github.com/acme/widgets/issues/1", title: "Issue 1", priority: null, milestone: null, createdAt: "2026-12-01T09:01:00Z", parent: null, unblockedBy: [], wait: { kind: "starts", actor: "work", hold: "none", next: "a slot frees up", targets: [] } } satisfies FlowIssue;
+    const flow = vi.fn(async () => flowView({ launch: "auto", active: 0, queue: [queued] }));
+    const bare = boardState({ flow: true, cards: [], tree: [], feed: [], newIssues: [], openTickets: 0, counts: { cards: 0, tickets: 0, running: 0, settled: 0, newIssues: 0, closedAsks: 0 } });
+    const { store } = await mountPane(<NeedsYou />, bare, { api: { flow } });
+    await act(() => store.refreshFlow());
+    const only = screen.getByRole("button", { name: "Inspect widgets#1: Issue 1, Starts next" });
+    act(() => only.focus());
+    flow.mockResolvedValueOnce(flowView({ launch: "auto", active: 0, queue: [] }));
+    await act(() => store.refreshFlow());
+    expect(only).toHaveFocus();
+    expect(only).toHaveAccessibleName("Inspect widgets#1: Issue 1, Left the queue");
+    flow.mockRejectedValueOnce(new ApiError("http", "flow is down", 502));
+    await act(() => store.refreshFlow());
+    expect(only).toHaveFocus();
+    expect(only).toHaveAccessibleName("Inspect widgets#1: Issue 1, Not confirmed");
   });
 
   it("holds a thread's answer on a card until the pane is idle, so cards do not grow under the pointer", async () => {

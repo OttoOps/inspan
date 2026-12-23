@@ -85,6 +85,8 @@ import "./issues.css";
 const BY_KEY = "t3board.tixBy";
 const BY_WORD: Record<TixBy, string> = { initiative: "Initiative", state: "State", repo: "Repo" };
 const SHORT_DOCK = 260;
+const NEWS_ROW = 26;
+const PANE_GAP = 8;
 
 interface Hold {
   open: boolean;
@@ -926,6 +928,7 @@ export function IssuesInProgress() {
   const inUse = useInUse(() => pane.current?.closest<HTMLElement>(".pane") ?? pane.current);
   const wasBig = useRef(false);
   const measuredAt = useRef(0);
+  const foldOffer = useRef<{ folds: typeof folds; quiet: typeof quiet; shape: string; allOpen: boolean } | null>(null);
   const shownL = useRef<IssueLayout | null>(null);
   const gone = useRef(new Map<string, Stand>());
   const known = useRef<Set<string> | null>(null);
@@ -1094,13 +1097,14 @@ export function IssuesInProgress() {
     if (!body) return;
     const measure = () => {
       if (!body.isConnected) return;
-      setShort(body.clientHeight < SHORT_DOCK);
+      const shut = body.clientHeight < SHORT_DOCK;
+      setShort(shut);
       const cs = getComputedStyle(body);
       const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-      const ctl = pane.current?.querySelector<HTMLElement>(":scope > .ix-ctl");
-      const runsEl = pane.current?.querySelector<HTMLElement>(":scope > .ix-runs");
+      const beside = [...(pane.current?.children ?? [])].flatMap((el) => (el instanceof HTMLElement && el.offsetHeight && !el.matches(".ix-list, .sr") ? [el] : []));
+      const saved = below && !shut && !beside.some((el) => el.matches(".ix-new")) ? NEWS_ROW + PANE_GAP : 0;
       const stories = [...(pane.current?.querySelectorAll<HTMLElement>(".ix-row[data-open] .story-facts") ?? [])].reduce((h, el) => h + el.offsetHeight, 0);
-      const used = pad + stories + (ctl?.offsetHeight ?? 0) + (runsEl?.offsetHeight ?? 0) + (ctl ? 8 : 0) + (runsEl ? 8 : 0);
+      const used = pad + stories + saved + beside.reduce((h, el) => h + el.offsetHeight + PANE_GAP, 0);
       const px = Math.max(0, body.clientHeight - used);
       const narrow = body.clientWidth <= 560;
       const told = !!body.closest(".bench-dock")?.querySelector('.pane[data-pane="initiatives"]:not([data-folded]) .ini-inv');
@@ -1128,7 +1132,7 @@ export function IssuesInProgress() {
       ro.disconnect();
       mo.disconnect();
     };
-  }, [loaded, sopen]);
+  }, [loaded, sopen, below]);
 
   useLayoutEffect(() => {
     const was = spot.current;
@@ -1180,7 +1184,10 @@ export function IssuesInProgress() {
   };
   wasOpen.current = new Map(L.groups.map((g) => [g.id, isOpen(g)]));
   const quietOpen = (g: IssueGroup) => quiet.get(g.id) === true;
-  const allOpen = L.groups.every((g) => isOpen(g) && (!g.quiet.length || quietOpen(g)));
+  const allOpenNow = L.groups.every((g) => isOpen(g) && (!g.quiet.length || quietOpen(g)));
+  const offered = foldOffer.current;
+  if (!inUse || offered?.folds !== folds || offered.quiet !== quiet || offered.shape !== shapeNow) foldOffer.current = { folds, quiet, shape: shapeNow, allOpen: allOpenNow };
+  const allOpen = foldOffer.current?.allOpen ?? allOpenNow;
   const hold = (g: IssueGroup, open: boolean): Hold => ({ open, att: g.attention, cards: g.cards });
 
   const toggle = (g: IssueGroup) => {

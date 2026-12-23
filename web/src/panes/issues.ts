@@ -22,7 +22,7 @@ export function brokenWord(pr: LivePr): string | null {
   const r = pr.readiness;
   if (v === "changes") return "to change";
   if (v === "checksFailing" || v === "failing") return "CI failing";
-  if (v !== "draft" && !r?.isDraft && r?.checks === "failing") return "CI failing";
+  if (v !== "draft" && v !== "queued" && !r?.isDraft && r?.checks === "failing") return "CI failing";
   return v === "conflict" ? "in conflict" : null;
 }
 
