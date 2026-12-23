@@ -44,7 +44,7 @@ def check(directory: Path, pins: dict[str, Any], release: dict[str, Any]) -> Non
     require(release["tag_name"] == "v" + version, "expected the pinned release")
     require(
         ".".join(map(str, pins["macos"])) == MACOS
-        and {f"{major}{minor}" for major, minor in pins["cuda_archs"]} == CUDA_ARCHS,
+        and pins["cuda_archs"] == [list(arch) for arch in CUDA_ARCHS],
         "the pinned hosts differ from the ones the workers support",
     )
     directory.mkdir(parents=True, exist_ok=True)
