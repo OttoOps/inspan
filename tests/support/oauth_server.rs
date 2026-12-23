@@ -38,6 +38,7 @@ pub struct Script {
     /// body become what the request sent.
     pub canned: HashMap<&'static str, Canned>,
     pub no_challenge: bool,
+    pub challenge_scope: Option<String>,
     pub decline: bool,
     pub iss: Option<String>,
     pub mcp_delay: Duration,
@@ -345,8 +346,9 @@ impl OauthServer {
             let mut resp = (StatusCode::UNAUTHORIZED, "sign in first").into_response();
             if !script.no_challenge {
                 let value = format!(
-                    "Bearer realm=\"acme, inc\", resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"read\"",
-                    self.mcp
+                    "Bearer realm=\"acme, inc\", resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{}\"",
+                    self.mcp,
+                    script.challenge_scope.as_deref().unwrap_or("read")
                 );
                 resp.headers_mut().insert("www-authenticate", value.parse().unwrap());
             }

@@ -1,14 +1,18 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::common::*;
 use crate::oauth_server::{self, OauthServer, open};
 use inspan::config::Config;
 use inspan::server;
+use inspan::upstream::fake::{FakeUpstream, tool};
 use inspan::upstream::grants::GrantStore;
 use inspan::upstream::manager::SignedIn;
 use inspan::upstream::oauth::Prompt;
-use inspan::upstream::{McpConnector, UpstreamConfig, UpstreamError, UpstreamManager, UpstreamState};
+use inspan::upstream::{
+    BoxFut, Connector, McpConnector, ResolvedUpstream, ToolDef, Upstream, UpstreamConfig, UpstreamError,
+    UpstreamManager, UpstreamState, UpstreamStatus,
+};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -560,11 +564,87 @@ async fn unusable_registration_and_token_answers_are_refused() {
 }
 
 #[tokio::test]
-async fn discovery_works_without_a_challenge() {
+async fn discovery_works_without_a_usable_challenge() {
     let rig = Rig::new().await;
     rig.server.change(|s| s.no_challenge = true);
     rig.login().await.unwrap();
     assert_eq!(rig.server.last("GET /authorize").query["scope"], "read write");
+    for scope in ["", "read  write"] {
+        rig.server.change(|s| (s.no_challenge, s.challenge_scope) = (false, Some(scope.into())));
+        rig.server.revoke();
+        rig.login().await.unwrap();
+        assert_eq!(rig.server.last("GET /authorize").query["scope"], "read write", "{scope:?}");
+    }
+}
+
+/// A connection that a logout overtakes after its tools were listed and before the manager takes it over.
+struct Overtaken {
+    inner: Arc<FakeUpstream>,
+    up: Mutex<Option<Arc<UpstreamManager>>>,
+}
+
+impl Upstream for Overtaken {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn list_tools(&self) -> BoxFut<'_, Result<Vec<ToolDef>, UpstreamError>> {
+        self.inner.list_tools()
+    }
+
+    fn call<'a>(&'a self, tool: &'a str, args: Value) -> BoxFut<'a, Result<Value, UpstreamError>> {
+        self.inner.call(tool, args)
+    }
+
+    fn status(&self) -> UpstreamStatus {
+        if let Some(up) = self.up.lock().unwrap().take() {
+            let logout = async { up.logout("acme").await };
+            let had = tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(logout));
+            assert_eq!(had, Ok(true));
+        }
+        self.inner.status()
+    }
+
+    fn shutdown(&self) -> BoxFut<'_, ()> {
+        self.inner.shutdown()
+    }
+}
+
+struct Ready(Arc<Overtaken>);
+
+impl Connector for Ready {
+    fn connect<'a>(&'a self, _: &'a ResolvedUpstream) -> BoxFut<'a, Result<Arc<dyn Upstream>, UpstreamError>> {
+        Box::pin(async { Ok(self.0.clone() as Arc<dyn Upstream>) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connect_that_a_logout_overtakes_leaves_no_tools() {
+    let rig = Rig::signed_in().await;
+    let inner = FakeUpstream::new("acme", vec![tool("echo", "", json!({"type": "object"}))]);
+    let conn = Arc::new(Overtaken { inner: inner.clone(), up: Mutex::new(None) });
+    let config = serde_json::from_value(entry("acme", &rig.server.url(), json!({}))).unwrap();
+    let grants = GrantStore::under(rig.dir.path());
+    let up = Arc::new(UpstreamManager::with_grants(vec![config], Arc::new(Ready(conn.clone())), grants));
+    *conn.up.lock().unwrap() = Some(up.clone());
+    let e = up.call("acme", "echo", json!({})).await.unwrap_err();
+    assert!(e.message().contains("sign-in changed"), "{e:?}");
+    let status = up.status().remove(0);
+    assert_eq!((status.state, status.tools), (UpstreamState::NeedsAuth, 0));
+    assert!(up.cached_tools().iter().all(|(_, tools)| tools.is_empty()));
+    assert_eq!((inner.shutdowns(), inner.calls().len()), (1, 0));
+}
+
+#[tokio::test]
+async fn a_logout_that_cannot_delete_the_grant_changes_nothing() {
+    let rig = Rig::new().await;
+    let (task, prompt) = begin(&rig.up).await;
+    std::fs::create_dir_all(rig.grant_path()).unwrap();
+    let e = rig.up.logout("acme").await.unwrap_err();
+    assert!(e.contains("cannot delete the saved sign-in"), "{e}");
+    std::fs::remove_dir(rig.grant_path()).unwrap();
+    rig.server.browse(&prompt.url).await;
+    assert_eq!(task.await.unwrap().unwrap().state, UpstreamState::Ready);
 }
 
 #[tokio::test]
@@ -634,6 +714,8 @@ fn the_oauth_section_is_checked() {
     let bad = [
         (json!({"url": "http://mcp.example.com/mcp", "oauth": {}}), "https://"),
         (json!({"url": "http://mcp.example.com/mcp", "allow_insecure": true, "oauth": {}}), "https://"),
+        (json!({"url": "http://mcp.example.com\\@127.0.0.1/mcp", "oauth": {}}), "https://"),
+        (json!({"url": "http://mcp.example.com\\@127.0.0.1/mcp", "headers": {"X-Key": "${env:X}"}}), "cleartext"),
         (json!({"url": "https://mcp.example.com/${env:X}", "oauth": {}}), "http.url"),
         (json!({"url": "https://me:pw@mcp.example.com/", "oauth": {}}), "user name"),
         (json!({"url": "https://mcp.example.com/#x", "oauth": {}}), "fragment"),

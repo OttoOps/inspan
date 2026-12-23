@@ -88,6 +88,13 @@ fn is_loopback(url: &Url) -> bool {
     is_loopback_host(url.host_str().unwrap_or_default())
 }
 
+/// Wider than loopback: other spellings of it, and the unspecified address, reach this machine too.
+fn on_this_machine(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>();
+    is_loopback_host(host) || ip.map(|ip| ip.to_canonical()).is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
 fn same_url(a: &str, b: &str) -> bool {
     matches!((Url::parse(a), Url::parse(b)), (Ok(a), Ok(b)) if a == b)
 }
@@ -99,6 +106,8 @@ fn covers(resource: &Url, server: &Url) -> bool {
     }
     let parent = resource.path().trim_end_matches('/');
     resource.origin() == server.origin()
+        && resource.username().is_empty()
+        && resource.password().is_none()
         && resource.query().is_none()
         && resource.fragment().is_none()
         && server.path().strip_prefix(parent).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -266,11 +275,10 @@ impl Flow<'_> {
     fn endpoint(&self, raw: &str, what: &str) -> Result<Url, String> {
         let shown = self.detail(raw);
         let url = Url::parse(raw).map_err(|_| format!("the {what} {shown:?} is not a URL"))?;
-        let local = is_loopback(&url);
-        if local && !is_loopback(&self.spec.server) {
+        if on_this_machine(&url) && !is_loopback(&self.spec.server) {
             return Err(format!("the {what} {shown:?} is on this machine, but the upstream is not"));
         }
-        if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        if url.scheme() != "https" && !(url.scheme() == "http" && is_loopback(&url)) {
             return Err(format!("the {what} {shown:?} must use https://"));
         }
         if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
@@ -353,10 +361,10 @@ impl Flow<'_> {
         if issuers.is_empty() {
             return Err(format!("{WHAT} names no authorization server"));
         }
-        let valid = |s: &str| s.split(' ').all(is_scope);
+        let valid = |s: &String| s.split(' ').all(is_scope);
         let scope = bearer_param(&challenge, "scope")
-            .or_else(|| strings(&meta["scopes_supported"]).filter(|s| !s.is_empty()).map(|s| s.join(" ")))
-            .filter(|s| valid(s));
+            .filter(valid)
+            .or_else(|| strings(&meta["scopes_supported"]).map(|s| s.join(" ")).filter(valid));
         Ok(Resource { id: id.to_string(), issuers, scope })
     }
 
@@ -632,6 +640,8 @@ mod tests {
             "https://mcp.example.com:8443/a/mcp",
             "http://mcp.example.com/a/mcp",
             "https://mcp.example.com/a?x=1",
+            "https://me:pw@mcp.example.com/a",
+            "https://me@mcp.example.com/a/mcp",
         ] {
             assert!(!covers(&url(bad), &server), "{bad}");
         }
@@ -691,6 +701,10 @@ mod tests {
             (remote, "http://127.0.0.1:47731/reload", false),
             (remote, "https://localhost/token", false),
             (remote, "https://[::1]/token", false),
+            (remote, "https://[::ffff:127.0.0.1]/token", false),
+            (remote, "https://localhost./token", false),
+            (remote, "https://0.0.0.0/token", false),
+            (remote, "https://[::]/token", false),
             (local, "http://127.0.0.1:47731/token", true),
             (local, "http://id.example/token", false),
             (local, "https://id.example/token", true),
