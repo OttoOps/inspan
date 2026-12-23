@@ -213,26 +213,6 @@ async fn a_gh_without_attestation_skips_the_provenance_check() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn strict_provenance_authenticates_the_selected_release_and_workflow() {
-    let env = setup(NEW, false).await;
-    write_gh(
-        &env,
-        r#"test "$2" = verify && test -f "$3" && shift 3 &&
-        test "$*" = "-R OttoOps/inspan --source-ref refs/tags/v9.9.9 --signer-workflow OttoOps/inspan/.github/workflows/release.yml" &&
-        echo verified > "$HOME/verified" && exit 0
-        exit 1"#,
-    );
-    let (out, env) = tokio::task::spawn_blocking(move || {
-        let out = env.inspan(&["update", "--no-restart", "--version", NEW, "--strict-provenance"]);
-        (out, env)
-    })
-    .await
-    .unwrap();
-    assert!(out.status.success(), "{}", text(&out));
-    assert!(env.dir.path().join("verified").is_file());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_attestation_leaves_the_binary_alone() {
     let env = setup(NEW, false).await;
     fake_gh(&env, "no attestations found");
@@ -432,6 +412,7 @@ fn board_started(env: &Env, id: &str) {
         at: jiff::Timestamp::now().to_string(),
         automatic: false,
         notes: None,
+        window_start: None,
     };
     inspan::board_update::write_progress(&env.state(), &p).unwrap();
 }
@@ -1041,6 +1022,42 @@ esac
         assert_eq!(p.to.as_deref(), Some(NEW), "{p:?}");
         assert!(std::fs::read(&svc.env.bin).unwrap() == before);
         assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn strict_provenance_authenticates_the_selected_release_and_workflow() {
+        let svc = installed(STUB, None).await;
+        write_gh(
+            &svc.env,
+            r#"test "$2" = verify && test -f "$3" && shift 3 &&
+            test "$*" = "-R OttoOps/inspan --source-ref refs/tags/v9.9.9 --signer-workflow OttoOps/inspan/.github/workflows/release.yml" &&
+            echo verified > "$HOME/verified" && exit 0
+            exit 1"#,
+        );
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "selected");
+            let mut p = recorded(&svc.env);
+            p.to = Some(NEW.to_owned());
+            p.window_start = Some(p.at.clone());
+            inspan::board_update::write_progress(&svc.env.state(), &p).unwrap();
+            let args = [
+                "update",
+                "--port",
+                &svc.port.to_string(),
+                "--version",
+                NEW,
+                "--progress",
+                "selected",
+                "--strict-provenance",
+            ];
+            (svc.env.inspan(&args), svc)
+        })
+        .await
+        .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(svc.env.dir.path().join("verified").is_file());
+        assert_eq!(recorded(&svc.env).stage, inspan::board_update::UpdateStage::Done);
+        assert!(svc.serves(NEW));
     }
 
     #[tokio::test(flavor = "multi_thread")]

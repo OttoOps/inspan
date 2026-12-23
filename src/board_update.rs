@@ -73,6 +73,9 @@ pub struct UpdateProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub window_start: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -102,7 +105,13 @@ impl UpdateProgress {
             at: jiff::Timestamp::now().to_string(),
             automatic: false,
             notes: None,
+            window_start: None,
         }
+    }
+
+    fn cancellable(&self) -> bool {
+        self.window_start.is_some()
+            && matches!(self.stage, UpdateStage::Started | UpdateStage::Downloading | UpdateStage::Waiting)
     }
 
     fn age(&self) -> Option<Duration> {
@@ -316,8 +325,60 @@ impl Reporter {
         self.write(&last);
     }
 
+    pub(crate) fn window(&self) -> Result<Option<jiff::Timestamp>> {
+        self.last().window_start.as_deref().map(str::parse).transpose().context("invalid update window")
+    }
+
+    pub(crate) fn still_selected(&self) -> Result<bool> {
+        let Some(start) = self.window()? else { return Ok(true) };
+        let p = read_progress(&self.state_dir).context("the update selection is missing")?;
+        if p.id != self.id || !p.cancellable() {
+            return Ok(false);
+        }
+        if jiff::Timestamp::now().duration_since(start).as_secs() >= 3600 {
+            self.cancel("The one-hour restart window ended. Choose another time to update.");
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn begin_switch(&self, want: &Version) -> Result<bool> {
+        let mut last = self.last();
+        let Some(start) = last.window_start.as_deref() else { return Ok(true) };
+        if !last.cancellable() {
+            return Ok(false);
+        }
+        let start = start.parse::<jiff::Timestamp>()?;
+        let mut next = last.clone();
+        next.stage = UpdateStage::Restarting;
+        next.at = jiff::Timestamp::now().to_string();
+        next.note = None;
+        let committed = write_progress_if(&self.state_dir, &next, |current| {
+            let now = jiff::Timestamp::now();
+            now >= start
+                && now.duration_since(start).as_secs() < 3600
+                && current.is_some_and(|p| {
+                    p.id == self.id
+                        && p.cancellable()
+                        && p.window_start == last.window_start
+                        && p.to.as_deref() == Some(&want.to_string())
+                })
+        })?;
+        if committed {
+            *last = next;
+        } else {
+            drop(last);
+            self.cancel("The selection or restart window changed. Check again before updating.");
+        }
+        Ok(committed)
+    }
+
     fn write(&self, p: &UpdateProgress) {
-        if let Err(e) = write_progress(&self.state_dir, p) {
+        let allowed = |now: Option<&UpdateProgress>| {
+            p.window_start.is_none()
+                || now.is_some_and(|active| active.id == p.id && active.stage != UpdateStage::Cancelled)
+        };
+        if let Err(e) = write_progress_if(&self.state_dir, p, allowed) {
             eprintln!("warn: could not record the update's progress: {e:#}");
         }
     }
@@ -459,7 +520,7 @@ impl Wf {
         }
     }
 
-    fn update_running(&self) -> bool {
+    pub(crate) fn update_running(&self) -> bool {
         self.updater().is_some_and(|u| crate::upgrade::update_lock_held(&u.state_dir).unwrap_or(false))
     }
 
@@ -502,15 +563,35 @@ impl Wf {
         self.launch_update(automatic, None).await
     }
 
-    pub(crate) async fn start_selected(&self, selected: &Version) -> Result<UpdateProgress, Box<StartRefused>> {
-        self.launch_update(None, Some(selected)).await
+    pub(crate) async fn start_selected(
+        &self,
+        selected: &Version,
+        window: jiff::Timestamp,
+    ) -> Result<UpdateProgress, Box<StartRefused>> {
+        self.launch_update(None, Some((selected, window))).await
+    }
+
+    pub(crate) fn cancel_selected(&self, id: &str) -> Result<bool> {
+        let Some(u) = self.updater() else { return Ok(false) };
+        let _lock = progress_lock(&u.state_dir)?;
+        let Some(mut selected) = read_progress(&u.state_dir).filter(|p| p.id == id && p.cancellable()) else {
+            return Ok(false);
+        };
+        selected.stage = UpdateStage::Cancelled;
+        selected.note = Some("Cancelled from Settings before installation.".into());
+        selected.at = jiff::Timestamp::now().to_string();
+        write_locked(&u.state_dir, &selected)?;
+        drop(_lock);
+        self.changed();
+        Ok(true)
     }
 
     async fn launch_update(
         &self,
         automatic: Option<&Version>,
-        selected: Option<&Version>,
+        selection: Option<(&Version, jiff::Timestamp)>,
     ) -> Result<UpdateProgress, Box<StartRefused>> {
+        let selected = selection.map(|(version, _)| version);
         let u = self.updater().ok_or_else(|| Box::new(StartRefused::Unavailable))?;
         let shown = |p: Option<UpdateProgress>| p.map(|p| self.public(p));
         let Ok(_gate) = u.gate.try_lock() else {
@@ -525,9 +606,7 @@ impl Wf {
         if automatic.is_none()
             && let Some(p) = progress(dir).filter(|p| p.automatic && p.stage == UpdateStage::Waiting)
         {
-            if let Some(version) = selected
-                && p.to.as_deref() != Some(&version.to_string())
-            {
+            if selected.is_some() {
                 return Err(Box::new(StartRefused::Busy(shown(Some(p)))));
             }
             self.auto.stop_waiting(&p.id);
@@ -559,6 +638,7 @@ impl Wf {
         let to = to.filter(|v| *v > Version::current()).map(|v| v.to_string());
         let mut started = UpdateProgress::new(UpdateStage::Started, to);
         started.automatic = automatic.is_some();
+        started.window_start = selection.map(|(_, start)| start.to_string());
         write_progress(dir, &started).map_err(failed)?;
         drop(lock);
         self.changed();
@@ -631,5 +711,54 @@ impl Wf {
                 tokio::time::sleep(POLL).await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod selected_release_tests {
+    use super::*;
+
+    fn selected(dir: &Path, start: jiff::Timestamp) -> (Reporter, Version) {
+        let version = Version::parse("9.9.9").unwrap();
+        let mut p = UpdateProgress::new(UpdateStage::Started, Some(version.to_string()));
+        p.window_start = Some(start.to_string());
+        write_progress(dir, &p).unwrap();
+        let reporter = Reporter::new(dir.to_path_buf(), p.id);
+        assert!(reporter.claim());
+        (reporter, version)
+    }
+
+    #[test]
+    fn a_restart_window_has_two_bounds_and_a_single_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let now = jiff::Timestamp::now();
+        let hour = jiff::SignedDuration::from_hours(1);
+        let (early, v) = selected(dir, now + hour);
+        assert!(!early.begin_switch(&v).unwrap());
+        let (expired, _) = selected(dir, now - hour);
+        assert!(!expired.still_selected().unwrap());
+        assert!(!expired.begin_switch(&v).unwrap());
+        assert_eq!(read_progress(dir).unwrap().stage, UpdateStage::Cancelled);
+        let (active, _) = selected(dir, now);
+        assert!(active.still_selected().unwrap());
+        assert!(active.begin_switch(&v).unwrap());
+        assert!(!active.begin_switch(&v).unwrap());
+        assert_eq!(read_progress(dir).unwrap().stage, UpdateStage::Restarting);
+    }
+
+    #[test]
+    fn a_changed_approval_cannot_be_used_or_overwritten_by_the_old_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let now = jiff::Timestamp::now();
+        let (old, v) = selected(dir, now);
+        let (new, _) = selected(dir, now);
+        assert!(!old.still_selected().unwrap());
+        assert!(!old.begin_switch(&v).unwrap());
+        old.finish(&Ok(()));
+        assert_eq!(read_progress(dir).unwrap().id, new.id());
+        assert!(new.still_selected().unwrap());
+        assert!(!new.begin_switch(&Version::parse("10.0.0").unwrap()).unwrap());
     }
 }

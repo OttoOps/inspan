@@ -172,6 +172,7 @@ function stageLine(p: UpdateProgress, to: string, from: string, now: string | nu
     case "downloading":
       return `Downloading ${to} and checking it.`;
     case "waiting":
+      if (p.windowStart) return `Inspan ${to} will restart when idle during the selected window.`;
       return `Inspan ${to} is downloaded. It installs once no tool calls are running.`;
     case "restarting":
       return offline ? `Restarting the service on ${to}. Waiting for it to come back.` : `Restarting the service on ${to}.`;
@@ -515,16 +516,18 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
           <h2>
             {progress.automatic ? "Inspan is updating itself" : "Updating Inspan"} to {to}
           </h2>
-          <Steps stage={progress.stage} automatic={progress.automatic} />
+          <Steps stage={progress.stage} automatic={progress.automatic || !!progress.windowStart} />
           <p className="upd-now" data-focus="" tabIndex={-1}>
             {line}
           </p>
           {waiting ? (
             <>
               {calls ? <p>{calls}</p> : null}
-              <button type="button" className="pbtn upd-go" onClick={() => setPhase({ kind: "confirm" })}>
-                Update now
-              </button>
+              {progress.windowStart ? <p>Cancel this update in Settings under Components &amp; updates.</p> : (
+                <button type="button" className="pbtn upd-go" onClick={() => setPhase({ kind: "confirm" })}>
+                  Update now
+                </button>
+              )}
             </>
           ) : null}
           {progress.note ? <p className="upd-note">{progress.note}</p> : null}

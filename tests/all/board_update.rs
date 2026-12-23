@@ -131,6 +131,7 @@ fn progress_at(stage: UpdateStage, at: jiff::Timestamp, error: Option<&str>) -> 
         at: at.to_string(),
         automatic: false,
         notes: None,
+        window_start: None,
     }
 }
 
@@ -557,4 +558,44 @@ async fn drawbar_settings_reject_unreviewed_or_stale_requests_even_on_loopback()
     assert_eq!(view["components"][2]["automatic"], false);
     assert!(s.h.app.store.meta_get("components.drawbar.authorization").unwrap().is_none());
     assert!(s.h.app.store.meta_get("components.drawbar.result").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn cancelling_in_settings_only_stops_the_current_choice_before_the_switch() {
+    let s = board(Arc::new(FakeLauncher::default())).await;
+    let dir = state_dir(&s.h);
+    let _held = hold_lock(&dir);
+    let path = "/api/settings/components/inspan/cancel";
+    let now = jiff::Timestamp::now();
+    let mut p = progress_at(UpdateStage::Waiting, now, None);
+    let cancel = |id: &str| json!({"id": id});
+    let csrf = s.csrf();
+    write_progress(&dir, &p).unwrap();
+    assert_eq!(s.post(path, cancel(&p.id), Some(&csrf), None).await.status(), 409);
+    p.window_start = Some(now.to_string());
+    write_progress(&dir, &p).unwrap();
+    assert_eq!(s.post(path, cancel(&p.id), None, None).await.status(), 403);
+    assert_eq!(s.post(path, cancel("stale"), Some(&csrf), None).await.status(), 409);
+    assert_eq!(read_progress(&dir), Some(p.clone()));
+    let reporter = inspan::board_update::Reporter::new(dir.clone(), p.id.clone());
+    assert_eq!(s.post(path, cancel(&p.id), Some(&csrf), None).await.status(), 200);
+    reporter.stage(UpdateStage::Downloading, &inspan::release::Version::parse("9.9.9").unwrap());
+    reporter.finish(&Ok(()));
+    assert_eq!(read_progress(&dir).unwrap().stage, UpdateStage::Cancelled);
+    p.stage = UpdateStage::Restarting;
+    write_progress(&dir, &p).unwrap();
+    assert_eq!(s.post(path, cancel(&p.id), Some(&csrf), None).await.status(), 409);
+    assert_eq!(read_progress(&dir), Some(p));
+}
+
+#[tokio::test]
+async fn an_invalid_or_stale_restart_window_cannot_launch_an_update() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher.clone()).await;
+    let path = "/api/settings/components/inspan";
+    for t in ["garbage", "2000-09-10T01:00:00Z", "2999-05-01T12:00:00Z"] {
+        let body = json!({"version": "9.9.9", "windowStart": t});
+        assert_eq!(s.post(path, body, Some(&s.csrf()), None).await.status(), 400);
+    }
+    assert!(launcher.jobs().is_empty());
 }

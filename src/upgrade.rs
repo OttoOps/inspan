@@ -1981,24 +1981,46 @@ async fn ask_to_restart(client: &reqwest::Client, port: u16, id: &str) -> Option
     serde_json::from_value(v["answer"].clone()).ok()
 }
 
-async fn pause_for_pair(o: &Opts, id: &str, progress: Option<&Reporter>, want: &Version) -> Result<()> {
+async fn wait_for_window(progress: &Reporter, want: &Version) -> Result<bool> {
+    let Some(start) = progress.window()? else { return Ok(true) };
+    if jiff::Timestamp::now() < start {
+        progress.note(format!("Waiting for the one-hour restart window starting at {start}."));
+        progress.stage(UpdateStage::Waiting, want);
+        while jiff::Timestamp::now() < start {
+            if !progress.still_selected()? {
+                return Ok(false);
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    progress.still_selected()
+}
+
+async fn pause_for_pair(o: &Opts, id: &str, progress: Option<&Reporter>, want: &Version) -> Result<bool> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()?;
     let url = format!("http://127.0.0.1:{}/update/pair", o.port);
+    let mut waiting = false;
     loop {
+        if let Some(p) = progress
+            && !p.still_selected()?
+        {
+            return Ok(false);
+        }
         let response = client.post(&url).json(&serde_json::json!({"id":id})).send().await?;
         if !response.status().is_success() {
             bail!("Local changed while staging the update. Check again before updating");
         }
         let result: serde_json::Value = response.json().await?;
         match serde_json::from_value(result["answer"].clone())? {
-            MayRestart::Go => return Ok(()),
+            MayRestart::Go => return Ok(true),
             MayRestart::Wait => {
-                if let Some(p) = progress {
-                    p.note("Waiting for tool calls and local decisions to finish");
+                if !waiting && let Some(p) = progress {
+                    waiting = true;
+                    p.note("Waiting for tool calls and local decisions to finish.");
                     p.stage(UpdateStage::Waiting, want);
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -2017,9 +2039,14 @@ async fn quiet_to_restart(port: u16, progress: &Reporter, want: &Version) -> Res
     let mut waits = false;
     let mut answered = Instant::now();
     loop {
+        if !progress.still_selected()? {
+            return Ok(false);
+        }
         match ask_to_restart(&client, port, progress.id()).await {
             Some(MayRestart::Go) => {
-                progress.stage(UpdateStage::Restarting, want);
+                if progress.automatic() {
+                    progress.stage(UpdateStage::Restarting, want);
+                }
                 return Ok(true);
             }
             Some(MayRestart::Cancel) => return Ok(false),
@@ -2027,6 +2054,7 @@ async fn quiet_to_restart(port: u16, progress: &Reporter, want: &Version) -> Res
                 answered = Instant::now();
                 if !waits {
                     println!("Tool calls started since the update did; waiting until none is running.");
+                    progress.note("Waiting for tool calls to finish.");
                     progress.stage(UpdateStage::Waiting, want);
                     waits = true;
                 }
@@ -2284,6 +2312,11 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         }
     }
 
+    if let Some(p) = progress
+        && !p.still_selected()?
+    {
+        return Ok(());
+    }
     let handoff = if local {
         if let Some(p) = progress {
             p.note("Preparing the matching Sidepull worker. Your current model stays available.");
@@ -2293,14 +2326,35 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     } else {
         None
     };
+    if let Some(p) = progress
+        && !wait_for_window(p, &want).await?
+    {
+        return Ok(());
+    }
     if !may_restart(o, automatic, &want).await? {
         return Ok(());
     }
     if let Some(id) = &handoff
         && running
         && o.restart
+        && !pause_for_pair(o, id, progress, &want).await?
     {
-        pause_for_pair(o, id, progress, &want).await?;
+        return Ok(());
+    }
+    if let Some(p) = progress
+        && p.window()?.is_some()
+    {
+        if handoff.is_none() && !quiet_to_restart(o.port, p, &want).await? {
+            p.cancel("The service declined the restart.");
+            return Ok(());
+        }
+        board_is_the_service(o.port, &exe).await?;
+        if !reports_version(&reported_version(&exe).await?, &current) || local != pair::installed(&o.state_dir)? {
+            bail!("The installation changed after the update was selected. Check again before updating.");
+        }
+        if !p.begin_switch(&want)? {
+            return Ok(());
+        }
     }
     let unit = match found {
         Some(Manager::Systemd) => save_unit(&dir.join(UNIT), &o.state_dir).unwrap_or_else(|e| {
