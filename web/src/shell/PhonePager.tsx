@@ -13,7 +13,7 @@ const index = (view: ViewId) => VIEWS.findIndex(v => v.id === view);
 
 interface Pull {
   swipe: Swipe;
-  span: number;
+  separation: { x: number; y: number } | null;
   reduced: boolean;
   to?: ViewId;
 }
@@ -96,7 +96,7 @@ export function PhonePager({ view, onPick, storage, children }: PagerProps) {
   const cancel = () => {
     const pull = drag.current;
     drag.current = null;
-    if (pull?.to) setPages({ here: view, beside: pull.to, motion: "return" });
+    if (pull?.to && !pull.reduced) setPages({ here: view, beside: pull.to, motion: "return" });
   };
   const down = (e: ReactTouchEvent<HTMLDivElement>) => {
     const [a, b, extra] = Array.from(e.touches);
@@ -111,7 +111,7 @@ export function PhonePager({ view, onPick, storage, children }: PagerProps) {
     const y = b ? (a.clientY + b.clientY) / 2 : a.clientY;
     drag.current = {
       swipe: new Swipe(center, y, e.timeStamp),
-      span: b ? Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) : 0,
+      separation: b ? { x: a.clientX - b.clientX, y: a.clientY - b.clientY } : null,
       reduced: still(),
     };
   };
@@ -119,8 +119,9 @@ export function PhonePager({ view, onPick, storage, children }: PagerProps) {
     const pull = drag.current;
     if (!pull) return;
     const [a, b, extra] = Array.from(e.touches);
-    if (!a || extra || !!b !== !!pull.span || (window.visualViewport?.scale ?? 1) !== 1) return cancel();
-    if (b && Math.abs(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) - pull.span) > 18) return cancel();
+    const gap = pull.separation;
+    if (!a || extra || !!b !== !!gap || (window.visualViewport?.scale ?? 1) !== 1) return cancel();
+    if (b && gap && Math.hypot(a.clientX - b.clientX - gap.x, a.clientY - b.clientY - gap.y) > 22) return cancel();
     const x = b ? (a.clientX + b.clientX) / 2 : a.clientX;
     const y = b ? (a.clientY + b.clientY) / 2 : a.clientY;
     const result = pull.swipe.move(x, y, e.timeStamp);
