@@ -14,8 +14,8 @@ reviewed.
 Sidepull turns Inspan's questions into the prompt a model reads. A change to
 that compiler can move a score across the confidence and margin limits Inspan
 acts on, with no change in Inspan. `sidepull.yml` holds every release whose
-compiler differs from the pinned one. Every release since 0.10.0 differs, so
-the linked pin can't move at all
+compiler differs from the pinned one and proposes only the newest. Every
+release since 0.10.0 differs, so the linked pin can't move
 ([#1558](https://github.com/OttoOps/inspan/issues/1558)).
 
 Reviewing a release means running it on real weights and hardware, which
@@ -37,9 +37,9 @@ Choose option 4.
   version, the commit, the digest of its `SHA256SUMS`, the SHA-256 of
   `rust/src/compiler.rs`, and the path of a page under `docs/` with the
   evidence.
-- The scan passes a changed compiler only when all four values match. Any other
-  release stays held, and so does everything when the record is missing,
-  malformed or names evidence that isn't there.
+- The scan passes a changed compiler only when all four values match. It holds
+  any other release with a changed compiler, and holds them all when the record
+  is missing, malformed or names evidence that isn't there.
 - The record is read from the checkout of `main` and no job writes it. A
   proposal, an artifact or a Sidepull release can't supply it. Changing it
   takes a code owner's review.
@@ -64,9 +64,9 @@ reviewed.
 - Each accepted release needs its own review. A Sidepull release published
   after an acceptance is held until someone accepts it, and the scan doesn't
   fall back to the accepted one.
-- The check judges decisions, not scores. A score can move toward a limit and
-  still pass, so the report lists the examples close to a limit and the largest
-  move, for the reviewer to weigh.
+- The check fails only on a changed decision. A score can move toward a limit
+  and still pass, so the report lists the examples close to a limit and the
+  largest move for the reviewer to weigh.
 - The examples are few and written by hand. They catch a changed decision on
   common requests and don't measure accuracy.
 - Changing an example, a prompt or a limit makes old records unusable. Both
