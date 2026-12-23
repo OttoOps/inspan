@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0](https://github.com/OttoOps/inspan/compare/v1.13.0...v1.14.0) - 2026-12-23
+
+### Added
+
+- *(web)* arm swipes halfway and click on drop
+- *(web)* give slow swipes three tactile cues
+- *(web)* add opt-in phone gesture feedback
+
+### Fixed
+
+- *(web)* fit gesture help on small phones
+- *(web)* keep swiped rows out until refresh
+- *(web)* space cues from actual pulse times
+
+### Other
+
+- *(web)* hold stream in routing popover test
+- explain the half-row swipe and release
+- *(web)* tap Queue routing on phones
+- explain slow swipe feedback and timing
+- *(web)* check contrast for both switches
+- map gesture cues to phone haptics
+- *(web)* cover first-touch haptic feedback
+
 ## [1.13.0](https://github.com/OttoOps/inspan/compare/v1.12.2...v1.13.0) - 2026-12-23
 
 ### Added
