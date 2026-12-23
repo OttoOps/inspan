@@ -3142,12 +3142,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "downloads the pinned runtime source from GitHub"]
-    async fn the_pinned_runtime_source_downloads_and_matches_its_digest() {
-        downloads_whole(&crate::unridden_pins::source(UnriddenServer::Linked)).await;
-    }
-
-    #[tokio::test]
     #[ignore = "downloads the Python server's pinned source and uv from GitHub"]
     async fn the_python_servers_source_and_uv_download_and_match_their_digests() {
         let python = Manifest::pinned().python;

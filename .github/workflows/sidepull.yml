@@ -4,15 +4,56 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "17,47 * * * *"
+  pull_request:
+    paths:
+      - src/sidepull_python.json
+      - .github/scripts/sidepull*
+      - .github/workflows/sidepull.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: sidepull-proposal
-  cancel-in-progress: false
+  group: sidepull-${{ github.event_name == 'pull_request' && github.ref || 'proposal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  python:
+    name: Check the Python server's frozen files
+    if: github.repository == 'OttoOps/inspan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Look for a completed check of these files
+        if: github.event_name == 'schedule'
+        id: previous
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/checked
+          key: sidepull-python-${{ hashFiles('src/sidepull_python.json', '.github/scripts/sidepull*', '.github/workflows/sidepull.yml', 'src/unridden*.rs') }}
+      - name: Match the source and workers to their release
+        if: steps.previous.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version src/sidepull_python.json)
+          gh api "repos/OttoOps/sidepull/releases/tags/v$version" > "$RUNNER_TEMP/checked"
+          python3 .github/scripts/sidepull_python.py \
+            --release "$RUNNER_TEMP/checked" --cache "$RUNNER_TEMP/assets"
+      - uses: ./.github/actions/install-rust
+        if: steps.previous.outputs.cache-hit != 'true'
+      - name: Download every pinned file the way an install does
+        if: steps.previous.outputs.cache-hit != 'true'
+        run: cargo test --locked --lib -- --ignored the_python_servers_source_and_uv_download_and_match_their_digests the_python_servers_workers_match_their_release_checksums
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'schedule' && steps.previous.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/checked
+          key: ${{ steps.previous.outputs.cache-primary-key }}
+
   candidate:
     if: github.repository == 'OttoOps/inspan' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -42,7 +83,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/evaluated
-          key: sidepull-${{ steps.scan.outputs.key }}-${{ hashFiles('src/sidepull_release.json', '.github/scripts/sidepull*', '.github/workflows/sidepull.yml', 'src/unridden*.rs', 'src/unridden/**/*.rs', 'Cargo.toml', 'Cargo.lock', 'fuzz/Cargo.lock') }}
+          key: sidepull-${{ steps.scan.outputs.key }}-${{ hashFiles('src/sidepull_release.json', 'src/sidepull_python.json', '.github/scripts/sidepull*', '.github/workflows/sidepull.yml', 'src/unridden*.rs', 'src/unridden/**/*.rs', 'Cargo.toml', 'Cargo.lock', 'fuzz/Cargo.lock') }}
       - uses: ./.github/actions/install-rust
         if: steps.scan.outputs.version && steps.previous.outputs.cache-hit != 'true'
       - name: Check provenance and prepare the pin change
@@ -71,7 +112,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/evaluated
           key: ${{ steps.previous.outputs.cache-primary-key }}
-      - name: Require the existing Python, prompt and calibration contracts
+      - name: Require complete assets and the reviewed prompt and calibration
         if: steps.proposal.outputs.eligible == 'false'
         run: |
           echo "::error::Sidepull is blocked. See the compatibility report and review artifact."
@@ -80,7 +121,7 @@ jobs:
         if: steps.proposal.outputs.eligible == 'true'
         run: |
           cargo test --locked --lib
-          cargo test --locked --lib -- --ignored every_pinned_worker_matches_the_release_checksums the_pinned_runtime_source_downloads_and_matches_its_digest
+          cargo test --locked --lib -- --ignored every_pinned_worker_matches_the_release_checksums
           cargo test --locked --test all -- unridden
           cargo check --manifest-path fuzz/Cargo.toml --bin decode_ops --locked
       - name: Run Sidepull's own contracts at the verified commit

@@ -34,18 +34,12 @@ struct ReleasePin {
     commit: String,
     #[cfg(test)]
     checksums_sha256: String,
-    source: ArchivePin,
     workers: Vec<WorkerPin>,
 }
 
 impl ReleasePin {
     fn url(&self) -> String {
         format!("https://github.com/OttoOps/sidepull/releases/download/v{}", self.version)
-    }
-
-    fn source(&self) -> Artifact {
-        let url = format!("{}/sidepull-source-{}.tar.gz", self.url(), self.version);
-        Artifact::new("source", &url, self.source.size, &self.source.sha256, "Apache-2.0")
     }
 
     fn workers(&self) -> Vec<Worker> {
@@ -89,6 +83,7 @@ struct UvPin {
 struct PythonPin {
     #[serde(flatten)]
     release: ReleasePin,
+    source: ArchivePin,
     glibc: (u32, u32),
     macos: (u32, u32),
     cuda_archs: Vec<(u32, u32)>,
@@ -105,21 +100,11 @@ static PYTHON: LazyLock<PythonPin> = LazyLock::new(|| {
 });
 
 #[cfg(test)]
-fn release(server: UnriddenServer) -> &'static ReleasePin {
-    match server {
-        UnriddenServer::Linked => &RELEASE,
-        UnriddenServer::Python => &PYTHON.release,
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn checksums_digest(server: UnriddenServer) -> &'static str {
-    &release(server).checksums_sha256
-}
-
-#[cfg(test)]
-pub(crate) fn source(server: UnriddenServer) -> Artifact {
-    release(server).source()
+    match server {
+        UnriddenServer::Linked => &RELEASE.checksums_sha256,
+        UnriddenServer::Python => &PYTHON.release.checksums_sha256,
+    }
 }
 
 const UV_RELEASES: &str = "https://github.com/astral-sh/uv/releases/download";
@@ -228,6 +213,7 @@ impl PythonRuntime {
             let archive = Artifact::new("uv", &url, pin.archive.size, &pin.archive.sha256, "MIT OR Apache-2.0");
             (pin.platform.clone(), archive)
         };
+        let source = format!("{}/sidepull-source-{}.tar.gz", PYTHON.release.url(), PYTHON.release.version);
         PythonRuntime {
             runtime: Runtime {
                 version: PYTHON.release.version.clone(),
@@ -238,7 +224,7 @@ impl PythonRuntime {
                 workers: PYTHON.release.workers(),
             },
             python: PYTHON.python.clone(),
-            source: PYTHON.release.source(),
+            source: Artifact::new("source", &source, PYTHON.source.size, &PYTHON.source.sha256, "Apache-2.0"),
             uv: PYTHON.uv.archives.iter().map(uv).collect(),
         }
     }
@@ -608,7 +594,6 @@ mod tests {
             let manifest = worker.manifest_sha256.as_deref().expect("every compiled worker checks its build.json");
             assert!(manifest.len() == 64 && manifest.bytes().all(|c| c.is_ascii_hexdigit()));
         }
-        assert_eq!(source(server).url, format!("{release}/sidepull-source-{version}.tar.gz"));
     }
 
     #[test]
@@ -620,7 +605,9 @@ mod tests {
             (python.runtime.version.as_str(), python.runtime.commit.as_str()),
             ("0.6.1", "ce153f2d0e31637f65389f45e92e6204b3265935")
         );
-        assert_eq!((python.python.as_str(), &python.source), ("3.12", &source(UnriddenServer::Python)));
+        assert_eq!(python.python, "3.12");
+        let release = "https://github.com/OttoOps/sidepull/releases/download/v0.6.1";
+        assert_eq!(python.source.url, format!("{release}/sidepull-source-0.6.1.tar.gz"));
         for worker in &python.runtime.workers {
             assert!(python.uv(&worker.platform).is_some(), "{}: no uv to build Python with", worker.platform);
         }
@@ -637,7 +624,6 @@ mod tests {
         }
         assert_eq!(m.linked.commit, m.python.runtime.commit);
         assert_eq!(checksums_digest(UnriddenServer::Linked), checksums_digest(UnriddenServer::Python));
-        assert_eq!(source(UnriddenServer::Linked), source(UnriddenServer::Python));
         let files = |r: &Runtime| -> Vec<(String, Option<String>)> {
             r.workers.iter().map(|w| (w.artifact.sha256.clone(), w.manifest_sha256.clone())).collect()
         };

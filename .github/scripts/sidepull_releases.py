@@ -85,6 +85,16 @@ def unchanged(repo: Path, previous: Release, commit: str, checksums: str) -> str
     return None
 
 
+def digests(release: dict[str, Any]) -> dict[str, str]:
+    assets: dict[str, str] = {}
+    for asset in release["assets"]:
+        name = asset["name"]
+        require(name not in assets, "duplicate release asset")
+        raw = asset.get("digest") or ""
+        assets[name] = raw[7:] if raw.startswith("sha256:") else ""
+    return assets
+
+
 def published(
     catalog: list[dict[str, Any]], current: str
 ) -> list[tuple[str, dict[str, str]]]:
@@ -102,13 +112,7 @@ def published(
         if version_tuple(version) <= version_tuple(current):
             continue
         require(version not in releases, f"duplicate release {tag}")
-        assets: dict[str, str] = {}
-        for asset in release["assets"]:
-            name = asset["name"]
-            require(name not in assets, "duplicate release asset")
-            raw = asset.get("digest") or ""
-            assets[name] = raw[7:] if raw.startswith("sha256:") else ""
-        releases[version] = assets
+        releases[version] = digests(release)
     return sorted(releases.items(), key=lambda item: version_tuple(item[0]))
 
 
@@ -135,20 +139,14 @@ def scan(
         problems = []
         if not HASH.fullmatch(checksums):
             problems.append("Missing published SHA256SUMS digest")
-        required = [
-            f"sidepull-source-{tag}.tar.gz",
-            *(f"unridden-worker-{tag}-{os}-{flavor}.tar.gz" for os, flavor in FLAVORS),
-        ]
-        for name in required:
+        for os, flavor in FLAVORS:
+            name = f"unridden-worker-{tag}-{os}-{flavor}.tar.gz"
             if not HASH.fullmatch(assets.get(name, "")):
                 problems.append("Missing release asset or digest for " + name)
         skip = None if problems else unchanged(repo, last, commit, checksums)
         files = set(
             git(repo, "ls-tree", "-r", "--name-only", commit).decode().splitlines()
         )
-        for path in ("pyproject.toml", "unridden/api/app.py", "uv.lock"):
-            if path not in files:
-                problems.append("Python server requires " + path)
         if (
             COMPILER not in files
             or git(repo, "show", commit + ":" + COMPILER) != compiler
