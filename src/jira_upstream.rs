@@ -124,22 +124,24 @@ impl<'a> Bridge<'a> {
             }
             answer => answer?,
         };
+        let site = self.site;
+        for issue in &answer.issues {
+            let from = answered_site(&json!({"self": self.self_link(issue).await?}));
+            if from.as_deref() != Some(site) {
+                let from = from.unwrap_or_else(|| "an answer that names no site".into());
+                return Err(Held::No(
+                    Reason::WrongSite,
+                    format!(
+                        "the upstream for {site} answered the check of {key} from {from}; point trackers.sites.{site} at an upstream for {site}"
+                    ),
+                ));
+            }
+        }
         let Some(own) = answer.issues.iter().find(|i| i["id"] == id && i["key"] == got["key"]) else {
             return Ok(Checked::Unproven(format!(
                 "the search that checks {key} for fields left out did not find it as the read showed it"
             )));
         };
-        let site = self.site;
-        let from = answered_site(&json!({"self": self.self_link(own).await?}));
-        if from.as_deref() != Some(site) {
-            let from = from.unwrap_or_else(|| "an answer that names no site".into());
-            return Err(Held::No(
-                Reason::WrongSite,
-                format!(
-                    "the upstream for {site} answered the check of {key} from {from}; point trackers.sites.{site} at an upstream for {site}"
-                ),
-            ));
-        }
         let (Some(before), Some(after)) = (got["updated"].as_str(), own["updated"].as_str()) else {
             return Ok(Checked::Unproven(format!(
                 "the upstream {} left out when {key} last changed, so its two answers can't be compared",
@@ -223,9 +225,11 @@ impl<'a> Bridge<'a> {
             html.ok_or_else(|| format!("the upstream {} left the rendered description out of {key}", self.name))?;
         let text = html_text(html)
             .ok_or_else(|| format!("the rendered description of {key} holds HTML the service can't read in full"))?;
-        let plain = proof.description.as_deref().or(text.is_empty().then_some(""));
-        let plain =
-            plain.ok_or_else(|| format!("the upstream {} left the plain description out of {key}", self.name))?;
+        let plain = match proof.description.as_deref() {
+            None if text.is_empty() => got["description"].as_str().unwrap_or_default(),
+            None => return Err(format!("the upstream {} left the plain description out of {key}", self.name)),
+            Some(plain) => plain,
+        };
         if !carries(&text, plain) {
             return Err(format!("the rendered description of {key} lost an issue key or a dependency word"));
         }
@@ -266,7 +270,8 @@ impl<'a> Bridge<'a> {
             },
             _ => return Err(self.unknown_answer(SEARCH)),
         };
-        if shown > UPSTREAM_PAGE || !issues.iter().all(|i| i["id"].is_string() && i["key"].is_string()) {
+        if shown > UPSTREAM_PAGE || !issues.iter().all(|i| i["id"].as_str().is_some_and(is_id) && i["key"].is_string())
+        {
             return Err(self.unknown_answer(SEARCH));
         }
         Ok(Answered { issues, last, cloud })

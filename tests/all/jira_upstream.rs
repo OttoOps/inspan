@@ -285,6 +285,13 @@ async fn a_read_ends_as_its_check_does() {
             "answered the check of PROJ-7 from jira.acme.example;",
         ),
         (checked(json!({"url": null})), json!({}), Reason::WrongSite, "names no site"),
+        (
+            checked(json!({"id": "20007", "url": "https://jira.other.example/rest/api/2/issue/20007"})),
+            json!({}),
+            Reason::WrongSite,
+            "from jira.other.example;",
+        ),
+        (checked(json!({"id": "PROJ"})), json!({}), Reason::Unreachable, "does not know"),
         (checked(json!({"id": 10007})), json!({}), Reason::Unreachable, "does not know"),
         (and("projects_filter", json!("PROJ")), json!({}), Reason::NoAccess, "JIRA_PROJECTS_FILTER"),
         (and("missing_tool", json!("jira_search")), json!({}), Reason::NoAccess, "offers no jira_search tool"),
@@ -451,9 +458,14 @@ async fn a_cloud_description_the_service_cannot_carry_over_holds_the_read() {
         assert_eq!((read.verdict, gaps(&read)), (Verdict::Partial, vec!["description"]), "{html}: {read:?}");
         assert!(read.detail.as_deref().unwrap().contains(needle), "{html}: {read:?}");
     }
-    for (html, whole) in [("<p>Blocked by:</p>", false), ("<p><img src=\"/a.png\"/></p>", true)] {
+    for (html, markdown, whole) in [
+        ("<p>Blocked by:</p>", "Blocked by:", false),
+        ("<p></p>", "Blocked by: PROJ-3", false),
+        ("<p><img src=\"/a.png\"/></p>", "![](a.png)", true),
+    ] {
         let mut ticket = cloud_issue();
         ticket["html"] = json!(html);
+        ticket["markdown"] = json!(markdown);
         ticket["searched"] = json!({"description": null});
         let bridge = Bridge::start(Over::Http, world(CLOUD_BASE, vec![ticket])).await;
         let read = bridge.read("PROJ-9").await;

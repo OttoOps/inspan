@@ -75,7 +75,10 @@ fn get_issue(world: &Value, args: &Value) -> Result<Value, String> {
     let issue = found.ok_or_else(|| format!("Error calling tool 'get_issue': Issue {key} not found."))?;
     let mut shown = simplified(world, issue, args["fields"].as_str().unwrap(), "2");
     if shown.contains_key("description") {
-        shown.insert("description".into(), json!("- - Flow\n```\nlossy Markdown\n```"));
+        shown.insert(
+            "description".into(),
+            json!(issue["markdown"].as_str().unwrap_or("- - Flow\n```\nlossy Markdown\n```")),
+        );
     }
     if let Some(html) = issue["html"].as_str()
         && args["expand"] == "renderedFields"

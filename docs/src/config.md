@@ -1502,7 +1502,7 @@ no CLI and asks no agent. The read or search says why in `detail`:
 | The answer breaks off | `partial`, with a `response` gap |
 | The upstream left out a field that Jira holds, or the check couldn't find or compare the ticket | `partial`, with a gap for each field |
 | The ticket changed between the two calls, twice | `partial` |
-| A Cloud description has HTML the service can't read in full, has no plain text to compare, or lost an issue key or a dependency word on the way | `partial`, with a `description` gap |
+| A Cloud description has HTML the service can't read in full, has text but no plain text to compare it with, or lost an issue key or a dependency word on the way | `partial`, with a `description` gap |
 | A search didn't return the map itself, or stopped at a limit | `partial`, with a `candidates` gap |
 
 On Cloud, a code block whose language Jira doesn't know looks like one with no
