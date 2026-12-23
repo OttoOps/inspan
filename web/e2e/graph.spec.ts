@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { boardState, pane, serveBoard, watchCsp } from "./board";
-import { longPress } from "./touch";
+import { finger, longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -228,7 +228,7 @@ function rollup(rid: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-async function serveZoom(page: Page): Promise<void> {
+async function serveZoom(page: Page, extra: string[] = []): Promise<void> {
   await serveBoard(page, { ...boardState(), flow: true });
   const nodes = [
     node(1, { initiativeId: "run-a", unlocks: [id(2), id(3)] }),
@@ -236,10 +236,11 @@ async function serveZoom(page: Page): Promise<void> {
     node(3, { initiativeId: "run-b", blockedBy: [id(1)] }),
     node(4, { initiativeId: "run-a", blockedBy: [id(2)] }),
     node(5, { initiativeId: "run-b", ready: true }),
+    ...extra.map((initiativeId, i) => node(i + 6, { initiativeId, ready: true })),
   ];
   const view = {
     ...flow(),
-    initiatives: [rollup("run-a"), rollup("run-b")],
+    initiatives: ["run-a", "run-b", ...extra].map(id => rollup(id)),
     topBottleneck: { issueId: id(1), initiativeId: "run-a", directCount: 2, directIssues: [], transitiveCount: 3, transitiveIssues: [], crossScopeIssues: [] },
     graph: { nodes, edges: [], warnings: [] },
   };
@@ -276,6 +277,25 @@ test("groups the graph by initiative and expands the critical path", async ({ pa
   await expect(tiles.first()).toBeFocused();
   await seg.getByRole("button", { name: /^All issues/ }).click();
   await expect(g.locator(".gnode")).toHaveCount(5);
+});
+
+test("a swipe scrolls the expanded initiative strip without paging away from Queue", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone paging");
+  await serveZoom(page, ["run-c", "run-d", "run-e", "run-f"]);
+  await page.goto("#queue");
+  const graph = pane(page, "graph");
+  await graph.getByRole("button", { name: /^Grouped/ }).tap();
+  await graph.locator(".gzn").first().tap();
+  const strip = graph.locator(".gzsum.compact");
+  await strip.scrollIntoViewIfNeeded();
+  const box = (await strip.boundingBox())!;
+  const y = box.y + box.height / 2;
+  const touch = await finger(page);
+  await touch.startSwipe(277, 225, y);
+  await touch.move(93, y);
+  await touch.up();
+  await expect(page.locator("#vtab-queue")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => strip.evaluate(el => el.scrollLeft)).toBeGreaterThan(40);
 });
 
 test("fits the phone width", async ({ page }, testInfo) => {

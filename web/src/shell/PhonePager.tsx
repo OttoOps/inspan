@@ -105,7 +105,7 @@ export function PhonePager({ view, onPick, storage, children }: PagerProps) {
       if (!t) continue;
       const el = t.target;
       if (!insideScreen(t.clientX) || !(el instanceof Element) || !e.currentTarget.contains(el)) return cancel();
-      if (el.closest("input, textarea, select, [contenteditable], .pg-timeline, .gscroll") || (!b && el.closest(".ni-row"))) return cancel();
+      if (el.closest("input, textarea, select, [contenteditable], .pg-timeline, .gscroll, .gzsum.compact") || (!b && el.closest(".ni-row"))) return cancel();
     }
     const center = b ? (a.clientX + b.clientX) / 2 : a.clientX;
     const y = b ? (a.clientY + b.clientY) / 2 : a.clientY;
