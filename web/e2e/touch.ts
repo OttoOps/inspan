@@ -1,5 +1,21 @@
 import type { Locator, Page } from "@playwright/test";
 
+export async function recordVibrations(page: Page, enabled = false, reject = false) {
+  await page.addInitScript(({ enabled, reject }) => {
+    if (enabled) localStorage.setItem("t3board.haptics", "on");
+    const pulses: number[] = [];
+    Object.assign(window, { pulses });
+    Object.defineProperty(navigator, "vibrate", {
+      value: (ms: number) => {
+        pulses.push(ms);
+        if (reject) throw new DOMException("Blocked", "NotAllowedError");
+        return true;
+      },
+    });
+  }, { enabled, reject });
+  return () => page.evaluate(() => (window as unknown as { pulses: number[] }).pulses);
+}
+
 export async function longPress(page: Page, target: Locator, ms = 800): Promise<void> {
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();

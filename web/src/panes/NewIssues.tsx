@@ -406,7 +406,7 @@ export function CoverBadge({ c, label }: { c: IssueCover; label: string }) {
   );
 }
 
-type Act = (i: NewIssueView, step: IssueStep, said: string, swipe?: boolean) => void;
+type Act = (i: NewIssueView, step: IssueStep, said: string, swipe?: boolean) => boolean;
 
 export function flashMs(): number {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 1500 : 4100;
@@ -527,7 +527,7 @@ function Row({
   const pending = useBoard(s => s.swipes.some(entry => entry.key === i.id && "sending" in entry));
   const online = useBoard(s => s.connection === "live");
   const { preview, handlers } = useIssueSwipe(i, online && !stale && !launching && !flipping && !pending, L.canLaunch, L.flipStep, step => {
-    act(i, step, step === "launch" ? L.launchSaid : L.flipSaid, true);
+    return act(i, step, step === "launch" ? L.launchSaid : L.flipSaid, true);
   });
 
   const click = (e: MouseEvent<HTMLDivElement>) => {
@@ -1241,6 +1241,7 @@ export function NewIssues() {
           setSaid(msg);
         },
       );
+      return request !== null;
     },
     [store, setErr, visibleIndexById, visibleRows],
   );
