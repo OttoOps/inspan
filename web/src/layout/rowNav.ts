@@ -32,7 +32,7 @@ export const ROW_OPENERS: ReadonlyArray<readonly [string, string]> = [
 const PANE_ORDER = ["needs", "initiatives", "issues", "prs", "newIssues", "flow", "graph", "runs", "routing", "activity", "finished"];
 
 function shown(el: Element): boolean {
-  return el.closest("[hidden], details:not([open]) > :not(summary)") === null && el.getAttribute("aria-hidden") !== "true";
+  return el.closest("[hidden], [inert], details:not([open]) > :not(summary)") === null && el.getAttribute("aria-hidden") !== "true";
 }
 
 function rendered(el: HTMLElement): boolean {

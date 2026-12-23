@@ -1,11 +1,11 @@
 import { useContext, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { PreviewContext } from "../layout/context";
+import { PaneNavHostContext } from "../layout/nav";
 import { usePhoneSection } from "../layout/PhoneTabs";
 import { still, timing } from "../layout/spring";
+import { insideScreen, Swipe } from "../layout/swipe";
 import type { PrefStorage } from "../theme/prefs";
 import { usePhonePosition } from "./phonePosition";
-import { PaneNavHostContext } from "../layout/nav";
-import { insideScreen, Swipe } from "../layout/swipe";
 import { modalOpen } from "./keys";
 import { VIEWS, type ViewId } from "./views";
 
@@ -20,6 +20,7 @@ interface Pull {
 
 interface Pages {
   here: ViewId;
+  from?: ViewId;
   beside?: ViewId;
   motion?: "enter" | "return";
 }
@@ -57,7 +58,11 @@ export function PhonePager({ view, onPick, storage, children }: PagerProps) {
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Pull | null>(null);
   const [pages, setPages] = useState<Pages>({ here: view });
-  if (pages.here !== view) setPages(still() ? { here: view } : { here: view, beside: pages.here, motion: "enter" });
+  if (pages.here !== view) {
+    setPages(pages.beside === view && !pages.motion
+      ? { here: view, beside: pages.here, motion: "enter" }
+      : { here: view, from: pages.here });
+  }
 
   useLayoutEffect(() => {
     const el = track.current!;
@@ -65,6 +70,11 @@ export function PhonePager({ view, onPick, storage, children }: PagerProps) {
       if (!pages.beside) {
         drag.current = null;
         el.style.removeProperty("translate");
+        if (pages.from && !still()) {
+          const x = index(view) > index(pages.from) ? 32 : -32;
+          const slide = el.animate?.([{ translate: x + "px", opacity: .65 }, { translate: "0px", opacity: 1 }], timing("move"));
+          return () => slide?.cancel();
+        }
       }
       return;
     }

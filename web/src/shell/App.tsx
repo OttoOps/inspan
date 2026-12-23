@@ -170,8 +170,9 @@ interface FocusEntry {
 }
 
 function landIn(view: ViewId) {
-  const main = document.getElementById(`view-${view}`);
-  if (!main) return;
+  const panel = document.getElementById(`view-${view}`);
+  if (!panel) return;
+  const main = panel.querySelector<HTMLElement>(".phone-view:not([inert])") ?? panel;
   const lead = main.querySelector<HTMLElement>("[data-lead]");
   if (lead) return focusStop(lead);
   const stop = firstRow(main);
