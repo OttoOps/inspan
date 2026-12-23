@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0](https://github.com/OttoOps/inspan/compare/v1.7.0...v1.8.0) - 2026-12-23
+
+### Added
+
+- *(triage)* judge a report at a glance
+- *(board)* pair notice and section exits
+- *(board)* pair menu and popover exits
+- *(board)* pair phone sheet exits
+- *(board)* pair dialog exits
+- *(board)* let board layers leave with motion
+- *(settings)* set the idle release limit
+- *(flow)* release slots of long-idle tickets
+
+### Fixed
+
+- *(triage)* show only due asks and open PRs
+- *(board)* hold drawers steady around exits
+
+### Other
+
+- *(triage)* wait for motion before measuring
+- list every open and close pair
+- *(board)* cover every open and close pair
+- describe when idle tickets free slots
+
 ## [1.7.0](https://github.com/OttoOps/inspan/compare/v1.6.0...v1.7.0) - 2026-12-22
 
 ### Added
