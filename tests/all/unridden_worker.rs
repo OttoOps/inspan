@@ -1991,17 +1991,58 @@ mod linked {
     }
 }
 
+fn paired_host(f: &Fixture) -> Arc<inspan::unridden::Manager> {
+    let mut manifest = f.manifest.clone();
+    manifest.runtime.version = "0.5.0".into();
+    manifest.runtime.commit = "next".into();
+    Arc::new(inspan::unridden::Manager::with(f.root(), manifest, f.host.clone()).bound(f.h.app.wf.config_changes()))
+}
+
+fn pair(f: &Fixture) -> Value {
+    serde_json::from_slice(&std::fs::read(f.root().join("paired-update.json")).unwrap()).unwrap()
+}
+
+fn edit_pair(f: &Fixture, fields: Value) -> Value {
+    let mut pair = pair(f);
+    pair.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    std::fs::write(f.root().join("paired-update.json"), pair.to_string()).unwrap();
+    pair
+}
+
+fn staged_bin(f: &Fixture) -> PathBuf {
+    f.root().join("runtime").join(pair(f)["replacement"]["dir"].as_str().unwrap()).join("venv/bin")
+}
+
+fn staged_control(f: &Fixture, v: Value) {
+    let next = staged_bin(f).join("fake.json.next");
+    std::fs::write(&next, v.to_string()).unwrap();
+    std::fs::rename(next, staged_bin(f).join("fake.json")).unwrap();
+}
+
+async fn until_probed(f: &Fixture) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let sent = || std::fs::read_to_string(staged_bin(f).join("requests.jsonl")).unwrap_or_default().lines().count();
+    while sent() < 2 {
+        assert!(Instant::now() < deadline, "the staged worker never saw its health check");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn starts_healthy(l: &Local, next: &Arc<inspan::unridden::Manager>) {
+    let cfg = l.f.h.app.wf.unridden_run_config();
+    next.start_worker(&cfg).await;
+    pair_phase(&l.f, "healthy").await;
+    assert_eq!(next.installed().unwrap().version, "0.5.0");
+    assert!(next.test_worker(&cfg).await.ok);
+    next.shutdown_worker().await;
+}
+
 async fn paired_target(l: &Local, active: bool, fail_decision: bool) -> Arc<inspan::unridden::Manager> {
     let f = &l.f;
     let record = std::fs::read(f.root().join("install.json")).unwrap();
     let prior = f.runtimes();
     let first = f.downloads();
-    let mut manifest = f.manifest.clone();
-    manifest.runtime.version = "0.5.0".into();
-    manifest.runtime.commit = "next".into();
-    let next = Arc::new(
-        inspan::unridden::Manager::with(f.root(), manifest, f.host.clone()).bound(f.h.app.wf.config_changes()),
-    );
+    let next = paired_host(f);
     next.prepare_pair(active, None, None).await.unwrap();
     assert_eq!(record, std::fs::read(f.root().join("install.json")).unwrap());
     assert!(f.fetched()[first..].iter().all(|path| path.ends_with(".tar.gz")));
@@ -2018,11 +2059,11 @@ async fn paired_target(l: &Local, active: bool, fail_decision: bool) -> Arc<insp
 async fn pair_phase(f: &Fixture, expected: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let pair: Value = serde_json::from_slice(&std::fs::read(f.root().join("paired-update.json")).unwrap()).unwrap();
-        if pair["phase"] == expected {
+        let phase = pair(f)["phase"].clone();
+        if phase == expected {
             return;
         }
-        assert!(Instant::now() < deadline, "expected {expected}, got {}", pair["phase"]);
+        assert!(Instant::now() < deadline, "expected {expected}, got {phase}");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
@@ -2118,4 +2159,131 @@ async fn a_deferred_pair_that_cannot_launch_restores_the_old_installation() {
     assert_eq!(l.f.manager.installed().unwrap(), original);
     ready(&l).await;
     l.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn stopping_local_during_its_health_check_keeps_the_new_pair_for_the_next_start() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    l.f.manager.stop_worker().await;
+    let next = paired_target(&l, true, false).await;
+    staged_control(&l.f, json!({ "delayMs": 1500 }));
+    next.resume_pair().await.unwrap();
+    until_probed(&l.f).await;
+    next.stop_worker().await;
+    pair_phase(&l.f, "deferred").await;
+    assert_eq!(pair(&l.f)["active"], false);
+    assert_eq!(next.worker().state, WorkerState::Stopped);
+
+    staged_control(&l.f, json!({ "startupMs": 1500 }));
+    next.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    pair_phase(&l.f, "testing").await;
+    next.unload_worker().await;
+    pair_phase(&l.f, "deferred").await;
+
+    staged_control(&l.f, json!({}));
+    starts_healthy(&l, &next).await;
+}
+
+#[tokio::test]
+async fn a_shutdown_during_the_health_check_leaves_it_for_the_next_service_start() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, true, false).await;
+    staged_control(&l.f, json!({ "delayMs": 1500 }));
+    next.resume_pair().await.unwrap();
+    until_probed(&l.f).await;
+    next.shutdown_worker().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(pair(&l.f)["phase"], "testing");
+    staged_control(&l.f, json!({}));
+    let restarted = paired_host(&l.f);
+    restarted.resume_pair().await.unwrap();
+    pair_phase(&l.f, "healthy").await;
+    restarted.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_staged_worker_that_exits_while_starting_restores_the_original_record() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let original = l.f.manager.installed().unwrap();
+    let next = paired_target(&l, true, false).await;
+    staged_control(&l.f, json!({ "exitAtStart": 3 }));
+    let _ = next.resume_pair().await;
+    pair_phase(&l.f, "failed").await;
+    assert_eq!(l.f.manager.installed().unwrap(), original);
+}
+
+#[tokio::test]
+async fn a_settings_change_while_the_check_is_pending_keeps_the_new_pair() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, false, false).await;
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "deferred").await;
+    crate::unridden::set_device(&l.f, "cpu").await;
+    let restarted = paired_host(&l.f);
+    restarted.resume_pair().await.unwrap();
+    assert_eq!(pair(&l.f)["phase"], "deferred");
+
+    staged_control(&l.f, json!({ "startupMs": 1500 }));
+    restarted.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    pair_phase(&l.f, "testing").await;
+    crate::unridden::set_server(&l.f, UnriddenServer::Linked).await;
+    pair_phase(&l.f, "deferred").await;
+    assert_eq!(restarted.installed().unwrap().version, "0.5.0");
+
+    staged_control(&l.f, json!({}));
+    crate::unridden::set_server(&l.f, UnriddenServer::Python).await;
+    starts_healthy(&l, &restarted).await;
+}
+
+#[tokio::test]
+async fn a_deferred_start_blocked_by_another_worker_keeps_the_new_pair() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, false, false).await;
+    next.resume_pair().await.unwrap();
+    let lease = std::fs::OpenOptions::new().write(true).open(l.f.root().join(".worker.inspan-lock")).unwrap();
+    lease.lock().unwrap();
+    next.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    assert_eq!(pair(&l.f)["phase"], "deferred");
+    assert_eq!(next.worker().state, WorkerState::Unavailable);
+    lease.unlock().unwrap();
+    starts_healthy(&l, &next).await;
+}
+
+#[tokio::test]
+async fn another_release_drops_an_update_it_cannot_finish() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, false, false).await;
+    edit_pair(&l.f, json!({ "phase": "deferred", "target": "0.0.2", "previous": "0.0.1" }));
+    let updating = std::fs::File::create(l.f.h.dir.path().join("update.lock")).unwrap();
+    updating.lock().unwrap();
+    next.resume_pair().await.unwrap();
+    assert!(l.f.root().join("paired-update.json").exists(), "a running update keeps its record");
+    updating.unlock().unwrap();
+    next.resume_pair().await.unwrap();
+    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(l.f.manager.remove_model("small").await.is_ok());
+}
+
+#[tokio::test]
+async fn an_update_waiting_for_local_to_start_keeps_the_service_answering() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    paired_target(&l, false, false).await;
+    let id = edit_pair(&l.f, json!({ "previous": env!("CARGO_PKG_VERSION") }))["id"].clone();
+    control(&l.f, json!({ "startupMs": 1500 }));
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    let state = l.f.h.dir.path().to_path_buf();
+    crate::board_update::with_updater(&l.f.h, state.clone(), Default::default());
+    let updating = std::fs::File::create(state.join("update.lock")).unwrap();
+    updating.lock().unwrap();
+    let b = Board::on(l.f).await;
+    let drain = &b.f.h.app.drain;
+    assert!(drain.hold_if_quiet(), "an automatic update holds calls before it asks about Local");
+    let (_, answer) = b.send("POST", "/update/pair", Some(json!({ "id": id }))).await;
+    assert_eq!(answer["answer"], "wait");
+    assert!(drain.admit().is_some(), "calls run while Local starts");
+    until(&b.f, WorkerState::Ready).await;
+    let (_, answer) = b.send("POST", "/update/pair", Some(json!({ "id": id }))).await;
+    assert_eq!(answer["answer"], "go");
+    assert!(drain.admit().is_none());
+    b.f.manager.shutdown_worker().await;
 }

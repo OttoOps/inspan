@@ -61,6 +61,7 @@ missing artifact stops the update. With no active model it skips this step.
 
 - **Local was running.** The new worker must answer a local test decision.
   A failed check restores the previous runtime and Inspan executable.
+  Stopping Local before it answers leaves the check for its next start.
 - **Local was stopped.** It stays stopped. The first requested start checks
   the new worker. Keep `inspan.old` until that succeeds. Finish the check
   before changing models or installing another Inspan release. Removing

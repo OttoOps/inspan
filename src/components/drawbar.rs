@@ -246,7 +246,8 @@ impl Inventory {
                 );
             } else if !capable {
                 tool.block(
-                    "This Drawbar lacks verified update support. Run drawbar update on the host to upgrade it first.",
+                    "Inspan can't update this Drawbar. Its updater lacks verified support, or ~/.local/bin/git doesn't \
+                     use Drawbar. Run drawbar update on the host.",
                 );
             }
         }

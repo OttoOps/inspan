@@ -1109,6 +1109,91 @@ esac
         assert_eq!(calls.matches("restart").count(), 1, "{calls}");
     }
 
+    fn local_is_active(svc: &Service) -> PathBuf {
+        let root = svc.fake().join("state/unridden");
+        std::fs::create_dir_all(&root).unwrap();
+        let record = serde_json::json!({ "runtime": null, "models": {}, "active": "small" });
+        std::fs::write(root.join("install.json"), record.to_string()).unwrap();
+        root
+    }
+
+    fn update_here(svc: &Service) -> Output {
+        let state = svc.fake().join("state");
+        svc.env.inspan(&["update", "--state-dir", state.to_str().unwrap(), "--port", &svc.port.to_string()])
+    }
+
+    async fn updated_with_local(after_restart: &str) -> (Output, Service, Vec<u8>) {
+        let staged = r#"case "$1" in
+  component-worker)
+    PATH=/usr/bin:/bin
+    sed -e "s/@PREVIOUS@/${10}/" -e "s/@BINARY@/$(sha256sum "$0" | cut -d' ' -f1)/" \
+      "$4/unridden/staged.json" > "$4/unridden/paired-update.json"
+    exit ;;
+  serve) PATH=/usr/bin:/bin sed -i "@AFTER@" "$6/unridden/paired-update.json" ;;
+esac
+case "$1" in"#
+            .replace("@AFTER@", after_restart);
+        let svc = installed(&STUB.replacen("case \"$1\" in", &staged, 1), None).await;
+        write_gh(&svc.env, "exit 0");
+        let root = local_is_active(&svc);
+        let settings = serde_json::to_vec(&inspan::unridden_run::UnriddenRunConfig::default()).unwrap();
+        let original: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("install.json")).unwrap()).unwrap();
+        let pair = serde_json::json!({
+            "id": "handoff-1",
+            "binary": "@BINARY@",
+            "target": NEW,
+            "previous": env!("CARGO_PKG_VERSION"),
+            "previousHash": "@PREVIOUS@",
+            "original": original,
+            "replacement": {
+                "version": "0.0.1", "commit": "next", "flavor": "cpu", "dir": "0.0.1-cpu-0123456789abcdef01234567",
+                "server": "linked", "source": "", "uv": "", "worker": "f".repeat(64),
+            },
+            "settings": hex(&settings),
+            "active": false,
+            "phase": "prepared",
+        });
+        std::fs::write(root.join("staged.json"), pair.to_string()).unwrap();
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (update_here(&svc), svc)).await.unwrap();
+        (out, svc, before)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stopped_local_keeps_the_previous_inspan_until_its_first_decision() {
+        let (out, svc, _) = updated_with_local("s/prepared/deferred/").await;
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        assert!(t.contains("Keeping the previous pair"), "{t}");
+        assert!(svc.serves(NEW));
+        assert_eq!(leftovers(&svc.env.bin), ["inspan", "inspan.old", "t3cm"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn inspan_rolls_back_even_when_local_cannot_be_restored() {
+        let (out, svc, before) = updated_with_local("s/prepared/testing/; s/handoff-1/handoff-2/").await;
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("Local was not restored before the rollback: another update now owns Local"), "{t}");
+        assert!(t.contains(&format!("Rolled back to {}", env!("CARGO_PKG_VERSION"))), "{t}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_terminal_update_with_local_active_says_how_to_sign_in_to_gh() {
+        let svc = installed(STUB, None).await;
+        local_is_active(&svc);
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (update_here(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("install gh and run gh auth login, then update again"), "{t}");
+        assert!(!t.contains("in a terminal") && !t.contains("GH_TOKEN"), "{t}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_strict_board_update_with_a_gh_too_old_to_attest_installs_nothing() {
         let svc = installed(STUB, None).await;
