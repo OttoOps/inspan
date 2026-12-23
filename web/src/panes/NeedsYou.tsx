@@ -457,7 +457,7 @@ function roomFor(act: HTMLElement): number {
   if (!body?.dataset.room || !content || !first || !item) return Number.POSITIVE_INFINITY;
   const s = getComputedStyle(body);
   const above = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
-  const peers = item.parentElement?.querySelector(".nc[data-brief]") ? itemsOf(item.parentElement) : [item];
+  const peers = itemsOf(item.parentElement);
   const thread = Math.max(0, ...peers.flatMap(peer => {
     if (peer.offsetTop !== item.offsetTop) return [];
     const asked = peer.querySelector<HTMLElement>(".nc-asked");
@@ -803,7 +803,7 @@ function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean):
       const below = (els: HTMLElement[]) => Math.max(0, ...els.map((e) => layoutTop(e) + e.offsetHeight - origin));
       const limit = body.clientHeight - padBottom;
       const room = next.offsetHeight + (parseFloat(getComputedStyle(list).rowGap) || 0);
-      const keeps = lead.flatMap((item) => [...item.querySelectorAll<HTMLElement>("[data-fit-keep]")]);
+      const keeps = lead.flatMap((item) => [...item.querySelectorAll<HTMLElement>("[data-fit-keep], .nc-quick")]);
       for (const item of [...lead, ...keeps]) watch.observe(item);
       const keep = below(keeps);
       decide(below(lead) + room > limit + 0.5 && keep + room <= limit + 0.5, next.offsetHeight + (parseFloat(getComputedStyle(next).marginBottom) || 0) + PIN_COVER + padBottom);
@@ -2864,7 +2864,7 @@ export function NeedsYou() {
               {rows.map((x) => {
                 if (x === "fold") {
                   return (
-                    <li key="fold" role="none" data-fit-through={preview ? "" : undefined} className={whole || glance ? "nc-fold" : "nc-inline-next"}>
+                    <li key="fold" role="none" data-fit-through={preview && rows.at(-1) !== "fold" ? "" : undefined} className={whole || glance ? "nc-fold" : "nc-inline-next"}>
                       <div className="nc-next" role="group" aria-label={whole ? undefined : "Up next"}>
                         {preview ? <span className="nc-next-head">Up next{upcoming.length ? <span className="nc-total num">{upcoming.length} more</span> : null}</span> : null}
                         {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} title={"card" in item ? ticketTitle(ticketOf(item.card, tree ?? [])) : ""} jump={jump} />)}
