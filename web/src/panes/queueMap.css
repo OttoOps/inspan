@@ -446,19 +446,16 @@ button.qp-node:hover { background: var(--surface-hover); }
     grid-template-rows: none;
   }
   .ql[data-map] .ql-answer {
-    display: grid;
+    display: flex;
+    flex-wrap: wrap;
     width: 100%;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "main main"
-      "stats plan";
     gap: 4px 8px;
     padding-top: 6px;
     border-top: 1px solid var(--hairline);
     align-items: center;
   }
   .ql[data-map] .ql-main {
-    grid-area: main;
+    flex: 1 1 100%;
     gap: 1px 6px;
   }
   .ql[data-map] .ql-main > * { flex: 0 1 auto; }
@@ -471,17 +468,16 @@ button.qp-node:hover { background: var(--surface-hover); }
   }
   .ql[data-map] .ql-line { font-size: 12px; line-height: 16px; color: var(--fg-2); }
   .ql[data-map] .ql-plan {
-    grid-area: plan;
+    order: 1;
     display: flex;
     flex-direction: row;
     align-items: center;
-    justify-content: flex-end;
     gap: 4px 6px;
     flex-wrap: wrap;
   }
   .ql[data-map] .ql-stats {
     container-type: normal;
-    grid-area: stats;
+    flex: 1 1 auto;
     display: flex;
     flex-wrap: wrap;
     gap: 0 8px;
