@@ -46,6 +46,7 @@ export interface JumpCount {
   key: string;
   count: number | string | null;
   word: string;
+  tail?: string;
   label: string;
   tone: LeadTone;
   icon?: IconName;
@@ -64,8 +65,11 @@ export function JumpCounts({ rows, label, className = "", itemClass = "" }: { ro
             <span className="jump-count-n" aria-hidden={r.count === null || undefined}>
               {r.count === null ? "–" : <Tick n={r.count} />}
             </span>
-            <span className="jump-count-w" aria-hidden={r.count === null || undefined}>{` ${r.word}`}</span>
-            {r.count === null ? <span className="sr">{`${r.word}: unknown`}</span> : null}
+            <span className="jump-count-w" aria-hidden={r.count === null || undefined}>
+              {` ${r.word}`}
+              {r.tail ? <> <span className="jump-count-tail">{r.tail}</span></> : null}
+            </span>
+            {r.count === null ? <span className="sr">{`${[r.word, r.tail].filter(Boolean).join(" ")}: unknown`}</span> : null}
           </>
         );
         return (

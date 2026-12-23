@@ -625,27 +625,17 @@ function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
   const idle = cap.idleReleaseMinutes;
   const open = (v.runs ?? []).filter(runOpen).length;
-  const rest = [
+  const limits = [
+    `Flow ${cap.flow.used}/${cap.flow.cap}`,
     cap.tickets.cap ? `Tickets ${cap.tickets.used}/${cap.tickets.cap}` : "",
-    cap.execution.cap ? `Exec ${cap.execution.used}/${cap.execution.cap}` : "",
+    cap.execution.cap ? `Slots ${cap.execution.used}/${cap.execution.cap}` : "",
   ].filter(Boolean);
   return (
     <details className="fq-limits">
-      <summary className="num">
-        <span className="sr">Tickets and limits: </span>
-        {live ? (
-          <>
-            <span className={rest.length ? "fq-flow-cap" : undefined}>
-              {`Flow ${cap.flow.used}/${cap.flow.cap}${rest.length ? " · " : ""}`}
-            </span>
-            {rest.join(" · ")}
-          </>
-        ) : (
-          "Limits from the last read"
-        )}
-      </summary>
+      <summary>{live ? "Tickets and limits" : "Limits from the last read"}</summary>
       <div className="fq-limit-data">
         <p className="fq-cap-line num">{live ? "" : "Last read · "}{slotsLine(v)}</p>
+        <p className="num">{limits.join(" · ")}</p>
         <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
         <p>{LAUNCH_SAYS[v.launch || "ask"]}</p>
         {live && otherCap(cap) ? null : <p>{heldSays(cap)}</p>}
@@ -1041,7 +1031,7 @@ export function FlowQueue() {
           <Fold
             col={{
               id: "blocked",
-              title: "Blocked by dependency",
+              title: "Waiting on other work",
               mark: "alert",
               share: blocker && primary[0] ? (
                 <>

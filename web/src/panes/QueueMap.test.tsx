@@ -446,7 +446,7 @@ describe("Queue map", () => {
 
   it("drops the limits and the next tag from a stale read but keeps the row its size", async () => {
     await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow: { ...flow, stale: true } });
-    expect(document.querySelector(".fq-limits summary")).toHaveTextContent(/^Tickets and limits: Limits from the last read$/);
+    expect(document.querySelector(".fq-limits summary")).toHaveTextContent(/^Limits from the last read$/);
     expect(document.querySelector(".fq-row[data-first]")).toHaveAttribute("data-first", "stale");
     expect(document.querySelector(".fq-first")).toBeNull();
   });
