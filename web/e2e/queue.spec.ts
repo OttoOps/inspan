@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, gateCards, liveStream, pane, pinFonts, searchBox, searchFor, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, holdStream, liveStream, pane, pinFonts, searchBox, searchFor, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -695,6 +695,7 @@ test("starts a DAG triage", async ({ page }) => {
 
 test("opens launch routing from the popover with named members and its charts", async ({ page, isMobile }) => {
   const { usageWindows } = await serveQueue(page);
+  await holdStream(page, { ...boardState([]), flow: true, routing });
   await page.goto("");
   const btn = page.getByRole("button", { name: /^Launch routing/ });
   await expect(btn).toHaveText(/Claude Max 67%/);
