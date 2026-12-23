@@ -77,3 +77,33 @@ test("reduced motion keeps both tap and drag navigation without sliding", async 
   await expect(page.locator("#vtab-queue")).toHaveAttribute("aria-selected", "true");
   expect(await page.locator(".phone-track").evaluate(el => el.getAnimations().length)).toBe(0);
 });
+
+for (const [name, button] of [["Dispatch", "#vtab-dispatch"], ["Search and filters", ".phone-search"]] as const) {
+  test(name + " handle supports a tap and a pull, with no accidental close on a short drag", async ({ page }) => {
+    await open(page);
+    const touch = await finger(page);
+    const sheet = page.getByRole("dialog", { name });
+    const show = async () => {
+      await page.locator(button).tap();
+      await expect(sheet).toBeVisible();
+      await sheet.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+      return (await sheet.locator(".phone-grip").boundingBox())!.y + 8;
+    };
+    const y = await show();
+    await touch.down(194, y);
+    await touch.move(194, y + 42);
+    await touch.move(194, y + 3);
+    await touch.up();
+    await expect(sheet).toBeVisible();
+    await page.touchscreen.tap(195, y);
+    await expect(sheet).toBeHidden();
+    const again = await show();
+    await touch.down(195, again);
+    await touch.move(195, again + 32);
+    await touch.move(195, again + 128);
+    await expect(sheet).toHaveAttribute("data-dragging");
+    await touch.up();
+    await expect(sheet).toBeHidden();
+    await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  });
+}

@@ -107,11 +107,13 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
 .app:has(.phone-bar) :is(.cmp, .insp) :is(input, select, textarea) { font-size: 16px; }
 .phone-sheet::backdrop { background: rgb(6 9 14 / 0.55); transition: opacity var(--spring-move); }
 .phone-grip, .app:has(.phone-bar) :is(.cmp-top, .insp-top) {
-  position: relative; padding-top: 12px; touch-action: none; cursor: grab;
+  position: relative; padding-top: 18px; touch-action: none; cursor: grab;
   &::before {
-    content: ""; position: absolute; inset: 6px auto auto calc(50% - 18px);
-    width: 36px; height: 4px; background: var(--fg-3); border-radius: 4px;
+    content: ""; position: absolute; inset: 8px auto auto calc(50% - 22px);
+    width: 44px; height: 5px; background: var(--fg-3); border-radius: var(--r-pill);
   }
+  &:active { cursor: grabbing; }
+  &:active::before { background: var(--accent); }
 }
 .phone-grip {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
