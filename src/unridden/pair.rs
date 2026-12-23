@@ -342,13 +342,21 @@ impl Manager {
 
     /// The step that finishes a deferred check. Only the server its runtime was built for can start it.
     pub(crate) fn deferred_step(&self) -> String {
-        match Pair::read(&self.root) {
-            Ok(Some(pair)) if !self.pinned_for(&pair.replacement, self.effective_server()) => format!(
+        self.deferred_server_step().unwrap_or_else(|| "Start Local".into())
+    }
+
+    /// That step when the selected server can't start the deferred runtime.
+    pub(crate) fn deferred_server_step(&self) -> Option<String> {
+        let pair = Pair::read(&self.root).ok()??;
+        let waits = pair.target == env!("CARGO_PKG_VERSION")
+            && pair.phase == Phase::Deferred
+            && !self.pinned_for(&pair.replacement, self.effective_server());
+        waits.then(|| {
+            format!(
                 "Set decisions.unridden.server to \"{}\" and start Local",
                 pair.replacement.server.effective().as_str()
-            ),
-            _ => "Start Local".into(),
-        }
+            )
+        })
     }
 
     pub(crate) async fn begin_deferred_check(&self) -> Result<bool> {

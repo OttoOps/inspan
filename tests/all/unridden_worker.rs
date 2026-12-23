@@ -2247,21 +2247,34 @@ mod linked {
 
     #[tokio::test]
     async fn switching_to_a_moved_linked_server_keeps_a_pending_python_check() {
-        let l = Local::new(UnriddenRunConfig::default()).await;
-        let f = &l.f;
+        let mut l = Local::new(UnriddenRunConfig::default()).await;
+        l.f.adopt(l.f.rust_only());
+        let b = Board::on(l.f).await;
+        let (f, next) = (&b.f, &b.f.manager);
         let original = f.record();
-        let next = host_with(f, f.rust_only());
         next.prepare_pair(false, None, None).await.unwrap();
         next.resume_pair().await.unwrap();
         pair_phase(f, "deferred").await;
 
-        crate::unridden::set_server(f, UnriddenServer::Linked).await;
-        next.start_worker(&f.h.app.wf.unridden_run_config()).await;
-        assert_eq!(pair(f)["phase"], "deferred");
-        assert_eq!(next.worker().state, WorkerState::Unavailable);
-        assert_eq!(f.record(), original);
+        let restore = "Set decisions.unridden.server to \"python\" and start Local";
+        for started in [false, true] {
+            crate::unridden::set_server(f, UnriddenServer::Linked).await;
+            if started {
+                next.start_worker(&f.h.app.wf.unridden_run_config()).await;
+            }
+            assert_eq!(pair(f)["phase"], "deferred");
+            assert_eq!(f.record(), original);
+            let view = next.worker();
+            assert_eq!(view.state, WorkerState::Unavailable);
+            assert_eq!(view.reason.unwrap(), format!("{restore} to check the new worker"));
+        }
+        let tested = next.test_worker(&f.h.app.wf.unridden_run_config()).await;
+        assert!(tested.message.as_deref().unwrap().contains(restore), "{tested:?}");
         let refused = next.install("small", None).await.unwrap_err().to_string();
-        assert!(refused.starts_with("Set decisions.unridden.server to \"python\" and start Local"), "{refused}");
+        assert!(refused.starts_with(restore), "{refused}");
+        let components = b.send("GET", "/api/settings/components", None).await.1;
+        let reason = components["components"][1]["reason"].as_str().unwrap();
+        assert!(reason.starts_with(restore), "{reason}");
 
         crate::unridden::set_server(f, UnriddenServer::Python).await;
         let refused = next.install("small", None).await.unwrap_err().to_string();

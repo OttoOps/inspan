@@ -774,7 +774,8 @@ pub(crate) async fn detach<T: Send + 'static>(step: impl Future<Output = T> + Se
 
 impl Manager {
     fn not_ready(&self) -> String {
-        self.rejection().unwrap_or_else(not_installed)
+        let check = self.deferred_server_step().map(|step| format!("{step} to check the new worker"));
+        check.or_else(|| self.rejection()).unwrap_or_else(not_installed)
     }
 
     pub fn worker(&self) -> UnriddenWorker {
