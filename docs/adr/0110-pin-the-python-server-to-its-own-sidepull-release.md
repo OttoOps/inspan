@@ -58,7 +58,8 @@ it has been tested.
 - A linked release can ship no Python files. Fresh installs and repairs on the
   linked server need only its worker bundle and the model weights.
 - An Inspan update that moves only the linked release leaves a Python install
-  as it is and downloads nothing for it.
+  as it is and downloads nothing for it, unless the machine now picks another
+  worker, such as CUDA 13 after a driver upgrade.
 - The Python server gets no newer Sidepull workers, GPU support or fixes.
   Components & updates says so when a newer release exists.
 - `install.json` keeps its format. An older Inspan release still reads it and

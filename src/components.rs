@@ -336,12 +336,14 @@ impl Wf {
         if let Some(manager) = &local
             && manager.checking_pair()
         {
-            let reason = if manager.deferred_pair() {
-                "Start Local in Decisions & provider to check the new worker. The previous pair is kept until it answers."
+            worker.reason = Some(if manager.deferred_pair() {
+                format!(
+                    "{} in Decisions & provider to check the new worker. The previous pair is kept until it answers.",
+                    manager.deferred_step()
+                )
             } else {
-                "Checking a local decision on the new pair. The previous pair is still available for recovery."
-            };
-            worker.reason = Some(reason.into());
+                "Checking a local decision on the new pair. The previous pair is still available for recovery.".into()
+            });
             if host.action == ComponentAction::Update {
                 host.block("Finish the pending Local health check before installing another Inspan release.");
             }

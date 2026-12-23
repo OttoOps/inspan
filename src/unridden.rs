@@ -1237,7 +1237,8 @@ impl Manager {
             return why;
         }
         format!(
-            "{why} The {} server runs here on Sidepull {}. Set decisions.unridden.server to \"{}\" to use it.",
+            "{}. The {} server runs here on Sidepull {}. Set decisions.unridden.server to \"{}\" to use it.",
+            why.trim_end_matches('.'),
             other.name(),
             self.manifest.runtime(other).version,
             other.as_str()
@@ -1456,8 +1457,10 @@ impl Manager {
         let mut refused = self.refusal(&probe, &device, server).await;
         let selected = self.install_capabilities(&mut probe, &device, installed, server).await;
         let flavor = self.flavor(&probe, server);
-        if refused.is_none() {
-            refused = selected.as_ref().err().cloned();
+        if refused.is_none()
+            && let Err(why) = &selected
+        {
+            refused = Some(self.or_other_server(why.clone(), &probe, &device, server).await);
         }
         if refused.is_none() {
             refused = self.no_worker(installed, &probe, &device, server).await;
@@ -1600,10 +1603,13 @@ impl Manager {
         let rec = self.load_record()?;
         let usable = if reuse { rec.clone() } else { Record { runtime: None, ..rec.clone() } };
         let installed = self.runtime_ready_for(&usable, server).map(|rt| rt.flavor);
-        let caps = self
-            .install_capabilities(&mut probe, &cfg.device, installed, server)
-            .await
-            .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
+        let caps = match self.install_capabilities(&mut probe, &cfg.device, installed, server).await {
+            Ok(caps) => caps,
+            Err(why) => {
+                let why = format!("{why}. Nothing was downloaded.");
+                return Err(Refused::Unsupported(self.or_other_server(why, &probe, &cfg.device, server).await));
+            }
+        };
         if let Some(why) = self.no_worker(installed, &probe, &cfg.device, server).await {
             return Err(Refused::Unsupported(why));
         }
