@@ -212,7 +212,8 @@ fn check_values(section: &str, values: &BTreeMap<String, String>, headers: bool)
             return Err((section.into(), "names must not be empty".into()));
         }
         let refs = parse_references(value).map_err(|e| (field.clone(), e.to_string()))?;
-        if is_secret_name(name, headers) && !refs.iter().any(is_reference) {
+        let switch = !headers && is_switch(value);
+        if is_secret_name(name, headers) && !switch && !refs.iter().any(is_reference) {
             return Err((
                 field,
                 "looks like a secret, so its value must use a reference (${env:NAME} or ${file:path})".into(),
@@ -226,6 +227,10 @@ fn is_secret_name(name: &str, header: bool) -> bool {
     let upper = name.to_ascii_uppercase();
     (header && SECRET_HEADERS.contains(&name.to_ascii_lowercase().as_str()))
         || SECRET_NAME_HINTS.iter().any(|h| upper.contains(h))
+}
+
+fn is_switch(value: &str) -> bool {
+    value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("false")
 }
 
 fn is_reference(r: &Reference) -> bool {
@@ -714,7 +719,7 @@ fn url_credentials(url: &reqwest::Url) -> Vec<String> {
 }
 
 fn push_secret(secrets: &mut Vec<Secret>, value: String) {
-    if !value.is_empty() && !secrets.iter().any(|s| s.expose() == value) {
+    if !value.is_empty() && !is_switch(&value) && !secrets.iter().any(|s| s.expose() == value) {
         secrets.push(Secret::new(value));
     }
 }

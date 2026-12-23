@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use inspan::config::Config;
-use inspan::upstream::config::{glob_match, has_reference, parse_references, resolve, resolve_value};
+use inspan::upstream::config::{
+    configured_secrets, glob_match, has_reference, parse_references, resolve, resolve_value,
+};
 use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
 use inspan::upstream::{
     BACKOFF_MAX, BoxFut, Connector, MAX_ABOUT_CHARS, REDACTED, RESERVED_JS, RESERVED_NAMES, Reference,
@@ -340,6 +342,22 @@ fn resolve_failures_name_the_reference_not_the_value() {
     assert!(e.message().starts_with("svc: ") && e.message().contains("/nonexistent/upmgr/secret"), "{e}");
     let e = resolve_value("${env:UPMGR_NEVER_SET_2}").unwrap_err();
     assert_eq!(e, UpstreamError::Config("env var UPMGR_NEVER_SET_2 is not set".into()));
+}
+
+#[test]
+fn true_and_false_are_settings_and_never_secrets() {
+    set_env("UPMGR_SWITCH", "true");
+    let env = |env: Value| json!({"name": "a", "transport": "stdio", "stdio": {"command": SHELL, "env": env}});
+    let up = cfg(env(json!({"OAUTH_ENABLE": "true", "NO_AUTH": "False", "AUTH_MODE": "${env:UPMGR_SWITCH}"})));
+    let r = resolve(&up).unwrap();
+    assert!(r.secrets.is_empty(), "{r:?}");
+    assert!(configured_secrets(&up).is_empty());
+    let ResolvedTransport::Stdio { env: set, .. } = &r.transport else { panic!("stdio") };
+    let set: Vec<(&str, &str)> = set.iter().map(|(k, v)| (k.as_str(), v.expose())).collect();
+    assert_eq!(set, vec![("AUTH_MODE", "true"), ("NO_AUTH", "False"), ("OAUTH_ENABLE", "true")]);
+    reject_one(env(json!({"OAUTH_ENABLE": "true1"})), "stdio.env.OAUTH_ENABLE");
+    let header = json!({"url": "https://x/mcp", "headers": {"Authorization": "true"}});
+    reject_one(json!({"name": "a", "transport": "http", "http": header}), "http.headers.Authorization");
 }
 
 #[test]

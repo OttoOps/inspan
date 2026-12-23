@@ -148,8 +148,9 @@ with `${env:NAME}` (the service's environment; under systemd, the unit's) and
 trimmed); `$${` is a literal `${`. Put each secret, whole, inside a reference.
 An `Authorization`, `Proxy-Authorization` or `Cookie` header, or any header or
 env name containing `TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `PASSWD`, `AUTH`,
-`COOKIE` or `CREDENTIAL`, whose value holds no reference is a config error. A
-literal under any other name is accepted. The service resolves references at
+`COOKIE` or `CREDENTIAL`, whose value holds no reference is a config error. An
+env value of `true` or `false` is a setting, so it needs no reference and is
+never redacted. A literal under any other name is accepted. The service resolves references at
 every connect, so it picks up a rotated file on the next reconnect.
 
 For redaction the service tracks each resolved reference, the whole resolved
