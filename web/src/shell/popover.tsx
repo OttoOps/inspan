@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 export function useOutside(open: boolean, inside: RefObject<HTMLElement | null>, onOutside: () => void): void {
   const latest = useRef(onOutside);
@@ -12,6 +12,18 @@ export function useOutside(open: boolean, inside: RefObject<HTMLElement | null>,
     document.addEventListener("pointerdown", down);
     return () => document.removeEventListener("pointerdown", down);
   }, [open, inside]);
+}
+
+export function useMouseMoved(): (e: { clientX: number; clientY: number }) => boolean {
+  const last = useRef({ x: NaN, y: NaN });
+  useEffect(() => {
+    const move = (e: MouseEvent) => {
+      last.current = { x: e.clientX, y: e.clientY };
+    };
+    document.addEventListener("mousemove", move);
+    return () => document.removeEventListener("mousemove", move);
+  }, []);
+  return useCallback((e) => e.clientX !== last.current.x || e.clientY !== last.current.y, []);
 }
 
 const STRIP_POP = "inspan:strip-pop";

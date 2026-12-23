@@ -322,7 +322,7 @@ describe("Telemetry strip", () => {
     await emit({ routing: routing() });
     await user.click(slots());
     within(details() as HTMLElement).getByRole("link", { name: "Open Queue" }).focus();
-    await user.hover(screen.getByRole("button", { name: /^Launch routing/ }));
+    await user.pointer({ target: screen.getByRole("button", { name: /^Launch routing/ }), coords: { clientX: 310, clientY: 20 } });
     expect(details()).toBeNull();
     expect(slots()).toHaveFocus();
   });
@@ -332,13 +332,29 @@ describe("Telemetry strip", () => {
     const { emit } = renderStrip();
     await emit({ routing: routing() });
     await user.click(slots());
-    await user.hover(screen.getByRole("button", { name: /^Launch routing/ }));
+    await user.pointer({ target: screen.getByRole("button", { name: /^Launch routing/ }), coords: { clientX: 310, clientY: 20 } });
     expect(screen.getByRole("group", { name: "Launch routing" })).toBeInTheDocument();
     expect(details()).toBeNull();
     expect(slots()).toHaveAttribute("aria-expanded", "false");
     await user.click(slots());
     expect(details()).not.toBeNull();
     expect(screen.queryByRole("group", { name: "Launch routing" })).toBeNull();
+  });
+
+  it("keeps the slots panel when the strip slides Launch routing under a resting mouse", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit({ routing: routing() });
+    await user.click(slots());
+    const route = screen.getByRole("button", { name: /^Launch routing/ });
+    fireEvent.mouseMove(slots(), { clientX: 300, clientY: 20 });
+    fireEvent.mouseOver(route, { clientX: 300, clientY: 20 });
+    expect(details()).not.toBeNull();
+    expect(screen.queryByRole("group", { name: "Launch routing" })).toBeNull();
+    fireEvent.mouseOut(route);
+    fireEvent.mouseOver(route, { clientX: 310, clientY: 20 });
+    expect(screen.getByRole("group", { name: "Launch routing" })).toBeInTheDocument();
+    expect(details()).toBeNull();
   });
 
   it("leaves out the flow rows and the pool when the flow and routing are off", async () => {

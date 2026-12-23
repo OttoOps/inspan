@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useRevealRouting } from "../panes/routingReveal";
-import { useOutside, useStripExclusive } from "./popover";
+import { useMouseMoved, useOutside, useStripExclusive } from "./popover";
 import { memberFacts, routeHead, reserveNote, routeName, routeSummary, statusTip, type Routing } from "./routing";
 
 export const QUEUE_HREF = "#queue";
@@ -89,6 +89,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
   const wrap = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const quiet = useRef(false);
+  const moved = useMouseMoved();
   const id = useId();
   const top = routing.members[0];
   const note = top ? reserveNote(top) : "";
@@ -140,7 +141,9 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
       className="route"
       ref={wrap}
       data-open={open ? "" : undefined}
-      onMouseEnter={() => setOpen(true)}
+      onMouseEnter={(e) => {
+        if (moved(e)) setOpen(true);
+      }}
       onMouseLeave={() => {
         if (!pinned) setOpen(false);
       }}
