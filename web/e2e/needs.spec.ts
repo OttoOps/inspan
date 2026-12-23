@@ -814,9 +814,11 @@ test("draws a card's More menu over the pane, upward near its bottom, with every
   await expect(items).toHaveText(["Full message", "Review PR #85", "Open the thread", "Reply in your own words", "Discuss this card", "Snooze 1 hour", "Snooze 4 hours", "Snooze until tomorrow", "Snooze until…", "Dismiss"].map((t) => new RegExp(t)));
   for (const item of await items.all()) expect(await hitsItself(item)).toBe(true);
   await page.getByRole("menuitem", { name: "Dismiss c5 widgets#15" }).click();
-  await expect(last.getByRole("button", { name: "Undo dismiss of c5" })).toBeVisible();
+  const undo = last.getByRole("button", { name: "Undo dismiss of c5" });
+  await expect(undo).toBeFocused();
+  await expect(undo).toBeInViewport({ ratio: 1 });
   expect(await scroller.evaluate((el) => el.scrollTop)).toBe(top);
-  await last.getByRole("button", { name: "Undo dismiss of c5" }).click();
+  await undo.click();
   expect(posts).toEqual([]);
 });
 
@@ -1238,6 +1240,76 @@ test.describe("complete reply options", () => {
 test.describe("container reflow", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
 
+  test("keeps a mixed row level and clear of Up next through exception and answer updates", async ({ page }) => {
+    await page.setViewportSize({ width: 1660, height: 1280 });
+    await pinFonts(page);
+    const cards = gateCards(8, 1).map((c, i) => ({
+      ...c, link: "https://t3.example.test/t/" + i, text: "Check the release notes against the published archive.",
+      options: ["checked"], label: `${c.label}: Confirm release notes for artifact ${i}`,
+    }));
+    const choice = ["verified, close #12", "it failed", "close without verification"];
+    const wrapped = { ...cards[2]!, text: "Run this in a terminal, then report whether the verification passed.", options: choice };
+    const asleep = { ...cards[7]!, snoozedUntil: new Date(Date.now() + 3600_000).toISOString() };
+    const mixed = [cards[0]!, processException(), wrapped, ...cards.slice(3, 7), asleep];
+    const state = { ...boardState(mixed), flow: true };
+    await serveBoard(page, state);
+    await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: flowOf([0, 1, 0, 0], 1) }));
+    const push = await liveStream(page, state);
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    const body = needs.locator(".pane-body");
+    const tiles = needs.locator("article.nc");
+    await expect(tiles).toHaveCount(4);
+    const badge = card(page, "c1").getByText("Top bottleneck");
+    await expect(badge).toBeVisible();
+    expect(await badge.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expectWhole(card(page, "c2"), choice);
+    const check = async () => {
+      await expect(needs.getByRole("button", { name: "Snoozed (1)" })).toBeVisible();
+      await expect.poll(() => body.evaluate((el) => {
+        const cards = [...el.querySelectorAll("article.nc")];
+        const level = (part: string, edge: "top" | "bottom") => {
+          const values = cards.map(c => c.querySelector(part)!.getBoundingClientRect()[edge]);
+          return Math.max(...values) - Math.min(...values) <= 1;
+        };
+        const next = el.querySelector(".nc-next")!.getBoundingClientRect();
+        return {
+          overflow: el.scrollHeight - el.clientHeight,
+          even: level(".nc-answer", "top") && level(".nc-quick", "bottom"),
+          heights: new Set(cards.map(c => c.clientHeight)).size,
+          covered: cards.some(c => c.getBoundingClientRect().bottom > next.top + 1),
+        };
+      })).toEqual({ overflow: 0, even: true, heights: 1, covered: false });
+    };
+    await check();
+    const firstHeight = await card(page, "c2").evaluate(el => el.clientHeight);
+    const withoutException = mixed.filter(c => c.id !== "c1");
+    await push({ ...state, rev: 2, cards: withoutException });
+    await expect(card(page, "c1")).toHaveCount(0);
+    await expectWhole(card(page, "c2"), choice);
+    await check();
+    expect(await card(page, "c2").evaluate(el => el.clientHeight)).toBe(firstHeight);
+    await push({ ...state, rev: 3, cards: withoutException.filter(c => c.id !== "c2") });
+    await expect(card(page, "c2")).toHaveCount(0);
+    await check();
+  });
+
+  test("keeps Up next from covering the card tools in a shortened pane", async ({ page }) => {
+    await page.setViewportSize({ width: 1660, height: 1100 });
+    await serveCards(page, gateCards(6).map(c => ({ ...c, label: `${c.label}: Confirm the release` })));
+    const needs = pane(page, "needs");
+    const body = needs.locator(".pane-body");
+    const next = needs.getByRole("group", { name: "Up next" });
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await body.evaluate(el => { el.style.maxHeight = `${el.clientHeight - 32}px`; });
+    const tools = card(page, "c0").locator(".nc-quick");
+    await expect(tools).toBeInViewport({ ratio: 1 });
+    const row = await tools.boundingBox();
+    expect((await next.boundingBox())!.y).toBeGreaterThanOrEqual(row!.y + row!.height);
+    await next.getByRole("button", { name: /Show all/ }).click();
+    await expect(needs.locator("article.nc")).toHaveCount(6);
+  });
+
   test("lays tiles out in rows for wide, narrow and phone slots in dark and light", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     await serveCards(page, gateCards(4, 1));
@@ -1307,7 +1379,7 @@ test.describe("container reflow", () => {
       els.map((el) => {
         const top = (sel: string) => el.querySelector(sel)!.getBoundingClientRect().top;
         const r = el.getBoundingClientRect();
-        return { y: Math.round(r.top), h: r.height, title: top(".nc-title"), tail: el.querySelector(".nc-tail")!.getBoundingClientRect(), act: el.querySelector(".nc-act")!.getBoundingClientRect() };
+        return { y: Math.round(r.top), h: r.height, title: top(".nc-title"), answer: top(".nc-answer"), act: el.querySelector(".nc-act")!.getBoundingClientRect() };
       }),
     );
 
@@ -1325,7 +1397,10 @@ test.describe("container reflow", () => {
       const boxes = await rows(tiles);
       for (const y of new Set(boxes.map((b) => b.y))) {
         const row = boxes.filter((b) => b.y === y);
-        for (const b of row) expect(b.act.top).toBeCloseTo(row[0]!.act.top, 0);
+        for (const b of row) {
+          expect(b.h).toBeCloseTo(row[0]!.h, 0);
+          expect(b.answer).toBeCloseTo(row[0]!.answer, 0);
+        }
         const flat = row.filter((b) => Math.abs(b.act.height - row[0]!.act.height) < 1);
         for (const b of flat) expect(b.title).toBeCloseTo(flat[0]!.title, 0);
       }
