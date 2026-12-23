@@ -53,6 +53,14 @@ being reviewed. Even workers with the same protocol number can render
 different prompts or require new calibration. An Inspan update can leave
 **Required** unchanged.
 
+**Required** is the release of the server you selected. The `python` server
+and builds without the linked provider stay on Sidepull 0.6.1, because
+Sidepull stopped shipping a Python server after 0.9.0. A newer release under
+**Published** is then for the linked server only. To leave the Python server,
+set [`decisions.unridden.server`](config.md#installing-sidepull) to
+`"linked"` on a build that has the linked provider. Use **Repair runtime** if
+Settings then says the runtime isn't ready.
+
 With an active model selected, the updater asks the verified new Inspan
 binary to prepare the matching runtime beside the existing one. It checks
 the selected model, server, platform and worker files, reuses compatible

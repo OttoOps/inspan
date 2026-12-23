@@ -515,7 +515,9 @@ weights that inspan later runs on this machine, so every download is pinned.
 - **Pinned digests.** Each file inspan fetches has a URL, size and sha256
   compiled into the binary. On the default `linked` path inspan downloads only
   the native worker bundle and the model weights; on the legacy `python` path
-  it also downloads Sidepull's source archive and `uv`. A download is hashed as
+  it also downloads Sidepull's source archive and `uv`. Each path has its own
+  pins, and inspan checks a worker against the pins of the server that starts
+  it. A download is hashed as
   it arrives, discarded once it passes its pinned size, and deleted when its
   digest doesn't match. Nothing is unpacked or recorded until every file the
   install needs has passed. A redirect from `https` to `http` is refused.
