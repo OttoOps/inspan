@@ -2798,6 +2798,8 @@ installs on Linux x86-64 and on a Mac with Apple Silicon (`macos-arm64`). On a
 machine Sidepull can't run on, such as an Intel Mac, an x86-64 inspan under
 Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
 `libgomp.so.1`, it says why and what to do, and its install buttons are off.
+When only the other Sidepull server runs on the machine, it names the
+[`decisions.unridden.server`](config.md#installing-sidepull) value to set.
 
 - **Model cards.** Inspan offers Gemma 4 E4B (about 5.13 GB), Gemma 4
   26B-A4B (about 17 GB) and Muse Glimmer 1.5 30B (about 16.36 GB for
@@ -2841,8 +2843,11 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   flavor. When a model is installed but the next install would build the
   runtime, because it is missing, damaged or built for another worker flavor
   than this machine now needs, **Repair runtime** builds it again and keeps
-  the model's file. Inspan checks the worker's executable and build metadata
-  against the pinned release each time it starts the worker. If either
+  the model's file. The same happens when the runtime was built for another
+  Sidepull release than the selected server uses, such as after a change of
+  `decisions.unridden.server`. The runtime line then names the server and the
+  release the repair fetches. Inspan checks the worker's executable and build
+  metadata against the pinned release each time it starts the worker. If either
   differs, the worker line gives the reason and **Repair runtime** appears.
   A file that inspan can't read stops that start and leaves the runtime
   installed.
@@ -6781,7 +6786,7 @@ install's status:
 | `machine`, `platform` | The host name and platform, such as `linux-x64`, that the install runs on |
 | `supported`, `refused` | Whether this machine can install Sidepull, and why not |
 | `folder` | The folder inspan installs into |
-| `version`, `flavor` | The pinned Sidepull version, and the worker flavor (`cpu`, `cuda12`, `cuda13` or `metal`) an install would pick here |
+| `version`, `flavor` | The Sidepull version pinned for `server`, and the worker flavor (`cpu`, `cuda12`, `cuda13` or `metal`) an install would pick here |
 | `free` | Free disk space in that folder, in bytes, or `null` |
 | `memory` | This Mac's physical memory, in bytes, or `null` elsewhere and when inspan can't read it |
 | `runtime` | The installed runtime's `{version, flavor}`, or `null` when none is ready to use, as when its worker failed the file check |

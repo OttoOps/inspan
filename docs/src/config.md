@@ -2070,14 +2070,17 @@ existing settings and installs keep working.
 | Gemma 4 26B-A4B (`26b-a4b`) | about 17 GB | Apache-2.0 | The more accurate option. On Linux, about 18 GiB of free GPU memory or, slowly, the CPU. On a Mac, the Apple GPU with about 18 GiB of memory left free |
 | Muse Glimmer 1.5 30B (`glimmer-1.5-30b`) | 16.36 GB NVFP4 or 15.69 GB UD-Q4_K_XL | Apache-2.0 | NVFP4 on a supported Blackwell GPU. UD-Q4_K_XL on other supported GPUs, Apple Silicon or CPU |
 
-On linked Unix builds (the default, `decisions.unridden.server: "linked"`), the
-first install fetches only the pinned Sidepull 0.6.1 native worker bundle for
-this machine and the model weights - no source archive, `uv`, CPython or Python
-environment. On builds without the linked provider (such as
-`--no-default-features`) or when `decisions.unridden.server` is `"python"`, the
-first install also fetches Sidepull 0.6.1's source archive, `uv` 0.13.13,
-CPython 3.12 and the API's Python dependencies. Sidepull publishes its worker
-for two platforms, and inspan installs on either:
+Each server has its own pinned Sidepull release:
+
+| Server | When it runs | Sidepull release | The first install fetches |
+|---|---|---|---|
+| `linked` | The default on Unix | The one this Inspan links, shown as **Required** in [Components & updates](components.md). It moves with Inspan | The native worker bundle for this machine and the model weights |
+| `python` | `decisions.unridden.server` is `"python"`, or the build has no linked provider, such as `--no-default-features` | Always 0.6.1 | The same, plus Sidepull's source archive, `uv` 0.13.13, CPython 3.12 and the API's Python dependencies |
+
+Install, **Repair runtime**, updates and the checks before each start all use
+the pins of the selected server, and Settings shows that server's release.
+
+Sidepull publishes its worker for two platforms, and inspan installs on either:
 
 - **Linux x86-64**, with glibc 2.39 or newer and OpenMP's `libgomp.so.1`.
   For a supported GPU, Inspan picks the `cuda13` worker with NVIDIA driver
@@ -2092,11 +2095,10 @@ for two platforms, and inspan installs on either:
   inspan running under Rosetta on an Apple Silicon Mac: install the
   `aarch64-apple-darwin` build of inspan instead.
 
-An existing install that already has a Python environment stays ready on both
-server paths without reinstalling. Switching `decisions.unridden.server` to
-`"python"` on a Python-free runtime marks the runtime as not ready until
-**Repair runtime** in Settings adds the Python parts while keeping the model
-files.
+If a release lacks something the selected server needs on this machine,
+inspan refuses the install before it downloads or replaces anything. When the
+other server runs there, the message names the `decisions.unridden.server`
+value that selects it.
 
 A model can come in more than one quant, such as NVFP4 and UD-Q4_K_XL. Inspan
 picks the first quant, in the order the model lists them, that the worker's
@@ -2171,25 +2173,42 @@ than these figures, and inspan doesn't check it on a Mac.
   packages itself unless its own cache has them. A cancelled or failed install
   leaves the last working runtime and models in place.
 - **Worker file check.** Each start compares the worker's executable and
-  build metadata with the ones this inspan pins. If they differ, inspan
-  marks the runtime as rejected with a `rejected` file in its folder and
-  won't start it, even after a restart. **Repair runtime**, installing the
-  model again or an inspan update builds a new runtime and keeps the verified
-  model files. A file that can't be read isn't a mismatch: that start fails,
-  the runtime stays installed, and the next start checks it again.
+  build metadata with the ones this inspan pins for the selected server. If
+  they differ, inspan marks the runtime as rejected with a `rejected` file in
+  its folder and won't start it, even after a restart. **Repair runtime**,
+  installing the model again or an inspan update builds a new runtime and
+  keeps the verified model files. A file that can't be read isn't a mismatch:
+  that start fails, the runtime stays installed, and the next start checks it
+  again.
+- **Switching servers.** Inspan keeps one runtime, and one with a Python
+  environment serves both servers while they use the same Sidepull release.
+  In every other case Settings marks the runtime as not ready after you change
+  `decisions.unridden.server`, and **Repair runtime** fetches the new server's
+  files. The repair keeps the model files, the active model and your settings.
+  If it fails, set the old value again and Local works as before. A runtime
+  installed for `linked` has no Python environment, so a switch to `python`
+  needs a repair even when both use the same release.
 - **Upgrades.** [Components & updates](components.md) shows the installed
   worker and the version required by Inspan. With a model selected, the
   updater stages the matching runtime, keeps compatible weights and
   checks a local decision before retiring the previous pair. A stopped
   worker is checked on its next requested start. When the update ends,
   Inspan deletes the runtime it no longer uses. If an older updater left
-  Local unavailable, use **Repair runtime** in Settings.
+  Local unavailable, use **Repair runtime** in Settings. An update that only
+  moves the linked server's release downloads nothing for the `python`
+  server, which keeps its runtime. If you installed with `python` and now use
+  `linked`, the first update to a newer linked release stages that release's
+  worker, without Python.
 - **Downgrades.** To return to an Inspan release that uses Sidepull 0.5.0,
   first select an installed Gemma model. Remove `preparedActivity` and `server`
   from `decisions.unridden` even if they hold their defaults. Older versions
   reject those keys. An older release that can't prepare the runtime itself
   installs without that step. After switching versions, run **Repair
   runtime** in Settings so the older release provisions its Python runtime.
+  Going back to any other release that links a different Sidepull can leave
+  the `linked` runtime not ready. **Repair runtime** fixes that and keeps the
+  model files. The `python` runtime needs no repair when that release also
+  runs it on Sidepull 0.6.1.
 - **Active model.** You can install all three models. The first becomes
   active. Installing another keeps the current selection while it is usable.
   `PUT /api/settings/unridden/active` switches it. If the active model's file is gone, changed or behind a newer pin, no model is
@@ -2222,7 +2241,9 @@ than these figures, and inspan doesn't check it on a Mac.
 times, start times, latency and memory for both Gemma models on an RTX 5090 and an
 M4 Pro Mac. It also records the Glimmer release checks.
 [ADR 0076](https://github.com/OttoOps/inspan/blob/main/docs/adr/0076-install-unridden-from-pinned-digests-into-one-managed-folder.md)
-records how the install is pinned and laid out, and
+records how the install is pinned and laid out,
+[ADR 0110](https://github.com/OttoOps/inspan/blob/main/docs/adr/0110-pin-the-python-server-to-its-own-sidepull-release.md)
+why each server has its own release, and
 [ADR 0081](https://github.com/OttoOps/inspan/blob/main/docs/adr/0081-run-unridden-on-apple-silicon-macs-with-the-metal-worker.md)
 how it runs on a Mac.
 
