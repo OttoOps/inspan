@@ -55,14 +55,13 @@ import {
   type IssueItem,
   type IssueLayout,
   type IssueRow,
-  type Stalls,
   type PrChip,
   type RowDeco,
   type TixBy,
 } from "./issues";
 import { GONE_MS, pinStyle, useHeldHeights, useInUse, useLiveEdge, type HeldHeights } from "./liveEdge";
 import { Checks, Fact, Journey, Story, StoryToggle } from "./Journey";
-import { prChecks, silentAt, stageWord, stalledIn, ticketStage } from "./journey";
+import { prChecks, silentAt, stageWord, stallsOf, ticketStage, type Stalls } from "./journey";
 import { Glyph, Mark, type MarkState } from "./Mark";
 import { minsSince } from "./initiatives";
 import { usePaneMemory } from "./memory";
@@ -185,7 +184,7 @@ function GoneLine({ s }: { s: Stand }) {
 
 interface RowCtx {
   now: number;
-  stallMins: number;
+  stalls: Stalls;
   busy: ReadonlySet<string>;
   act: Act;
   jump: (card: PlacedCard, from: HTMLElement | null) => void;
@@ -224,7 +223,7 @@ export function ticketMenu(row: HTMLElement): MenuSpec | null {
 }
 
 function useLayoutView(view: ShownDispatch | null, by: TixBy): IssueLayout | null {
-  return useMemo(() => (view ? issueLayout(view.shown, by, { fx: view.fx, cards: view.shown.attention.due, tree: view.board.tree, stalls: (r) => stalledIn(r, view.now, view.board.stallThresholdMins ?? 240) }) : null), [view, by]);
+  return useMemo(() => (view ? issueLayout(view.shown, by, { fx: view.fx, cards: view.shown.attention.due, tree: view.board.tree, stalls: stallsOf(view) }) : null), [view, by]);
 }
 
 function actionKey(a: TicketAction): string {
@@ -418,7 +417,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const stage = ticketStage(t);
   const quietFor = sinceMins(t, ctx.now);
   const silent = silentAt(stage, st, quietFor, cards);
-  const stalledSilent = stalledIn(r, ctx.now, ctx.stallMins);
+  const stalledSilent = ctx.stalls(r);
   const live = wv.all.filter((w) => !w.done);
   const broken = brokenPrs(t).map(({ pr, w, word }) => ({ w, c: brokenChip(pr, word) }));
   const trouble = broken.some(({ c }) => c.pr.url === t.pr?.url);
@@ -727,7 +726,7 @@ function Group({
   onQuiet: () => void;
 }) {
   const id = useId();
-  const stalls: Stalls = (r) => stalledIn(r, ctx.now, ctx.stallMins);
+  const { stalls } = ctx;
   const tally = tixTally(g, by, false, stalls);
   const shown = tixTally(g, by, open, stalls);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
@@ -1239,7 +1238,7 @@ export function IssuesInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const ctx: RowCtx = { now, stallMins: view?.board.stallThresholdMins ?? 240, busy, act, jump, sopen, flipStory, external, projects, feed, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
+  const ctx: RowCtx = { now, stalls: view ? stallsOf(view) : () => false, busy, act, jump, sopen, flipStory, external, projects, feed, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
   const frame = shownL.current?.groups ?? L.groups;
   const comparable = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);
@@ -1252,7 +1251,7 @@ export function IssuesInProgress() {
     if (r.quiet) setQuiet(new Map(quiet).set(g.id, true));
     bump();
   };
-  if (!still) runs.current = tabbed && by !== "state" ? L.groups.flatMap((g) => g.rows.flatMap((r) => (r.st === "run" && !r.watcher && !stalledIn(r, ctx.now, ctx.stallMins) ? [{ g, r }] : []))) : [];
+  if (!still) runs.current = tabbed && by !== "state" ? L.groups.flatMap((g) => g.rows.flatMap((r) => (r.st === "run" && !r.watcher && !ctx.stalls(r) ? [{ g, r }] : []))) : [];
   const running = runs.current;
 
   const news = held.length ? (
@@ -1421,7 +1420,7 @@ export function useIssuesSummary(): PaneSummary {
     return tallied(count, [
       { tone: "blocker", n: blocked + failed, word: both ? "to fix" : blocked ? "blocked" : "failed", parts: both ? `${blocked} blocked, ${failed} failed` : undefined },
       { tone: "gate", n: needing, word: needing === 1 ? "needs you" : "need you" },
-      { tone: "stalled", n: rows.filter((r) => stalledIn(r, now, view.board.stallThresholdMins ?? 240)).length, word: "stalled" },
+      { tone: "stalled", n: rows.filter(stallsOf(view)).length, word: "stalled" },
     ]);
   }, [view, now]);
 }

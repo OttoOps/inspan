@@ -6,6 +6,7 @@ import type { useAskJump } from "./AskLink";
 import { LaneKey } from "./HourLanes";
 import type { HourLane, LaneItem, LaneKind } from "./lanes";
 import { useInUse } from "./liveEdge";
+import { ThreadLink } from "./NeedsYou";
 import type { StoryRowMeta } from "./story";
 
 export interface UntoldLane {
@@ -20,13 +21,14 @@ export function untoldOf(lanes: readonly HourLane[], recent: readonly FeedGroup[
   const asked = new Set<string>();
   for (const g of recent) {
     const steps = rows.get(g.key)?.steps ?? [];
-    for (const key of [g.key, ...g.rows.map(feedKey), steps[0]?.key, steps.at(-1)?.key]) if (key) told.add(key);
+    const ends = [steps[0], steps.at(-1)];
+    for (const key of [g.key, ...g.rows.map(feedKey), ...ends.flatMap((s) => [s?.key, s?.tells])]) if (key) told.add(key);
     const card = g.ticket ? requests.get(g.ticket) : undefined;
     if (card) asked.add(cardKey(card));
   }
   const shows = (kind: LaneKind, it: LaneItem) => {
     if (it.card) return asked.has(cardKey(it.card));
-    return kind === "done" ? it.told.some((key) => told.has(key)) : it.row !== null && told.has(it.row);
+    return kind === "fail" ? it.row !== null && told.has(it.row) : it.told.some((key) => told.has(key));
   };
   return lanes.flatMap(({ kind, label, items }) => {
     const left = items.filter((it) => !shows(kind, it));
@@ -39,11 +41,10 @@ const REFS = 3;
 interface UntoldProps {
   untold: readonly UntoldLane[];
   lanes: readonly HourLane[];
-  alone?: boolean;
   jump: ReturnType<typeof useAskJump>;
 }
 
-export function Untold({ untold, lanes, alone = false, jump }: UntoldProps) {
+export function Untold({ untold, lanes, jump }: UntoldProps) {
   const box = useRef<HTMLLIElement>(null);
   const [full, setFull] = useState<readonly LaneKind[]>([]);
   const inUse = useInUse(() => box.current);
@@ -63,16 +64,16 @@ export function Untold({ untold, lanes, alone = false, jump }: UntoldProps) {
       );
     }
     return href ? (
-      <a key={id} className="num" href={href} target="_blank" rel="noopener noreferrer" title={title}>
+      <ThreadLink key={id} className="num" href={href} label={`Open ${text}`} title={title}>
         {text}
-      </a>
+      </ThreadLink>
     ) : (
       <span key={id} className="num" title={title}>
         {text}
       </span>
     );
   };
-  const line = (
+  return (
     <li ref={box} className="af-also" data-key="af-also">
       {held.current.map(({ kind, word, items, more }) => {
         const all = full.includes(kind);
@@ -98,5 +99,4 @@ export function Untold({ untold, lanes, alone = false, jump }: UntoldProps) {
       })}
     </li>
   );
-  return alone ? <ul className="af-list" aria-label="Last hour, no updates">{line}</ul> : line;
 }

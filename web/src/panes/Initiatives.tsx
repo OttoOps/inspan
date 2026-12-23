@@ -1106,7 +1106,7 @@ export function Initiatives() {
       )}
       {news && newsAt.current ? createPortal(news, newsAt.current) : news}
       {!glance && !tabbed && slot
-        ? createPortal(<MoreRows list={pane} rows={ROWS} noun="initiative" seen={0.5} show={showRow} keys={JSON.stringify([pattern, restOpen, [...rest], [...invSlots, ...bodySlots].map((x) => [x.key, x.gone, !!links.get(x.key)?.combined])])} />, slot)
+        ? createPortal(<MoreRows list={pane} rows={ROWS} noun="initiative" seen={0.5} show={showRow} keys={JSON.stringify([pattern, !!recap, restOpen, [...rest], [...invSlots, ...bodySlots].map((x) => [x.key, x.gone, !!links.get(x.key)?.combined])])} />, slot)
         : null}
       <Glide
         root={pane}

@@ -29,12 +29,12 @@ describe("ticket journey", () => {
 
   it("calls a ticket stalled past the stall threshold, and never one that waits or has a card", () => {
     const now = Date.parse("2026-12-01T12:00:00Z");
-    const quiet = (mins: number, over: object = {}) => ({ t: { label: "widgets#1", thread: "th-1", status: "idle", lastProgressAt: new Date(now - mins * 60_000).toISOString() } as Ticket, st: "idle" as const, cards: [] as PlacedCard[], pending: [] as PlacedCard[], snoozed: [] as PlacedCard[], watcher: false, ...over });
+    const quiet = (mins: number, over: object = {}) => ({ t: { label: "widgets#1", thread: "th-1", status: "idle", lastProgressAt: new Date(now - mins * 60_000).toISOString() } as Ticket, st: "idle" as const, open: [] as PlacedCard[], watcher: false, ...over });
     const held = [{ id: "c1" }] as unknown as PlacedCard[];
     expect(stalledIn(quiet(240), now, 240)).toBe(true);
     expect(stalledIn(quiet(239), now, 240)).toBe(false);
     expect(stalledIn(quiet(600, { st: "wait" }), now, 240)).toBe(false);
-    for (const over of [{ cards: held }, { pending: held }, { snoozed: held }, { watcher: true }]) expect(stalledIn(quiet(600, over), now, 240)).toBe(false);
+    for (const over of [{ open: held }, { watcher: true }]) expect(stalledIn(quiet(600, over), now, 240)).toBe(false);
     for (const t of [{ status: "unknown" }, { paused: true }, { workers: [{ gate: "ci" }] }]) expect(stalledIn(quiet(600, { t: { ...quiet(600).t, ...t } }), now, 240)).toBe(false);
   });
 

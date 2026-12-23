@@ -334,6 +334,7 @@ export const workerCount = (n: number) => (n ? `${n} worker${n === 1 ? "" : "s"}
 
 export function prCount(n: number, workers: number, long = false): string {
   const prs = n - workers;
+  if (workers && !prs && !long) return workerCount(workers);
   const label = `${prs} ${long ? "pull request" : "PR"}${prs === 1 ? "" : "s"}`;
   return workers ? `${label} · ${workerCount(workers)}` : label;
 }

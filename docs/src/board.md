@@ -40,9 +40,9 @@ summary, what waits, where the next ticket launch goes, as
 Above 1180 px, a status item that would make the line taller, as when a live
 update adds one, makes the status items give up detail instead, so the panes
 below stay where the pointer left them. In order: the capacity summary
-shortens to "2 workers · 3 of 4 issues", Launch routing shows only its dot,
-what waits leaves the line, the connection's details leave the line, and "cap
-full" leaves the capacity summary. The capacity details still count what waits
+shortens to "10 workers · 23 issues · room for 7", Launch routing shows only its dot,
+what waits leaves the line, the connection's details leave the line, and the
+room, such as "room for 7" or "cap full", leaves the capacity summary. The capacity details still count what waits
 and say when the cap is full, the capacity dot keeps its warning ring, and the
 connection's tooltip still holds its details. The board takes
 the fewest of these steps that make the line as short as it can be. When
@@ -644,7 +644,8 @@ the same things.
   `parentIssue` epic, then its repository or project, then Standalone, and
   a renamed repository's old slug counts as its new one. The
   Initiative, State and Repo buttons in the pane header regroup every row
-  without dropping any, and the board remembers the pick.
+  without dropping any, and the board remembers the pick. By State, an issue
+  silent past the stall threshold sits under Stalled, not under Running or Idle.
 
   Groups that hold a blocker come first, the one holding the most work
   downstream leading, then groups with another open card, then stalled

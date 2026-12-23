@@ -436,7 +436,8 @@ describe("Issues in progress pane", () => {
     expect(screen.getByRole("button", { name: "State" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("status")).toHaveTextContent("Issues in progress grouped by state.");
     expect(localStorage.getItem("t3board.tixBy")).toBe("state");
-    expect(groupIds()).toEqual(["blocked", "run", "idle"]);
+    expect(groupIds()).toEqual(["blocked", "stalled", "run", "idle"]);
+    expect(rowKeys(group("stalled"))).toEqual(["th-1"]);
     expect(head("run")).toHaveTextContent("Running");
     expect(head("run")).toHaveTextContent("3 tickets");
     expect(head("run")).not.toHaveTextContent("running");
@@ -706,6 +707,23 @@ describe("Issues in progress pane", () => {
   it("says how many tickets failed when no card asks about them", async () => {
     await mount({ tree: [ticket(12, { status: "stuck" }), ticket(13, { status: "running" })] });
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 failed blocker$/);
+  });
+
+  const silent = (over: object = {}) => ticket(12, { status: "running", upAt: minsAgo(600), lastProgressAt: minsAgo(600), ...over });
+
+  it("puts a stalled issue in its own State group, with the header's count", async () => {
+    const { user } = await mount({ tree: [silent(), ticket(13, { status: "running" })] });
+    await user.click(screen.getByRole("button", { name: /State/ }));
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 stalled$/);
+    expect(groupIds()).toEqual(["stalled", "run"]);
+    expect(rowKeys(group("stalled"))).toEqual(["th-12"]);
+    expect(head("stalled")).toHaveTextContent("Stalled");
+  });
+
+  it("does not judge silence while T3 Code cannot be read", async () => {
+    const service = { ...boardState().service, t3: { ...boardState().service.t3, connected: false } };
+    await mount({ service, tree: [silent()] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1\s*$/);
   });
 
   it("adds blocked and failed work into one red count that says what it holds", async () => {
@@ -1151,7 +1169,7 @@ describe("Issues in progress pane", () => {
     const alphaStalled = groupCounts(alpha, "initiative", () => true).map((c) => [c.label, c.state]);
     expect(alphaStalled).toEqual([["1 stalled", "pause"]]);
     expect(groupCounts(gamma, "initiative", () => true).map((c) => c.label)).toEqual(["1 CI failing"]);
-    expect(groupCounts(alpha, "state", () => true).map((c) => c.label)).toEqual(["1 running"]);
+    expect(groupCounts(alpha, "state", () => true).map((c) => c.label)).toEqual(["1 stalled"]);
     const chosen = new Map([["repo:acme/alpha", true]]);
     expect([...autoOpenGroups(L.groups, 160, { chosen })]).toEqual(["repo:acme/alpha"]);
     expect([...autoOpenGroups(L.groups, 160, { chosen: new Map([["repo:acme/gamma", false]]) })]).toEqual(["repo:acme/alpha"]);

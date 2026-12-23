@@ -150,7 +150,7 @@ describe("Activity pane", () => {
       repo: "acme/widgets",
       project: null,
     });
-    const events = [past("merge", 12, 1, 81), past("merge", 30, 20, 82), past("start", 9, 8), past("start", 31, 25)];
+    const events = [past("merge", 12, 1, 81), past("merge", 30, 20, 82), past("start", 9, 14), past("start", 31, 25)];
     const count = { total: 2, shown: 2 };
     const history = { status: "complete", windowMins: 60, from: minsAgo(60), asOf: minsAgo(0), recordedSince: minsAgo(240), observedThrough: minsAgo(0), staleAfter: minsAgo(-30), error: null, gaps: [], merges: count, starts: count, truncated: false, events };
     await mount({ ...feed(...BASE), history } as unknown as BoardState);
@@ -188,6 +188,40 @@ describe("Activity pane", () => {
     expect(rows()[0]!.querySelector(".af-trans")).toHaveTextContent("Merged #81 → Updated in 6m");
     expect(screen.getByRole("button", { name: "Merged, 1" })).toBeInTheDocument();
     expect(also()).toBeNull();
+  });
+
+  const began = (mins: number) => ({
+    ...landed(mins),
+    merges: { total: 0, shown: 0 },
+    starts: { total: 1, shown: 1 },
+    events: [{ ...landed(mins).events[0]!, id: "start:th-9", kind: "start", mergedAt: null, pr: null }],
+  });
+
+  it("names a start that its ticket's row leaves out, and opens its thread like every thread link", async () => {
+    const service = { ...boardState().service, openLinks: "desktop" as const };
+    const tree = [ticket(9, { link: "https://app.t3.codes/threads/p/th-9" })];
+    const at = (said: string) => ({ ...boardState({ service, tree, feed: [ev("m1", "widgets#9", "th-9", said, 1)] as unknown as JsonValue[] }), history: began(2) }) as unknown as BoardState;
+    const { api, emit } = await mount(at("Running the unit tests"));
+    expect(also()).toHaveTextContent("1 startedwidgets#9");
+    fireEvent.click(within(also()!).getByRole("link", { name: "Open widgets#9" }));
+    expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/th-9");
+    await emit(at("Launched in T3"));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6000)));
+    expect(also()).toBeNull();
+  });
+
+  it("keeps the open refs and the focus when the first row arrives and later passes the last look", async () => {
+    const tree = [1, 2, 3, 4, 12].map((n) => ticket(n));
+    const cards = [1, 2, 3, 4].map((n) => ask(`q${n}`, `th-${n}`, n));
+    const { emit } = await mount(boardState({ tree, cards, feed: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 more waiting" }));
+    const first = screen.getByRole("button", { name: "Answer widgets#1" });
+    act(() => first.focus());
+    for (const mins of [1, 90]) {
+      await emit(boardState({ tree, cards, feed: [ev("m1", "widgets#12", "th-12", "wrote the notes", mins)] as unknown as JsonValue[] }));
+      expect(first).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Show fewer waiting" })).toBeInTheDocument();
+    }
   });
 
   it("links every open question of a ticket that has more than one", async () => {

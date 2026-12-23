@@ -28,6 +28,7 @@ export interface StoryStep {
   label: string;
   tone: StoryTone;
   source: "feed" | "history";
+  tells?: string;
 }
 
 export interface GapNote {
@@ -69,6 +70,7 @@ export interface ActivityStoryModel {
 const FAIL_RE = /\b(failed|refused|rejected|crashed|unconfirmed|denied|timed out|oom)\b/i;
 const MERGE_RE = /^Merged (?:\[\[pr:([^\]\s]+[#!]\d+)\]\]|([\w./-]*[#!]\d+)\b)/i;
 const LAUNCH_RE = /\b(launched|started|queued)\b/i;
+const STARTS_RE = /^(launched|started)\b/i;
 const REVIEW_RE = /\b(review|checks passed|checks green|fixes committed)\b/i;
 const WAIT_RE = /\b(waiting for|queued|device checks|resume check)\b/i;
 
@@ -193,7 +195,8 @@ function dedupeNearby(steps: StoryStep[]): StoryStep[] {
   for (const s of sorted) {
     const prev = out[out.length - 1];
     if (prev && prev.tone === s.tone && prev.source !== s.source && Math.abs(prev.at - s.at) < 120_000) {
-      if (s.source === "feed") out[out.length - 1] = s;
+      const [noted, seen] = s.source === "feed" ? [s, prev] : [prev, s];
+      out[out.length - 1] = seen.label === "Started" && STARTS_RE.test(noted.label) ? { ...noted, tells: seen.key } : noted;
       continue;
     }
     out.push(s);
