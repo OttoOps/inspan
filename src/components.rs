@@ -340,10 +340,13 @@ impl Wf {
             && manager.checking_pair()
         {
             worker.reason = Some(if manager.deferred_pair() {
+                let kept = if manager.checking_skipped() { "runtime" } else { "pair" };
                 format!(
-                    "{} in Decisions & provider to check the new worker. The previous pair is kept until it answers.",
+                    "{} in Decisions & provider to check the new worker. The previous {kept} is kept until it answers.",
                     manager.deferred_step()
                 )
+            } else if manager.checking_skipped() {
+                "Checking a local decision on the new runtime. The previous runtime is kept until it answers.".into()
             } else {
                 "Checking a local decision on the new pair. The previous pair is still available for recovery.".into()
             });

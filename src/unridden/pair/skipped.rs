@@ -70,8 +70,15 @@ impl Manager {
             self.runtime.stay_stopped();
         }
         self.catch_up.say(Some(self.preparing("")));
-        let m = self.clone();
-        tokio::spawn(async move { m.keep_catching_up().await });
+        let (m, exe) = (self.clone(), exe.to_path_buf());
+        tokio::spawn(async move {
+            if let Some(state) = m.root.parent()
+                && let Err(e) = settle(state, &exe).await
+            {
+                tracing::warn!("could not clear an unfinished Inspan update: {e:#}");
+            }
+            m.keep_catching_up().await
+        });
     }
 
     /// What Local waits for while the service prepares or retries this release's runtime.
@@ -110,6 +117,10 @@ impl Manager {
         Ok(Pair::read(&self.root)?.filter(|pair| pair.skipped && pair.target == env!("CARGO_PKG_VERSION")))
     }
 
+    pub(crate) fn checking_skipped(&self) -> bool {
+        self.checking_pair() && matches!(self.skipped_pair(), Ok(Some(_)))
+    }
+
     async fn keep_catching_up(self: Arc<Self>) {
         let mut pause = FIRST_RETRY;
         loop {
@@ -146,10 +157,7 @@ impl Manager {
             && matches!(pair.phase, Phase::Testing | Phase::Deferred)
             && self.load_record()? == pair.next()
         {
-            if pair.phase == Phase::Testing {
-                self.start_worker(&self.worker_config()).await;
-            }
-            return Ok(Turn::Settled);
+            return if pair.phase == Phase::Testing { self.check_skipped().await } else { Ok(Turn::Settled) };
         }
         let Some(rec) = self.behind() else {
             if mine.is_some() {
@@ -175,8 +183,13 @@ impl Manager {
         self.activate_skipped(state).await
     }
 
-    /// Fetches and builds the runtime as an install that Settings shows and can cancel. An update that starts
-    /// meanwhile goes first, and the next try resumes the download.
+    async fn check_skipped(self: &Arc<Self>) -> Result<Turn> {
+        Ok(if self.launch_check().await? { Turn::Settled } else { WORKER_BUSY })
+    }
+
+    /// Fetches and builds the runtime as an install that Settings shows and can cancel. It leaves no ended job
+    /// there, since Retry would install the runtime without a check. An update that starts meanwhile goes first,
+    /// and the next try resumes the download.
     async fn stage_skipped(self: &Arc<Self>, state: &Path, rec: &Record) -> Result<Option<Turn>> {
         let Some(folder) = self.try_lock().await? else { return Ok(Some(INSTALLING)) };
         let start = !self.runtime.stopped();
@@ -200,31 +213,20 @@ impl Manager {
                 }
             }
         };
+        self.job.lock().unwrap_or_else(|e| e.into_inner()).take();
         drop(folder);
-        let cancelled = staged.is_err() && job.cancelled();
-        let error = staged.err();
-        self.end(
-            &job,
-            match &error {
-                None => Ok(None),
-                Some(_) if cancelled => Err(Stop::Cancelled),
-                Some(e) => Err(Stop::Failed(anyhow!("{e:#}"))),
-            },
-        );
-        match error {
-            _ if yielded => {
-                self.job.lock().unwrap_or_else(|e| e.into_inner()).take();
-                Ok(Some(UPDATING))
-            }
-            Some(_) if cancelled => {
+        job.finished.send_replace(true);
+        match staged {
+            _ if yielded => Ok(Some(UPDATING)),
+            Err(_) if job.cancelled() => {
                 self.catch_up.say(Some(format!(
                     "Preparing Sidepull {} was cancelled. Start Local to continue. The previous runtime is kept.",
                     self.required_version(self.effective_server())
                 )));
                 Ok(Some(Turn::Settled))
             }
-            Some(e) => Err(e),
-            None => Ok(None),
+            Err(e) => Err(e),
+            Ok(()) => Ok(None),
         }
     }
 
@@ -251,10 +253,7 @@ impl Manager {
                 }
             }
         };
-        if activated? {
-            self.start_worker(&self.worker_config()).await;
-        }
-        Ok(Turn::Settled)
+        if activated? { self.check_skipped().await } else { Ok(Turn::Settled) }
     }
 
     pub(super) fn retire_skipped(&self, pair: &Pair) -> Result<()> {
