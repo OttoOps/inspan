@@ -262,7 +262,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Hover or focus highlights the same ticket across panes | These rows are one piece of work |
 | Cells beside the Flow slots count | One per slot: a used slot takes its ticket's state color, in the order of the list; a faint cell is free |
 | Branch before a pull request | Open or draft with no check or review running; a clock means one is running |
-| A line joins rows in the margin or points from a ticket to its crew | Follow one live change from source to result. The margin line needs at least two stops aligned at the left. A filled stop marks the destination. A folded ticket names its old and new states. |
+| A line joins rows in the margin or points from a ticket to its crew | Follow one live change from source to result. The margin line requires CSS anchor positioning and at least two visible stops, all near the left edge. A filled stop marks the destination. A folded ticket names its old and new states. |
 | Tile in the Flow slots row | One ticket holding a flow slot, in its state color, with its age. Tickets that need you or are blocked come first. The blue outline marks the one the line below describes |
 | Violet `Idle <age>` tile in the Flow slots row | A ticket holding a flow slot with no work past the stall threshold; the longest idle comes first |
 | Red dashed frame on the Flow slots row (`N over`) | Flow tickets hold more slots than the flow limit; nothing new launches until the count drops below it |

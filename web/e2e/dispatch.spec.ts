@@ -272,10 +272,12 @@ test.describe("desktop", () => {
       const state = await drawer.evaluate((el) => {
         const { left, right } = el.getBoundingClientRect();
         const clip = getComputedStyle(el).clipPath;
-        for (const a of el.getAnimations()) a.finish();
-        return { inside: left < innerWidth, entering: right > innerWidth, clip };
+        const motion = el.getAnimations();
+        const sliding = motion.some((a) => a instanceof CSSTransition && a.transitionProperty === "translate");
+        for (const a of motion) a.finish();
+        return { sliding, crossing: left < innerWidth && right > innerWidth, clip, landed: el.getBoundingClientRect().right === innerWidth };
       });
-      expect(state, trigger.toString()).toEqual({ inside: true, entering: true, clip: "none" });
+      expect(state, trigger.toString()).toEqual({ sliding: true, crossing: true, clip: "none", landed: true });
       await page.keyboard.press("Escape");
       await expect(page.locator(".insp")).toHaveCount(0);
     }
