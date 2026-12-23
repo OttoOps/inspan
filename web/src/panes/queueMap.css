@@ -664,6 +664,11 @@ button.qp-node:hover { background: var(--surface-hover); }
     border-radius: 0;
     border-inline: 0;
   }
+  .ql[data-kind="off"] { padding: 10px 12px; gap: 8px; }
+  .stack .ql[data-virgin] { width: auto; margin: 8px 10px; padding: 14px; }
+}
+
+@container pane (max-width: 640px) {
   .fq-folded-meta {
     flex: 1 0 100%;
     flex-wrap: wrap;
@@ -672,8 +677,6 @@ button.qp-node:hover { background: var(--surface-hover); }
   }
   .fq-folded-meta .fq-limits summary { white-space: normal; }
   .fq-folded-meta .fq-limits[open] { flex-basis: 100%; }
-  .ql[data-kind="off"] { padding: 10px 12px; gap: 8px; }
-  .stack .ql[data-virgin] { width: auto; margin: 8px 10px; padding: 14px; }
 }
 
 @media (max-width: 640px) and (pointer: fine) { .fq-limits summary { line-height: 24px; } }

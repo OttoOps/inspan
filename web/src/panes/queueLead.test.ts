@@ -163,6 +163,13 @@ describe("queue landing summary", () => {
     expect(lastRead(lead(flowView()), lead(flowView({ stale: true, queue: [starts(1)] })), [])).toMatchObject({ kind: "error", line: "Queue unconfirmed.", next: null });
   });
 
+  it("drops a held failure once the queue is read again", () => {
+    const stale = lead(flowView({ stale: true, runs: [run("r1", "active")] }));
+    const good = lead(flowView({ runs: [run("r1", "active")] }));
+    expect(lastRead(stale, good, [])).toBe(good);
+    expect(lastRead(stale, lead(flowView({ stale: true })), [])).toBe(stale);
+  });
+
   it("covers skipped work, open runs and an empty queue", () => {
     expect(lead(flowView({ stale: true, runs: [run("r1", "active")] }))).toMatchObject({ kind: "error", line: "Queue unconfirmed. It was empty at the last read, with 1 run open." });
     expect(lead(flowView({ skipped: [issue(7)] }))).toMatchObject({ kind: "skipped", line: "Nothing is ready. The flow skipped 1 issue." });

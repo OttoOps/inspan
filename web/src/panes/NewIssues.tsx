@@ -74,6 +74,7 @@ import {
   showCounts,
   statusOf,
   type NewBy,
+  type NewLabels,
   type NewGroup,
   type NewShow,
   type PrimaryActionKind,
@@ -103,7 +104,7 @@ import {
 } from "./triageJudge";
 import { TriageLead, type LaneTo } from "./TriageLead";
 import { SortedLead, SortedTriage, TriageStart } from "./SortedTriage";
-import { sortedReports, sortedRoute } from "./sortedTriage";
+import { labelsOn, sortedReports } from "./sortedTriage";
 import "./newIssues.css";
 
 function storedBy(): NewBy | null {
@@ -417,6 +418,7 @@ export function flashMs(): number {
 
 interface RowProps {
   i: NewIssueView;
+  labels: NewLabels;
   index: number;
   total: number;
   now: number;
@@ -472,6 +474,7 @@ function RefText({ i, short }: { i: NewIssueView; short: boolean }) {
 
 function Row({
   i,
+  labels: L,
   index,
   total,
   now,
@@ -510,7 +513,6 @@ function Row({
 }: RowProps) {
   const { current, inspect } = useInspector();
   const target: InspectTarget = { kind: "new", key: i.id };
-  const L = newLabels(i);
   const st = statusOf(i);
   const covers = coversOf(i);
   const why = rowWhy(i);
@@ -766,6 +768,7 @@ function Row({
         <div className="ni-inline-deck">
           <TriageFocus
             item={i}
+            labels={L}
             index={index}
             total={total}
             rows={rows}
@@ -944,6 +947,7 @@ export function NewIssues() {
   const [activeId, setActiveId] = useState<string | null | undefined>(undefined);
   const [selectMode, setSelectMode] = useState(false);
   const [singleUndo, setSingleUndo] = useState<UndoEntry | null>(null);
+  const [revealed, setRevealed] = useState<readonly string[]>([]);
   const pinned = useRef<{ hold: Held; id: string } | null>(null);
   const lately = useRef<{ active: string | null; visible: ReadonlySet<string> }>({ active: null, visible: new Set() });
   const [narrow, setNarrow] = useState(false);
@@ -1007,9 +1011,10 @@ export function NewIssues() {
   const nowById = dismissed ? goneById : openById;
 
   const shapeOn = (r: RouteView | null): RouteShape | null => (r ? shapeOf(r, toHop(r)) : null);
-  const shapeFor = (i: NewIssueView) => shapeOn(newLabels(i).route);
-  const sortedShape = (i: NewIssueView) => shapeOn(sortedRoute(i));
-  const freezeRow = (i: NewIssueView): FrozenRow => ({ primary: newLabels(i).primary, route: shapeFor(i) });
+  const loose = board?.loosePrs ?? NO_LOOSE;
+  const labelsFor = (i: NewIssueView) => labelsOn(i, { tickets, cards, loose });
+  const shapeFor = (i: NewIssueView) => shapeOn(labelsFor(i).route);
+  const freezeRow = (i: NewIssueView): FrozenRow => ({ primary: labelsFor(i).primary, route: shapeFor(i) });
   const snap = (): Held => ({
     key: shapeKey,
     groups,
@@ -1017,8 +1022,8 @@ export function NewIssues() {
     dismissed: gone,
     tickets,
     cards,
-    loose: board?.loosePrs ?? NO_LOOSE,
-    routes: new Map(open.map((i) => [i.id, sortedShape(i)] as const)),
+    loose,
+    routes: new Map(open.map((i) => [i.id, shapeFor(i)] as const)),
     counts,
     globalCounts,
     frozen: new Map(groups.flatMap((g) => g.rows).map((i) => [i.id, freezeRow(i)] as const)),
@@ -1040,8 +1045,9 @@ export function NewIssues() {
   const clearShortcuts = !dismissed && show === "triage" && !filter.on && !heldRows.length;
   const heldIds = new Set(heldRows.map((i) => i.id));
   const sortedIds = clearShortcuts ? new Set([...hold.open, ...hold.dismissed].map((i) => i.id)) : null;
+  const listing = groups.some((g) => g.rows.length > 0);
   const waiting = holding
-    ? [...groups.flatMap((g) => g.rows.filter((i) => !heldIds.has(i.id))), ...(sortedIds ? open.filter((i) => i.disposition !== "triage" && !sortedIds.has(i.id)) : [])].map((i) => i.id)
+    ? [...groups.flatMap((g) => g.rows.filter((i) => !heldIds.has(i.id))), ...(sortedIds && !listing ? open.filter((i) => !sortedIds.has(i.id)) : [])].map((i) => i.id)
     : [];
   const arrived = waiting.length;
   const waitingLive = waiting.filter((id) => liveIds.has(id));
@@ -1049,6 +1055,7 @@ export function NewIssues() {
   const showArrived = () => {
     held.current = snap();
     arrivedFocus.current = waiting[0] ?? null;
+    setRevealed(waiting);
     bump();
   };
   const shown: ShownGroup[] = held.current.groups.map((g) => ({
@@ -1057,7 +1064,7 @@ export function NewIssues() {
     rows: g.rows.map((old) => {
       const cur = nowById.get(old.id);
       const left = !!cur && !dismissed && !inShow(cur, show);
-      const frozen = hold.frozen.get(old.id) ?? { primary: newLabels(old).primary, route: null };
+      const frozen = hold.frozen.get(old.id) ?? { primary: labelsFor(old).primary, route: null };
       const stale =
         holding &&
         !!cur &&
@@ -1066,7 +1073,7 @@ export function NewIssues() {
           cur.reason !== old.reason ||
           Boolean(cur.github?.stale) !== Boolean(old.github?.stale) ||
           JSON.stringify(cur.route) !== JSON.stringify(old.route) ||
-          newLabels(cur).primary !== frozen.primary ||
+          labelsFor(cur).primary !== frozen.primary ||
           JSON.stringify(shapeFor(cur)) !== JSON.stringify(frozen.route) ||
           JSON.stringify(shapeFor(old)) !== JSON.stringify(frozen.route));
       const leftWord = left ? (show === "unverified" ? statusOf(cur).word : DISPOSITION_MARK[cur.disposition][1]) : null;
@@ -1531,16 +1538,26 @@ export function NewIssues() {
     if (to && to !== a) to.focus({ preventScroll: true });
   });
 
+  const frozenRoute = (i: NewIssueView): RouteShape | null => {
+    const was = hold.routes.get(i.id) ?? null;
+    const cur = openById.get(i.id);
+    return isHeld && was && cur && (cur.disposition !== i.disposition || JSON.stringify(shapeFor(cur)) !== JSON.stringify(was)) ? was : null;
+  };
+  const labelsNow = useRef(labelsFor);
+  labelsNow.current = labelsFor;
+  const changed = useRef<(id: string) => boolean>(() => false);
+  changed.current = (id) => allShown.some((r) => r.i.id === id && r.stale) || (clearShortcuts && hold.open.some((i) => i.id === id && frozenRoute(i) !== null));
+
   const build = useCallback(
     (row: HTMLElement): MenuSpec | null => {
       const i = row.dataset.gone === undefined && row.dataset.key ? findNew(board, row.dataset.key) : null;
       if (!i) return null;
-      const L = newLabels(i);
+      const L = labelsNow.current(i);
       const gh = safeUrl(i.url);
       const th = safeUrl(i.threadLink);
       const ref = refOf(i);
       const opener = row.querySelector<HTMLElement>(TITLES) ?? row;
-      const r = L.route;
+      const r = changed.current(i.id) ? null : L.route;
       const hop = r ? toHop(r) : null;
       const link = r && !hop ? routeLink(r) : null;
       const inspectItem =
@@ -1652,11 +1669,19 @@ export function NewIssues() {
       }
       return;
     }
+    const sortedKey = key === "e" ? target?.closest<HTMLElement>(".st-row[data-key]:not([data-left])")?.dataset.key : undefined;
+    const settled = sortedKey ? findNew(board, sortedKey) : null;
+    if (settled) {
+      const { flipStep, flipSaid } = newLabels(settled);
+      e.preventDefault();
+      if (!busy.includes(actKey(settled.id, flipStep))) act(settled, flipStep, flipSaid);
+      return;
+    }
     const inRow = target?.closest<HTMLElement>(".ni-row[data-key]:not([data-gone])")?.dataset.key;
     const aimed = inRow ? visibleShown.find((r) => r.i.id === inRow) : target?.closest(".nf-deck") ? resolvedActive : null;
     if (!aimed) return;
     if (aimed.gone && (key === "s" || key === "e")) return;
-    const L = newLabels(aimed.i);
+    const L = labelsFor(aimed.i);
     if (key === "s" && L.canLaunch && !aimed.stale && !busy.includes(actKey(aimed.i.id, "launch"))) {
       e.preventDefault();
       setActiveId(aimed.i.id);
@@ -1740,11 +1765,6 @@ export function NewIssues() {
     const cur = openById.get(i.id);
     if (cur) return cur.disposition === "triage" ? "Back to triage" : null;
     return goneById.has(i.id) ? "Dismissed" : "Left the list";
-  };
-  const frozenRoute = (i: NewIssueView): RouteShape | null => {
-    const was = hold.routes.get(i.id) ?? null;
-    const cur = openById.get(i.id);
-    return isHeld && was && cur && (cur.disposition !== i.disposition || JSON.stringify(sortedShape(cur)) !== JSON.stringify(was)) ? was : null;
   };
 
   const activeItem = resolvedActive?.i ?? null;
@@ -2027,6 +2047,7 @@ export function NewIssues() {
                   <Row
                     key={r.i.id}
                     i={r.i}
+                    labels={labelsFor(r.i)}
                     index={visibleIndexById.get(r.i.id) ?? 0}
                     total={visibleRows.length}
                     shared={shared.get(r.i.id)}
@@ -2131,6 +2152,7 @@ export function NewIssues() {
             <div className="ni-side">
               <TriageFocus
                 item={activeItem}
+                labels={labelsFor(activeItem)}
                 index={activeIdx}
                 total={visibleRows.length}
                 rows={visibleRows}
@@ -2178,7 +2200,7 @@ export function NewIssues() {
           action={clearFilter}
         />
       ) : reports && listed ? (
-        <SortedTriage reports={reports} live={{ now, busy, liveIds, arriving: arriving.current, menu: menuOn, leftWord, frozen: frozenRoute, onAct: act, onInspect: openInspect }} />
+        <SortedTriage reports={reports} live={{ now, busy, liveIds, arriving: arriving.current, revealed, menu: menuOn, leftWord, frozen: frozenRoute, onAct: act, onInspect: openInspect }} />
       ) : reports ? (
         <TriageStart onLaunch={composer ? (from) => composer.show("launch", from) : null} />
       ) : (

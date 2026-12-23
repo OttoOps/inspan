@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 const FOCUS_TARGETS = ".fq-row, .gnode, .xnode, .ql-item";
-const PRESS_TARGETS = `${FOCUS_TARGETS}, .fq-ctl, .fq-limits summary, .ql button`;
+const PRESS_TARGETS = `${FOCUS_TARGETS}, .fq-ctl, .fq-limits summary, .fq-folded-bar button, .ql button`;
 
 interface Hold {
   readonly el: Element | null;

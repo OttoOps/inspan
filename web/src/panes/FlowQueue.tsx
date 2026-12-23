@@ -30,7 +30,7 @@ import { useNodeTarget } from "./nodeTarget";
 import { ThreadLink } from "./NeedsYou";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { refKey, safeUrl } from "./needs";
-import { nothingQueued, useQueueFold } from "./queueFold";
+import { FOLDED_LINE, nothingQueued, useQueueFold } from "./queueFold";
 import { land } from "./land";
 import { useRevealRouting, useRoutingShown } from "./routingReveal";
 import { PRESS_ONLY, useSteady } from "./steady";
@@ -692,7 +692,7 @@ export function FlowQueue() {
   const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
   const fold = useQueueFold(pane);
   const revealRouting = useRevealRouting();
-  const routing = useRoutingShown();
+  const routing = useSteady(useRoutingShown(), PRESS_ONLY);
   const focused = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const was = focused.current;
@@ -933,7 +933,7 @@ export function FlowQueue() {
       >
         {status}
         <div className="fq-folded-bar" data-part="capacity">
-          <div className="fq-folded-say" role="status">
+          <div className="fq-folded-say" id={FOLDED_LINE} role="status">
             <span className="fq-folded-ico" aria-hidden="true">
               <Icon name="queue" small />
             </span>

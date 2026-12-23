@@ -7,6 +7,7 @@ import { usePaneMemory } from "./memory";
 import { PRESS_ONLY, useSteady } from "./steady";
 
 const FOLD_SEEN = "flow:foldSeen";
+export const FOLDED_LINE = "fq-folded-line";
 
 export function nothingQueued(v: FlowView): boolean {
   return v.enabled && !v.queue.length && !v.blocked.length && !v.skipped.length;

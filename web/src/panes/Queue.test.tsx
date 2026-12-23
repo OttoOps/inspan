@@ -312,6 +312,39 @@ describe("Flow queue pane", () => {
       expect(screen.getByRole("button", { name: "Show 6 new" })).toBeInTheDocument();
     });
 
+    it("changes no button in the bar while one of them is pressed", async () => {
+      const board = await stacked(bare({ runs: [run("r1", "active")] }));
+      await settle();
+      fireEvent.pointerEnter(stack());
+      const runs = screen.getByRole("button", { name: "1 open run" });
+      fireEvent.pointerDown(runs);
+      await read(board, queueView({ runs: [run("r1", "active")] }));
+      await read(board, bare());
+      expect(runs).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Show \d+ new$/ })).toBeNull();
+      fireEvent.pointerUp(window);
+      await settle();
+      expect(screen.queryByRole("button", { name: "1 open run" })).toBeNull();
+    });
+
+    it("moves focus from the hidden Routing button to the one in the bar", async () => {
+      let answer: (v: FlowView) => void = () => undefined;
+      const routing = { mode: "pool", pool: "claude", strategy: "weighted", running: [], members: [{ instanceId: "claude-a" }] };
+      await mountPane(<div className="stack"><QueueLead /><FlowQueue /></div>, flowState({ routing }), { api: { flow: () => new Promise<FlowView>((ok) => { answer = ok; }) } });
+      act(() => document.querySelector<HTMLElement>(".ql-answer [data-act='routing']")!.focus());
+      await act(async () => answer(bare()));
+      expect(document.querySelector(".fq-folded-routing")).toHaveFocus();
+    });
+
+    it("describes the summary by the folded line, not by the outcome it hides", async () => {
+      const board = await stacked(bare());
+      await settle();
+      act(() => screen.getByRole("button", { name: "Graph" }).focus());
+      await read(board, queueView({ queue: [issue(9)], blocked: [], skipped: [] }));
+      const summary = screen.getByRole("region", { name: "Flow slots" });
+      expect(summary).toHaveAccessibleDescription("Nothing was waiting");
+    });
+
     it("keeps a docked queue open while its rows are in use", async () => {
       const board = await mountPane(<div data-pane="flow"><FlowQueue /></div>, flowState(), { flow: queueView() });
       await settle();

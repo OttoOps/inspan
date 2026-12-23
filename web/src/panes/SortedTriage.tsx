@@ -10,7 +10,7 @@ import { age, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { actKey, coverPr, coversOf, newLabels } from "./newIssues";
 import { CoverBadge, RouteAct, type RouteShape } from "./NewIssues";
-import type { SortedPlace, SortedReport, SortedReports } from "./sortedTriage";
+import { mergedAgain, type SortedPlace, type SortedReport, type SortedReports } from "./sortedTriage";
 import "./sortedTriage.css";
 
 const FOLD_AT = 10;
@@ -43,6 +43,7 @@ export interface SortedLive {
   busy: readonly string[];
   liveIds: ReadonlySet<string>;
   arriving: ReadonlySet<string>;
+  revealed: readonly string[];
   menu: RowMenuHandlers;
   leftWord: (i: NewIssueView) => string | null;
   frozen: (i: NewIssueView) => RouteShape | null;
@@ -133,7 +134,7 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
           >
             {restoring ? "Restoring..." : "Restore"}
           </button>
-        ) : r.route ? (
+        ) : r.route && !mergedAgain(r) ? (
           <RouteAct i={i} route={r.route} className="ni-btn" stale={frozen !== null} frozen={frozen} />
         ) : place === "look" ? (
           <button type="button" className="ni-btn" aria-label={L.reviewSaid} onClick={(e) => onInspect(i, e.currentTarget)}>
@@ -147,6 +148,11 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
 
 function Place({ place, rows, live }: { place: SortedPlace; rows: readonly SortedReport[]; live: SortedLive }) {
   const [all, setAll] = useState(false);
+  const [opened, setOpened] = useState<readonly string[]>([]);
+  if (opened !== live.revealed) {
+    setOpened(live.revealed);
+    if (rows.length > FOLD_AT + 1 && rows.slice(FOLD_AT).some((r) => live.revealed.includes(r.i.id))) setAll(true);
+  }
   if (!rows.length) return null;
   const shown = all || place === "look" || rows.length <= FOLD_AT + 1 ? rows : rows.slice(0, FOLD_AT);
   const more = rows.length - shown.length;

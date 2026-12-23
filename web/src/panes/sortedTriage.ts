@@ -1,11 +1,10 @@
 import { cardThread } from "../api/board";
-import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { MarkState } from "./Mark";
 import { isFail, safeUrl } from "./needs";
-import { coverPr, coversOf, evidenceRouteOf, newAt, type RouteView } from "./newIssues";
+import { coverLive, coverPr, coverRoute, coversOf, evidenceRouteOf, newAt, newLabels, type NewLabels, type RouteView } from "./newIssues";
 import { livePr, loosePrs, PR_KIND, prIdentity, prVerdict } from "./prs";
 import { rowState, workerState, type RowState, type Ticket, type TreePr } from "./tickets";
 
@@ -30,7 +29,7 @@ export interface SortedInput {
   loose: readonly JsonValue[];
 }
 
-type Board = Pick<SortedInput, "tickets" | "cards" | "loose">;
+export type SortedBoard = Pick<SortedInput, "tickets" | "cards" | "loose">;
 type WorkState = RowState | "unread";
 
 export type SortedReports = Readonly<Record<SortedPlace, readonly SortedReport[]>> & { unread: number };
@@ -70,8 +69,9 @@ const time = (iso: string | null | undefined) => Date.parse(iso ?? "") || 0;
 const valid = (iso: string | null | undefined) => (time(iso) ? iso! : null);
 
 function closeOf(i: NewIssueView): { at: string | null; exact: boolean } {
+  const seen = (state: string) => valid([...i.github.history].reverse().find((h) => h.state === state)?.seenAt);
   const at = valid(i.github.closedAt);
-  return at ? { at, exact: true } : { at: valid([...i.github.history].reverse().find((h) => h.state === "closed")?.seenAt), exact: false };
+  return at && time(at) >= time(seen("open")) ? { at, exact: true } : { at: seen("closed"), exact: false };
 }
 
 export function lostOf(i: NewIssueView): "notFound" | "identity" | null {
@@ -79,17 +79,11 @@ export function lostOf(i: NewIssueView): "notFound" | "identity" | null {
   return reason === "notFound" || reason === "identity" ? reason : null;
 }
 
-const ENDED: ReadonlySet<string> = new Set(["merged", "closed", "ended"]);
-const isOpen = (c: IssueCover) => c.kind === "worker" || (c.kind === "pr" && !ENDED.has(coverPr(c)?.state ?? "open"));
 const urlId = (url: string | null | undefined) => (safeUrl(url) ? prIdentity(url!) : null);
 
-export function sortedRoute(i: NewIssueView): RouteView | null {
-  if (lostOf(i)) return null;
-  const covers = coversOf(i);
-  const open = i.disposition === "closed" ? covers.filter(isOpen) : [];
-  const route = evidenceRouteOf(open.length ? { ...i, coveredBy: open } : i);
+export function mergedAgain({ i, route }: SortedReport): boolean {
   const id = urlId(route?.href);
-  return id && covers.some((c) => c.kind === "merged" && urlId(coverPr(c)?.url) === id) ? null : route;
+  return !!id && coversOf(i).some((c) => c.kind === "merged" && urlId(coverPr(c)?.url) === id);
 }
 
 interface Work {
@@ -98,13 +92,16 @@ interface Work {
   state: WorkState;
 }
 
-function workOf(thread: string | null, { tickets, cards }: Board): Work | null {
+function workOf(thread: string | null, { tickets, cards }: SortedBoard): Work | null {
   if (!thread) return null;
   const due = cards.filter((c) => !c.resolved);
   for (const ticket of tickets) {
     if (ticket.done) continue;
     const about = ticket.thread ? due.filter((c) => cardThread(c) === ticket.thread || c.ticket === ticket.thread) : [];
-    if (ticket.thread === thread) return { ticket, noun: "Ticket", state: ticket.status === "unknown" && !about.length ? "unread" : rowState(ticket, about) };
+    if (ticket.thread === thread) {
+      const state = rowState(ticket, about);
+      return { ticket, noun: "Ticket", state: ticket.status === "unknown" && !stuck(state) ? "unread" : state };
+    }
     const w = (ticket.workers ?? []).find((x) => x.thread === thread);
     if (!w) continue;
     const own = due.filter((c) => c.worker?.thread === thread || c.exception?.thread === thread || c.ticket === thread);
@@ -114,7 +111,7 @@ function workOf(thread: string | null, { tickets, cards }: Board): Work | null {
   return null;
 }
 
-function prOf(route: RouteView, i: NewIssueView, ticket: Ticket | undefined, { loose }: Board): TreePr | null {
+function prOf(route: RouteView, i: NewIssueView, ticket: Ticket | undefined, { loose }: SortedBoard): TreePr | null {
   const id = urlId(route.href);
   const seen = [
     ...(ticket ? [ticket, ...(ticket.workers ?? [])] : []).flatMap((w) => [w.pr, ...(w.otherPrs ?? [])]),
@@ -124,36 +121,53 @@ function prOf(route: RouteView, i: NewIssueView, ticket: Ticket | undefined, { l
   return (id && seen.map((pr) => livePr(pr)).find((pr) => urlId(pr?.url) === id)) || null;
 }
 
-function placeOf(i: NewIssueView, board: Board): SortedReport {
-  const route = sortedRoute(i);
-  const put = (place: SortedPlace, mark: MarkState, word: string, why: string | null = null): SortedReport => ({ i, place, mark, word, why, at: null, exact: true, route });
-  const lost = lostOf(i);
-  if (lost === "notFound") return put("look", "alert", "Not found", "GitHub no longer finds this issue.");
-  if (lost === "identity") return put("look", "alert", "Issue changed", "GitHub now shows another issue at this address.");
-  if (i.disposition === "closed") {
-    const close = closeOf(i);
-    const word = close.at && !close.exact ? "Seen closed" : "Closed";
-    return { ...(coversOf(i).some(isOpen) ? put("look", "need", "Work still open", "The issue is closed, but work on it is not.") : put("closed", "closed", word)), ...close };
-  }
-  if (!route) return put("covered", "wait", "Covered", i.why || null);
-  if (route.kind === "card") return put("look", "need", "Needs you", i.why || null);
-  if (route.kind === "queue") return put("covered", "wait", "Queued");
-  if (route.kind === "run") return put("covered", "wait", "Held by a flow run", i.why || route.label);
-  const work = workOf(route.thread, board);
+const put = (i: NewIssueView, route: RouteView | null, place: SortedPlace, mark: MarkState, word: string, why: string | null = null): SortedReport => ({ i, place, mark, word, why, at: null, exact: true, route });
+
+function judge(i: NewIssueView, route: RouteView, board: SortedBoard): SortedReport {
+  const as = (place: SortedPlace, mark: MarkState, word: string, why: string | null = null) => put(i, route, place, mark, word, why);
+  if (route.kind === "card") return as("look", "need", "Needs you", i.why || null);
+  if (route.kind === "queue") return as("covered", "wait", "Queued");
+  if (route.kind === "run") return as("covered", "wait", "Held by a flow run", i.why || route.label);
+  const work = workOf(route.worker ?? route.thread, board);
   if (route.kind === "pr") {
     const pr = prOf(route, i, work?.ticket, board);
     const verdict = pr ? prVerdict(pr) : "open";
     const [station, mark] = PR_KIND[verdict] ?? PR_KIND.open!;
-    if (station === "blocked") return put("look", "fail", PR_WORD[verdict] ?? "PR blocked", work?.ticket.label ?? null);
-    if (work && stuck(work.state)) return put("look", WORK_WORD[work.state][0], `${work.noun} ${WORK_WORD[work.state][1]}`, work.ticket.label);
-    return put("covered", PR_WORD[verdict] ? mark : "pr-review", PR_WORD[verdict] ?? "Open PR");
+    if (station === "blocked") return as("look", "fail", PR_WORD[verdict] ?? "PR blocked", work?.ticket.label ?? null);
+    if (work && stuck(work.state)) return as("look", WORK_WORD[work.state][0], `${work.noun} ${WORK_WORD[work.state][1]}`, work.ticket.label);
+    return as("covered", PR_WORD[verdict] ? mark : "pr-review", PR_WORD[verdict] ?? "Open PR");
   }
-  if (!work) return put("covered", "wait", route.kind === "ticket" ? "Parent ticket" : "With a worker", route.label);
-  if (stuck(work.state)) return put("look", WORK_WORD[work.state][0], `${route.kind === "ticket" ? "Ticket" : work.noun} ${WORK_WORD[work.state][1]}`, route.label);
-  if (route.kind === "ticket") return put("covered", "wait", "Parent ticket", route.label);
-  if (work.noun === "Ticket") return put("covered", "launch", "Worker starting", route.label);
+  if (!work) return as("covered", "wait", route.kind === "ticket" ? "Parent ticket" : "With a worker", route.label);
+  if (stuck(work.state)) return as("look", WORK_WORD[work.state][0], `${work.noun} ${WORK_WORD[work.state][1]}`, route.label);
+  if (route.kind === "ticket") return as("covered", "wait", "Parent ticket", route.label);
+  if (work.noun === "Ticket") return as("covered", "launch", "Worker starting", route.label);
   const [mark, word] = WORK_WORD[work.state];
-  return put("covered", mark, `Worker ${word}`, route.label);
+  return as("covered", mark, `Worker ${word}`, route.label);
+}
+
+function placeOf(i: NewIssueView, board: SortedBoard): SortedReport {
+  const lost = lostOf(i);
+  if (lost === "notFound") return put(i, null, "look", "alert", "Not found", "GitHub no longer finds this issue.");
+  if (lost === "identity") return put(i, null, "look", "alert", "Issue changed", "GitHub now shows another issue at this address.");
+  const lead = evidenceRouteOf(i);
+  const live = coversOf(i).filter(coverLive);
+  if (i.disposition === "closed") {
+    const close = closeOf(i);
+    const word = close.at && !close.exact ? "Seen closed" : "Closed";
+    return { ...(live.length ? put(i, lead, "look", "need", "Work still open", "The issue is closed, but work on it is not.") : put(i, lead, "closed", "closed", word)), ...close };
+  }
+  if (!lead) return put(i, null, "covered", "wait", "Covered", i.why || null);
+  const first = judge(i, lead, board);
+  if (first.place === "look") return first;
+  const others = live.flatMap((c) => coverRoute(i, c) ?? []).map((r) => judge(i, r, board));
+  return others.find((r) => r.place === "look") ?? first;
+}
+
+export function labelsOn(i: NewIssueView, board: SortedBoard): NewLabels {
+  const L = newLabels(i);
+  if (i.dismissed || (i.disposition !== "routed" && i.disposition !== "closed")) return L;
+  const { route } = placeOf(i, board);
+  return { ...L, route, primary: route ? "route" : lostOf(i) ? "review" : "none" };
 }
 
 export function sortedReports({ open, dismissed, ...board }: SortedInput): SortedReports {

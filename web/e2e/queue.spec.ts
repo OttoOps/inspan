@@ -1195,13 +1195,14 @@ test("shows how to begin on an empty board", async ({ page }) => {
   await expect(queue.getByRole("button", { name: "Refresh the flow queue from GitHub" })).toBeVisible();
 });
 
-test("keeps the folded queue's controls apart on a narrow screen", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 700 });
+for (const [where, width, pinned] of [["on a narrow screen", 320, null], ["in a narrow pane on a wide screen", 1280, "260px"]] as const) test(`keeps the folded queue's controls apart ${where}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 700 });
   const state = flow({ queue: [], blocked: [], skipped: [], runs: [run("r1", "active", 1)] });
   await serveQueue(page, state);
   await page.goto("#queue");
   const bar = pane(page, "flow").locator(".fq-folded-bar");
   await expect(bar.getByRole("button", { name: "1 open run" })).toBeVisible();
+  if (pinned) await pane(page, "flow").evaluate((el, w) => { el.style.width = w; }, pinned);
   Object.assign(state, { queue: [issue(1)] });
   await bar.getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
   await expect(bar.getByRole("button", { name: "Show 1 new" })).toBeVisible();
@@ -1209,8 +1210,9 @@ test("keeps the folded queue's controls apart on a narrow screen", async ({ page
   const apart = () =>
     bar.locator(".fq-folded-say, .fq-folded-meta .ni-btn, .fq-limits summary").evaluateAll((els) => {
       const at = els.filter((el) => el.getClientRects().length).map((el) => ({ name: el.textContent, r: el.getBoundingClientRect() }));
+      const edge = els[0]!.closest(".fq-folded-bar")!.getBoundingClientRect();
       return at.flatMap((a, i) => [
-        ...(a.r.right > innerWidth || a.r.left < 0 ? [`${a.name} runs off the screen`] : []),
+        ...(a.r.right > edge.right + 1 || a.r.left < edge.left - 1 || edge.right > innerWidth ? [`${a.name} runs off the bar`] : []),
         ...at.slice(i + 1).filter((b) => a.r.left < b.r.right - 1 && b.r.left < a.r.right - 1 && a.r.top < b.r.bottom - 1 && b.r.top < a.r.bottom - 1).map((b) => `${a.name} covers ${b.name}`),
       ]);
     });

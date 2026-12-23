@@ -87,6 +87,7 @@
 .st-meta > span { min-width: 0; overflow-wrap: anywhere; }
 .st-acts { min-width: 0; max-width: 44cqw; }
 .st-acts > * { max-width: 100%; }
+.st-acts .ni-route-t { display: block; overflow-wrap: anywhere; white-space: normal; }
 .st-left { color: var(--fg-2); font: 500 12px/18px var(--sans); }
 .st-more { margin: 8px 6px 0; }
 

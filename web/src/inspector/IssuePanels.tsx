@@ -13,7 +13,8 @@ import { Glyph, Mark } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
 import { age, refKey, safeUrl, shortRef } from "../panes/needs";
-import { actKey, coverOf, coverPr, coversOf, newLabels } from "../panes/newIssues";
+import { actKey, coverOf, coverPr, coversOf } from "../panes/newIssues";
+import { labelsOn } from "../panes/sortedTriage";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
 import { titleOf, type Ticket } from "../panes/tickets";
@@ -686,7 +687,7 @@ interface PreparedRelaunch {
 
 export function NewReportBody({ i, env, issueLink }: { i: NewIssueView; env: PanelEnv; issueLink: ReactNode }) {
   const gone = useContext(GoneContext);
-  const L = newLabels(i);
+  const L = labelsOn(i, { tickets: env.ctx.d.tickets, cards: env.ctx.d.attention.due, loose: env.ctx.board.loosePrs });
   const covers = coversOf(i);
   const th = safeUrl(i.threadLink);
   const who = i.threadTitle || "an unknown thread";

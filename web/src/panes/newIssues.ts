@@ -182,46 +182,64 @@ export function routeOf(i: NewIssueView): RouteView | null {
   }
 }
 
+const ENDED: ReadonlySet<string> = new Set(["merged", "closed", "ended"]);
+
+export function coverLive(c: IssueCover): boolean {
+  return c.kind === "worker" || (c.kind === "pr" && !ENDED.has(coverPr(c)?.state ?? "open"));
+}
+
+function coverPrRoute(i: NewIssueView, c: IssueCover): RouteView | null {
+  const pr = coverPr(c);
+  const href = safeUrl(pr?.url);
+  if (!pr?.number || !href) return null;
+  const label = changeRef({ url: pr.url, number: pr.number });
+  return {
+    issue: i.label,
+    kind: "pr",
+    label,
+    word: `View ${label}`,
+    said: `View ${label} for ${i.label} ${onForge(href)}`,
+    href,
+    t3: null,
+    thread: c.thread || null,
+    worker: null,
+    id: null,
+  };
+}
+
+function coverWorkRoute(i: NewIssueView, c: IssueCover): RouteView | null {
+  const t3 = safeUrl(c.link);
+  if (!c.ticketThread && !t3) return null;
+  const who = c.worker || c.ticket || "covering work";
+  return {
+    issue: i.label,
+    kind: c.ticketThread ? "ticket" : "worker",
+    label: c.ticket || who,
+    word: "Follow work",
+    said: c.ticketThread ? `Follow ${i.label} under ticket ${c.ticket || who}` : `Follow ${i.label} in worker ${who}`,
+    href: null,
+    t3,
+    thread: c.ticketThread || c.thread || null,
+    worker: c.ticketThread ? c.thread || c.worker || null : null,
+    id: null,
+  };
+}
+
+export function coverRoute(i: NewIssueView, c: IssueCover): RouteView | null {
+  return coverPrRoute(i, c) ?? coverWorkRoute(i, c);
+}
+
 export function evidenceRouteOf(i: NewIssueView): RouteView | null {
   if (i.dismissed || i.disposition === "dismissed") return null;
   const routed = routeOf(i);
   if (routed) return routed;
-  const covers = coversOf(i);
-  for (const c of covers) {
-    const pr = coverPr(c);
-    const href = safeUrl(pr?.url);
-    if (pr?.number && href) {
-      const label = changeRef({ url: pr.url, number: pr.number });
-      return {
-        issue: i.label,
-        kind: "pr",
-        label,
-        word: `View ${label}`,
-        said: `View ${label} for ${i.label} ${onForge(href)}`,
-        href,
-        t3: null,
-        thread: c.thread || null,
-        worker: null,
-        id: null,
-      };
-    }
-  }
-  for (const c of covers) {
-    const t3 = safeUrl(c.link);
-    if (c.ticketThread || t3) {
-      const who = c.worker || c.ticket || "covering work";
-      return {
-        issue: i.label,
-        kind: c.ticketThread ? "ticket" : "worker",
-        label: c.ticket || who,
-        word: "Follow work",
-        said: c.ticketThread ? `Follow ${i.label} under ticket ${c.ticket || who}` : `Follow ${i.label} in worker ${who}`,
-        href: null,
-        t3,
-        thread: c.ticketThread || c.thread || null,
-        worker: c.ticketThread ? c.thread || c.worker || null : null,
-        id: null,
-      };
+  const all = coversOf(i);
+  const live = i.disposition === "closed" ? all.filter(coverLive) : [];
+  const covers = live.length ? live : all;
+  for (const to of [coverPrRoute, coverWorkRoute]) {
+    for (const c of covers) {
+      const route = to(i, c);
+      if (route) return route;
     }
   }
   return null;
