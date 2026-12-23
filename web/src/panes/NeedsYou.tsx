@@ -8,6 +8,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { RunCard } from "../api/generated/RunCard";
 import type { RunTarget } from "../api/generated/RunTarget";
 import { UndoCountdown } from "../layout/UndoCountdown";
+import { usePaneMemory } from "./memory";
 import { DEFAULT_UNDO_SECS } from "../api/undo";
 import { dockSpan, offDock, watchClips } from "../layout/dock";
 import { Icon, type IconName } from "../layout/icons";
@@ -2161,10 +2162,12 @@ export function NeedsYou() {
   };
   const [menuOn, menu, menuUp] = useRowMenu("article.nc", build);
   const [cardMenus, setCardMenus] = useState(0);
-  const [whole, setWhole] = useState(false);
+  const phoneList = usePaneMemory("phone:needs:whole", false);
+  const localList = useState(false);
+  const [whole, setWhole] = phone ? phoneList : localList;
   useLayoutEffect(() => {
     if (glance === "phone") setWhole(false);
-  }, [glance]);
+  }, [glance, setWhole]);
   const listId = useId();
   const allBtn = useRef<HTMLButtonElement>(null);
   const fewer = useRef(false);
