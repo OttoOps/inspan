@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
@@ -6,12 +6,14 @@ import { TaskTitle } from "../layout/TaskTitle";
 import { hmAt } from "../shell/time";
 import type { Since } from "./digest";
 import type { HourLane, LaneItem, LaneKind } from "./lanes";
+import { useInUse } from "./liveEdge";
 import { Mark } from "./Mark";
 import { age } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import type { ActivityStoryModel } from "./story";
 
 const LISTED = 8;
+const TOUCHING = 7;
 const LANE_W = 640;
 const LANE_H = 24;
 const MID = LANE_H / 2;
@@ -29,11 +31,27 @@ const TICKS = [
 ] as const;
 
 const OPEN: Partial<Record<LaneKind, string>> = { fail: "still broken", need: "still waiting" };
+const GONE: Record<LaneKind, string> = { fail: "no longer broken", need: "no longer waiting", done: "older now", start: "older now" };
 
-function useWidth(ref: RefObject<HTMLElement | null>): number {
+interface Spot {
+  x: number;
+  items: LaneItem[];
+}
+
+function spotsOf(items: readonly LaneItem[], xOf: (at: number) => number): Spot[] {
+  const out: Spot[] = [];
+  for (const it of [...items].sort((a, b) => a.at - b.at)) {
+    const x = xOf(it.at);
+    const last = out[out.length - 1];
+    if (last && x - last.x < TOUCHING) last.items.push(it);
+    else out.push({ x, items: [it] });
+  }
+  return out;
+}
+
+function useWidth(): [number, (el: HTMLElement | null) => (() => void) | undefined] {
   const [w, setW] = useState(LANE_W);
-  useEffect(() => {
-    const el = ref.current;
+  const ref = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     const read = () => {
       const next = Math.round(el.getBoundingClientRect().width);
@@ -44,8 +62,8 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref]);
-  return w;
+  }, []);
+  return [w, ref];
 }
 
 function sinceText(since: Since, now: number): string {
@@ -88,14 +106,27 @@ interface ListProps {
 function LaneList({ lane, onRow, onAsk }: ListProps) {
   const box = useRef<HTMLDivElement>(null);
   const exit = useExit(box);
-  const rest = lane.items.length - LISTED;
+  const [all, setAll] = useState(false);
+  const inUse = useInUse(() => box.current);
+  const held = useRef(lane.items);
+  if (!inUse) held.current = lane.items;
+  const live = new Map(lane.items.map((it) => [it.id, it]));
+  const shown = held.current.slice(0, all ? undefined : LISTED);
+  const rest = held.current.length - shown.length;
+  const late = lane.items.filter((it) => !held.current.some((h) => h.id === it.id)).length;
   return (
     <div ref={box} className="hl-list" data-kind={lane.kind} {...exit}>
       <ul aria-label={lane.label}>
-        {lane.items.slice(0, LISTED).map((it) => (
-          <li key={it.id}>
+        {shown.map((was) => ({ it: live.get(was.id) ?? was, gone: !live.has(was.id) })).map(({ it, gone }) => (
+          <li key={it.id} data-gone={gone ? "" : undefined}>
             <span className="hl-list-t">
-              <TaskTitle text={it.title || it.ref} />
+              {!it.title && it.href ? (
+                <ThreadLink href={it.href} label={`Open ${it.ref}`}>
+                  {it.ref}
+                </ThreadLink>
+              ) : (
+                <TaskTitle text={it.title || it.ref} />
+              )}
             </span>
             <span className="hl-list-m">
               {it.ref && it.title ? (
@@ -107,10 +138,10 @@ function LaneList({ lane, onRow, onAsk }: ListProps) {
                   <span className="hl-list-r">{it.ref}</span>
                 )
               ) : null}
-              <span>{it.said}</span>
+              <span>{gone ? GONE[lane.kind] : it.said}</span>
             </span>
             {it.card ? (
-              <button type="button" className="hl-go" aria-label={`Answer ${it.ref || it.title}`} onClick={(e) => onAsk(it.card!, e.currentTarget)}>
+              <button type="button" className="hl-go" aria-label={`Answer ${it.ref || it.title}`} aria-disabled={gone || undefined} onClick={(e) => (gone ? undefined : onAsk(it.card!, e.currentTarget))}>
                 Answer
               </button>
             ) : it.row ? (
@@ -120,8 +151,14 @@ function LaneList({ lane, onRow, onAsk }: ListProps) {
             ) : null}
           </li>
         ))}
-        {rest > 0 ? <li className="hl-rest">{`and ${rest} more`}</li> : null}
+        {shown.length ? null : <li>None now.</li>}
       </ul>
+      {rest > 0 ? (
+        <button type="button" className="hl-go hl-all" onClick={() => setAll(true)}>
+          {`Show ${rest} more`}
+        </button>
+      ) : null}
+      {late ? <p>{`${late} more since you opened this`}</p> : null}
     </div>
   );
 }
@@ -132,6 +169,8 @@ export interface HourLanesProps {
   now: number;
   full: boolean;
   sound: boolean;
+  steady: boolean;
+  sig: string;
   activeTicket: string | null;
   onScrub: (ticket: string | null) => void;
   onRow: (key: string) => void;
@@ -140,20 +179,27 @@ export interface HourLanesProps {
   onSettle: () => void;
 }
 
-export function HourLanes({ story, since, now, full, sound, activeTicket, onScrub, onRow, onAsk, toSettle, onSettle }: HourLanesProps) {
+export function HourLanes({ story, since, now, full, sound, steady, sig, activeTicket, onScrub, onRow, onAsk, toSettle, onSettle }: HourLanesProps) {
   const [open, setOpen] = useState<LaneKind | null>(null);
   const [aim, setAim] = useState<string | null>(null);
-  const axis = useRef<HTMLDivElement>(null);
-  const width = useWidth(axis);
-  const lanes = story.lanes.filter((l) => l.items.length);
+  const [width, axis] = useWidth();
+  const drawn = useRef<ReadonlySet<LaneKind>>(new Set());
+  const busy = steady && drawn.current.size > 0;
+  if (!busy) drawn.current = new Set(story.lanes.filter((l) => l.items.length || l.kind === open).map((l) => l.kind));
+  const lanes = story.lanes.filter((l) => drawn.current.has(l.kind));
+  const waiting = story.lanes.filter((l) => l.items.length && !drawn.current.has(l.kind));
   const items = lanes.flatMap((l) => l.items);
-  const known = useRef<ReadonlySet<string> | null>(null);
-  const before = known.current;
+  const known = useRef<{ sig: string; ids: ReadonlySet<string> } | null>(null);
+  const before = known.current?.sig === sig ? known.current.ids : null;
   useEffect(() => {
-    known.current = new Set(items.map((it) => it.id));
+    known.current = { sig, ids: new Set(items.map((it) => it.id)) };
   });
+  const emptied = !steady && open !== null && !story.lanes.some((l) => l.kind === open && l.items.length);
+  useEffect(() => {
+    if (emptied) setOpen(null);
+  }, [emptied]);
 
-  const older = items.some((it) => it.at < story.windowStart);
+  const older = items.some((it) => (it.from ?? it.at) < story.windowStart);
   const start = older ? OLDER_START : EDGE;
   const end = Math.max(start + 60, width - EDGE);
   const xOf = (at: number) => (at < story.windowStart ? OLDER_X : start + Math.min(1, (at - story.windowStart) / (story.windowEnd - story.windowStart)) * (end - start));
@@ -161,10 +207,12 @@ export function HourLanes({ story, since, now, full, sound, activeTicket, onScru
 
   const aimed = lanes.flatMap((l) => l.items.map((it) => ({ it, lane: l }))).find((x) => x.it.id === aim) ?? null;
   const ticket = aimed ? aimed.it.ticket : activeTicket;
+  const isLit = (it: LaneItem) => it.id === aim || (ticket !== null && it.ticket === ticket);
   const point = (it: LaneItem | null) => {
     setAim(it?.id ?? null);
     onScrub(it?.ticket ?? null);
   };
+  const beside = aimed ? (spotsOf(aimed.lane.items, xOf).find((s) => s.items.includes(aimed.it))?.items.length ?? 1) - 1 : 0;
   const shown = lanes.find((l) => l.kind === open) ?? null;
   const flip = (kind: LaneKind) => setOpen((was) => (was === kind ? null : kind));
   const go = (it: LaneItem, lane: HourLane, from: HTMLElement | null) => {
@@ -207,6 +255,12 @@ export function HourLanes({ story, since, now, full, sound, activeTicket, onScru
             {full && story.changed ? story.headline.replace(/^\d+/, "$&+") : story.headline}
           </span>
         )}
+        {waiting.map((l) => (
+          <span key={l.kind} className="hl-late" data-kind={l.kind}>
+            <Key kind={l.kind} />
+            {`${l.label} ${l.items.length}`}
+          </span>
+        ))}
         {toSettle ? (
           <button type="button" className="hl-settle" onClick={onSettle}>
             <span className="num">{toSettle}</span> to settle
@@ -236,7 +290,7 @@ export function HourLanes({ story, since, now, full, sound, activeTicket, onScru
                   className="hl-name"
                   aria-expanded={open === lane.kind}
                   aria-label={`${lane.label}, ${lane.atLeast ? "at least " : ""}${lane.items.length}`}
-                  title={lane.atLeast ? "The board's record does not cover the whole time" : state ? `Each line runs from when it started to now: ${state}` : undefined}
+                  title={lane.atLeast ? "The board's record does not cover the whole time" : state ? `Each line runs from when it began to now: ${state}` : undefined}
                   onClick={() => flip(lane.kind)}
                 >
                   <Key kind={lane.kind} />
@@ -259,22 +313,33 @@ export function HourLanes({ story, since, now, full, sound, activeTicket, onScru
                     ))}
                     <line className="hl-rail" x1={start} x2={end} y1={MID} y2={MID} />
                     {visit !== null ? <line className="hl-visit" x1={visit} x2={visit} y1={0} y2={LANE_H} /> : null}
-                    {state ? lane.items.map((it) => <line key={it.id} className="hl-wait" data-lit={it.id === aim || (ticket && it.ticket === ticket) ? "" : undefined} x1={xOf(it.at)} x2={end} y1={MID} y2={MID} />) : null}
-                    {lane.items.map((it) => {
-                      const lit = it.id === aim || (ticket !== null && it.ticket === ticket);
+                    {lane.items.map((it) =>
+                      it.from === null ? null : <line key={it.id} className="hl-wait" data-lit={isLit(it) ? "" : undefined} x1={xOf(it.from)} x2={end} y1={MID} y2={MID} />,
+                    )}
+                    {lane.items.map((it) =>
+                      it.from === null || it.from >= it.at ? null : <line key={it.id} className="hl-from" x1={xOf(it.from)} x2={xOf(it.from)} y1={MID - 5} y2={MID + 5} />,
+                    )}
+                    {spotsOf(lane.items, xOf).map(({ x, items: here }) => {
+                      const it = here.find(isLit) ?? here[0]!;
+                      const lit = isLit(it);
                       return (
                         <g
-                          key={it.id}
+                          key={here[0]!.id}
                           className="hl-mark"
                           data-lit={lit ? "" : undefined}
                           data-dim={(ticket !== null || aim !== null) && !lit ? "" : undefined}
-                          data-new={before && !before.has(it.id) ? "" : undefined}
+                          data-new={before && here.some((h) => !before.has(h.id)) ? "" : undefined}
                           onMouseEnter={() => point(it)}
                           onMouseLeave={() => point(null)}
-                          onClick={(e) => go(it, lane, e.currentTarget.closest<HTMLElement>(".hl-track"))}
+                          onClick={(e) => (here.length > 1 ? setOpen(lane.kind) : go(it, lane, e.currentTarget.closest<HTMLElement>(".hl-track")))}
                         >
-                          <circle className="hl-hit" cx={xOf(it.at)} cy={MID} r={9} />
-                          <Shape x={xOf(it.at)} y={MID} kind={lane.kind} size={lit ? 1.25 : 1} />
+                          <circle className="hl-hit" cx={x} cy={MID} r={9} />
+                          <Shape x={x} y={MID} kind={lane.kind} size={lit ? 1.25 : 1} />
+                          {here.length > 1 ? (
+                            <text className="hl-many" x={x} y={MID - 6} textAnchor="middle">
+                              {here.length}
+                            </text>
+                          ) : null}
                         </g>
                       );
                     })}
@@ -315,6 +380,7 @@ export function HourLanes({ story, since, now, full, sound, activeTicket, onScru
                   <span className="hl-aim-t">{aimed.it.title || aimed.it.ref}</span>
                   {aimed.it.title && aimed.it.ref ? <span className="hl-aim-r">{aimed.it.ref}</span> : null}
                   <span className="hl-aim-s">{aimed.it.said}</span>
+                  {beside ? <span className="hl-aim-s">{`+${beside} at the same time`}</span> : null}
                 </>
               ) : null}
             </p>

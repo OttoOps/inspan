@@ -277,13 +277,12 @@ test.describe("the last hour in lanes", () => {
       await expect(lane(page, name).locator(".hl-wait")).toHaveCount(trails);
     }
     await expect(pane(page, "activity").getByText("Nothing failing now")).toHaveCount(0);
-    const x = async (name: string, i: number) => {
-      const b = (await lane(page, name).locator(".hl-mark .hl-shape").nth(i).boundingBox())!;
+    const x = async (name: string, i: number, part = ".hl-mark .hl-shape") => {
+      const b = (await lane(page, name).locator(part).nth(i).boundingBox())!;
       return b.x + b.width / 2;
     };
-    expect(await x("Merged, 2", 1)).toBeLessThan(await x("Broken, 1", 0));
-    expect(await x("Broken, 1", 0)).toBeLessThan(await x("Merged, 2", 0));
-    expect(await x("Merged, 2", 0)).toBeLessThan(await x("Waiting, 1", 0));
+    const order = [await x("Merged, 2", 0), await x("Broken, 1", 0, ".hl-from"), await x("Merged, 2", 1), await x("Broken, 1", 0), await x("Waiting, 1", 0)];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 
@@ -321,13 +320,55 @@ test.describe("the last hour in lanes", () => {
     await expect(page.locator('[data-card="merge"]')).toBeFocused();
   });
 
+  for (const [w, h] of [
+    [1080, 600],
+    [768, 1024],
+    [641, 700],
+  ] as const) {
+    test(`keeps the feed in reach under a long open list at ${w} by ${h}`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "sets its own window size");
+      await page.setViewportSize({ width: w, height: h });
+      const many = Array.from({ length: 40 }, (_, i) => ev(`m${100 - i}`, `widgets#${20 + i}`, 20 + i, `step ${i} done`, i + 1));
+      await openHour(page, { feed: many, cards: gateCards(12, 0).map((c, i) => ({ ...c, at: ago(i + 1) })) });
+      const feed = pane(page, "activity");
+      await feed.getByRole("button", { name: "Waiting, 12" }).click();
+      await feed.getByRole("button", { name: "Show 4 more" }).click();
+      await feed.getByRole("list", { name: "Waiting" }).getByRole("button").last().scrollIntoViewIfNeeded();
+      await expect(feed.getByRole("list", { name: "Waiting" }).getByRole("button").last()).toBeInViewport({ ratio: 1 });
+      const last = feed.locator(".af-row").last();
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      expect((await feed.locator(".af-list").boundingBox())!.height).toBeGreaterThanOrEqual(96);
+    });
+  }
+
+  test("does not move an Answer button from under the pointer when another ask arrives", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the phone has no hover");
+    const first = busy();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await openActivity(page);
+    const feed = pane(page, "activity");
+    await feed.getByRole("button", { name: "Waiting, 1" }).click();
+    const answer = feed.getByRole("button", { name: /^Answer widgets#20/ });
+    await answer.hover();
+    const at = (await answer.boundingBox())!;
+    const next = { ...(first.cards as Record<string, unknown>[])[1], id: "newer", ticket: "th-21", label: "widgets#21", at: ago(0) };
+    await emit(busy({ cards: [...first.cards, next] }));
+    await expect(feed.getByRole("button", { name: "Waiting, 2" })).toBeVisible();
+    await expect(feed.getByText("1 more since you opened this")).toBeVisible();
+    expect(await answer.boundingBox()).toEqual(at);
+    await answer.click();
+    await expect(page.locator('[data-card="merge"]')).toBeFocused();
+  });
+
   test("names a mark on hover and from the arrow keys without moving the page", async ({ page, isMobile }) => {
     test.skip(isMobile, "a phone opens the lane's list instead");
     await openHour(page);
     const feed = pane(page, "activity");
     const top = async () => (await feed.locator(".af-row").first().boundingBox())!.y;
     const at = await top();
-    await lane(page, "Merged, 2").locator(".hl-mark").first().hover();
+    await lane(page, "Merged, 2").locator(".hl-mark").last().hover();
     await expect(feed.locator(".hl-aim")).toContainText("Wire export");
     expect(await top()).toBe(at);
     await page.mouse.move(0, 0);

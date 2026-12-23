@@ -7,6 +7,7 @@ import { FilterProvider } from "../filter/FilterProvider";
 import { boardState } from "../test/fixtures";
 import { minsAgo, mountPane, NOW, pr, ticket } from "../test/tickets";
 import { Activity, useActivitySummary } from "./Activity";
+import { Finished } from "./Finished";
 import type { FeedEntry } from "./activity";
 
 function Summary() {
@@ -284,6 +285,41 @@ describe("Activity pane", () => {
     expect(document.querySelector(".hl-aim")).toHaveTextContent("widgets#81");
     fireEvent.keyDown(laneTrack, { key: "Escape" });
     expect(document.querySelector(".hl-aim")).toBeEmptyDOMElement();
+  });
+
+  it("brings the finished tickets into view from the count to settle, whichever tab was open", async () => {
+    window.history.replaceState(null, "", "#activity-settled");
+    const { user } = await mountPane(
+      <>
+        <Activity />
+        <section className="pane" data-pane="finished">
+          <Finished />
+        </section>
+      </>,
+      boardState({ tree: [ticket(12, { done: true }), ticket(9)], feed: BASE as unknown as JsonValue[] }),
+    );
+    const done = screen.getByRole("tab", { name: /^Done/ });
+    expect(done).toHaveAttribute("aria-selected", "false");
+    await user.click(screen.getByRole("button", { name: "1 to settle" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(50)));
+    expect(done).toHaveAttribute("aria-selected", "true");
+    expect(done).toHaveFocus();
+    window.history.replaceState(null, "", "#activity");
+  });
+
+  it("marks the count as a minimum only when the whole feed is new", async () => {
+    const many = (mins: (i: number) => number) => feed(...Array.from({ length: 50 }, (_, i) => ev(`m${i}`, `widgets#${i}`, `th-${i}`, `Step ${i}`, mins(i))));
+    const { emit } = await mount(many((i) => i));
+    expect(document.querySelector(".hl-sub")).toHaveTextContent("50+ tickets changed");
+    await emit(many((i) => (i < 2 ? i : 60 + i)));
+    expect(document.querySelector(".hl-sub")).toHaveTextContent(/^2 tickets changed$/);
+  });
+
+  it("does not call the hour quiet above lanes that have marks in them", async () => {
+    await mount(boardState({ tree: [ticket(12), ticket(9, { status: "failed" })], feed: [] }));
+    expect(screen.getByRole("button", { name: "Broken, 1" })).toBeInTheDocument();
+    expect(screen.getByText("No updates in the feed.")).toBeInTheDocument();
+    expect(screen.queryByText("Quiet across the last hour.")).toBeNull();
   });
 
   it("shows the ticket title for a board move note when the ticket is on the board", async () => {

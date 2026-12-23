@@ -19,12 +19,13 @@ import { lastAt, prChip, type PrChip } from "./issues";
 import { Mark } from "./Mark";
 import { Markdown } from "./Markdown";
 import { mdBlocks } from "./markdown";
-import { GONE_MS, useLiveEdge } from "./liveEdge";
+import { GONE_MS, useInUse, useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
 import { ctlItem, linkItem, openChange } from "./rowItems";
 import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
+import { samePr } from "./lanes";
 import { mergeNote, type MergeNote } from "./story";
 import { titleOf, type Ticket } from "./tickets";
 import { CalmPlate, useClearFilterAction } from "./Calm";
@@ -341,12 +342,14 @@ function useFinished(q: string) {
   const settledTotal = board ? board.settled.tickets.length + board.settled.asks.length : 0;
   const mergeDetails = useMemo(() => {
     const map = new Map<string, MergeNote>();
+    const by = new Map(allDone.map((t) => [t.thread, t]));
     for (const f of feedOf(board)) {
-      const note = f.ticket ? mergeNote(f) : null;
-      if (f.ticket && note?.commit && !map.has(f.ticket)) map.set(f.ticket, note);
+      const t = f.ticket && !map.has(f.ticket) ? by.get(f.ticket) : undefined;
+      const note = t ? mergeNote(f.repo ? f : { ...f, repo: t.repo }) : null;
+      if (f.ticket && t?.pr && note?.commit && samePr(note.pr, `${t.pr.repository ?? t.repo ?? ""}#${t.pr.number}`)) map.set(f.ticket, note);
     }
     return map;
-  }, [board]);
+  }, [board, allDone]);
   return { board, filter, allDone, done, settled, settledTotal, mergeDetails };
 }
 
@@ -619,8 +622,13 @@ export function Finished() {
   const virgin = isBoardVirgin(board, flowData);
   const searching = q.trim() !== "";
   const hasAny = allDone.length > 0 || settledTotal > 0 || searching || canSettleAll(board);
-  const findable = finding || searching || allDone.length + (board?.counts.settled || settledTotal) > FEW_FINISHED;
-  const doneEmpty = allDone.length ? `No finished tickets match ${searching ? "the search." : "the filter."}` : "Nothing to settle.";
+  const many = allDone.length + (board?.counts.settled || settledTotal) > FEW_FINISHED;
+  const inUse = useInUse(() => pane.current);
+  const heldMany = useRef(many);
+  if (!inUse) heldMany.current = many;
+  const findable = finding || searching || heldMany.current;
+  const asks = closedAskCount(board);
+  const doneEmpty = !allDone.length && asks ? `${asks} ${asks === 1 ? "question" : "questions"} to settle.` : allDone.length ? `No finished tickets match ${searching ? "the search." : "the filter."}` : "Nothing to settle.";
   const settledEmpty = settledTotal ? "Nothing matches the filter." : "Nothing settled yet.";
 
   return (
@@ -713,7 +721,7 @@ export function Finished() {
                 </div>
               ) : (
                 <div className="fin-quiet-line">
-                  <Mark state="done" word="caught up" />
+                  {asks ? null : <Mark state="done" word="caught up" />}
                   <span className="fin-quiet-txt">
                     <span>{doneEmpty}</span>
                     {board.openTickets > 0 ? ` ${board.openTickets} open ${board.openTickets === 1 ? "ticket" : "tickets"} in progress.` : null}

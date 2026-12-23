@@ -7,26 +7,27 @@ import { Icon } from "../layout/icons";
 import { useGlide } from "../layout/glide";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
+import { still } from "../layout/spring";
 import type { PaneSummary } from "../layout/registry";
 import { Ago, ShortName, TaskTitle } from "../layout/TaskTitle";
 import { useBoard } from "../store/react";
 import { activityLabel, doneTickets, eventLine, eventVerb, feedHead, feedKey, feedOf, holdFeed, movedNote, pool, updatePreview, whoOf, type FeedEntry, type FeedGroup } from "./activity";
 import { AskLink, askTone, useAskJump } from "./AskLink";
 import { useAttention } from "./attention";
-import { digest, feedTime, isFresh, isRoutine, movedSince, routineText, sinceOf } from "./digest";
+import { digest, feedTime, isFresh, isRoutine, routineText, sinceOf } from "./digest";
 import { useFeedVisit } from "./feedVisit";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector } from "./inspect";
-import { useLiveEdge } from "./liveEdge";
+import { useFinishedTab } from "./Finished";
+import { useInUse, useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
 import { Mark } from "./Mark";
 import { useMovement } from "./movement";
 import { RefText, RefTime } from "./RefChip";
 import { age, plain } from "./needs";
 import { useSense } from "./sense";
-import { ticketRef, refIndex } from "./refs";
-import { buildActivityStory, markToTone, ticketForFeed, transitionText, type GapNote, type StoryRowMeta } from "./story";
-import { ticketsOf, type Ticket } from "./tickets";
+import { buildActivityStory, ticketForFeed, transitionText, type GapNote, type StoryRowMeta } from "./story";
+import { hasFailed, ticketsOf, type Ticket } from "./tickets";
 import { HourLanes } from "./HourLanes";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { CalmPlate, useClearFilterAction } from "./Calm";
@@ -142,7 +143,7 @@ function Row({ g, meta, tickets, now, open, onFlip, arrive, fresh, latest, lit, 
   const from = g.rows.every((r) => r.label === f.label) ? sub || ticket : ticket;
   const history = `${open ? "Hide" : "Show"} ${n} earlier from ${from}`;
   const move = movedNote(f);
-  const t = ticketForFeed(f, tickets, move?.item);
+  const t = ticketForFeed(f, tickets);
   const thread = g.ticket ?? t?.thread ?? null;
   const title = meta.title;
   const broken = meta.tone === "fail";
@@ -314,15 +315,12 @@ export function Activity() {
     base.current = null;
   });
   const since = useMemo(() => sinceOf(look, now), [look, now]);
-  const moves = useMemo(() => movedSince(movement, since), [movement, since]);
   const failing = useMemo(() => {
-    if (!board) return [];
-    const ix = refIndex(board);
-    return ticketsOf(board.tree).filter((t) => !t.done && filter.ticket(t) && markToTone(ticketRef(ix, t).mk) === "fail");
+    return board ? ticketsOf(board.tree).filter((t) => filter.ticket(t) && hasFailed(t)) : [];
   }, [board, filter]);
   const story = useMemo(
-    () => buildActivityStory({ board, flow: flowData, groups: visible, allFeed: feed, tickets, failing, requests, due: filteredDue, asleep, movement, moves, links, since, now }),
-    [board, flowData, visible, feed, tickets, failing, requests, filteredDue, asleep, movement, moves, links, since, now],
+    () => buildActivityStory({ board, flow: flowData, groups: visible, allFeed: feed, tickets, failing, requests, due: filteredDue, asleep, movement, links, since, now }),
+    [board, flowData, visible, feed, tickets, failing, requests, filteredDue, asleep, movement, links, since, now],
   );
 
   const known = seen.current;
@@ -332,6 +330,7 @@ export function Activity() {
   });
 
   const pane = useRef<HTMLDivElement>(null);
+  const steady = useInUse(() => pane.current);
   useGlide({ root: pane, rows: ".af-list > [data-key]", signature: `${visible.map((g) => g.key).join("\n")}|${opened.join()}`, cue: ".af-mk .mark", paused: !known || !edge.live, push: opened });
 
   const openSet = useMemo(() => new Set(opened), [opened]);
@@ -357,11 +356,20 @@ export function Activity() {
   const toRow = useCallback((groupKey: string) => {
     const el = edge.el()?.querySelector<HTMLElement>(`.af-row[data-key="${CSS.escape(groupKey)}"]`);
     if (!el) return;
-    el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    el.scrollIntoView?.({ block: "nearest", behavior: still() ? "auto" : "smooth" });
     focusStop(el);
   }, [edge]);
 
-  const toFinished = useCallback(() => reveal("finished"), [reveal]);
+  const [, setFinishedTab] = useFinishedTab();
+  const toFinished = useCallback(() => {
+    setFinishedTab("done");
+    reveal("finished");
+    requestAnimationFrame(() => {
+      const tab = document.querySelector<HTMLElement>('[data-pane="finished"] [data-tab="done"][role="tab"]');
+      tab?.closest(".pane")?.scrollIntoView?.({ block: "start", behavior: still() ? "auto" : "smooth" });
+      tab?.focus({ preventScroll: true });
+    });
+  }, [reveal, setFinishedTab]);
 
   useLayoutEffect(() => {
     if (!landFirst.current) return;
@@ -384,8 +392,10 @@ export function Activity() {
           story={story}
           since={since}
           now={now}
-          full={all.length >= FEED_CAP}
+          full={all.length >= FEED_CAP && visible.every((g) => isFresh(g, since))}
+          sig={filter.sig}
           sound={story.sound && !offline && !filter.on}
+          steady={steady}
           activeTicket={scrubTicket ?? hoveredTicket}
           onScrub={setScrubTicket}
           onRow={toRow}
@@ -489,11 +499,11 @@ export function Activity() {
           kind="clear"
           size="compact"
           className="af-empty"
-          title="Quiet across the last hour."
+          title={story.lanes.some((l) => l.items.length) ? "No updates in the feed." : "Quiet across the last hour."}
           detail={
             board.capacity?.activeRunningWorkers
               ? `${board.capacity.activeRunningWorkers} running now. Updates appear as workers report.`
-              : "No updates in the feed."
+              : undefined
           }
           action={board.openTickets > 0 ? { label: "Open Dispatch", onClick: () => reveal("issues") } : null}
         />

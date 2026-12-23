@@ -147,6 +147,8 @@ export function workerState(w: TreeWorker, cards: readonly PlacedCard[]): Ticket
   return s;
 }
 
+export const hasFailed = (t: Ticket): boolean => ticketState(t, []) === "fail";
+
 const LIVE = ["run", "launch", "wait"] as const;
 
 export function ticketState(t: Ticket, cards: readonly PlacedCard[]): TicketState {

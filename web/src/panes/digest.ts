@@ -1,10 +1,10 @@
-import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import { feedGroups, feedKey, type FeedEntry, type FeedGroup } from "./activity";
-import { listsAll, type Movement } from "./movement";
 
 const HOUR = 3_600_000;
 const BRANCH_LAUNCH = /^Launched .+? on branch\b/;
 const POOL_LAUNCH = /^.+? launched on \S+(?: \(|$)/;
+const PUSH = /(\S+ branch \S+) at /;
+const PUSHED = /^(?:GitHub push confirmed|The branch already pointed)\b/;
 const ROUTINE = [/^GitHub push (?:in progress|confirmed)\b/, BRANCH_LAUNCH, POOL_LAUNCH];
 
 export const isRoutine = (f: FeedEntry): boolean => f.label === "board" && !f.ticket && ROUTINE.some((r) => r.test(f.head ?? ""));
@@ -41,20 +41,6 @@ export function routineText(rows: readonly FeedEntry[]): string {
   return [...count(pushes, "push", "pushes"), ...count(launches, "launch", "launches")].join(", ");
 }
 
-export interface Moves {
-  merges: HistoryEvent[];
-  starts: HistoryEvent[];
-  span: string;
-}
+export const pushOf = (f: FeedEntry): string | null => (f.label === "board" && !f.ticket ? (PUSH.exec(f.head ?? "")?.[1] ?? null) : null);
 
-export function movedSince(m: Movement | null, since: Since): Moves | null {
-  if (!m || m.state === "unknown" || !listsAll(m) || !m.asOf) return null;
-  const whole = since.at !== null && since.from >= m.from;
-  const events = whole ? m.events.filter((e) => Date.parse(e.observedAt) > since.from) : m.events;
-  const mins = Math.round((m.asOf - m.from) / 60_000);
-  return {
-    merges: events.filter((e) => e.kind === "merge"),
-    starts: events.filter((e) => e.kind === "start"),
-    span: whole || (since.at === null && mins === 60) ? "" : mins === 60 ? " in the last hour" : ` in the last ${mins}m`,
-  };
-}
+export const pushLanded = (f: FeedEntry): boolean => !!pushOf(f) && PUSHED.test(f.head ?? "");
