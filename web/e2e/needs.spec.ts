@@ -1294,7 +1294,14 @@ test.describe("container reflow", () => {
     await check();
   });
 
-  test("keeps a row's tools level and in view while one card's question thread arrives, opens and leaves", async ({ page }) => {
+  async function expectLevel(pair: Locator[], part: string) {
+    await expect.poll(async () => {
+      const [a, b] = await Promise.all(pair.map((tile) => tile.locator(part).boundingBox()));
+      return a && b ? Math.abs(a.y - b.y) : Infinity;
+    }).toBeLessThanOrEqual(1);
+  }
+
+  test("keeps Up next visible and tools level while one card's question thread arrives, opens and leaves", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await pinFonts(page);
     const cards = gateCards(6).map((c) => ({ ...c, label: `${c.label}: Confirm the release` }));
@@ -1302,19 +1309,19 @@ test.describe("container reflow", () => {
     await serveBoard(page, state);
     const push = await liveStream(page, state);
     await page.goto("./");
+    const needs = pane(page, "needs");
+    const next = needs.getByRole("group", { name: "Up next" });
     const pair = [card(page, "c0"), card(page, "c1")];
     for (const tile of pair) await expect(tile).toBeVisible();
-    const apart = async (part: string) => {
-      const [a, b] = await Promise.all(pair.map(async (tile) => (await tile.locator(part).boundingBox())!));
-      return Math.abs(a!.y - b!.y);
-    };
     const gap = () => card(page, "c1").evaluate((el) => el.getBoundingClientRect().bottom - el.querySelector(".nc-quick")!.getBoundingClientRect().bottom);
     const level = async () => {
-      await expect.poll(() => apart(".nc-top")).toBeLessThanOrEqual(1);
-      await expect.poll(() => apart(".nc-quick")).toBeLessThanOrEqual(1);
+      await expectLevel(pair, ".nc-top");
+      await expectLevel(pair, ".nc-quick");
       for (const tile of pair) await expect(tile.locator(".nc-quick")).toBeInViewport({ ratio: 1 });
+      await expect(next).toBeInViewport({ ratio: 1 });
     };
     await level();
+    await needs.locator(".pane-body").evaluate((el) => { el.style.maxHeight = `${el.clientHeight}px`; });
     const bare = await gap();
     const text = "The canary is still collecting boot logs on the new head, so leave it running. ".repeat(3).trim();
     const ask = { id: "a1", text: "What does the boot log check prove?", at: "2026-12-01T10:20:00Z", atLocal: "" };
@@ -1335,6 +1342,25 @@ test.describe("container reflow", () => {
     await expect(summary).toHaveCount(0, { timeout: 10000 });
     await expect.poll(gap).toBeLessThanOrEqual(bare + 1);
     await level();
+  });
+
+  test("keeps neighboring tools level above a reply clarification", async ({ page }) => {
+    const state = { ...boardState(gateCards(2)), service: { undoSecs: 1 } };
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    const clarify = { kind: "unclear", prompt: "Is this an answer or a question?", suggest: "hold", discuss: true, check: "k1" };
+    await page.route("**/api/cards/c0/answer", (route) => route.fulfill({ json: { card: "c0", clarify } }));
+    await page.goto("./");
+    const first = card(page, "c0");
+    await first.getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).click();
+    const box = first.getByRole("textbox", { name: "Reply to c0 widgets#10" });
+    await box.fill("Wait for the canary?");
+    await box.press("Enter");
+    const prompt = first.getByRole("group", { name: /^Check your reply to/ });
+    await expect(prompt).toBeVisible();
+    await expectLevel([first, card(page, "c1")], ".nc-quick");
+    await prompt.getByRole("button", { name: "Send as my answer" }).click({ trial: true });
+    await prompt.getByRole("button", { name: "Ask as a question" }).click({ trial: true });
   });
 
   test("keeps Up next and the card tools visible beside a long PR status and target", async ({ page }) => {
