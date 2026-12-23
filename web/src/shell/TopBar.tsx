@@ -1,8 +1,9 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { useContext, useMemo, useRef, type ReactNode } from "react";
 import { asksOf } from "../panes/activity";
 import { useBoard } from "../store/react";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { IconButton } from "../layout/IconButton";
+import { HapticsContext } from "../layout/haptics";
 import type { IconName } from "../layout/icons";
 import type { ThemeClient } from "../api/themes";
 import type { ThemeLibrary } from "../theme/library";
@@ -46,6 +47,7 @@ export function TopBar({ phone, prefs, setPrefs, canEdit, editing, onEditingChan
   const asks = useMemo(() => asksOf(rawAsks), [rawAsks]);
   const menu = useRef<HTMLButtonElement>(null);
   const { said, control: notify } = useNotifications();
+  const touchHelp = useContext(HapticsContext) ? "Touch gestures and haptics" : "Touch gestures";
   const version = useVersionLine();
   const picker = themes && onThemesOpen;
   const items: HeaderEntry[] = [
@@ -65,7 +67,7 @@ export function TopBar({ phone, prefs, setPrefs, canEdit, editing, onEditingChan
     "sep",
     notify && { id: "notify", icon: "bell", label: notify.word, hint: notify.hint, disabled: !notify.canAsk, run: () => void notify.ask() },
     onSettings && { id: "settings", icon: "settings", label: "Settings", dialog: true, run: () => onSettings(menu.current ?? document.body) },
-    { id: "keys", icon: "keyboard", label: "Keyboard shortcuts", description: phone ? "Touch gestures" : undefined, keys: "?", dialog: true, run: onShortcuts },
+    { id: "keys", icon: "keyboard", label: "Keyboard shortcuts", description: phone ? touchHelp : undefined, keys: "?", dialog: true, run: onShortcuts },
     phone && "sep",
     phone && { id: "version", icon: "update", label: version, disabled: true, run: () => {} },
   ];
