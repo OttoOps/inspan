@@ -317,7 +317,7 @@ test.describe("the last hour in lanes", () => {
     await expect(feed.locator('.af-row[data-key="m3"]')).toBeFocused();
     await feed.getByRole("button", { name: "Waiting, 1" }).click();
     await expect(list).toHaveCount(0);
-    await feed.getByRole("button", { name: /^Answer widgets#20/ }).click();
+    await feed.getByRole("list", { name: "Waiting" }).getByRole("button", { name: /^Answer widgets#20/ }).click();
     await expect(page.locator('[data-card="merge"]')).toBeFocused();
   });
 
@@ -351,7 +351,7 @@ test.describe("the last hour in lanes", () => {
     await openActivity(page);
     const feed = pane(page, "activity");
     await feed.getByRole("button", { name: "Waiting, 1" }).click();
-    const answer = feed.getByRole("button", { name: /^Answer widgets#20/ });
+    const answer = feed.getByRole("list", { name: "Waiting" }).getByRole("button", { name: /^Answer widgets#20/ });
     await answer.hover();
     const at = (await answer.boundingBox())!;
     const next = { ...(first.cards as Record<string, unknown>[])[1], id: "newer", ticket: "th-21", label: "widgets#21", at: ago(0) };

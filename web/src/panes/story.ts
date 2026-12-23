@@ -170,9 +170,9 @@ export function transitionText(first: StoryStep, last: StoryStep): string {
   const span = first.iso ? age(first.iso, last.at) : "";
   const took = span === "now" ? "<1m" : span;
   if (first.label === last.label) {
-    return took ? `${last.label} · ${took}` : last.label;
+    return took ? `${last.label} for ${took}` : last.label;
   }
-  return took ? `${first.label} → ${last.label} · ${took}` : `${first.label} → ${last.label}`;
+  return took ? `${first.label} → ${last.label} in ${took}` : `${first.label} → ${last.label}`;
 }
 
 export function formatGap(ms: number): GapNote | null {

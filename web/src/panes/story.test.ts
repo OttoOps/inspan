@@ -393,8 +393,8 @@ describe("merge notes", () => {
 describe("transitionText", () => {
   const step = (label: string, mins: number): StoryStep => ({ key: label, at: Date.parse(minsAgo(mins)), iso: minsAgo(mins), label, tone: "move", source: "feed" });
   it("gives the time between two milestones, not the age of the first", () => {
-    expect(transitionText(step("Queued", 187), step("Refused", 2))).toBe("Queued → Refused · 3h 5m");
-    expect(transitionText(step("In review", 33), step("In review", 6))).toBe("In review · 27m");
-    expect(transitionText(step("Launched", 5), step("Testing", 5))).toBe("Launched → Testing · <1m");
+    expect(transitionText(step("Queued", 187), step("Refused", 2))).toBe("Queued → Refused in 3h 5m");
+    expect(transitionText(step("In review", 33), step("In review", 6))).toBe("In review for 27m");
+    expect(transitionText(step("Launched", 5), step("Testing", 5))).toBe("Launched → Testing in <1m");
   });
 });

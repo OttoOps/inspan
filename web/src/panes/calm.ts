@@ -7,6 +7,7 @@ import { hmAt } from "../shell/time";
 import { doneTickets, feedOf, settledItems } from "./activity";
 import type { Attention } from "./attention";
 import { brokenWord } from "./issues";
+import { mergesSince } from "./lanes";
 import { livePr, prVerdict } from "./prs";
 import { issueId, WAIT_WORD, waitSentence } from "./queue";
 import { nextUp, runHeld, startOrder } from "./queueLead";
@@ -168,7 +169,7 @@ function shortPrRef(ref: string): string {
   return parts[parts.length - 1] ?? ref;
 }
 
-function historyMarks(events: readonly HistoryEvent[], asOf: number, windowMins: number): AwayMark[] {
+function historyMarks(events: readonly Pick<HistoryEvent, "kind" | "observedAt">[], asOf: number, windowMins: number): AwayMark[] {
   const span = Math.max(1, windowMins) * 60_000;
   const start = asOf - span;
   const out: AwayMark[] = [];
@@ -270,18 +271,13 @@ export function calmSummary(
   const historyOk = !!h && h.status !== "unavailable";
   const windowMins = h?.windowMins || 60;
   const asOf = Date.parse(h?.asOf ?? "") || now;
-  const merges = historyOk ? h.merges.total : 0;
+  const landings = mergesSince({ events: historyOk ? h.events : [], feed: feedOf(board), tickets: allTickets, from: asOf - windowMins * 60_000, now: asOf });
+  const merges = Math.max(historyOk ? h.merges.total : 0, landings.length);
   const starts = historyOk ? h.starts.total : 0;
-  const events = historyOk ? historyMarks(h.events, asOf, windowMins) : [];
+  const noted = landings.flatMap((m) => (m.e ? [] : [{ kind: "merge" as const, observedAt: new Date(m.at).toISOString() }]));
+  const events = historyMarks([...(historyOk ? h.events : []), ...noted], asOf, windowMins);
 
-  const landedSet = new Set<string>();
-  if (historyOk) {
-    for (const e of h.events) {
-      if (e.kind !== "merge") continue;
-      const label = e.pr?.reference ? shortPrRef(e.pr.reference) : e.tickets[0]?.label;
-      if (label) landedSet.add(label);
-    }
-  }
+  const landedSet = new Set(landings.map((m) => shortPrRef(m.e ? (m.e.pr?.reference ?? m.e.tickets[0]?.label ?? "") : m.said)).filter(Boolean));
   const landed = [...landedSet].slice(0, 3);
 
   const liveWorkers = open.filter(ticketLive).length;

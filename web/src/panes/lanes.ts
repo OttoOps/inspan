@@ -61,6 +61,46 @@ const tail = (ref: string) => ref.toLowerCase().split("/").pop() ?? "";
 
 const TICK_MS = 60_000;
 
+export interface Merge {
+  at: number;
+  pr: PrAt | null;
+  e: HistoryEvent | null;
+  f: FeedEntry | null;
+  said: string;
+  href: string | null;
+}
+
+interface MergeSources {
+  events: readonly HistoryEvent[];
+  feed: readonly FeedEntry[];
+  tickets: readonly Ticket[];
+  from: number;
+  now: number;
+}
+
+export function mergesSince({ events, feed, tickets, from, now }: MergeSources): Merge[] {
+  const all = events.flatMap((e): Merge[] => {
+    if (e.kind !== "merge") return [];
+    const pr = e.pr ? (prAtUrl(e.pr.url) ?? prAtRef(e.pr.reference)) : null;
+    return [{ at: when(e.observedAt) ?? 0, pr, e, f: null, said: "", href: null }];
+  });
+  for (const f of [...feed].sort((a, b) => feedTime(a) - feedTime(b))) {
+    const t = ticketForFeed(f, tickets);
+    const note = mergeNote(f.repo ? f : { ...f, repo: t?.repo });
+    if (!note) continue;
+    const said = prAtRef(note.pr);
+    const own = t && prsOf(t).find((p) => {
+      const known = prAtUrl(p.url);
+      return !!known && samePr(known, said);
+    });
+    const pr = prAtUrl(own?.url) ?? said;
+    const told = all.filter((m) => m.pr && samePr(m.pr, pr));
+    if (!told.length) all.push({ at: Math.min(now, feedTime(f)), pr, e: null, f, said: note.pr, href: own?.url ?? null });
+    else if (told.length === 1 && told[0]!.e) told[0]!.f ??= f;
+  }
+  return all.filter((m) => m.at > from);
+}
+
 const brokenId = (t: Ticket) => `ticket:${t.thread ?? t.launchId ?? t.label}`;
 
 export const sameItem = (a: LaneItem, b: LaneItem): boolean => (a.pr && b.pr ? samePr(a.pr, b.pr) : a.id === b.id);
@@ -145,45 +185,31 @@ export function lanesOf({ groups, rows, feed, red, tickets, failing, due, moveme
 
   const known = movement && movement.state !== "unknown" ? movement : null;
   const from = since.at ?? now - HOUR_MS;
-  const prOf = (e: HistoryEvent) => (e.kind === "merge" && e.pr ? (prAtUrl(e.pr.url) ?? prAtRef(e.pr.reference)) : null);
-  const past = (kind: HistoryEvent["kind"]) => {
-    const all = (known?.events ?? []).filter((e) => e.kind === kind && (when(e.observedAt) ?? 0) > from);
-    return all.flatMap((e) => {
-      const at = when(e.observedAt);
-      if (at === null) return [];
-      const lead = leadTicket(e);
-      const thread = lead?.thread ?? null;
-      const to = evidenceOf(e, links);
-      const name = ticketName(lead);
-      const title = e.pr?.title || titles({ thread, ref: lead?.issue ?? lead?.label });
-      return [item(`${kind}:${e.id}`, at, thread, { title: title || name, ref: to ? tail(to.text) : title ? name : "", href: to?.href ?? null, pr: prOf(e) })];
-    });
+  const pastItem = (e: HistoryEvent, at: number): LaneItem => {
+    const lead = leadTicket(e);
+    const thread = lead?.thread ?? null;
+    const to = evidenceOf(e, links);
+    const name = ticketName(lead);
+    const title = e.pr?.title || titles({ thread, ref: lead?.issue ?? lead?.label });
+    return item(`${e.kind}:${e.id}`, at, thread, { title: title || name, ref: to ? tail(to.text) : title ? name : "", href: to?.href ?? null });
   };
-  const merged = past("merge");
-  const seen = (known?.events ?? []).flatMap((e) => prOf(e) ?? []);
-  for (const f of [...feed].sort((a, b) => feedTime(a) - feedTime(b))) {
-    const t = ticketForFeed(f, tickets);
-    const note = mergeNote(f.repo ? f : { ...f, repo: t?.repo });
-    const at = Math.min(now, feedTime(f));
-    if (!note) continue;
-    const said = prAtRef(note.pr);
-    const own = t && prsOf(t).find((p) => {
-      const known = prAtUrl(p.url);
-      return !!known && samePr(known, said);
-    });
-    const pr = prAtUrl(own?.url) ?? said;
-    const key = feedKey(f);
-    if (seen.some((r) => samePr(r, pr))) {
-      const told = merged.filter((it) => it.pr && samePr(it.pr, pr));
-      if (told.length === 1) Object.assign(told[0]!, { row: told[0]!.row ?? rowWith.get(key) ?? null, note: told[0]!.note ?? key });
-      continue;
+  const started = (known?.events ?? []).flatMap((e) => {
+    const at = when(e.observedAt);
+    return e.kind === "start" && at !== null && at > from ? [pastItem(e, at)] : [];
+  });
+  const merged = mergesSince({ events: known?.events ?? [], feed, tickets, from, now }).map(({ at, pr, e, f, said, href }): LaneItem => {
+    const note = f ? feedKey(f) : null;
+    const row = (note && rowWith.get(note)) || null;
+    if (e) {
+      const it = pastItem(e, at);
+      return { ...it, pr, note, row: it.row ?? row };
     }
-    seen.push(pr);
-    if (at <= from) continue;
-    const thread = f.ticket ?? t?.thread ?? null;
-    const title = titles({ thread, repo: f.repo, ref: f.ticketLabel ?? f.label });
-    merged.push(item(`note:${key}`, at, thread, { row: rowWith.get(key) ?? null, note: key, title: title || (f.ticketLabel ?? f.label ?? tail(note.pr)), ref: tail(note.pr), href: own?.url ?? null, said: `reported ${ago(at)}`, pr }));
-  }
+    const t = f && ticketForFeed(f, tickets);
+    const thread = f?.ticket ?? t?.thread ?? null;
+    const name = f?.ticketLabel ?? f?.label ?? "";
+    const ref = tail(said);
+    return item(`note:${note}`, at, thread, { row, note, title: titles({ thread, repo: f?.repo, ref: name }) || name || ref, ref, href, said: `reported ${ago(at)}`, pr });
+  });
 
   const newest = (list: LaneItem[]) => list.sort((a, b) => b.at - a.at);
   const whole = !!known && listsAll(known) && known.from <= from + (since.at === null ? TICK_MS : 0);
@@ -191,6 +217,6 @@ export function lanesOf({ groups, rows, feed, red, tickets, failing, due, moveme
     { kind: "fail", label: "Broken", items: newest(broken), atLeast: false },
     { kind: "done", label: "Merged", items: newest(merged), atLeast: !whole },
     { kind: "need", label: "Waiting", items: newest(due.filter((c) => askTone(c) !== "fail").map(ofCard)), atLeast: false },
-    { kind: "start", label: "Started", items: newest(past("start")), atLeast: !whole },
+    { kind: "start", label: "Started", items: newest(started), atLeast: !whole },
   ];
 }

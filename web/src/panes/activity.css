@@ -302,6 +302,12 @@ button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; co
 .af-earlier .af-age { margin-left: 0; }
 .af-earlier .af-msg { color: var(--fg-2); }
 
+.af-also { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 8px 8px 10px; color: var(--fg-2); font: 500 12.5px/18px var(--sans); }
+.af-also-k { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }
+.af-also-k > b { font-weight: var(--w-mark); color: var(--fg); }
+.af-also-k > :is(a, button) { color: var(--accent); }
+.af-also-k > button { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.af-also-k > button:hover { text-decoration: underline; }
 .af-then {
   display: flex; align-items: center; gap: 8px;
   padding: 8px 8px 3px; margin-top: 3px; border-top: 1px solid var(--border);
@@ -514,6 +520,7 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 
 @media (pointer: coarse) {
+  .af-also-k > :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
   .hl-name, .hl-settle, .hl-go { min-height: 44px; }
   .hl-settle { padding-inline: 2px; border-color: transparent; background: none; text-decoration: underline; text-underline-offset: 2px; margin-block: -10px; }
   .hl-track { display: flex; align-items: center; min-height: 44px; }
