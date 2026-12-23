@@ -424,6 +424,14 @@ test.describe("phone", () => {
       slides(seen.path, "top", rest, 844);
     });
 
+    test(name + " closes when you tap the handle", async ({ page }) => {
+      await begin(page);
+      const grip = (await page.locator(d.grip).boundingBox())!;
+      await page.touchscreen.tap(grip.x + grip.width / 2, grip.y + 8);
+      await gone(page);
+      await expect(d.opener(page)).toBeFocused();
+    });
+
     test(`${name} pulled down leaves from where the finger let go`, async ({ page }) => {
       const rest = await begin(page);
       await pull(page, 200);
