@@ -17,28 +17,28 @@ const CLOUD_BASE: &str = "https://acme.atlassian.net";
 const CLOUD_ID: &str = "11111111-2222-3333-4444-555555555555";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Over {
+pub(crate) enum Over {
     Stdio,
     Http,
 }
 
-struct Bridge {
-    h: H,
-    world: Value,
+pub(crate) struct Bridge {
+    pub(crate) h: H,
+    pub(crate) world: Value,
     file: PathBuf,
     _dir: tempfile::TempDir,
 }
 
-fn world(base: &str, issues: Vec<Value>) -> Value {
+pub(crate) fn world(base: &str, issues: Vec<Value>) -> Value {
     let keys: Vec<Value> = issues.iter().map(|i| i["key"].clone()).collect();
     json!({"base": base, "cloud": base == CLOUD_BASE, "issues": issues, "found": keys})
 }
 
-fn trackers(site: &str, access: Value) -> Value {
+pub(crate) fn trackers(site: &str, access: Value) -> Value {
     json!({"jira": {"PROJ": {"project": "p-widgets", "site": site}}, "sites": {site: access}})
 }
 
-fn bound() -> Value {
+pub(crate) fn bound() -> Value {
     json!({"upstream": "atlassian", "adapter": "mcp-atlassian"})
 }
 
@@ -48,6 +48,10 @@ impl Bridge {
     }
 
     async fn with(over: Over, world: Value, extra: Value) -> Bridge {
+        Bridge::configured(over, world, extra, json!({})).await
+    }
+
+    pub(crate) async fn configured(over: Over, world: Value, extra: Value, settings: Value) -> Bridge {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("world.json");
         std::fs::write(&file, world.to_string()).unwrap();
@@ -62,16 +66,17 @@ impl Bridge {
         };
         upstream.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         let site = world["base"].as_str().unwrap().strip_prefix("https://").unwrap();
-        let config = json!({"upstreams": [upstream], "trackers": trackers(site, bound())});
+        let mut config = json!({"upstreams": [upstream], "trackers": trackers(site, bound())});
+        config.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
         Bridge { h: H::build(Vec::new(), Config::from_value(config).unwrap()), world, file, _dir: dir }
     }
 
-    fn set(&mut self, name: &str, value: Value) {
+    pub(crate) fn set(&mut self, name: &str, value: Value) {
         self.world[name] = value;
         std::fs::write(&self.file, self.world.to_string()).unwrap();
     }
 
-    fn calls(&self) -> Vec<Value> {
+    pub(crate) fn calls(&self) -> Vec<Value> {
         let log = std::fs::read_to_string(FakeAtlassian::log(&self.file)).unwrap_or_default();
         log.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }

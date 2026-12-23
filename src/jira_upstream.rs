@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 use crate::board::jira_origin;
 use crate::config::JiraAdapter;
-use crate::jira::{Reason, answered_site, cloud_id, jira_key};
+use crate::jira::{CLI_DEADLINE, Reason, answered_site, cloud_id, jira_key};
 use crate::jira_connector::{ATLASSIAN_GATEWAY, cloud_site};
 use crate::jira_html::{carries, html_text};
 use crate::jira_search::Backlinks;
@@ -15,6 +15,7 @@ const READ_FIELDS: &str = "summary,description,status,parent,subtasks,issuelinks
 const CHECK_FIELDS: &str = "description,updated,url";
 const FOUND_FIELDS: &str = "summary,status,url";
 pub const UPSTREAM_PAGE: usize = 50;
+pub(crate) const CALLS_PER_READ: u32 = 2;
 
 #[derive(Debug)]
 pub(crate) enum Held {
@@ -81,14 +82,7 @@ impl<'a> Bridge<'a> {
     }
 
     async fn view_once(&self, key: &str) -> Result<(Seen, bool), Held> {
-        let args = json!({
-            "issue_key": key,
-            "fields": READ_FIELDS,
-            "expand": "renderedFields",
-            "comment_limit": 0,
-            "update_history": false,
-        });
-        let got = self.call(GET_ISSUE, args, key).await?;
+        let got = self.call(GET_ISSUE, issue_args(key), key).await?;
         let (Some(answered), Some(id)) = (got["key"].as_str(), got["id"].as_str().filter(|id| is_id(id))) else {
             return Err(self.unknown_answer(GET_ISSUE));
         };
@@ -256,8 +250,7 @@ impl<'a> Bridge<'a> {
     }
 
     async fn find(&self, jql: &str, fields: &str, key: &str) -> Result<Answered, Held> {
-        let args = json!({"jql": jql, "fields": fields, "limit": UPSTREAM_PAGE});
-        let mut got = self.call(SEARCH, args, key).await?;
+        let mut got = self.call(SEARCH, search_args(jql, fields), key).await?;
         let Value::Array(issues) = got["issues"].take() else { return Err(self.unknown_answer(SEARCH)) };
         let (total, start, shown) = (got["total"].as_i64(), got["start_at"].as_i64(), issues.len());
         let more = got.get("next_page_token").is_some_and(|t| !t.is_null());
@@ -313,18 +306,19 @@ impl<'a> Bridge<'a> {
 
     async fn call(&self, tool: &str, args: Value, key: &str) -> Result<Value, Held> {
         let upstreams = &self.wf.upstreams;
-        let def = upstreams.tool(self.name, tool).await.map_err(|e| self.failed(tool, key, &e))?;
+        let def = match tokio::time::timeout(CLI_DEADLINE, upstreams.tool(self.name, tool)).await {
+            Ok(found) => found.map_err(|e| self.failed(tool, key, &e))?,
+            Err(_) => {
+                let secs = CLI_DEADLINE.as_secs();
+                let detail = format!("upstream {} did not connect in {secs} seconds", self.name);
+                return Err(Held::No(Reason::Unreachable, detail));
+            }
+        };
         if !takes(&def.input_schema, &args) {
-            return Err(Held::No(
-                Reason::NoAccess,
-                format!(
-                    "the {tool} tool of upstream {} does not take the arguments the {} adapter sends, so it is not a supported version",
-                    self.name,
-                    self.adapter.name()
-                ),
-            ));
+            return Err(self.unsupported(tool));
         }
-        let answer = upstreams.call(self.name, tool, args).await.map_err(|e| self.failed(tool, key, &e))?;
+        let answer = upstreams.call_within(self.name, tool, args, CLI_DEADLINE).await;
+        let answer = answer.map_err(|e| self.failed(tool, key, &e))?;
         let text = match &answer {
             Value::String(text) => text,
             Value::Object(fields) => match fields.get("result") {
@@ -338,6 +332,28 @@ impl<'a> Bridge<'a> {
             Err(e) if e.is_eof() && !text.trim().is_empty() => Err(Held::Cut),
             _ => Err(self.unknown_answer(tool)),
         }
+    }
+
+    fn problem(&self) -> Option<(Reason, String)> {
+        [(GET_ISSUE, issue_args("")), (SEARCH, search_args("", ""))].into_iter().find_map(|(tool, args)| {
+            let held = match self.wf.upstreams.peek(self.name, tool) {
+                Ok(def) if takes(&def.input_schema, &args) => return None,
+                Ok(_) => self.unsupported(tool),
+                Err(e) => self.failed(tool, "", &e),
+            };
+            held.why()
+        })
+    }
+
+    fn unsupported(&self, tool: &str) -> Held {
+        Held::No(
+            Reason::NoAccess,
+            format!(
+                "the {tool} tool of upstream {} does not take the arguments the {} adapter sends, so it is not a supported version",
+                self.name,
+                self.adapter.name()
+            ),
+        )
     }
 
     fn unknown_answer(&self, tool: &str) -> Held {
@@ -404,6 +420,42 @@ impl<'a> Bridge<'a> {
         }
         Held::No(Reason::Unreachable, format!("the {tool} tool of upstream {name} answered with an error"))
     }
+}
+
+impl Wf {
+    pub(crate) fn bound_sites(&self) -> Vec<Value> {
+        let config = self.config();
+        let bound = config.trackers.sites.iter().filter_map(|(site, access)| Some((site, access.bound()?)));
+        bound
+            .map(|(site, (name, adapter))| {
+                let (reason, problem) = Bridge::new(self, (name, adapter), site).problem().unzip();
+                json!({"site": site, "upstream": name, "adapter": adapter.name(), "reason": reason, "problem": problem})
+            })
+            .collect()
+    }
+
+    pub(crate) fn upstream_wait(&self, site: &str) -> Option<String> {
+        let config = self.config();
+        let (name, _) = config.trackers.bound(site)?;
+        Some(match self.upstreams.connecting(name) {
+            true => format!(" while upstream {name} was still connecting"),
+            false => format!(" waiting for upstream {name}"),
+        })
+    }
+}
+
+fn issue_args(key: &str) -> Value {
+    json!({
+        "issue_key": key,
+        "fields": READ_FIELDS,
+        "expand": "renderedFields",
+        "comment_limit": 0,
+        "update_history": false,
+    })
+}
+
+fn search_args(jql: &str, fields: &str) -> Value {
+    json!({"jql": jql, "fields": fields, "limit": UPSTREAM_PAGE})
 }
 
 fn is_id(id: &str) -> bool {

@@ -1566,6 +1566,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     f.extend(doctor::legacy_board(cfg.as_ref(), &folders.config));
     f.extend(migrate::doctor(&migrate::paths(&folders, Some(&root)).pairs));
     f.extend(doctor::remote_board(cfg.as_ref(), a.port, health_val.as_ref(), &TailscaleCli::from_env()));
+    f.extend(doctor::jira_sites(cfg.as_ref(), health_val.as_ref()));
     let home = inspan::drift::Home::from_env()?;
     let bundle = skills::Bundle::embedded();
     f.extend(doctor::skills(&home, &bundle, health_val.as_ref().and_then(|h| h["version"].as_str())));

@@ -118,7 +118,7 @@ fn failed_why(read: &Reading) -> String {
     }
 }
 
-fn next_step(status: Progress, confirmed: bool, d: &Discovery, graph: &JiraMapGraph) -> String {
+fn next_step(status: Progress, confirmed: bool, d: &Discovery, graph: &JiraMapGraph, upstream: Option<&str>) -> String {
     let epic = json!(d.target.url);
     let again = format!("wf.flow.discover({{ epic: {epic} }})");
     let retry = format!("wf.flow.discover({{ epic: {epic}, retry: true }})");
@@ -150,11 +150,15 @@ fn next_step(status: Progress, confirmed: bool, d: &Discovery, graph: &JiraMapGr
         }
         Progress::Incomplete => {
             let mut lines = Vec::new();
-            if !d.failed.is_empty() {
-                lines.push(format!(
+            match upstream {
+                _ if d.failed.is_empty() => {}
+                Some(name) => lines.push(format!(
+                    "Fix what failed names, then {again} reads the whole map again through upstream {name}."
+                )),
+                None => lines.push(format!(
                     "Fix what failed names, then {retry} asks for it again; without retry a failed connector answer \
                      is served for 5 minutes."
-                ));
+                )),
             }
             if !graph.gaps.is_empty() {
                 let why = graph.detail.as_deref().unwrap_or("it found more candidate children than it reads");
@@ -174,6 +178,10 @@ fn next_step(status: Progress, confirmed: bool, d: &Discovery, graph: &JiraMapGr
             });
             lines.join(" ")
         }
+        Progress::Complete if let Some(name) = upstream => format!(
+            "Every read is complete: call {preview} now. It and wf.flow.start each read the map again through \
+             upstream {name}."
+        ),
         Progress::Complete => format!(
             "Every read is complete: call {preview} now. The connector's answers are served for 5 minutes, so call \
              {again} again before a start that comes later."
@@ -277,7 +285,9 @@ impl Wf {
             (true, false) => Progress::Incomplete,
             (true, true) => Progress::Complete,
         };
-        found.next = next_step(found.status, found.membership_confirmed, &found, &graph);
+        let config = self.config();
+        let upstream = config.trackers.bound(&target.id.site).map(|(name, _)| name);
+        found.next = next_step(found.status, found.membership_confirmed, &found, &graph, upstream);
         Ok(found)
     }
 }

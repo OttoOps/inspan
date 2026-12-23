@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::board::jira_origin;
 use crate::flow_body::{RefRole, find_cycles};
 use crate::jira::{
-    Direction, Gap, IssueLink, JiraRead, JiraRef, MAX_RELATED, Reason, Status, Ticket, Verdict, browse_url,
+    Direction, Gap, IssueLink, JiraRead, JiraRef, MAX_RELATED, Reason, Resolved, Status, Ticket, Verdict, browse_url,
+    resolve,
 };
 use crate::jira_connector::Asker;
 use crate::jira_flow_body::{JiraFlowBody, parse_jira_body};
@@ -698,7 +699,12 @@ impl Wf {
         let read = match deadline {
             Some(at) => match tokio::time::timeout_at(at, self.read_jira_for(raw, asker)).await {
                 Ok(res) => res?,
-                Err(_) => anyhow::bail!("reading {raw} from Jira timed out"),
+                Err(_) => match resolve(raw, &self.config().trackers)? {
+                    Resolved::Found(t) if let Some(wait) = self.upstream_wait(&t.id.site) => {
+                        t.inaccessible(Reason::Unreachable, format!("it timed out{wait}"))
+                    }
+                    _ => anyhow::bail!("reading {raw} from Jira timed out"),
+                },
             },
             None => self.read_jira_for(raw, asker).await?,
         };
@@ -725,6 +731,7 @@ impl Wf {
             Some(at) => match tokio::time::timeout_at(at, self.search_jira_backlinks(&map, asker)).await {
                 Ok(res) => res?,
                 Err(_) => {
+                    let wait = self.upstream_wait(&map.site).unwrap_or_default();
                     return Ok(JiraMapGraph {
                         site: Some(map.site.clone()),
                         key: map.key.clone(),
@@ -737,7 +744,7 @@ impl Wf {
                         search: Some(Reading {
                             verdict: Verdict::Inaccessible,
                             reason: None,
-                            detail: Some("backlink search timed out; preview and retry".into()),
+                            detail: Some(format!("backlink search timed out{wait}; preview and retry")),
                             gaps: Vec::new(),
                             fetched_at: None,
                             age_secs: None,
@@ -799,6 +806,7 @@ impl Wf {
             }
         }
 
+        let wait = self.upstream_wait(&map.site).filter(|_| timed_out).unwrap_or_default();
         let mut children = Vec::new();
         let mut members = Vec::new();
         let mut reads = Vec::new();
@@ -820,7 +828,7 @@ impl Wf {
                     &cand.id,
                     Vec::new(),
                     None,
-                    format!("reading {} from Jira timed out", cand.id.key),
+                    format!("reading {} from Jira timed out{wait}", cand.id.key),
                 );
             }
         }
@@ -829,7 +837,7 @@ impl Wf {
             b.verdict = worse(b.verdict, Verdict::Partial);
             if detail.is_none() {
                 detail = Some(format!(
-                    "reading {} candidate {} timed out; preview and retry",
+                    "reading {} candidate {} timed out{wait}; preview and retry",
                     missing_count,
                     if missing_count == 1 { "child" } else { "children" }
                 ));

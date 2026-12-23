@@ -39,11 +39,19 @@ impl FakeAtlassian {
         tools
     }
 
+    #[allow(dead_code)]
+    pub fn delay(&self, name: &str, args: &Value) -> std::time::Duration {
+        let delays = &self.world()["delays"];
+        let own = delays[args["issue_key"].as_str().unwrap_or_default()].as_u64();
+        std::time::Duration::from_millis(own.or(delays[name].as_u64()).unwrap_or(0))
+    }
+
     pub fn call(&self, name: &str, args: &Value) -> Value {
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(Self::log(&self.world)).unwrap();
         writeln!(log, "{}", json!([name, args])).unwrap();
         let world = self.world();
-        if let Some(error) = world["errors"][name].as_str() {
+        let errors = &world["errors"];
+        if let Some(error) = errors[name].as_str().or(errors[args["issue_key"].as_str().unwrap_or_default()].as_str()) {
             return json!({"isError": true, "content": [{"type": "text", "text": error}]});
         }
         let text = match world["answers"][name].as_str() {

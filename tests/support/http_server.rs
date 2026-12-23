@@ -140,9 +140,11 @@ async fn handle(State(fake): State<Arc<FakeHttp>>, headers: HeaderMap, body: Byt
         return StatusCode::ACCEPTED.into_response();
     }
     if let Some(atlassian) = &fake.atlassian {
+        let (tool, args) = (msg["params"]["name"].as_str().unwrap_or(&method), &msg["params"]["arguments"]);
+        tokio::time::sleep(atlassian.delay(tool, args)).await;
         let result = match method.as_str() {
             "tools/list" => json!({"tools": atlassian.tools()}),
-            _ => atlassian.call(msg["params"]["name"].as_str().unwrap_or_default(), &msg["params"]["arguments"]),
+            _ => atlassian.call(tool, args),
         };
         return reply(&fake, json!({"jsonrpc": "2.0", "id": id, "result": result}), None, vec![]);
     }

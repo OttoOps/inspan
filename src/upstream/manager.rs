@@ -843,7 +843,7 @@ impl Inner {
         self.slots[idx].lock().tools.as_ref().is_some_and(|ts| ts.iter().any(|t| t.name == tool))
     }
 
-    async fn ready(self: &Arc<Inner>, ns: &str, tool: &str) -> Result<(usize, Conn), UpstreamError> {
+    fn allowed(&self, ns: &str, tool: &str) -> Result<usize, UpstreamError> {
         let Some(idx) = self.find(ns) else {
             let mut names = vec![T3_NAMESPACE.to_string()];
             names.extend(self.enabled().map(|(_, s)| s.name().to_string()));
@@ -852,38 +852,69 @@ impl Inner {
                 names.join(", ")
             )));
         };
-        let name = qualified(ns, tool);
         if !self.slots[idx].filter.allows(tool) {
             return Err(UpstreamError::Denied(format!(
-                "{name} is not allowed by the inspan config for upstream {ns}; do not retry it"
+                "{} is not allowed by the inspan config for upstream {ns}; do not retry it",
+                qualified(ns, tool)
             )));
         }
+        Ok(idx)
+    }
+
+    async fn ready(self: &Arc<Inner>, ns: &str, tool: &str) -> Result<(usize, Conn), UpstreamError> {
+        let idx = self.allowed(ns, tool)?;
         let conn = self.ensure(idx, true).await.map_err(|e| self.redact_error(e))?;
         self.relist_if_changed(idx, &conn).await;
         if !self.known_tool(idx, tool) {
             return Err(UpstreamError::UnknownTool(format!(
-                "unknown tool {name}; use the search tool to find the right name"
+                "unknown tool {}; use the search tool to find the right name",
+                qualified(ns, tool)
             )));
         }
         Ok((idx, conn))
     }
 
-    async fn tool(self: &Arc<Inner>, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
-        let (idx, _) = self.ready(ns, tool).await?;
+    fn listed(&self, idx: usize, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
         let st = self.slots[idx].lock();
         let known = st.tools.iter().flatten().find(|t| t.name == tool).cloned();
         known.ok_or_else(|| UpstreamError::UnknownTool(format!("unknown tool {}", qualified(ns, tool))))
     }
 
-    async fn call(self: &Arc<Inner>, ns: &str, tool: &str, args: Value) -> Result<Value, UpstreamError> {
+    fn peek(&self, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
+        let idx = self.allowed(ns, tool)?;
+        let status = self.status_of(&self.slots[idx]);
+        let last = status.last_error.unwrap_or_default();
+        match status.state {
+            UpstreamState::Ready => self.listed(idx, ns, tool),
+            UpstreamState::NeedsAuth => Err(UpstreamError::NeedsAuth(last)),
+            _ => Err(UpstreamError::Unavailable(last)),
+        }
+    }
+
+    async fn tool(self: &Arc<Inner>, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
+        let (idx, _) = self.ready(ns, tool).await?;
+        self.listed(idx, ns, tool)
+    }
+
+    async fn call(
+        self: &Arc<Inner>,
+        ns: &str,
+        tool: &str,
+        args: Value,
+        most: Option<Duration>,
+    ) -> Result<Value, UpstreamError> {
         let (idx, conn) = self.ready(ns, tool).await?;
         let (slot, name) = (&self.slots[idx], qualified(ns, tool));
-        let limit = Duration::from_millis(slot.config.timeout_ms) + BACKSTOP_GRACE;
+        let limit = Duration::from_millis(slot.config.timeout_ms);
+        let (limit, wait) = match most.filter(|most| *most < limit) {
+            Some(most) => (most, most),
+            None => (limit, limit + BACKSTOP_GRACE),
+        };
         let send = |conn: Conn| {
             let (args, name) = (args.clone(), &name);
             async move {
-                tokio::time::timeout(limit, conn.call(tool, args)).await.unwrap_or_else(|_| {
-                    Err(UpstreamError::Timeout(format!("{name}: timed out after {} ms", slot.config.timeout_ms)))
+                tokio::time::timeout(wait, conn.call(tool, args)).await.unwrap_or_else(|_| {
+                    Err(UpstreamError::Timeout(format!("{name}: timed out after {} ms", limit.as_millis())))
                 })
             }
         };
@@ -1239,11 +1270,30 @@ impl UpstreamManager {
     }
 
     pub async fn call(&self, ns: &str, tool: &str, args: Value) -> Result<Value, UpstreamError> {
-        self.inner.call(ns, tool, args).await
+        self.inner.call(ns, tool, args, None).await
+    }
+
+    pub(crate) async fn call_within(
+        &self,
+        ns: &str,
+        tool: &str,
+        args: Value,
+        most: Duration,
+    ) -> Result<Value, UpstreamError> {
+        self.inner.call(ns, tool, args, Some(most)).await
     }
 
     pub async fn tool(&self, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
         self.inner.tool(ns, tool).await
+    }
+
+    /// Looks a tool up in what the upstream last listed, and never connects.
+    pub(crate) fn peek(&self, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {
+        self.inner.peek(ns, tool)
+    }
+
+    pub(crate) fn connecting(&self, ns: &str) -> bool {
+        self.inner.find(ns).is_some_and(|idx| self.inner.slots[idx].lock().connecting.is_some())
     }
 
     /// Runs one browser sign-in for an OAuth upstream, then connects it. `announce` gets the URL to open. Dropping
