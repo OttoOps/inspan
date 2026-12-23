@@ -1,16 +1,78 @@
-import type { LaunchRoom, SeverityInfo } from "./triageJudge";
+import type { GroupMarkCounts, LaunchRoom, SeverityInfo, SeverityTier } from "./triageJudge";
+
+export function MarkShape({ tier, small = false }: { tier: SeverityTier; small?: boolean }) {
+  return (
+    <svg className={small ? "ni-sev-svg ni-sev-sm" : "ni-sev-svg"} viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+      {tier === 3 ? (
+        <path d="M7 1.8 13 12.2H1L7 1.8Z" className="ni-sev-solid" />
+      ) : tier === 2 ? (
+        <path d="M7 2.2 12.4 11.8H1.6L7 2.2Z" className="ni-sev-line" />
+      ) : tier === 1 ? (
+        <>
+          <circle cx="7" cy="7" r="5" className="ni-sev-line" />
+          <path d="M7 4.7v4.6M4.9 6.6 7 4.5l2.1 2.1" className="ni-sev-line" />
+        </>
+      ) : (
+        <circle cx="7" cy="7" r="2.4" className="ni-sev-muted" />
+      )}
+    </svg>
+  );
+}
+
+export function ReportGlyph({ info, decorative = false }: { info: SeverityInfo; decorative?: boolean }) {
+  return (
+    <span className="ni-sev" data-tier={info.tier} data-kind={info.kind} title={decorative ? undefined : info.plainReason}>
+      <MarkShape tier={info.tier} />
+      {decorative ? null : <span className="sr">{info.plainReason}</span>}
+    </span>
+  );
+}
 
 export function SeverityBars({ info }: { info: SeverityInfo }) {
-  const bars = info.tier;
+  return <ReportGlyph info={info} />;
+}
+
+export function GroupMarkTally({ counts }: { counts: GroupMarkCounts }) {
+  const parts: Array<{ tier: SeverityTier; n: number; word: string }> = [];
+  if (counts.risky) parts.push({ tier: 3, n: counts.risky, word: "risky" });
+  if (counts.broken) parts.push({ tier: 2, n: counts.broken, word: "broken" });
+  if (counts.improvement) parts.push({ tier: 1, n: counts.improvement, word: "improvement" });
+  if (counts.upkeep) parts.push({ tier: 0, n: counts.upkeep, word: "upkeep or handled" });
+  if (!parts.length) return null;
   return (
-    <span className="ni-sev" data-tier={bars} data-kind={info.kind} title={info.reason}>
-      <svg className="ni-sev-svg" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-        <rect x="1" y="9" width="3" height="4" rx="1" className={bars >= 1 ? "ni-sev-on" : "ni-sev-tick"} />
-        <rect x="5.5" y="5.5" width="3" height="7.5" rx="1" className={bars >= 2 ? "ni-sev-on" : "ni-sev-off"} />
-        <rect x="10" y="2" width="3" height="11" rx="1" className={bars >= 3 ? "ni-sev-on" : "ni-sev-off"} />
-      </svg>
-      <span className="sr">{info.reason}</span>
+    <span className="ni-hd-marks" aria-hidden="true">
+      <span className="ni-hd-sep">·</span>
+      {parts.map((p) => (
+        <span key={p.tier} className="ni-hd-m" data-tier={p.tier} title={`${p.n} ${p.word}`}>
+          <MarkShape tier={p.tier} small />
+          <span className="num">{p.n}</span>
+        </span>
+      ))}
     </span>
+  );
+}
+
+export function MarkKey({ inList = false }: { inList?: boolean }) {
+  return (
+    <div className="ni-key" role={inList ? "listitem" : "group"} aria-label="What the marks mean">
+      <span>Guess from the title:</span>
+      <span className="ni-key-item" data-tier="3">
+        <MarkShape tier={3} small />
+        <span>Risky or reopened</span>
+      </span>
+      <span className="ni-key-item" data-tier="2">
+        <MarkShape tier={2} small />
+        <span>Broken</span>
+      </span>
+      <span className="ni-key-item" data-tier="1">
+        <MarkShape tier={1} small />
+        <span>Improvement</span>
+      </span>
+      <span className="ni-key-item" data-tier="0">
+        <MarkShape tier={0} small />
+        <span>Upkeep or handled</span>
+      </span>
+    </div>
   );
 }
 
@@ -23,25 +85,36 @@ export function SimilarGlyph() {
   );
 }
 
-export function RoomMeter({ room, compact = false }: { room: LaunchRoom; compact?: boolean }) {
-  const usedW = room.ticketCap > 0 ? Math.max(0, Math.min(100, Math.round((room.ticketUsed / room.ticketCap) * 100))) : 0;
+export function SlotCells({ room, compact = false }: { room: LaunchRoom; compact?: boolean }) {
+  const cap = Math.max(1, room.cap);
+  const cells = Math.min(cap, 30);
+  const full = room.free === 0;
+  const usedCells = full ? cells : Math.max(room.used > 0 ? 1 : 0, Math.min(cells - 1, Math.round((room.used / cap) * cells)));
+  const nextIdx = full ? -1 : usedCells;
+  const step = 100 / cells;
+  const gap = cells > 20 ? 0.8 : 1.2;
+  const w = Math.max(1.2, step - gap);
+
   return (
-    <span className={`ni-room${compact ? " ni-room-sm" : ""}`} data-tone={room.tone} title={room.detail}>
-      <svg className="ni-room-svg" viewBox="0 0 44 6" aria-hidden="true" focusable="false">
-        <rect x="0" y="0" width="44" height="6" rx="3" className="ni-room-track" />
-        <rect x="0" y="0" width={Math.round((44 * usedW) / 100)} height="6" rx="3" className="ni-room-used" />
+    <div className={`ni-room-box${compact ? " ni-room-compact" : ""}`} data-tone={room.tone} title={room.detail}>
+      <div className="ni-room-head">
+        <span className="ni-room-dot" aria-hidden="true" />
+        <span className="ni-room-verdict">{room.verdict}</span>
+        <span className="ni-room-counts num">{room.short}</span>
+      </div>
+      <svg className="ni-cells-svg" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        {Array.from({ length: cells }, (_, idx) => {
+          const cls =
+            idx === nextIdx
+              ? "ni-cell-next"
+              : idx < usedCells
+                ? full
+                  ? "ni-cell-full"
+                  : "ni-cell-used"
+                : "ni-cell-free";
+          return <rect key={idx} x={Number((idx * step).toFixed(2))} y="0" width={Number(w.toFixed(2))} height="6" rx="1" className={cls} />;
+        })}
       </svg>
-      <span className="ni-room-t num">
-        {compact ? (
-          room.tone === "full" ? (
-            room.ticketFree === 0 ? "Cap full" : "Exec full"
-          ) : (
-            `${room.ticketFree} slots free`
-          )
-        ) : (
-          room.short
-        )}
-      </span>
-    </span>
+    </div>
   );
 }

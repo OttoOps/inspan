@@ -16,10 +16,12 @@ import {
 import type { IssueStep } from "../api/board";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
 import { Cue } from "../layout/Cue";
 import { useGlide } from "../layout/glide";
+import { still } from "../layout/spring";
 import { Icon } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import type { PaneSummary } from "../layout/registry";
@@ -36,12 +38,14 @@ import { activeEl, rowIn, type Back } from "./focusBack";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { minsSince } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
+import { TOUCH_MS } from "./liveEdge";
 import { Glyph, Mark } from "./Mark";
 import { usePaneMemory, usePaneScroll } from "./memory";
 import { age, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { CalmPlate, useClearFilterAction } from "./Calm";
+import { useAttention } from "./attention";
 import { isBoardVirgin, offlineStamp } from "./calm";
 import {
   actKey,
@@ -75,15 +79,19 @@ import {
   type RouteView,
 } from "./newIssues";
 import { CardGo } from "./RefChip";
-import { useSense } from "./sense";
+import { useSense, type ReportKind } from "./sense";
 import { ticketsOf, titleOf, type Ticket } from "./tickets";
 import { TriageFocus, UndoBar, type UndoEntry } from "./TriageFocus";
-import { SeverityBars, SimilarGlyph } from "./TriageGlyphs";
+import { GroupMarkTally, MarkKey, MarkShape, ReportGlyph, SimilarGlyph } from "./TriageGlyphs";
 import {
+  ageBandsOf,
   ageShapeOf,
-  arrangeGroupRows,
+  arrangeGroups,
   clusterSimilar,
+  groupMarkCounts,
   launchRoomOf,
+  markCountWords,
+  overlapWord,
   relatedWorkOf,
   severityOf,
   type AgeShape,
@@ -92,7 +100,7 @@ import {
   type RelatedTicket,
   type SeverityInfo,
 } from "./triageJudge";
-import { TriageLead, type Lane } from "./TriageLead";
+import { TriageLead, type LaneTo } from "./TriageLead";
 import "./newIssues.css";
 
 function storedBy(): NewBy | null {
@@ -121,6 +129,7 @@ const SHOW_HEADING: Readonly<Record<NewShow, string>> = {
   all: "All reports",
 };
 const NO_ISSUES: readonly NewIssueView[] = [];
+const NO_CARDS: readonly PlacedCard[] = [];
 
 const shownEl = (el: Element | null | undefined): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -423,10 +432,15 @@ interface RowProps {
   cluster: DuplicateCluster | null;
   related: readonly RelatedTicket[];
   tickets: readonly Ticket[];
+  cards: readonly PlacedCard[];
+  rows: readonly NewIssueView[];
+  kinds?: Readonly<Record<string, ReportKind>>;
+  senseBy?: string | null;
   room: LaunchRoom | null;
   undo: UndoEntry | null;
+  goneWords: ReadonlyMap<string, string>;
   onToggle: (id: string) => void;
-  onActivate: (id: string) => void;
+  onActivate: (id: string | null) => void;
   onStep: (delta: -1 | 1) => void;
   onInspect: (i: NewIssueView, from: HTMLElement | null) => void;
   onUndo: (u: UndoEntry) => void;
@@ -473,8 +487,13 @@ function Row({
   cluster,
   related,
   tickets,
+  cards,
+  rows,
+  kinds,
+  senseBy,
   room,
   undo,
+  goneWords,
   onToggle,
   onActivate,
   onStep,
@@ -498,8 +517,7 @@ function Row({
   const launching = busy.includes(actKey(i.id, "launch"));
   const flipping = busy.includes(actKey(i.id, L.flipStep));
   const tip = [i.title, i.note].filter(Boolean).join("\n\n") || undefined;
-  const runningRelated = related.filter((r) => r.running);
-  const topRunning = runningRelated[0] ?? null;
+  const topRelated = related[0] ?? null;
 
   const rowRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x0: number; y0: number; active: boolean; dx: number } | null>(null);
@@ -593,97 +611,103 @@ function Row({
         <input type="checkbox" className="ni-chk" checked={checked} aria-label={`Select ${i.label}`} onChange={() => onToggle(i.id)} />
       </label>
       <div className="ni-sev-col">
-        <SeverityBars info={severity} />
+        <ReportGlyph info={severity} />
       </div>
-      <div className="ni-2 peek-line">
-        <span className="ni-l" data-rest="" title={refOf(i)}>
-          {gh ? (
-            <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
+      <div className="ni-body">
+        <div className="ni-2 peek-line">
+          <span className="ni-l" data-rest="" title={refOf(i)}>
+            {gh ? (
+              <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
+                <RefText i={i} short={short} />
+              </a>
+            ) : (
               <RefText i={i} short={short} />
-            </a>
-          ) : (
-            <RefText i={i} short={short} />
-          )}
-        </span>
-        <span className="ni-when" data-rest="" data-band={ageShape.band}>
-          <span className="sr">{i.dismissed ? "dismissed" : "filed"} </span>
-          <span className="num" title={stamp(when) ?? local ?? undefined}>
-            {ago ? again ? <span className="ni-again">{ago}</span> : <Ago text={ago} /> : clock(local)}
+            )}
           </span>
-        </span>
-        <span className="ni-th" title={i.threadTitle ?? undefined}>
-          {th ? (
-            <ThreadLink href={th} label={`Open the thread that filed ${i.label}`} title={i.threadTitle || "Open filing thread"}>
-              <Icon name="discuss" />
-              <span className="ni-th-t">{i.threadTitle || "filing thread"}</span>
-            </ThreadLink>
-          ) : i.threadTitle ? (
-            i.threadTitle
-          ) : (
-            "thread unknown"
-          )}
-        </span>
-      </div>
-      <div className="ni-1">
-        <button
-          type="button"
-          className="ni-t"
-          title={tip}
-          aria-label={`Inspect ${i.label}${i.title ? `: ${i.title}` : ""}`}
-          onClick={(e) => {
-            const solo = !!e.currentTarget.closest(".solo-pane");
-            if (solo && !active && e.detail > 0) {
-              onActivate(i.id);
-              return;
-            }
-            onActivate(i.id);
-            inspect(target, e.currentTarget);
-          }}
-        >
-          {i.title ? <TaskTitle text={i.title} shared={shared} /> : "Inspect"}
-        </button>
-        {severity.shortCue && plain ? (
-          <span className="ni-cue" data-tier={severity.tier} data-topic={severity.shortCue === "billing" ? "" : undefined} title={severity.reason}>
-            {severity.shortCue}
-          </span>
-        ) : null}
-        {cluster && !inCluster ? (
-          <span className="ni-sim-chip" title={`Similar title to ${cluster.size - 1} other report in ${cluster.repo || "list"}`}>
-            <SimilarGlyph />
-            <span>{cluster.size} similar</span>
-          </span>
-        ) : null}
-        {live ? (
-          <span className="ni-live" title="Arrived live during this session">
-            Live
-          </span>
-        ) : null}
-        <span className="ni-st" title={why ?? undefined}>
-          <Mark state={st.mark} word={st.word} pill={i.disposition !== "triage"} />
-        </span>
-        {why ? (
-          <span className="ni-why" title={why}>
-            <span className="ni-why-t">{why}</span>
-          </span>
-        ) : null}
-        {covers.length ? (
-          <span className="ni-cov">
-            {covers.map((c) => (
-              <CoverBadge key={`${c.kind}:${c.thread}`} c={c} label={i.label} />
-            ))}
-          </span>
-        ) : topRunning ? (
-          <span
-            className="ni-rel-chip"
-            title={`Running ticket in ${i.repo} shares "${topRunning.shared.join(", ")}": ${titleOf(topRunning.ticket)}. May overlap, not confirmed coverage.`}
-          >
-            <Glyph state="run" />
-            <span>
-              {topRunning.ticket.label}
-              {runningRelated.length > 1 ? ` +${runningRelated.length - 1}` : ""} running
+          <span className="ni-when" data-rest="" data-band={ageShape.band}>
+            <span className="sr">{i.dismissed ? "dismissed" : "filed"} </span>
+            <span className="num" title={stamp(when) ?? local ?? undefined}>
+              {ago ? again ? <span className="ni-again">{ago}</span> : <Ago text={ago} /> : clock(local)}
             </span>
           </span>
-        ) : null}
+          <span className="ni-th" title={i.threadTitle ?? undefined}>
+            {th ? (
+              <ThreadLink href={th} label={`Open the thread that filed ${i.label}`} title={i.threadTitle || "Open filing thread"}>
+                <Icon name="discuss" />
+                <span className="ni-th-t">{i.threadTitle || "filing thread"}</span>
+              </ThreadLink>
+            ) : i.threadTitle ? (
+              i.threadTitle
+            ) : (
+              "thread unknown"
+            )}
+          </span>
+        </div>
+        <div className="ni-1">
+          <button
+            type="button"
+            className="ni-t"
+            title={tip}
+            aria-label={`Inspect ${i.label}${i.title ? `: ${i.title}` : ""}`}
+            onClick={(e) => {
+              const solo = !!e.currentTarget.closest(".solo-pane");
+              if (solo && !active && e.detail > 0) {
+                onActivate(i.id);
+                return;
+              }
+              onActivate(i.id);
+              inspect(target, e.currentTarget);
+            }}
+          >
+            {i.title ? <TaskTitle text={i.title} shared={shared} /> : "Inspect"}
+          </button>
+          <span className="ni-tags">
+            {severity.shortCue && plain ? (
+              <span className="ni-cue" data-tier={severity.tier} data-topic={severity.shortCue === "billing?" ? "" : undefined} title={severity.reason}>
+                {severity.shortCue}
+              </span>
+            ) : null}
+            {cluster && !inCluster ? (
+              <span className="ni-sim-chip" title={`Similar title to ${plural(cluster.size - 1, "other report")} ${cluster.repo ? `in ${cluster.repo}` : "across repositories"}`}>
+                <SimilarGlyph />
+                <span>{cluster.size} similar</span>
+              </span>
+            ) : null}
+            {live ? (
+              <span className="ni-live" title="Arrived live during this session">
+                Live
+              </span>
+            ) : null}
+            <span className="ni-st" title={why ?? undefined}>
+              <Mark state={st.mark} word={st.word} pill={i.disposition !== "triage"} />
+            </span>
+            {why ? (
+              <span className="ni-why" title={why}>
+                <span className="ni-why-t">{why}</span>
+              </span>
+            ) : null}
+            {covers.length ? (
+              <span className="ni-cov">
+                {covers.map((c) => (
+                  <CoverBadge key={`${c.kind}:${c.thread}`} c={c} label={i.label} />
+                ))}
+              </span>
+            ) : topRelated ? (
+              <span
+                className="ni-rel-chip"
+                title={`Possible overlap (guess): ${related.length} active ${related.length === 1 ? "ticket" : "tickets"} in ${i.repo} sharing "${(topRelated.sharedWords.length ? topRelated.sharedWords : topRelated.shared).map((w) => w.toLowerCase()).join(", ")}" (${topRelated.ticket.label}: ${titleOf(topRelated.ticket)}). Not confirmed coverage.`}
+              >
+                <Glyph state={topRelated.state} />
+                <span>
+                  <span className="sr">Possible overlap, {overlapWord(topRelated.state)}: </span>
+                  {topRelated.ticket.label}
+                  {related.length > 1 ? ` +${related.length - 1}` : ""}
+                  {topRelated.sharedWords[0] ? ` · ${topRelated.sharedWords[0].toLowerCase()}?` : topRelated.shared[0] ? ` · ${topRelated.shared[0]}?` : ""}
+                </span>
+              </span>
+            ) : null}
+          </span>
+        </div>
       </div>
       <div className="ni-acts">
         {L.primary === "route" ? (
@@ -737,6 +761,9 @@ function Row({
             item={i}
             index={index}
             total={total}
+            rows={rows}
+            kinds={kinds}
+            senseBy={senseBy}
             now={now}
             busy={busy}
             stale={stale}
@@ -746,12 +773,15 @@ function Row({
             cluster={cluster}
             related={related}
             tickets={tickets}
+            cards={cards}
             room={room}
             undo={undo}
+            gone={goneWords}
             inline
             onAct={act}
             onStep={onStep}
-            onSelectId={onActivate}
+            onSelectId={(id) => onActivate(id)}
+            onCollapse={() => onActivate(null)}
             onInspect={onInspect}
             onUndo={onUndo}
             onClearUndo={onClearUndo}
@@ -794,6 +824,16 @@ interface Held {
   frozen: ReadonlyMap<string, FrozenRow>;
   flip: boolean;
   gone: number;
+  at: number;
+}
+
+interface Judged {
+  hold: Held;
+  related: ReadonlyMap<string, RelatedTicket[]>;
+  kinds: Readonly<Record<string, ReportKind>> | undefined;
+  by: string | undefined;
+  tickets: readonly Ticket[];
+  cards: readonly PlacedCard[];
 }
 
 interface BatchFailureItem {
@@ -888,8 +928,11 @@ export function NewIssues() {
   const [err, setErr] = usePaneMemory<string | null>("new:error", null);
   const [said, setSaid] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null | undefined>(undefined);
+  const [selectMode, setSelectMode] = useState(false);
   const [singleUndo, setSingleUndo] = useState<UndoEntry | null>(null);
+  const pinned = useRef<{ hold: Held; id: string } | null>(null);
+  const lately = useRef<{ active: string | null; visible: ReadonlySet<string> }>({ active: null, visible: new Set() });
   const [narrow, setNarrow] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchFails, setBatchFails] = useState<{ dismiss: BatchFailState | null; restore: BatchFailState | null }>({ dismiss: null, restore: null });
@@ -922,6 +965,7 @@ export function NewIssues() {
   const [focusIn, setFocusIn] = useState(false);
 
   const tickets = useMemo(() => ticketsOf(board?.tree ?? []), [board?.tree]);
+  const cards = useAttention()?.due ?? NO_CARDS;
   const room = useMemo(() => launchRoomOf(board?.capacity), [board?.capacity]);
 
   const open = board?.newIssues ?? NO_ISSUES;
@@ -940,13 +984,7 @@ export function NewIssues() {
   const rawGroups = useMemo(() => newGroups(list, by, sense?.reports), [list, by, sense]);
   const clusters = useMemo(() => clusterSimilar(list), [list]);
   const groups = useMemo(
-    () =>
-      by === "newest"
-        ? rawGroups
-        : rawGroups.map((g) => ({
-            ...g,
-            rows: arrangeGroupRows(g.rows, { clusters, prioritize: by === "kind", kinds: sense?.reports, now }),
-          })),
+    () => arrangeGroups(rawGroups, { by, clusters, kinds: sense?.reports, now }),
     [rawGroups, by, clusters, sense, now],
   );
 
@@ -968,6 +1006,7 @@ export function NewIssues() {
     frozen: new Map(groups.flatMap((g) => g.rows.map((i) => [i.id, freezeRow(i)] as const))),
     flip: gone.length > 0 || dismissed,
     gone: gone.length,
+    at: now,
   });
   if (!isHeld || held.current?.key !== shapeKey) {
     held.current = snap();
@@ -979,7 +1018,7 @@ export function NewIssues() {
   const hold = held.current;
   const tally = hold.counts;
   const globalTally = hold.globalCounts;
-  const heldRows = hold.groups.flatMap((g) => g.rows);
+  const heldRows = useMemo(() => hold.groups.flatMap((g) => g.rows), [hold.groups]);
   const heldIds = new Set(heldRows.map((i) => i.id));
   const waiting = holding ? groups.flatMap((g) => g.rows.filter((i) => !heldIds.has(i.id)).map((i) => i.id)) : [];
   const arrived = waiting.length;
@@ -1015,7 +1054,14 @@ export function NewIssues() {
 
   const heldClusters = useMemo(() => clusterSimilar(heldRows), [heldRows]);
   const shared = useMemo(() => sharedStarts(heldRows), [heldRows]);
-  const visibleShown = shown.flatMap((g) => g.rows.filter((r) => !r.gone));
+  const allShown = shown.flatMap((g) => g.rows);
+  const visibleShown = allShown.filter((r) => !r.gone);
+  const stepFor = (id: string) => {
+    const step = doneStep.current.get(id);
+    return dismissed === (step === "restore") ? step : undefined;
+  };
+  const wordFor = (r: ShownRow) => (stepFor(r.i.id) ? doneWord.current.get(r.i.id) : undefined) ?? r.now ?? (dismissed ? "restored" : "gone");
+  const goneWords = new Map(allShown.filter((r) => r.gone).map((r) => [r.i.id, wordFor(r)]));
   const visibleRows = visibleShown.map((r) => r.i);
   const visibleIndexById = useMemo(() => new Map(visibleRows.map((r, idx) => [r.id, idx] as const)), [visibleRows]);
   const shownIds = new Set(shown.flatMap((g) => g.rows.map((r) => r.i.id)));
@@ -1029,20 +1075,20 @@ export function NewIssues() {
     [batchFails, dismissed],
   );
 
-  const resolvedActive = useMemo(() => {
-    if (!visibleShown.length) return null;
-    if (activeId) {
-      const hit = visibleShown.find((r) => r.i.id === activeId);
-      if (hit) return hit;
-    }
-    return visibleShown[0] ?? null;
-  }, [visibleShown, activeId]);
+  const pinnedId = isHeld && pinned.current?.hold === hold ? pinned.current.id : null;
+  const shownAs = (id: string | null | undefined) => (id ? allShown.find((r) => r.i.id === id && (isHeld || !r.gone)) : undefined);
+  const resolvedActive = activeId === null && narrow ? null : (shownAs(activeId) ?? shownAs(pinnedId) ?? visibleShown[0] ?? null);
+  pinned.current = resolvedActive ? { hold, id: resolvedActive.i.id } : null;
+  const activeIdx = !resolvedActive ? 0 : resolvedActive.gone ? allShown.slice(0, allShown.indexOf(resolvedActive)).filter((r) => !r.gone).length : (visibleIndexById.get(resolvedActive.i.id) ?? 0);
 
-  const relatedById = useMemo(() => {
+  const liveRelated = useMemo(() => {
     const map = new Map<string, RelatedTicket[]>();
-    for (const r of heldRows) map.set(r.id, relatedWorkOf(r, tickets));
+    for (const r of heldRows) map.set(r.id, relatedWorkOf(r, tickets, cards));
     return map;
-  }, [heldRows, tickets]);
+  }, [heldRows, tickets, cards]);
+  const judged = useRef<Judged | null>(null);
+  if (!pointerIn || judged.current?.hold !== hold) judged.current = { hold, related: liveRelated, kinds: sense?.reports, by: sense?.by, tickets, cards };
+  const J = judged.current!;
 
   const ready = !!board;
   useLayoutEffect(() => {
@@ -1128,14 +1174,15 @@ export function NewIssues() {
   const clearSelection = () => {
     if (pane.current?.contains(document.activeElement) && document.activeElement?.closest(".ni-selbar")) batchFocus.current = "list";
     setSelected(new Set());
+    setSelectMode(false);
     setSaid("Selection cleared.");
   };
 
   const stepActive = useCallback(
     (delta: -1 | 1, focusRow = false) => {
       if (!visibleRows.length) return;
-      const curIdx = resolvedActive ? (visibleIndexById.get(resolvedActive.i.id) ?? 0) : 0;
-      const nextIdx = Math.max(0, Math.min(visibleRows.length - 1, curIdx + delta));
+      const step = resolvedActive?.gone && delta > 0 ? 0 : delta;
+      const nextIdx = Math.max(0, Math.min(visibleRows.length - 1, activeIdx + step));
       const next = visibleRows[nextIdx];
       if (!next) return;
       setActiveId(next.id);
@@ -1146,7 +1193,7 @@ export function NewIssues() {
         el.focus({ preventScroll: true });
       }
     },
-    [visibleRows, resolvedActive, visibleIndexById],
+    [visibleRows, resolvedActive, activeIdx],
   );
 
   const act = useCallback<Act>(
@@ -1154,14 +1201,13 @@ export function NewIssues() {
       setErr(null);
       errFrom.current = activeEl();
       const idx = visibleIndexById.get(i.id);
-      const nextCandidate = idx !== undefined ? (visibleRows[idx + 1] ?? visibleRows[idx - 1] ?? null) : null;
+      const after = idx === undefined ? [] : [...visibleRows.slice(idx + 1), ...visibleRows.slice(0, idx).reverse()].map((r) => r.id);
       store.issueAction({ kind: step, id: i.id }).then(
         () => {
           doneWord.current.set(i.id, DONE_WORD[step].toLowerCase());
           doneStep.current.set(i.id, step);
-          if (nextCandidate && resolvedActive?.i.id === i.id) {
-            setActiveId(nextCandidate.id);
-          }
+          const next = after.find((id) => lately.current.visible.has(id));
+          if (next && lately.current.active === i.id) setActiveId(next);
           if (step === "dismiss") {
             const goneNow = new Set((store.getState().board?.dismissedIssues ?? []).map((x) => x.id));
             landedSingle.current = goneNow.has(i.id);
@@ -1201,7 +1247,7 @@ export function NewIssues() {
         },
       );
     },
-    [store, setErr, visibleIndexById, visibleRows, resolvedActive],
+    [store, setErr, visibleIndexById, visibleRows],
   );
 
   const undoSingle = useCallback(
@@ -1334,6 +1380,7 @@ export function NewIssues() {
       setBatchFails({ dismiss: null, restore: null });
       setBatchDone(null);
       setSingleUndo(null);
+      setSelectMode(false);
       setDismissed(next);
       setSaid(next ? "Showing dismissed issues." : "Showing triage.");
     },
@@ -1345,17 +1392,39 @@ export function NewIssues() {
     const sync = () => setFocusIn(!!pane.current?.contains(doc.activeElement));
     const later = () => setTimeout(sync, 0);
     const root = pane.current;
-    const enter = () => setPointerIn(true);
-    const leave = () => setPointerIn(false);
+    let lifted: number | undefined;
+    const enter = () => {
+      window.clearTimeout(lifted);
+      setPointerIn(true);
+    };
+    const down = (e: globalThis.PointerEvent) => {
+      if (e.pointerType === "touch") enter();
+    };
+    const up = (e: globalThis.PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      window.clearTimeout(lifted);
+      lifted = window.setTimeout(() => setPointerIn(false), TOUCH_MS);
+    };
+    const leave = (e: globalThis.PointerEvent) => {
+      if (e.pointerType === "touch") up(e);
+      else setPointerIn(false);
+    };
     doc.addEventListener("focusin", sync);
     doc.addEventListener("focusout", later);
     root?.addEventListener("pointerenter", enter);
     root?.addEventListener("pointerleave", leave);
+    root?.addEventListener("pointerdown", down);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
     return () => {
+      window.clearTimeout(lifted);
       doc.removeEventListener("focusin", sync);
       doc.removeEventListener("focusout", later);
       root?.removeEventListener("pointerenter", enter);
       root?.removeEventListener("pointerleave", leave);
+      root?.removeEventListener("pointerdown", down);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
     };
   }, [ready]);
 
@@ -1489,7 +1558,10 @@ export function NewIssues() {
     [board, busy, act, inspect, toHop],
   );
   const [menuOn, menu] = useRowMenu(".ni-row", build);
-  useGlide({ root: pane, rows: ".ni-row[data-key]", signature: `${shapeKey}|${shown.map((g) => `${g.id}:${g.rows.map((r) => r.i.id).join()}`).join("|")}`, paused: holding });
+  const prevShape = useRef(shapeKey);
+  const regrouped = prevShape.current !== shapeKey;
+  prevShape.current = shapeKey;
+  useGlide({ root: pane, rows: ".ni-row[data-key]", signature: `${shapeKey}|${shown.map((g) => `${g.id}:${g.rows.map((r) => r.i.id).join()}`).join("|")}`, paused: holding || regrouped });
   const offline = useBoard((s) => s.connection !== "live");
   const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
   const flowData = useBoard((s) => s.flow.data);
@@ -1511,6 +1583,8 @@ export function NewIssues() {
     setSelected(new Set());
     setBatchFails({ dismiss: null, restore: null });
     setBatchDone(null);
+    setSingleUndo(null);
+    setSelectMode(false);
     setShowMem(v);
     setSaid(`Showing ${SHOW_HEADING[v].toLowerCase()}.`);
   };
@@ -1543,6 +1617,7 @@ export function NewIssues() {
       const row = target?.closest<HTMLElement>(".ni-row[data-key]:not([data-gone])");
       if (!row?.dataset.key) return;
       e.preventDefault();
+      if (narrow) setSelectMode(true);
       toggleSelect(row.dataset.key);
       return;
     }
@@ -1556,22 +1631,26 @@ export function NewIssues() {
       }
       return;
     }
-    if (!resolvedActive || !target?.closest(".ni-row[data-key]:not([data-gone]), .nf-deck")) return;
-    const activeItem = resolvedActive.i;
-    const L = newLabels(activeItem);
-    if (key === "s" && L.canLaunch && !resolvedActive.stale && !busy.includes(actKey(activeItem.id, "launch"))) {
+    const inRow = target?.closest<HTMLElement>(".ni-row[data-key]:not([data-gone])")?.dataset.key;
+    const aimed = inRow ? visibleShown.find((r) => r.i.id === inRow) : target?.closest(".nf-deck") ? resolvedActive : null;
+    if (!aimed) return;
+    if (aimed.gone && (key === "s" || key === "e")) return;
+    const L = newLabels(aimed.i);
+    if (key === "s" && L.canLaunch && !aimed.stale && !busy.includes(actKey(aimed.i.id, "launch"))) {
       e.preventDefault();
-      act(activeItem, "launch", L.launchSaid);
-    } else if (key === "e" && !busy.includes(actKey(activeItem.id, L.flipStep))) {
+      setActiveId(aimed.i.id);
+      act(aimed.i, "launch", L.launchSaid);
+    } else if (key === "e" && !busy.includes(actKey(aimed.i.id, L.flipStep))) {
       e.preventDefault();
-      act(activeItem, L.flipStep, L.flipSaid);
+      setActiveId(aimed.i.id);
+      act(aimed.i, L.flipStep, L.flipSaid);
     } else if (target?.closest(".nf-deck") && (key === "j" || key === "k")) {
       e.preventDefault();
       stepActive(key === "j" ? 1 : -1);
     }
   };
 
-  const toLane = (to: Lane["to"], calm: boolean) => {
+  const toLane = (to: LaneTo, calm: boolean) => {
     if ("row" in to) setActiveId(to.row);
     const els = [...(pane.current?.querySelectorAll<HTMLElement>("group" in to ? ".ni-hd" : ".ni-row") ?? [])];
     const el = els.find((x) => ("group" in to ? x.dataset.group === to.group : x.dataset.key === to.row));
@@ -1583,6 +1662,8 @@ export function NewIssues() {
 
   const openInspect = (i: NewIssueView, from: HTMLElement | null) => inspect({ kind: "new", key: i.id }, from);
 
+  const lanes = by === "newest" ? ageBandsOf(shown.flatMap((g) => g.rows), (r) => (r.i.dismissed ? r.i.dismissedAt : r.i.at), hold.at) : shown;
+  const keyed = by !== "kind" || lanes.some((g) => g.id === "unsorted");
   const heading = dismissed ? "Dismissed issues" : "Triage";
   const word = NEW_SHOW_WORD[show];
   const liveInView = dismissed ? 0 : heldRows.filter((i) => liveIds.has(i.id)).length;
@@ -1636,53 +1717,52 @@ export function NewIssues() {
   const hasSortedHistory = globalCounts.routed > 0 || globalCounts.closed > 0 || gone.length > 0 || !virgin;
 
   const activeItem = resolvedActive?.i ?? null;
-  const activeIdx = activeItem ? (visibleIndexById.get(activeItem.id) ?? 0) : 0;
-  const activeSev = activeItem ? severityOf(activeItem, sense?.reports[activeItem.id]) : null;
+  lately.current = { active: activeItem?.id ?? null, visible: new Set(visibleRows.map((r) => r.id)) };
+  const activeSev = activeItem ? severityOf(activeItem, J.kinds?.[activeItem.id]) : null;
   const activeAge = activeItem ? ageShapeOf(activeItem.dismissed ? activeItem.dismissedAt : activeItem.at, now) : null;
   const activeCluster = activeItem ? (heldClusters.byIssue.get(activeItem.id) ?? null) : null;
-  const activeRelated = activeItem ? (relatedById.get(activeItem.id) ?? []) : [];
+  const activeRelated = activeItem ? (J.related.get(activeItem.id) ?? []) : [];
 
-  return (
-    <div
-      ref={pane}
-      className="ni-pane"
-      data-view={dismissed ? "dismissed" : "open"}
-      data-picking={visibleSelected.length ? "" : undefined}
-      onFocus={track}
-      onBlur={untrack}
-      onKeyDown={onPaneKey}
-    >
-      <p className="sr" role="status" aria-live="polite">
-        {said}
-      </p>
-      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} now={now} onLane={toLane} />
-      <div className="ni-ctl">
-        {dismissed ? null : (
-          <div className="ni-seg ni-show" role="group" aria-label="Triage views">
-            {NEW_SHOWS.map((v) => {
-              const label = filter.on
-                ? `${NEW_SHOW_LABEL[v]}, ${tally[v]} of ${globalTally[v]} matching filter`
-                : `${NEW_SHOW_LABEL[v]}, ${plural(tally[v], "report")}`;
-              return (
-                <button key={v} type="button" className="ni-seg-btn" data-show={v} aria-pressed={show === v} aria-label={label} onClick={() => setShow(v)}>
-                  {NEW_SHOW_LABEL[v]}
-                  <span className={!filter.on && (show === v || !tally[v]) ? "sr" : "ni-seg-n num"}>{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-        <button
-          type="button"
-          className="ni-btn ni-more"
-          data-off={arrived ? undefined : ""}
-          aria-hidden={arrived ? undefined : true}
-          tabIndex={arrived ? undefined : -1}
-          aria-label={moreLabel}
-          onClick={arrived ? showArrived : undefined}
-        >
-          {moreText}
-        </button>
+  const topControls = (
+    <div className="ni-ctl">
+      <button
+        type="button"
+        className="ni-btn ni-more"
+        data-off={arrived ? undefined : ""}
+        aria-hidden={arrived ? undefined : true}
+        tabIndex={arrived ? undefined : -1}
+        aria-label={moreLabel}
+        onClick={arrived ? showArrived : undefined}
+      >
+        {moreText}
+      </button>
+      {dismissed ? null : (
+        <div className="ni-seg ni-show" role="group" aria-label="Triage views">
+          {NEW_SHOWS.map((v) => {
+            const label = filter.on
+              ? `${NEW_SHOW_LABEL[v]}, ${tally[v]} of ${globalTally[v]} matching filter`
+              : `${NEW_SHOW_LABEL[v]}, ${plural(tally[v], "report")}`;
+            const quiet = !filter.on && show !== v && tally[v] === 0;
+            return (
+              <button
+                key={v}
+                type="button"
+                className="ni-seg-btn"
+                data-show={v}
+                data-zero={quiet ? "" : undefined}
+                aria-pressed={show === v}
+                aria-label={label}
+                onClick={() => setShow(v)}
+              >
+                {NEW_SHOW_LABEL[v]}
+                <span className={!filter.on && (show === v || !tally[v]) ? "sr" : "ni-seg-n num"}>{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="ni-ctl-end">
+        <span className="ni-ctl-sep" aria-hidden="true" />
         <div className="ni-seg ni-by" role="group" aria-label="Group triage by">
           {NEW_BY.filter((b) => b !== "kind" || kindOn.current).map((b) => (
             <button
@@ -1691,17 +1771,10 @@ export function NewIssues() {
               className="ni-seg-btn"
               aria-label={NEW_BY_LABEL[b]}
               aria-pressed={by === b}
-              title={b === "kind" && sense ? `Sorted by ${sense.by} from each title. It never changes a report's status.` : undefined}
+              title={b === "kind" && J.by ? `Sorted by ${J.by} from each title. It never changes a report's status.` : undefined}
               onClick={() => setBy(b)}
             >
-              {b === "repo" || b === "thread" ? (
-                <>
-                  <span className="ni-wide">{NEW_BY_LABEL[b]}</span>
-                  <span className="ni-small">{b === "repo" ? "Repo" : "Thread"}</span>
-                </>
-              ) : (
-                NEW_BY_LABEL[b]
-              )}
+              {b === "repo" ? "Repo" : b === "thread" ? "Thread" : NEW_BY_LABEL[b]}
             </button>
           ))}
         </div>
@@ -1717,7 +1790,37 @@ export function NewIssues() {
             {dismissed ? null : <span className="ni-fn num">{held.current.gone}</span>}
           </button>
         ) : null}
+        {narrow && visibleRows.length > 0 ? (
+          <button
+            type="button"
+            className="ni-seg-btn ni-pick-toggle"
+            aria-pressed={selectMode || visibleSelected.length > 0}
+            onClick={() => {
+              if (selectMode || visibleSelected.length > 0) clearSelection();
+              else setSelectMode(true);
+            }}
+          >
+            {selectMode || visibleSelected.length > 0 ? "Done" : "Select"}
+          </button>
+        ) : null}
       </div>
+    </div>
+  );
+
+  return (
+    <div
+      ref={pane}
+      className="ni-pane"
+      data-view={dismissed ? "dismissed" : "open"}
+      data-picking={visibleSelected.length || selectMode ? "" : undefined}
+      onFocus={track}
+      onBlur={untrack}
+      onKeyDown={onPaneKey}
+    >
+      <p className="sr" role="status" aria-live="polite">
+        {said}
+      </p>
+      <TriageLead groups={hold.groups} by={by} show={show} dismissed={dismissed} now={now} room={room} showRoom={narrow && !activeItem} onLane={toLane} right={topControls} />
       {hasBars || heldBarsH.current > 0 ? (
         <div ref={barsRef} className="ni-bars">
           {scopeLine ? (
@@ -1849,31 +1952,32 @@ export function NewIssues() {
           {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
         </div>
       ) : null}
-      {singleUndo && !activeItem ? <UndoBar undo={singleUndo} keyed={keysOn} onUndo={undoSingle} onClose={() => setSingleUndo(null)} /> : null}
+      {singleUndo && (!activeItem || (narrow && resolvedActive?.gone && singleUndo.id === activeItem.id)) ? <UndoBar undo={singleUndo} keyed={keysOn} onUndo={undoSingle} onClose={() => setSingleUndo(null)} /> : null}
       {shown.some((g) => g.rows.length) ? (
         <div className="ni-work">
-          <div
-            ref={scroll.ref}
-            onScroll={scroll.onScroll}
-            className="ni-list"
-            role="list"
-            aria-label={heading}
-            data-held={holding ? "" : undefined}
-            {...menuOn}
-            onKeyDown={(e) => {
-              menuOn.onKeyDown(e);
-            }}
-          >
-            {shown.map((g) => {
+          <div className="ni-list-col">
+            <div
+              ref={scroll.ref}
+              onScroll={scroll.onScroll}
+              className="ni-list"
+              role="list"
+              aria-label={heading}
+              data-held={holding ? "" : undefined}
+              {...menuOn}
+              onKeyDown={(e) => {
+                menuOn.onKeyDown(e);
+              }}
+            >
+            {lanes.map((g, at) => {
               const runs = segmentRuns(g.rows, heldClusters.byIssue, by !== "newest");
               let prevRow: NewIssueView | undefined;
               const renderRow = (r: ShownRow, inCluster: boolean) => {
                 const before = prevRow;
                 prevRow = r.i;
                 if (r.gone) {
-                  const step = doneStep.current.get(r.i.id);
+                  const step = stepFor(r.i.id);
                   const outcome = step === "launch" ? "launched" : step === "dismiss" ? "dismissed" : step === "restore" ? "restored" : "gone";
-                  const wordDone = doneWord.current.get(r.i.id) ?? r.now ?? (dismissed ? "restored" : "gone");
+                  const wordDone = wordFor(r);
                   return (
                     <GoneRow
                       key={r.i.id}
@@ -1884,10 +1988,10 @@ export function NewIssues() {
                     />
                   );
                 }
-                const sev = severityOf(r.i, sense?.reports[r.i.id]);
+                const sev = severityOf(r.i, J.kinds?.[r.i.id]);
                 const ag = ageShapeOf(r.i.dismissed ? r.i.dismissedAt : r.i.at, now);
                 const cl = heldClusters.byIssue.get(r.i.id) ?? null;
-                const rel = relatedById.get(r.i.id) ?? [];
+                const rel = J.related.get(r.i.id) ?? [];
                 return (
                   <Row
                     key={r.i.id}
@@ -1913,9 +2017,14 @@ export function NewIssues() {
                     ageShape={ag}
                     cluster={cl}
                     related={rel}
-                    tickets={tickets}
+                    tickets={J.tickets}
+                    cards={J.cards}
+                    rows={visibleRows}
+                    kinds={J.kinds}
+                    senseBy={J.by}
                     room={room}
                     undo={singleUndo}
+                    goneWords={goneWords}
                     onToggle={toggleSelect}
                     onActivate={setActiveId}
                     onStep={stepActive}
@@ -1925,12 +2034,43 @@ export function NewIssues() {
                   />
                 );
               };
+              const gCounts = groupMarkCounts(g.rows.map((r) => r.i), J.kinds);
+              const kindTier = g.id === "broken" ? 2 : g.id === "experience" ? 1 : g.id === "upkeep" ? 0 : null;
+              const said = by !== "kind" ? markCountWords(gCounts) : g.id === "broken" && gCounts.risky ? [`${gCounts.risky} risky`] : [];
+              const next = lanes[at + 1];
               return (
                 <Fragment key={g.id}>
-                  {by !== "newest" ? (
-                    <div role="listitem" className="ni-hd" data-group={g.id} aria-label={`${g.name}, ${plural(g.rows.length, "report")}`}>
+                  {by !== "newest" || lanes.length > 1 ? (
+                    <div role="listitem" className="ni-hd" data-group={g.id} aria-label={[g.name, plural(g.rows.length, "report"), ...said].join(", ")}>
+                      {by === "kind" && kindTier !== null ? (
+                        <span className="ni-hd-ico" data-tier={kindTier}>
+                          <MarkShape tier={kindTier} small />
+                        </span>
+                      ) : null}
                       <span className="ni-hd-t">{g.name}</span>
                       <span className="ni-hd-n num">{g.rows.length}</span>
+                      {by === "kind" && g.id === "broken" && gCounts.risky > 0 ? (
+                        <span className="ni-hd-risky" aria-hidden="true">
+                          <span className="ni-hd-sep">·</span>
+                          <span className="ni-hd-ico" data-tier="3">
+                            <MarkShape tier={3} small />
+                          </span>
+                          <span className="num">{gCounts.risky}</span> risky
+                        </span>
+                      ) : by !== "kind" ? (
+                        <GroupMarkTally counts={gCounts} />
+                      ) : null}
+                      {next ? (
+                        <button
+                          type="button"
+                          className="ni-hd-next"
+                          title={`Go to ${next.name}`}
+                          aria-label={`Go to ${next.name}, ${plural(next.rows.length, "report")}`}
+                          onClick={() => toLane({ group: next.id }, still())}
+                        >
+                          <Icon name="next" small />
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                   {runs.map((run) =>
@@ -1940,7 +2080,7 @@ export function NewIssues() {
                           <SimilarGlyph />
                           <span>
                             {run.cluster.size} similar titles
-                            {run.cluster.repo && by !== "repo" ? ` · ${run.cluster.repo.split("/").pop()}` : ""}
+                            {by === "repo" ? "" : run.cluster.repo ? ` · ${run.cluster.repo.split("/").pop()}` : " · across repositories"}
                           </span>
                         </div>
                         {run.rows.map((r) => renderRow(r, true))}
@@ -1952,6 +2092,9 @@ export function NewIssues() {
                 </Fragment>
               );
             })}
+            {narrow && keyed ? <MarkKey inList /> : null}
+            </div>
+            {!narrow && keyed ? <MarkKey /> : null}
           </div>
           {!narrow && activeItem && activeSev && activeAge ? (
             <div className="ni-side">
@@ -1959,6 +2102,10 @@ export function NewIssues() {
                 item={activeItem}
                 index={activeIdx}
                 total={visibleRows.length}
+                rows={visibleRows}
+                by={by}
+                kinds={J.kinds}
+                senseBy={J.by}
                 now={now}
                 busy={busy}
                 stale={resolvedActive?.stale ?? false}
@@ -1967,9 +2114,12 @@ export function NewIssues() {
                 ageShape={activeAge}
                 cluster={activeCluster}
                 related={activeRelated}
-                tickets={tickets}
+                tickets={J.tickets}
+                cards={J.cards}
                 room={room}
                 undo={singleUndo}
+                gone={goneWords}
+                left={resolvedActive?.gone ? wordFor(resolvedActive) : null}
                 onAct={act}
                 onStep={stepActive}
                 onSelectId={setActiveId}
@@ -1977,11 +2127,6 @@ export function NewIssues() {
                 onUndo={undoSingle}
                 onClearUndo={() => setSingleUndo(null)}
               />
-              {keysOn ? (
-                <p className="ni-keys-hint" aria-hidden="true">
-                  <kbd>x</kbd> select · <kbd>u</kbd> undo
-                </p>
-              ) : null}
             </div>
           ) : null}
         </div>

@@ -870,11 +870,13 @@ history one click away by each entry's
 reports needing a decision (showing `matched/total` when filtered while the
 Triage tab keeps the global count), with a scope line explaining filtered
 versus global counts and live arrivals versus backlog.
-Repository, the default grouping, groups rows under each repository, the
-one with the most first; Filing thread groups them under the thread that
-filed them; Newest lists them in one run. Every grouping keeps every row,
-newest first inside a group, and the board remembers the pick. Each row
-shows a selection checkbox, the issue's `repo#n` as a code badge linked to
+Repo groups rows under each repository, Thread under the thread that filed
+them, and Newest lists them by age: the last 24 hours, the last 7 days, then
+older. In the other groupings the group with the worst report comes first, and
+inside a group the worst reports come first, then the newest. On a wide
+screen, the arrow in a group header goes to the next group.
+Every grouping keeps every row, and the board remembers the pick. Each row
+shows a selection checkbox (on a phone, after you press Select), the issue's `repo#n` as a code badge linked to
 GitHub, a status pill (such as `open`, `reopened`, `review status`,
 `unverified`, `unchecked`, `open PR`, `in progress`, `queued` or `closed`),
 a `Live` badge on reports that arrived during this session, its title, how
@@ -4483,13 +4485,45 @@ issue, after its pull request closes or its worker or ticket finishes, or
 after you restore it. A Needs you card about the issue routes the entry to
 that card, so the same question doesn't wait in two places.
 
-Triage opens with how many reports wait, how many are new today, the age of
-the oldest, and the newest one by name. Select the newest to go to its row.
-Under that, a line for each group jumps to it. Kind, Repository,
-Filing thread and Newest pick the grouping. Kind shows while
+Triage opens with how many reports wait, how many are new today, how many
+have similar titles, how many have waited four days or more, and, on a wide
+screen, the newest one by name. Select the newest to go to its row. Kind, Repo,
+Thread and Newest pick the grouping. Kind shows while
 [`decisions.glance`](config.md#board-decisions) is on. It sorts reports into
 broken, improvements and upkeep, and leaves any the model isn't sure about
-under Not sorted yet.
+under Not sorted yet. In Kind, Repo and Thread the group with the worst report
+comes first, and the worst report leads its group.
+
+The mark on each row says how bad the report looks. It is a guess from the
+title, and from the model's sorting while `decisions.glance` is on:
+
+| Mark | Means |
+|---|---|
+| Solid red triangle | Broken, and the title also mentions data loss, security, a crash, a hang, a loop or billing. A report that GitHub reopened gets it too |
+| Outlined red triangle | Broken |
+| Blue circle with an arrow | An improvement |
+| Grey ring | Upkeep, or a report that is already handled |
+
+Each group header counts its marks. The selected report, at first the top one,
+opens beside the list on a wide screen and in place on a phone. It shows:
+
+- the word in the title behind the guess, underlined in red
+- when GitHub last confirmed that the issue is open
+- the open tickets in the same repository that share a word with it, each
+  with its state, its open pull requests and, on a wide screen, its latest
+  note. The word is underlined in blue. This is a guess and holds nothing back
+- the reports with a similar title, with a button to dismiss each one
+- on a wide screen, the other tickets in that repository that need you, and
+  its other waiting reports unless the list is grouped by repository
+- whether a launch has room to start now, which depends on the
+  [ticket cap](config.md#the-ticket-cap) alone. In the row of cells, blue is a
+  ticket that is open and the bright cell is the one this launch takes. Above a
+  cap of 30 the row still has 30 cells and shows the proportion; the number
+  beside it is exact
+
+While the pointer or focus is in the list, or for five seconds after a touch,
+the selected report stays put. If it leaves the list in that time, the detail
+says so and its buttons do nothing, so a click never lands on another report.
 
 On the page, the Triage tab (`#issues`, shortcut `2` or `g n`) always shows the
 global `counts.newIssues`, the `triage` entries, so a routed or closed entry

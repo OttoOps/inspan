@@ -10,7 +10,7 @@ import type { TriageRoute } from "../api/generated/TriageRoute";
 import { ApiError } from "../api/errors";
 import { FilterProvider, useFilterController, useFilterState } from "../filter/FilterProvider";
 import { PaneNavContext } from "../layout/nav";
-import { boardState, flowView, newIssue } from "../test/fixtures";
+import { boardState, flowView, newIssue, card } from "../test/fixtures";
 import { mountPane, NOW, ticket } from "../test/tickets";
 import { setChord } from "../shell/keys";
 import { PRESS_MS } from "../shell/RowMenu";
@@ -110,7 +110,7 @@ describe("Triage pane", () => {
   it("groups by repository, filing thread or newest and remembers the choice", async () => {
     const { user } = await mount(issues());
     expect(heads()).toEqual(["acme/widgets", "acme/gizmo"]);
-    expect(screen.getByRole("listitem", { name: "acme/widgets, 2 reports" })).toBeInTheDocument();
+    expect(screen.getByRole("listitem", { name: "acme/widgets, 2 reports, 1 improvement, 1 upkeep or handled" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Filing thread" }));
     expect(heads()).toEqual(["Fix flaky sync", "Export work"]);
     expect(status()).toBe("Triage grouped by filing thread.");
@@ -620,7 +620,7 @@ describe("Triage pane", () => {
       expect(within(row("n11")).getByRole("link", { name: "View PR #88 for gizmo#11 on GitHub" })).toHaveTextContent("View PR #88");
 
       await user.click(seg(/^All/));
-      expect(shown()).toEqual(["n3", "n5", "n11", "n1", "n2"]);
+      expect(shown()).toEqual(["n5", "n3", "n11", "n1", "n2"]);
     });
 
     it("explains filtered versus global counts across segment buttons, summary and scope line", async () => {
@@ -1348,26 +1348,26 @@ describe("Triage pane", () => {
 
       expect(document.querySelector(".ni-cluster")).toBeInTheDocument();
       expect(document.querySelector(".ni-cluster-hd")).toHaveTextContent("2 similar titles");
-      const deck = screen.getByLabelText("Focused report: atlas#552");
-      expect(within(deck).getByText("7 ticket slots free · 16 exec free")).toBeInTheDocument();
-      expect(within(deck).getByText(/1 similar report in atlas/)).toBeInTheDocument();
+      const deck = screen.getByLabelText("Focused report: ledger#490");
+      expect(within(deck).getByText("Room to start now")).toBeInTheDocument();
+      expect(within(deck).getByText('Looks broken: the title says "deletes"')).toBeInTheDocument();
 
-      row("a1").querySelector<HTMLElement>(".ni-t")!.focus();
+      row("b1").querySelector<HTMLElement>(".ni-t")!.focus();
       await user.keyboard("e");
       await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("a1", "dismiss");
-      expect(status()).toBe("Dismissed atlas#552.");
+      expect(api.newIssue).toHaveBeenCalledWith("b1", "dismiss");
+      expect(status()).toBe("Dismissed ledger#490.");
       expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
 
       await user.keyboard("u");
       await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("a1", "restore");
-      expect(status()).toBe("Restored atlas#552.");
+      expect(api.newIssue).toHaveBeenCalledWith("b1", "restore");
+      expect(status()).toBe("Restored ledger#490.");
 
       await user.keyboard("s");
       await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("a1", "launch");
-      expect(status()).toBe("Launched atlas#552.");
+      expect(api.newIssue).toHaveBeenCalledWith("b1", "launch");
+      expect(status()).toBe("Launched ledger#490.");
     });
 
     it("still offers Undo after the last report is dismissed", async () => {
@@ -1450,9 +1450,304 @@ describe("Triage pane", () => {
       );
 
       const deck = screen.getByLabelText("Focused report: ledger#490");
-      expect(within(deck).getByText(/may overlap/)).toBeInTheDocument();
+      expect(within(deck).getByText(/Possible overlap in ledger/)).toBeInTheDocument();
+      expect(within(deck).getByText(/shares "sync"/)).toBeInTheDocument();
       expect(within(deck).getByRole("button", { name: /Inspect related running ticket ledger#101/ })).toBeInTheDocument();
-      expect(within(deck).getByText("Ticket cap full (30/30)")).toBeInTheDocument();
+      expect(within(deck).getByText("Ticket cap full - launch refused")).toBeInTheDocument();
+    });
+
+    it("aims s and e at the row that holds focus, not at another selected report", async () => {
+      const { user, api } = await mount(issues(), async () => ({ ok: true }));
+      expect(row("n1")).toHaveAttribute("data-active", "true");
+      const other = within(row("n3")).getByRole("button", { name: "Inspect gizmo#7: Document gizmo" });
+      vi.spyOn(other, "matches").mockReturnValue(false);
+      act(() => other.focus());
+      expect(row("n1")).toHaveAttribute("data-active", "true");
+      await user.keyboard("e");
+      await settle();
+      expect(vi.mocked(api.newIssue).mock.calls).toEqual([["n3", "dismiss"]]);
+      expect(status()).toBe("Dismissed gizmo#7.");
+    });
+
+    it("keeps marks, overlap and similar reports still while the pointer is in the pane", async () => {
+      const at = (m: number) => new Date(NOW - m * 60_000).toISOString();
+      const a1 = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters after opening a result", at: at(5), reason: "open", github: ghOpen("acme/atlas", 552) });
+      const a2 = newIssue("a2", "acme/atlas", 551, { title: "Search loses filters when you go back", at: at(9), reason: "open", github: ghOpen("acme/atlas", 551) });
+      const first = issues({ newIssues: [a1, a2] });
+      const { emit } = await mount(first, async () => ({ ok: true }));
+      fireEvent.pointerEnter(paneRoot());
+      const head = () => document.querySelector(".ni-hd")!.getAttribute("aria-label");
+      expect(head()).toBe("acme/atlas, 2 reports, 2 broken");
+
+      const dismissed = { ...a2, dismissed: true, dismissedAt: at(0), disposition: "dismissed" as const, reason: "dismissed" as const };
+      await emit(
+        issues({
+          newIssues: [a1],
+          dismissedIssues: [dismissed],
+          sense: { provider: "unridden", names: {}, asks: {}, reports: { a1: "upkeep" } },
+          tree: [{ label: "atlas#400", repo: "acme/atlas", status: "running", title: "Reindex search on deploy", thread: "th-400" }],
+        }),
+      );
+      expect(row("a2")).toHaveAttribute("data-gone", "");
+      expect(head()).toBe("acme/atlas, 2 reports, 2 broken");
+      expect(row("a1")).toHaveAttribute("data-tier", "2");
+      expect(row("a1").querySelector(".ni-rel-chip")).toBeNull();
+      const deck = screen.getByLabelText("Focused report: atlas#552");
+      const sib = within(deck).getByRole("button", { name: /^atlas#551/ });
+      expect(sib).toBeDisabled();
+      expect(within(deck).queryByRole("button", { name: "Dismiss similar report atlas#551" })).toBeNull();
+
+      fireEvent.pointerLeave(paneRoot());
+      await settle();
+      expect(row("a2")).toBeNull();
+      expect(row("a1")).toHaveAttribute("data-tier", "0");
+      expect(row("a1").querySelector(".ni-rel-chip")).toHaveTextContent("Possible overlap, running: atlas#400 · search?");
+    });
+
+    it("keeps the card on a report that leaves while the pointer is in the pane, and acts on nothing", async () => {
+      const at = (m: number) => new Date(NOW - m * 60_000).toISOString();
+      const a1 = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", at: at(5), reason: "open", github: ghOpen("acme/atlas", 552) });
+      const a2 = newIssue("a2", "acme/jobs", 551, { title: "Document the retry queue", at: at(9), reason: "open", github: ghOpen("acme/jobs", 551) });
+      const { api, emit, user } = await mount(issues({ newIssues: [a1, a2] }), async () => ({ ok: true }));
+      fireEvent.pointerEnter(paneRoot());
+      await emit(issues({ newIssues: [a2] }));
+
+      const deck = screen.getByLabelText("Focused report: atlas#552");
+      expect(deck.querySelector(".nf-reason")).toHaveTextContent("No longer in this list: gone");
+      expect(deck.querySelector(".nf-pos")).toHaveTextContent("- / 1");
+      expect(within(deck).getByRole("button", { name: "Next report" })).toBeEnabled();
+      expect(within(deck).getByRole("button", { name: "Leave atlas#552 and move to next report" })).toBeEnabled();
+      expect(within(deck).getByRole("button", { name: "Previous report" })).toBeDisabled();
+      const launch = within(deck).getByRole("button", { name: /^Launch focused report atlas#552/ });
+      const drop = within(deck).getByRole("button", { name: /^Dismiss focused report atlas#552/ });
+      expect(launch).toHaveAttribute("aria-disabled", "true");
+      expect(drop).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(launch);
+      fireEvent.click(drop);
+      vi.spyOn(drop, "matches").mockReturnValue(false);
+      act(() => drop.focus());
+      await user.keyboard("s");
+      await user.keyboard("e");
+      expect(api.newIssue).not.toHaveBeenCalled();
+
+      await user.keyboard("j");
+      expect(screen.getByLabelText("Focused report: jobs#551")).toBeInTheDocument();
+    });
+
+    it("lets go of the pinned report once the pointer leaves", async () => {
+      const a1 = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", reason: "open", github: ghOpen("acme/atlas", 552) });
+      const a2 = newIssue("a2", "acme/jobs", 551, { title: "Document the retry queue", reason: "open", github: ghOpen("acme/jobs", 551) });
+      const { emit } = await mount(issues({ newIssues: [a1, a2] }));
+      fireEvent.pointerEnter(paneRoot());
+      await emit(issues({ newIssues: [a2] }));
+      expect(screen.getByLabelText("Focused report: atlas#552")).toBeInTheDocument();
+      fireEvent.pointerLeave(paneRoot());
+      await settle();
+      expect(screen.getByLabelText("Focused report: jobs#551")).toBeInTheDocument();
+    });
+
+    it("says where a similar report went, and dismisses none from a card that left", async () => {
+      const at = (m: number) => new Date(NOW - m * 60_000).toISOString();
+      const [a1, a2, a3] = [
+        newIssue("a1", "acme/atlas", 552, { title: "Search loses filters after opening a result", at: at(5), reason: "open", github: ghOpen("acme/atlas", 552) }),
+        newIssue("a2", "acme/atlas", 551, { title: "Search loses filters after opening a tab", at: at(9), reason: "open", github: ghOpen("acme/atlas", 551) }),
+        newIssue("a3", "acme/atlas", 550, { title: "Search loses filters after opening a page", at: at(12), reason: "open", github: ghOpen("acme/atlas", 550) }),
+      ];
+      const { api, emit } = await mount(issues({ newIssues: [a1, a2, a3] }), async () => ({ ok: true }));
+      fireEvent.pointerEnter(paneRoot());
+      await emit(issues({ newIssues: [a1, { ...a2, disposition: "closed", reason: "closed" }, a3] }));
+      const deck = screen.getByLabelText("Focused report: atlas#552");
+      expect(within(deck).getByText("closed", { selector: ".nf-mini-gone" })).toBeInTheDocument();
+      await emit(issues({ newIssues: [a3] }));
+      const drop = within(deck).getByRole("button", { name: "Dismiss similar report atlas#550" });
+      expect(drop).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(drop);
+      expect(api.newIssue).not.toHaveBeenCalled();
+    });
+
+    it("does not say a ticket needs you while its request is snoozed", async () => {
+      const report = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", reason: "open", github: ghOpen("acme/atlas", 552) });
+      const tree = [{ label: "atlas#400", repo: "acme/atlas", status: "running", title: "Reindex search on deploy", thread: "th-400" }];
+      const ask = card({ id: "c1", kind: "question", ticket: "th-400" });
+      const { emit } = await mount(issues({ newIssues: [report], tree, cards: [{ ...ask, snoozedUntil: new Date(NOW + 3_600_000).toISOString() }] }));
+      const overlap = () => within(screen.getByRole("region", { name: "Possible overlapping work" }));
+      expect(overlap().getByRole("button", { name: /^Inspect related running ticket atlas#400/ })).toBeInTheDocument();
+      await emit(issues({ newIssues: [report], tree, cards: [ask] }));
+      expect(overlap().getByRole("button", { name: /^Inspect related needs you ticket atlas#400/ })).toBeInTheDocument();
+    });
+
+    it("shows a possible overlap beside work already done on the issue", async () => {
+      const report = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", reason: "reopened", github: ghOpen("acme/atlas", 552), coveredBy: [mergedCover] });
+      const tree = [
+        { label: "atlas#400", repo: "acme/atlas", status: "running", title: "Reindex search on deploy", thread: "th-400" },
+        { label: "widgets#22", repo: "acme/atlas", status: "running", title: "Search filters", thread: "th-22" },
+      ];
+      await mount(issues({ newIssues: [report], tree }));
+      expect(screen.getByRole("region", { name: "Existing coverage" })).toBeInTheDocument();
+      const overlap = within(screen.getByRole("region", { name: "Possible overlapping work" }));
+      expect(overlap.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Inspect related running ticket atlas#400: Reindex search on deploy"]);
+    });
+
+    it("forgets an earlier Undo when the same report closes elsewhere", async () => {
+      const base = issues();
+      const { user, emit } = await mount(base, async () => ({ ok: true }));
+      const title = within(row("n1")).getByRole("button", { name: /^Inspect widgets#21/ });
+      vi.spyOn(title, "matches").mockReturnValue(false);
+      act(() => title.focus());
+      await user.keyboard("e");
+      await settle();
+      await user.keyboard("u");
+      await settle();
+      const [n1, ...rest] = base.newIssues;
+      await emit(issues({ newIssues: [{ ...n1!, disposition: "closed", reason: "closed" }, ...rest] }));
+      expect(row("n1")).toHaveAttribute("data-gone", "");
+      expect(row("n1")).toHaveAttribute("data-outcome", "gone");
+      expect(row("n1")).toHaveTextContent("widgets#21 closed");
+    });
+
+    it("holds the list for five seconds after a touch lifts", async () => {
+      const a1 = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", reason: "open", github: ghOpen("acme/atlas", 552) });
+      const a2 = newIssue("a2", "acme/jobs", 551, { title: "Document the retry queue", reason: "open", github: ghOpen("acme/jobs", 551) });
+      const { emit } = await mount(issues({ newIssues: [a1, a2] }));
+      const touch = (type: string) => {
+        const e = new Event(type, { bubbles: type !== "pointerleave" });
+        Object.defineProperty(e, "pointerType", { value: "touch" });
+        act(() => void paneRoot().dispatchEvent(e));
+      };
+      touch("pointerdown");
+      touch("pointerup");
+      touch("pointerleave");
+      await emit(issues({ newIssues: [a2] }));
+      expect(row("a1")).toHaveAttribute("data-gone", "");
+      await act(() => vi.advanceTimersByTimeAsync(4_900));
+      expect(row("a1")).toHaveAttribute("data-gone", "");
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(row("a1")).toBeNull();
+    });
+
+    it("does not pull the selection back when a slow dismissal lands after you moved on", async () => {
+      let land: (r: IssueReply) => void = () => undefined;
+      const { user } = await mount(issues(), () => new Promise<IssueReply>((done) => (land = done)));
+      const title = within(row("n1")).getByRole("button", { name: /^Inspect widgets#21/ });
+      vi.spyOn(title, "matches").mockReturnValue(false);
+      act(() => title.focus());
+      await user.keyboard("e");
+      fireEvent.click(row("n3"));
+      expect(row("n3")).toHaveAttribute("data-active", "true");
+      await act(async () => land({ ok: true }));
+      await settle();
+      expect(row("n3")).toHaveAttribute("data-active", "true");
+    });
+
+    it("drops Undo and Select mode when the shown reports change", async () => {
+      const { user } = await mount(issues(), async () => ({ ok: true }));
+      const title = within(row("n1")).getByRole("button", { name: /^Inspect widgets#21/ });
+      vi.spyOn(title, "matches").mockReturnValue(false);
+      act(() => title.focus());
+      await user.keyboard("e");
+      await settle();
+      expect(screen.getAllByRole("button", { name: /^Undo/ }).length).toBeGreaterThan(0);
+      await user.click(screen.getByRole("button", { name: /^All/ }));
+      expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    });
+
+    it("splits Newest by age and steps from one group to the next", async () => {
+      const at = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+      const { user } = await mount(
+        issues({
+          newIssues: [
+            newIssue("d", "acme/atlas", 1, { title: "Add export", at: at(2), reason: "open" }),
+            newIssue("w", "acme/atlas", 2, { title: "Sync deletes rows", at: at(50), reason: "open" }),
+            newIssue("o", "acme/jobs", 3, { title: "Upgrade the runner", at: at(400), reason: "open" }),
+          ],
+        }),
+      );
+      await user.click(screen.getByRole("button", { name: "Newest" }));
+      expect(heads()).toEqual(["Last 24 hours", "Last 7 days", "Older"]);
+      expect([...document.querySelectorAll(".ni-row")].map((r) => r.getAttribute("data-key"))).toEqual(["d", "w", "o"]);
+      await user.click(screen.getByRole("button", { name: "Go to Last 7 days, 1 report" }));
+      expect(document.activeElement).toBe(document.querySelector('.ni-hd[data-group="age:week"]'));
+      expect(screen.queryByRole("button", { name: /^Go to Last 24 hours/ })).toBeNull();
+    });
+
+    it("underlines only the whole word behind a broken guess", async () => {
+      await mount(issues({ newIssues: [newIssue("b", "acme/atlas", 1, { title: "Debug tool shows a bug", at: "2026-12-01T10:00:00Z", reason: "open" })] }));
+      expect([...document.querySelectorAll(".nf-hit")].map((m) => m.textContent)).toEqual(["bug"]);
+      expect(document.querySelector(".nf-title")).toHaveTextContent("Debug tool shows a bug");
+    });
+
+    it("does not underline an upkeep word in red", async () => {
+      await mount(issues({ newIssues: [newIssue("u", "acme/atlas", 1, { title: "Upgrade the test runner", at: "2026-12-01T10:00:00Z", reason: "open" })] }));
+      expect(document.querySelector(".nf-reason")).toHaveTextContent('Looks like upkeep: the title says "Upgrade"');
+      expect(document.querySelector(".nf-hit")).toBeNull();
+    });
+
+    it("matches overlap counts between row chip and panel, labels PRs and needs-you tickets, and counts only listed lower-card items", async () => {
+      const report = newIssue("b1", "acme/ledger", 490, { title: "Sync deletes pending invoices after a disconnect", at: "2026-12-01T10:10:00Z", reason: "open", github: ghOpen("acme/ledger", 490) });
+      const otherReport = newIssue("b2", "acme/ledger", 466, { title: "Clear import status after rollback", at: "2026-12-01T09:00:00Z", reason: "open", github: ghOpen("acme/ledger", 466) });
+      await mount(
+        issues({
+          newIssues: [report, otherReport],
+          sense: { provider: "unridden", names: {}, asks: {}, reports: { b1: "broken", b2: "broken" } },
+          cards: [
+            { id: "c1", kind: "gate", label: "ledger#103", ticket: "th-103", link: null, text: "Merge?", handle: null, options: [], at: "2026-12-01T10:00:00Z", atLocal: "10:00", token: "t1", repo: null, project: null },
+            { id: "c2", kind: "question", label: "ledger#102", ticket: "th-102", link: null, text: "Answer?", handle: null, options: [], at: "2026-12-01T10:00:00Z", atLocal: "10:00", token: "t2", repo: null, project: null },
+          ],
+          tree: [
+            { label: "ledger#101", repo: "acme/ledger", status: "running", title: "Split the sync engine's write path", thread: "th-101", pr: { number: 150, state: "open" } },
+            { label: "ledger#104", repo: "acme/ledger", status: "running", title: "Backfill sync cursors", thread: "th-104" },
+            { label: "ledger#103", repo: "acme/ledger", status: "idle", title: "Retire the v1 sync endpoint", thread: "th-103", pr: { number: 152, state: "open" } },
+            { label: "ledger#102", repo: "acme/ledger", status: "running", title: "Batch conflict resolution", thread: "th-102" },
+          ],
+        }),
+      );
+
+      expect(row("b1").querySelector(".ni-rel-chip")).toHaveTextContent("ledger#101 +2 · sync?");
+      const deck = screen.getByLabelText("Focused report: ledger#490");
+      expect(within(deck).getByText("PR #150")).toBeInTheDocument();
+      expect(within(deck).getByText("PR #152")).toBeInTheDocument();
+      expect(within(deck).getByText("needs you")).toBeInTheDocument();
+      expect(within(deck).getAllByRole("button", { name: /^Inspect related / })).toHaveLength(3);
+
+      const lower = screen.getByLabelText("More in ledger");
+      expect(within(lower).getByText("Other open tickets in ledger")).toBeInTheDocument();
+      expect(within(lower).getByText("1 needs you")).toBeInTheDocument();
+      expect(within(lower).getByText("Other waiting reports in ledger")).toBeInTheDocument();
+    });
+
+    it("opens the worst report inline on a phone width and keeps a held row still when a worse report arrives", async () => {
+      const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("ni-pane") || this.classList.contains("pane")) {
+          return { width: 390, height: 844, top: 0, left: 0, right: 390, bottom: 844, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        }
+        return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+      try {
+        const normal = newIssue("a1", "acme/atlas", 552, { title: "Search loses filters", at: "2026-12-01T10:10:00Z", reason: "open", github: ghOpen("acme/atlas", 552) });
+        const upkeep = newIssue("a2", "acme/jobs", 547, { title: "Upgrade the test runner", at: "2026-12-01T10:20:00Z", reason: "open", github: ghOpen("acme/jobs", 547) });
+        const { emit } = await mount(issues({ newIssues: [upkeep, normal] }));
+
+        expect(row("a1")).toHaveAttribute("data-active", "true");
+        expect(within(row("a1")).getByRole("button", { name: "Launch focused report atlas#552" })).toBeInTheDocument();
+        expect(within(row("a1")).getByRole("button", { name: "Dismiss focused report atlas#552" })).toBeInTheDocument();
+
+        row("a1").querySelector<HTMLElement>(".ni-t")!.focus();
+        const worse = newIssue("w1", "acme/ledger", 490, { title: "Sync deletes pending invoices after a disconnect", at: "2026-12-01T10:25:00Z", reason: "open", github: ghOpen("acme/ledger", 490) });
+        await emit(issues({ newIssues: [worse, upkeep, normal] }));
+
+        expect(row("w1")).toBeNull();
+        expect(row("a1")).toHaveAttribute("data-active", "true");
+        expect([...document.querySelectorAll(".ni-row")].map((r) => r.getAttribute("data-key"))).toEqual(["a1", "a2"]);
+
+        fireEvent.pointerLeave(paneRoot());
+        await act(async () => row("a1").querySelector<HTMLElement>(".ni-t")!.blur());
+        await settle();
+
+        expect(row("w1")).toBeInTheDocument();
+        expect([...document.querySelectorAll(".ni-row")].map((r) => r.getAttribute("data-key"))[0]).toBe("w1");
+      } finally {
+        rectSpy.mockRestore();
+      }
     });
   });
 });
