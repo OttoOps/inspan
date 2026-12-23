@@ -487,7 +487,26 @@ fn described(got: &Value) -> bool {
 fn takes(schema: &Value, args: &Value) -> bool {
     let (Some(known), Some(args)) = (schema["properties"].as_object(), args.as_object()) else { return false };
     let mut required = schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    args.keys().all(|name| known.contains_key(name)) && required.all(|name| args.contains_key(name))
+    args.iter().all(|(name, value)| known.get(name).is_some_and(|schema| allows(schema, value)))
+        && required.all(|name| args.contains_key(name))
+}
+
+fn allows(schema: &Value, value: &Value) -> bool {
+    let is = |kind: &Value| match kind.as_str() {
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        kind => kind.is_none(),
+    };
+    let typed = match &schema["type"] {
+        Value::Array(kinds) => kinds.iter().any(is),
+        kind => is(kind),
+    };
+    let one_of = |name: &str| schema[name].as_array().is_none_or(|each| each.iter().any(|s| allows(s, value)));
+    let least = schema["minimum"].as_f64().unwrap_or(f64::NEG_INFINITY);
+    let most = schema["maximum"].as_f64().unwrap_or(f64::INFINITY);
+    typed && one_of("anyOf") && one_of("oneOf") && value.as_f64().is_none_or(|n| (least..=most).contains(&n))
 }
 
 fn status(raw: &Value) -> Value {

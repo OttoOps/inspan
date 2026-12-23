@@ -210,10 +210,108 @@ async fn a_failed_read_names_the_upstream_for_a_child_last_read_in_part_or_missi
     pick(&bridge.h).await;
     let why = child_of(&listed(&bridge.h).await, h)["why"].as_str().unwrap().to_string();
     assert!(why.starts_with("Missing from the last read of PROJ-1") && !why.contains("upstream"), "{why}");
+    bridge.set("errors", json!({h: "boom"}));
+    pick(&bridge.h).await;
+    let why = child_of(&listed(&bridge.h).await, h)["why"].as_str().unwrap().to_string();
+    assert!(why.starts_with("Missing from the last read of PROJ-1") && why.contains(errored), "{why}");
     bridge.set("errors", json!({"jira_get_issue": "boom"}));
     pick(&bridge.h).await;
     let why = child_of(&listed(&bridge.h).await, h)["why"].as_str().unwrap().to_string();
     assert!(why.starts_with("Missing from the last read of PROJ-1") && why.contains(errored), "{why}");
+}
+
+#[tokio::test]
+async fn an_approved_child_jira_denies_says_why_in_the_map_and_out_of_it() {
+    let mut bridge = mapping(Over::Http, json!({})).await;
+    let [a, b, .., h] = EIGHT;
+    let p = preview(&bridge.h, MAP).await;
+    result(&start(&bridge.h, MAP, &p["membership"]).await);
+    let denied = "upstream atlassian may not read PROJ-9";
+    bridge.set("errors", json!({h: "Authentication failed for Jira API (403)."}));
+    pick(&bridge.h).await;
+    let listed_why = child_of(&listed(&bridge.h).await, h)["why"].as_str().unwrap().to_string();
+    assert!(listed_why.contains(denied), "{listed_why}");
+
+    let list: Vec<String> = EIGHT.iter().filter(|k| **k != h).map(|k| format!("* {k}")).collect();
+    bridge.put(MAP, ticket(MAP, &format!("h2. Children\n{}\n", list.join("\n")), "To Do", "new"));
+    bridge.set("found", json!([MAP]));
+    pick(&bridge.h).await;
+    let left_why = child_of(&listed(&bridge.h).await, h)["why"].as_str().unwrap().to_string();
+    assert!(left_why.contains(denied) && left_why.contains("this read of PROJ-1 did not find it"), "{left_why}");
+    let missing = preview(&bridge.h, MAP).await["missing"].to_string();
+    assert!(missing.contains(denied), "{missing}");
+    assert_eq!(launched(&bridge.h), [a, b]);
+    bridge.assert_no_agent_and_no_cli();
+}
+
+#[tokio::test]
+async fn a_backlink_search_that_fails_alone_holds_the_ready_children_and_says_why() {
+    let mut bridge = mapping(Over::Http, json!({})).await;
+    let [a, b, _, d, ..] = EIGHT;
+    let p = preview(&bridge.h, MAP).await;
+    result(&start(&bridge.h, MAP, &p["membership"]).await);
+    join(&bridge.h, a).await;
+    let tb = join(&bridge.h, b).await;
+    bridge.done(b);
+    bridge.set("errors", json!({"backlinks": "boom token-1234"}));
+    hand_off(&bridge.h, &tb).await;
+    pick(&bridge.h).await;
+    assert_eq!(launched(&bridge.h), [a, b], "D could wait on an issue only the search finds");
+    let shown = preview(&bridge.h, MAP).await;
+    assert_eq!((&shown["read"]["verdict"], &shown["start"]), (&json!("complete"), &json!([])), "{shown:#}");
+    for child in [child_of(&listed(&bridge.h).await, d), entry(&shown, "wait", d)] {
+        let why = child["why"].as_str().unwrap();
+        assert!(why.starts_with("Waits for Jira to answer the search for issues that link to PROJ-1"), "{why}");
+        assert!(why.ends_with("the jira_search tool of upstream atlassian answered with an error"), "{why}");
+    }
+    bridge.set("errors", Value::Null);
+    pick(&bridge.h).await;
+    assert!(launched(&bridge.h).contains(&d.to_string()), "a whole read frees D");
+}
+
+#[tokio::test]
+async fn a_start_refused_for_an_unread_child_or_search_names_the_upstream_problem() {
+    let mut bridge = mapping(Over::Http, json!({})).await;
+    let p = preview(&bridge.h, MAP).await;
+    let denied = "Authentication failed for Jira API (403).";
+    let refused = "Jira map PROJ-1 was not read in full, so its membership can't be confirmed and no run started; \
+                   start it again once Jira answers in full. ";
+    for (errors, needle, more) in [
+        (json!({"PROJ-4": denied}), "PROJ-4 could not be read in full: the Jira account of upstream atlassian", None),
+        (json!({"backlinks": "boom token-1234"}), "Backlink search was not complete: the jira_search tool", None),
+        (
+            json!({"PROJ-2": denied, "PROJ-3": denied, "PROJ-4": denied, "PROJ-5": denied, "PROJ-6": denied}),
+            "PROJ-2 could not be read in full",
+            Some("Its preview names 2 more."),
+        ),
+    ] {
+        bridge.set("errors", errors);
+        let out = start(&bridge.h, MAP, &p["membership"]).await;
+        let why = err_text(&out);
+        assert!(why.contains(refused) && why.contains(needle) && !why.contains("token-1234"), "{why}");
+        assert_eq!(why.contains("Its preview names"), more.is_some(), "{why}");
+        assert!(more.is_none_or(|more| why.contains(more)), "{why}");
+        assert!(runs(&bridge.h).is_empty() && launched(&bridge.h).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn starting_an_open_run_again_clears_the_failure_of_its_last_refresh() {
+    let mut bridge = mapping(Over::Http, json!({})).await;
+    let [.., h] = EIGHT;
+    let p = preview(&bridge.h, MAP).await;
+    result(&start(&bridge.h, MAP, &p["membership"]).await);
+    bridge.set("errors", json!({"jira_get_issue": "Authentication failed for Jira API (403)."}));
+    pick(&bridge.h).await;
+    let why = |run: &Value| child_of(run, h)["why"].as_str().unwrap().to_string();
+    let held = why(&listed(&bridge.h).await);
+    assert!(held.contains("upstream atlassian may not read PROJ-1"), "{held}");
+    bridge.set("errors", Value::Null);
+    let again = result(&start(&bridge.h, MAP, &p["membership"]).await);
+    let run = listed(&bridge.h).await;
+    assert_eq!((&again["run"]["id"], &again["reused"]), (&run["id"], &json!(true)), "{again:#}");
+    let held = why(&run);
+    assert!(held.starts_with("Waits on ") && !held.contains("upstream"), "{held}");
 }
 
 #[tokio::test]
@@ -379,6 +477,29 @@ async fn discovery_of_a_bound_map_names_what_failed_and_asks_no_one() {
 }
 
 #[tokio::test]
+async fn discovery_of_a_bound_map_asks_again_for_a_child_only_a_connector_reads() {
+    let mut bridge = mapping(Over::Http, json!({})).await;
+    let other = "https://jira.other.example/jira/browse/OTHER-1";
+    let list: Vec<String> = EIGHT.iter().map(|k| format!("* {k}")).collect();
+    let text = format!("h2. Children\n{}\n* {other}\n", list.join("\n"));
+    bridge.put(MAP, ticket(MAP, &text, "To Do", "new"));
+    map_ticket(&bridge.h).await;
+    let found = discover(&bridge.h).await;
+    assert_eq!((&found["status"], keys(&found["asked"])), (&json!("waiting"), vec!["OTHER-1"]), "{found:#}");
+    let answer = json!({"request": found["asked"][0]["request"], "ref": other, "site": "jira.other.example/jira",
+        "error": "failed"});
+    assert_eq!(bridge.h.wf("mcp:map", "jira.answer", answer).await["status"], "accepted");
+
+    let found = discover(&bridge.h).await;
+    assert_eq!((&found["status"], keys(&found["failed"])), (&json!("incomplete"), vec!["OTHER-1"]), "{found:#}");
+    let next = found["next"].as_str().unwrap();
+    assert!(next.contains("retry: true") && next.contains("5 minutes") && !next.contains("upstream"), "{next}");
+    let retry = format!("async () => wf.flow.discover({{ epic: '{BASE}/browse/{MAP}', retry: true }})");
+    let found = result(&bridge.h.exec_as("mcp:map", &retry).await);
+    assert_eq!(keys(&found["asked"]), ["OTHER-1"], "{found:#}");
+}
+
+#[tokio::test]
 async fn doctor_names_what_keeps_a_bound_site_from_being_read() {
     let check = |bridge: &Bridge| doctor::jira_sites(Some(&bridge.h.config), Some(&bridge.h.app.health()));
     let said = |f: &Findings| (f.problems.join("\n"), f.warnings.join("\n"), f.info.join("\n"));
@@ -396,6 +517,12 @@ async fn doctor_names_what_keeps_a_bound_site_from_being_read() {
     for (changes, extra, needle) in [
         (json!({"missing_tool": "jira_search"}), json!({}), "offers no jira_search tool"),
         (json!({"dropped_arguments": {"jira_get_issue": "expand"}}), json!({}), "not a supported version"),
+        (json!({"argument_schemas": {"fields": {"type": "array"}}}), json!({}), "not a supported version"),
+        (
+            json!({"argument_schemas": {"limit": {"type": "integer", "maximum": 25}}}),
+            json!({}),
+            "the jira_search tool of upstream atlassian does not take the arguments",
+        ),
         (json!({}), json!({"allow": ["jira_get_issue"]}), "leave out jira_search"),
         (
             json!({}),

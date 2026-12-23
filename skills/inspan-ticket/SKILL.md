@@ -710,10 +710,11 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    - `complete`: preview in the same turn. Connector answers last five
      minutes.
 
-   On a site bound to an upstream (`upstream` and `adapter` under
-   `trackers.sites`), discovery asks nobody and one call reads the whole map.
-   Every read is live, so no answer expires and `retry` changes nothing.
-   Follow `next`.
+   When the map and all its children are on sites bound to an upstream
+   (`upstream` and `adapter` under `trackers.sites`), discovery asks nobody
+   and one call reads the whole map. Every read is live, so no answer expires
+   and `retry` changes nothing. A child on a connector-only site still arrives
+   as a request. Follow `next`.
 
    - **Missing site.** If the key has no site mapping, ask for the trusted
      browse URL or a confirmed site mapping. Choosing a T3 project supplies

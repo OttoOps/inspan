@@ -5310,7 +5310,8 @@ holds no Jira token, except one an upstream's config references.
 - **Upstream access:** the upstream's Jira account needs browse permission on
   the map, every child and every blocker. Launch, preview, start and the
   refreshes all read through the upstream and ask no agent. When it can't
-  answer, they name the upstream and the cause.
+  answer, they name the upstream and the cause. A child on another site needs
+  that site's own access.
 - **Jira CLI access:** the
   `jira-cli` account configured in `sites.<site>.config` needs browse and view
   permission on the map and every child ticket (`<cli> issue view <KEY> --raw`),
