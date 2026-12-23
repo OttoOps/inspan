@@ -63,7 +63,7 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
   const restoring = busy.includes(actKey(i.id, "restore"));
   const when = ago(at, now);
   const span = place === "closed" && at && r.exact ? short(i.at, Date.parse(at)) : "";
-  const since = place === "look" && when ? `${r.exact ? "closed" : "seen closed"} ${when}` : span && span !== "now" ? `${span} after the report` : `reported ${ago(i.at, now)}`;
+  const since = place === "look" && when ? `${r.exact ? "closed" : "seen closed"} ${when}` : span && span !== "now" ? `reported ${span} earlier` : `reported ${ago(i.at, now)}`;
   const covers = coversOf(i).filter((c) => c.kind === "merged" || (place === "look" && coverPr(c)?.url !== r.route?.href && c.kind === "pr"));
   const state = place === "dismissed" ? i.github.state : null;
   const open = (e: MouseEvent<HTMLLIElement>) => {

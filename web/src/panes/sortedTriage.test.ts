@@ -28,9 +28,9 @@ const only = (i: NewIssueView, tickets: readonly Ticket[] = [], cards: readonly 
 
 describe("where a report went", () => {
   it("says how the covering worker, ticket or queue is doing", () => {
-    expect(only(routed({}), tree())).toMatchObject({ place: "covered", mark: "run", word: "Worker running", why: "widgets#20 PR 1/1" });
+    expect(only(routed({}), tree())).toMatchObject({ place: "covered", mark: "run", word: "Worker running", why: "in widgets#20 PR 1/1" });
     expect(only(routed({ thread: "th-20" }), tree())).toMatchObject({ place: "covered", mark: "launch", word: "Worker starting" });
-    expect(only(routed({ kind: "ticket", label: "widgets#20", thread: "th-20" }), tree())).toMatchObject({ place: "covered", mark: "wait", word: "Parent ticket", why: "widgets#20" });
+    expect(only(routed({ kind: "ticket", label: "widgets#20", thread: "th-20" }), tree())).toMatchObject({ place: "covered", mark: "wait", word: "Parent ticket", why: "under widgets#20" });
     expect(only(routed({ kind: "queue", label: "Flow queue", thread: null }))).toMatchObject({ place: "covered", word: "Queued" });
     const cancelled = "Flow run r1 for epic widgets#100 was cancelled and holds it until its opt-in label comes off.";
     expect(only(routed({ kind: "run", label: "epic widgets#100", thread: null, id: "r1" }, { why: cancelled }))).toMatchObject({ place: "covered", word: "Held by a flow run", why: cancelled });
@@ -54,7 +54,7 @@ describe("where a report went", () => {
     };
     expect(about("review")).toMatchObject({ place: "covered", word: "PR in review" });
     expect(about("ready")).toMatchObject({ place: "covered", mark: "pr-green", word: "PR ready" });
-    expect(about("conflict")).toMatchObject({ place: "look", mark: "fail", word: "PR conflict", why: "widgets#20" });
+    expect(about("conflict")).toMatchObject({ place: "look", mark: "fail", word: "PR conflict", why: "under widgets#20" });
     expect(about("checksFailing")).toMatchObject({ place: "look", word: "PR failing CI" });
   });
 
