@@ -390,22 +390,24 @@
 .ni-row[data-failed] { box-shadow: inset 0 0 0 1px var(--red-bd); }
 .ni-row[aria-busy] { opacity: .42; }
 .ni-row[data-swipe] {
+  --swipe-distance: max(var(--swipe-x), -1 * var(--swipe-x));
   overflow: clip;
   & > :is(.ni-pick, .ni-sev-col, .ni-body, .ni-acts, .ni-inline-deck), & .ni-body > :is(.ni-1, .ni-2) {
-    translate: var(--swipe-x) 0;
-    opacity: var(--swipe-fade);
+    translate: calc(var(--swipe-x) * 1px) 0;
+    opacity: var(--swipe-fade, 1);
     transition: none;
   }
 }
+.ni-row[data-swipe="dismiss"] { --swipe-fade: max(.28, 1 - var(--swipe-distance) / 178); }
 .ni-swipe {
   --action: var(--accent);
-  position: absolute; inset: 2px 0 2px auto; width: abs(var(--swipe-x));
+  position: absolute; inset: 2px 0 2px auto; width: calc(var(--swipe-distance) * 1px);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   color: var(--action); background: color-mix(in srgb, var(--action) 12%, var(--surface));
   border-radius: var(--r-pill); font: 650 12px/15px var(--sans); pointer-events: none;
   overflow: clip; white-space: nowrap;
   & svg { width: 18px; height: 18px; flex: none; }
-  & span { opacity: clamp(0, (abs(var(--swipe-x)) - 50px) / 15px, 1); }
+  & span { opacity: clamp(0, (var(--swipe-distance) - 50) / 15, 1); }
 }
 .ni-row[data-swipe="launch"] .ni-swipe { inset-inline: 0 auto; }
 .ni-row[data-swipe="dismiss"] .ni-swipe { --action: var(--fail); }
