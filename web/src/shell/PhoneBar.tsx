@@ -31,7 +31,7 @@ type Section = Pick<PaneSpec, "id" | "title" | "short" | "icon" | "useSummary">;
 const glance: Section = { id: GLANCE_PRESET, title: "Glance", icon: "overview", useSummary: () => ({ count: null, text: "", urgency: null }) };
 const sections: readonly Section[] = [glance, ...DISPATCH_PANES];
 
-function Reading({ icon, tone, n, word }: { icon: IconName; tone?: string; n: number; word: string }) {
+function Reading({ icon, tone, n, word }: { icon: IconName; tone?: string; n: number; word: ReactNode }) {
   return (
     <span className="phone-reading num" data-tone={tone}>
       <Icon name={icon} small />
@@ -53,7 +53,7 @@ function Readings() {
       <Reading icon={due ? "gate" : "clear"} tone={due ? "due" : "clear"} n={due} word="due" />
       {blocked || !stalled ? <Reading icon="blocker" tone={blocked ? "blocked" : undefined} n={blocked} word="blocked" /> : null}
       {stalled ? <Reading icon="pause" tone="stalled" n={stalled} word="stalled" /> : null}
-      <Reading icon="resume" tone={running ? "running" : undefined} n={running} word="running" />
+      <Reading icon="resume" tone={running ? "running" : undefined} n={running} word={<>{running === 1 ? "worker" : "workers"} <span className="sr">running</span></>} />
     </div>
   );
 }

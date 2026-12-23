@@ -247,13 +247,14 @@ fn capacity_hold(view: &FlowView, tickets: SlotBudget, execution: SlotBudget) ->
 
 fn idle_long_enough(idle_release: u64) -> Option<String> {
     let unit = if idle_release == 1 { "minute" } else { "minutes" };
-    (idle_release > 0).then(|| format!("stays idle for {idle_release} {unit}"))
+    (idle_release > 0).then(|| format!("idle for {idle_release} {unit}"))
 }
 
 fn cap_full(key: WaitSetting, idle_release: u64) -> WaitReason {
     let next = match key {
         WaitSetting::MaxActiveWork => {
-            let idle = idle_long_enough(idle_release).map(|idle| format!(", or a ticket {idle}")).unwrap_or_default();
+            let idle =
+                idle_long_enough(idle_release).map(|idle| format!(", or a ticket stays {idle}")).unwrap_or_default();
             format!(
                 "a worker or ticket anywhere on the board finishes or is paused{idle}: the execution slots (maxActiveWork) are full"
             )
@@ -265,16 +266,20 @@ fn cap_full(key: WaitSetting, idle_release: u64) -> WaitReason {
 
 fn no_room(view: &FlowView, w: &WaitInputs<'_>) -> Option<WaitReason> {
     if view.active >= view.max_tickets {
-        let frees = match idle_long_enough(w.idle_release) {
-            Some(idle) => format!("finishes, is paused or {idle}"),
-            None => "finishes or is paused".into(),
+        let over = view.active - view.max_tickets;
+        let idle = idle_long_enough(w.idle_release);
+        let frees = match (over, idle) {
+            (0, Some(idle)) => format!("a flow ticket finishes, is paused or stays {idle}"),
+            (0, None) => "a flow ticket finishes or is paused".into(),
+            (_, Some(idle)) => format!("{} flow tickets finish, are paused or stay {idle}", over + 1),
+            (_, None) => format!("{} flow tickets finish or are paused", over + 1),
         };
         return Some(
             WaitReason::new(
                 WaitKind::FlowFull,
                 WaitActor::Work,
                 WaitHold::Enforced,
-                format!("a flow ticket {frees}: {} of {} flow slots are in use", view.active, view.max_tickets),
+                format!("{frees}: {} of {} flow slots are in use", view.active, view.max_tickets),
             )
             .at(WaitTarget::Setting { key: WaitSetting::FlowMaxTickets }),
         );
@@ -1187,6 +1192,23 @@ mod tests {
 
         assert_eq!(w[&1].kind, WaitKind::Launching);
         assert_eq!(w[&2].kind, WaitKind::Manual);
+    }
+
+    #[test]
+    fn a_flow_over_its_limit_says_how_many_tickets_have_to_go() {
+        let next = |active, idle_release| {
+            let mut v = view(Launch::Auto, 2, &[1]);
+            v.active = active;
+            let w = WaitInputs { idle_release, ..inputs(Launch::Auto, &[], &[], 7) };
+            waits_of(&mut v, &w, &HashSet::new())[&1].next.clone()
+        };
+
+        assert_eq!(next(2, 0), "a flow ticket finishes or is paused: 2 of 2 flow slots are in use");
+        assert_eq!(next(3, 0), "2 flow tickets finish or are paused: 3 of 2 flow slots are in use");
+        assert_eq!(
+            next(4, 90),
+            "3 flow tickets finish, are paused or stay idle for 90 minutes: 4 of 2 flow slots are in use"
+        );
     }
 
     #[test]

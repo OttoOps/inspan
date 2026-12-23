@@ -540,6 +540,10 @@ test("a silent stall and the active worker stay in view among multiple blockers"
   await expect(front.locator(".pg-question")).toBeInViewport({ ratio: 1 });
   if (isMobile) {
     await page.setViewportSize({ width: 320, height: 640 });
+    await page.evaluate(() => document.documentElement.style.setProperty("--sans", 'Verdana, "DejaVu Sans", sans-serif'));
+    const readings = page.getByRole("group", { name: "Whole board" });
+    await expect(readings).toHaveText(/3 due.*4 blocked.*1 stalled.*1 worker running/);
+    expect(await readings.evaluate((el) => new Set([...el.children].map((c) => c.getBoundingClientRect().top)).size)).toBe(1);
     await expect(front.locator(".pg-question")).toBeInViewport({ ratio: 1 });
   }
   await front.getByRole("button", { name: "See all 5", exact: true }).click();

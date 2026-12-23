@@ -3,6 +3,7 @@ import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
+import type { FlowTicket } from "../api/generated/FlowTicket";
 import type { FlowView } from "../api/generated/FlowView";
 import type { RunChild } from "../api/generated/RunChild";
 import type { RunTicket } from "../api/generated/RunTicket";
@@ -48,6 +49,7 @@ function queueView(over: Partial<FlowView> = {}): FlowView {
 }
 
 const flowState = (over: Parameters<typeof boardState>[0] = {}) => boardState({ flow: true, ...over });
+const tk = (n: number, thread: string | null): FlowTicket => ({ ...ref(n), thread, link: thread ? `https://example.org/t/${n}` : null });
 const rows = (col: string) => [...document.querySelectorAll<HTMLElement>(`[data-col="${col}"] .fq-row`)].map((r) => r.dataset.key);
 
 describe("Flow queue pane", () => {
@@ -202,11 +204,55 @@ describe("Flow queue pane", () => {
     expect(b.querySelector('[data-part="slot"]')).toHaveTextContent("Cap full");
     expect(b).toHaveTextContent("Execution slots (maxActiveWork) in Settings");
     expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("0 of 2 flow slots free · launch: ask");
-    expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("The flow limit is full: 2 of 2 flow slots are in use, so the queue launches nothing until one frees.");
+    expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("The flow limit is full: 2 of 2 flow slots are in use, so the queue launches nothing until a flow ticket finishes, is paused or stays idle for 120 minutes.");
     const note = screen.getByText(/^The flow limit is full/);
     expect(note).not.toBeVisible();
     fireEvent.click(screen.getByText(/^Flow 2\/2/));
     expect(note).toBeVisible();
+  });
+
+  it("lists the tickets in flow slots first, then the others with the reason each takes none", async () => {
+    const reasons = ["idle", "watchesRun", "notInFlow", "pullRequest", "paused", "snoozed"] as const;
+    const running = [
+      ...reasons.map((uncounted, k) => ({ ...tk(20 + k, `th-${20 + k}`), uncounted }) as FlowTicket),
+      tk(1, "th-1"),
+      tk(2, null),
+    ];
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ running }) });
+    await settle();
+    fireEvent.click(screen.getByText(/^Flow 1\/2/));
+    const said = (name: string) => within(screen.getByRole("list", { name })).getAllByRole("listitem").map((li) => li.textContent);
+    expect(said("In flow slots")).toEqual(["acme/widgets#1", "acme/widgets#2"]);
+    expect(said("Take no flow slot")).toEqual([
+      "acme/widgets#20 idle past the limit",
+      "acme/widgets#21 watching a run",
+      "acme/widgets#22 not in the flow",
+      "acme/widgets#23 for a pull request",
+      "acme/widgets#24 paused",
+      "acme/widgets#25 takes no slot",
+    ]);
+    expect(screen.getByRole("link", { name: "Open thread acme/widgets#20" })).toBeVisible();
+  });
+
+  it.each([
+    [120, "Paused tickets, and tickets idle for 120 minutes, free theirs."],
+    [0, "Paused tickets free theirs."],
+  ])("explains which tickets give their slot back with an idle limit of %i", async (idleReleaseMinutes, says) => {
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ capacity: capacity({ idleReleaseMinutes }) }) });
+    await settle();
+    expect(document.querySelector(".fq-limit-data")).toHaveTextContent(says);
+  });
+
+  it("calls the tickets behind an empty Ready list open, not running", async () => {
+    const idle = { ...tk(2, "th-2"), uncounted: "idle" as const };
+    const empty = (running: FlowTicket[]) => queueView({ queue: [], blocked: [], skipped: [], running });
+    const { store, api } = await mountPane(<FlowQueue />, flowState(), { flow: empty([tk(1, "th-1"), idle]) });
+    await settle();
+    const plate = () => document.querySelector('[data-col="ready"] .fq-empty');
+    expect(plate()).toHaveTextContent(/^No ready issues\.\s*2 tickets open\.$/);
+    vi.mocked(api.flow).mockResolvedValue(empty([idle]));
+    await act(() => store.refreshFlow({ force: true }));
+    expect(plate()).toHaveTextContent(/^No ready issues\.\s*1 ticket open\.$/);
   });
 
   it("opens a setting target in Settings at its field", async () => {

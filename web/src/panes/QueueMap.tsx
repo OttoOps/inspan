@@ -9,6 +9,7 @@ import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { isFail, parseAsk, refKey } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
+import { capacityOf, slotFrees, slotlessLine } from "./queue";
 import type { Lead } from "./queueLead";
 import { firstSlot, MAP_FOCUS, occupants, releases, slotCounts, type Occupant } from "./queueMap";
 import type { ProjectSource } from "./projects";
@@ -106,6 +107,13 @@ function Used({ slots: { used, limit, free } }: { slots: SlotUse }) {
   );
 }
 
+function SlotNote({ v }: { v: FlowView }) {
+  const cap = capacityOf(v);
+  const frees = cap.flow.cap && cap.flow.used >= cap.flow.cap ? `A slot frees when ${slotFrees(cap)}.` : null;
+  const says = [frees, slotlessLine(v.running)].filter(Boolean).join(" ");
+  return says ? <p className="qm-note">{says}</p> : null;
+}
+
 export interface QueueRead {
   v: FlowView;
   slots: SlotUse;
@@ -138,6 +146,7 @@ export function QueueMap({ read, loading, full, actions }: { read: QueueRead | n
           {actions}
         </div>
       </div>
+      {read ? <SlotNote v={read.v} /> : null}
       {ready ? <Slots read={read} rows={rows} view={view} /> : null}
     </div>
   );

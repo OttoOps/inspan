@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { FlowTicket } from "../api/generated/FlowTicket";
 import type { RunEntry } from "../api/generated/RunEntry";
 import { card, exceptionCard, flowView } from "../test/fixtures";
 import { at, blocked, capacity, issue, ref, run, wait } from "../test/flow";
@@ -12,6 +13,7 @@ import {
   cancelSays,
   childWait,
   dueOf,
+  executionNote,
   fileConflictDetail,
   heldSays,
   hotBlocked,
@@ -32,6 +34,9 @@ import {
   runPrompt,
   runDecision,
   runStuck,
+  slotFrees,
+  slotlessLine,
+  slotReason,
   slotsLine,
   slotsShort,
   sortRuns,
@@ -115,10 +120,46 @@ describe("flow queue helpers", () => {
   });
 
   it("says which limit holds the queue below its own room", () => {
-    expect(heldSays(capacity({ flow: { used: 8, cap: 8, free: 0 }, free: 0, heldBy: "flow" }))).toBe("The flow limit is full: 8 of 8 flow slots are in use, so the queue launches nothing until one frees.");
+    expect(heldSays(capacity({ flow: { used: 8, cap: 8, free: 0 }, free: 0, heldBy: "flow" }))).toBe("The flow limit is full: 8 of 8 flow slots are in use, so the queue launches nothing until a flow ticket finishes, is paused or stays idle for 120 minutes.");
     expect(heldSays(capacity({ flow: { used: 3, cap: 8, free: 5 }, free: 2, heldBy: "tickets" }))).toBe("The ticket cap leaves room for only 2 more tickets, fewer than the 5 the flow limit leaves.");
     expect(heldSays(capacity({ flow: { used: 3, cap: 8, free: 5 }, free: 1, heldBy: "execution" }))).toBe("The execution slots leave room for only 1 more ticket, fewer than the 5 the flow limit leaves.");
     expect(heldSays(capacity())).toBe("The flow limit leaves 1 free, and the global caps have room for them.");
+  });
+
+  it("names what frees a flow slot under the limits in force", () => {
+    const full = (used: number, idleReleaseMinutes: number) => slotFrees(capacity({ flow: { used, cap: 2, free: 0 }, idleReleaseMinutes }));
+    expect(full(2, 120)).toBe("a flow ticket finishes, is paused or stays idle for 120 minutes");
+    expect(full(2, 1)).toBe("a flow ticket finishes, is paused or stays idle for 1 minute");
+    expect(full(2, 0)).toBe("a flow ticket finishes or is paused");
+    expect(full(4, 120)).toBe("3 flow tickets finish, are paused or stay idle for 120 minutes");
+    expect(full(4, 0)).toBe("3 flow tickets finish or are paused");
+  });
+
+  it("mentions the idle limit in the counted notes only while it releases slots", () => {
+    const notes = (idleReleaseMinutes: number) => {
+      const c = capacity({ idleReleaseMinutes });
+      return [capacityRows(c, "auto").find((r) => r.key === "flow.maxTickets")!.note, executionNote(c)];
+    };
+    for (const note of notes(120)) expect(note).toContain("idle past flow.idleReleaseMinutes");
+    for (const note of notes(0)) expect(note).not.toMatch(/idle/i);
+  });
+
+  it("gives each uncounted ticket a reason and sums them, unknown ones included", () => {
+    const t = (uncounted?: string) => ({ ...ref(1), thread: null, link: null, ...(uncounted ? { uncounted } : {}) }) as FlowTicket;
+    expect(["idle", "paused", "watchesRun", "notInFlow", "pullRequest", "snoozed"].map((u) => slotReason(t(u)))).toEqual([
+      "idle past the limit",
+      "paused",
+      "watching a run",
+      "not in the flow",
+      "for a pull request",
+      "takes no slot",
+    ]);
+    expect(slotReason(t())).toBeNull();
+    expect(slotlessLine([t()])).toBeNull();
+    expect(slotlessLine([t(), t("watchesRun")])).toBe("1 open ticket takes no slot: watching a run.");
+    expect(slotlessLine([t("idle"), t("idle")])).toBe("2 open tickets take no slot: idle past the limit.");
+    expect(slotlessLine([t("paused"), t("idle"), t(), t("idle"), t("snoozed")])).toBe("4 open tickets take no slot: 2 idle past the limit, 1 paused, 1 for another reason.");
+    expect(slotlessLine([t("snoozed")])).toBe("1 open ticket takes no slot.");
   });
 
   it("breaks the capacity down row by row with what each number counts", () => {

@@ -63,17 +63,8 @@ const NO_CARDS: readonly PlacedCard[] = [];
 function Outcome({ lead }: { lead: Lead }) {
   const { line, slots } = lead;
   if (slots && lead.next?.wait?.kind === "flowFull") {
-    const start = "Ready. ";
     const end = `: ${slots.used} of ${slots.limit} flow slots are in use.`;
-    if (line.startsWith("Ready. Waits until ") && line.endsWith(end)) {
-      return (
-        <>
-          <span className="sr">{start}</span>
-          {line.slice(start.length, -end.length)}
-          <span className="sr">{end}</span>
-        </>
-      );
-    }
+    if (line.startsWith("Ready. Waits until ") && line.endsWith(end)) return <span className="sr">{line}</span>;
   }
   return <>{line}</>;
 }

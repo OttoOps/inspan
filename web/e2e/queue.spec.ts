@@ -63,6 +63,7 @@ const capOf = (extra: Record<string, unknown> = {}) => ({
   offers: 0,
   eligible: 2,
   runs: [],
+  idleReleaseMinutes: 120,
   ...extra,
 });
 
@@ -1048,11 +1049,41 @@ test("opens the tickets behind the flow limit and keeps shared settings in one p
   await limits.click();
   await expect(flow.locator(".fq-cap-line")).toBeVisible();
   await expect(flow.locator(".fq-limit-data")).toContainText("3 ready · 19 blocked");
-  const tickets = flow.getByRole("list", { name: "Flow tickets, including paused" });
+  const tickets = flow.getByRole("list", { name: "In flow slots" });
   await expect(tickets.getByRole("link", { name: "Open thread acme/widgets#9" })).toHaveAttribute("href", running[0]!.link!);
   await expect(tickets.getByRole("link", { name: /Open issue acme.*10/ })).toHaveAttribute("href", running[1]!.url);
   await page.keyboard.press("Enter");
   await expect(tickets).toBeHidden();
+});
+
+test("says what frees a full flow's slots and why other open tickets take none", async ({ page }) => {
+  const slot = (n: number, uncounted?: string) => ({ ...ref(n), thread: `thread${n}`, link: `https://example.org/ticket/${n}`, ...(uncounted ? { uncounted } : {}) });
+  const running = [slot(9), slot(10), slot(11, "idle"), slot(12, "paused"), slot(13, "watchesRun"), slot(14, "notInFlow")];
+  const full = (idleReleaseMinutes: number) => capOf({ flow: { used: 2, cap: 2, free: 0 }, free: 0, heldBy: "flow", eligible: 0, idleReleaseMinutes });
+  const state = flow({ active: 2, free: 0, running, queue: [], blocked: [], skipped: [], capacity: full(90) });
+  await serveQueue(page, state);
+  await page.goto("#queue");
+  const note = lead(page).locator(".qm-note");
+  await expect(note).toBeInViewport();
+  await expect(note).toHaveText(
+    "A slot frees when a flow ticket finishes, is paused or stays idle for 90 minutes. 4 open tickets take no slot: 1 idle past the limit, 1 paused, 1 watching a run, 1 not in the flow.",
+  );
+  const p = pane(page, "flow");
+  await expect(p.locator('[data-col="ready"] .fq-empty')).toContainText("6 tickets open.");
+  await expect(p.locator('[data-col="ready"]')).not.toContainText("running");
+  await p.locator(".fq-limits summary").click();
+  await expect(p.getByRole("list", { name: "In flow slots" }).getByRole("listitem")).toHaveText(["acme/widgets#9", "acme/widgets#10"]);
+  await expect(p.getByRole("list", { name: "Take no flow slot" }).getByRole("listitem")).toHaveText([
+    "acme/widgets#11 idle past the limit",
+    "acme/widgets#12 paused",
+    "acme/widgets#13 watching a run",
+    "acme/widgets#14 not in the flow",
+  ]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  state.capacity = full(0);
+  await p.getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
+  await expect(note).toContainText("A slot frees when a flow ticket finishes or is paused.");
+  await expect(p.locator(".fq-limit-data")).not.toContainText("idle for");
 });
 
 test("shows how to begin on an empty board", async ({ page }) => {
