@@ -516,7 +516,12 @@ button.insp-rel-btn:hover { background: var(--surface-hover); border-color: var(
   text-transform: uppercase; letter-spacing: 0.04em;
 }
 .insp-sec h3 .num { font: 600 11.5px/16px var(--mono); color: var(--fg-3); text-transform: none; letter-spacing: normal; }
-.insp-text { font-size: 13.5px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.insp-text { min-width: 0; font-size: 13.5px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.insp-text * + .md-code, .insp-text .md-code + * { margin-top: 8px; }
+.insp-text .md-code pre { white-space: pre-wrap; }
+.insp-text .md-code figcaption { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.insp-text .md-code .pbtn { margin-left: auto; max-width: 100%; min-height: 30px; height: auto; white-space: normal; }
+@media (pointer: coarse) { .insp-text .md-code .pbtn { min-height: 44px; } }
 .insp-meta { margin: 0; color: var(--fg-2); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
 .insp-list { display: grid; margin: 0; padding: 0; list-style: none; }
 

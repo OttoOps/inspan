@@ -1,4 +1,5 @@
-import { Fragment, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useRef, type MouseEvent, type ReactNode } from "react";
+import { CopyButton } from "../shell/popover";
 import { useOptionalBoardStore } from "../store/react";
 import { mdPlain, type Block, type Line, type ListBlock } from "./markdown";
 import { safeUrl } from "./needs";
@@ -211,7 +212,25 @@ function Table({ b }: { b: Extract<Block, { t: "table" }> }) {
   );
 }
 
-export function Markdown({ blocks, kv = false, className }: { blocks: Block[]; kv?: boolean; className?: string }) {
+function CodeBlock({ b, copy }: { b: Extract<Block, { t: "code" }>; copy: boolean }) {
+  const source = useRef<HTMLElement>(null);
+  const text = b.lines.join("\n");
+  return (
+    <figure className="md-code">
+      {b.lang || (copy && text) ? (
+        <figcaption>
+          {b.lang}
+          {copy && text ? <CopyButton label="Copy code" name={b.lang ? `Copy code (${b.lang})` : "Copy code"} text={text} source={source} /> : null}
+        </figcaption>
+      ) : null}
+      <pre tabIndex={0}>
+        <code ref={source}>{text}</code>
+      </pre>
+    </figure>
+  );
+}
+
+export function Markdown({ blocks, kv = false, className, copyCode = false }: { blocks: Block[]; kv?: boolean; className?: string; copyCode?: boolean }) {
   const nodes: ReactNode[] = nest(blocks).map((n, i) => {
     if (n.kind === "list") return <List key={i} t={n.t} start={n.start} items={n.items} kv={kv} />;
     const b = n.b;
@@ -222,19 +241,11 @@ export function Markdown({ blocks, kv = false, className }: { blocks: Block[]; k
         </h4>
       );
     if (b.t === "table") return <Table key={i} b={b} />;
-    if (b.t === "code")
-      return (
-        <figure key={i} className="md-code">
-          {b.lang ? <figcaption>{b.lang}</figcaption> : null}
-          <pre tabIndex={0}>
-            <code>{b.lines.join("\n")}</code>
-          </pre>
-        </figure>
-      );
+    if (b.t === "code") return <CodeBlock key={i} b={b} copy={copyCode} />;
     if (b.t === "quote")
       return (
         <blockquote key={i} className="md-quote">
-          <Markdown blocks={b.blocks} kv={kv} />
+          <Markdown blocks={b.blocks} kv={kv} copyCode={copyCode} />
         </blockquote>
       );
     if (b.t === "p")

@@ -4154,7 +4154,10 @@ inspector stays where it was.
   while the drawer is open and GitHub's answer proves it, it turns to a green
   tick in place and folds away once pointer and focus leave; without that proof
   it leaves with no tick. When the ticket advances, the ribbon marker travels
-  to the new stop.
+  to the new stop. Long commands wrap to fit the inspector. **Copy code**
+  appears on fenced code blocks once the full message has loaded. It copies
+  the block with its original line breaks. If the browser blocks clipboard
+  access, the inspector selects the code for manual copying.
 - **Split plan.** The ticket's latest plan from
   [`wf.split`](globals.md#wfsplit), laid out as in
   [the full message](#the-full-message), with each launched worker under its

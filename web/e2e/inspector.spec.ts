@@ -252,6 +252,63 @@ async function expectAnswersInCard(page: Page, width: number, epic: string) {
   expect(await d.locator(".insp-body").evaluate((el) => el.scrollLeft)).toBe(0);
 }
 
+test("keeps a long command and its surrounding text inside Behind this decision", async ({ page }) => {
+  const copied: string[] = [];
+  await page.exposeFunction("copyCode", (text: string) => copied.push(text));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: Reflect.get(window, "copyCode") } });
+  });
+  const { state, flow } = fixture();
+  const command = `verify --artifact https://example.test/builds/${"a".repeat(128)} --verbose`;
+  const intro = "Check this release before closing the issue.\n```sh\n";
+  const head = intro + "verify --artifact...";
+  const body = [intro + command, "```", "Confirm only after the command succeeds."].join("\n");
+  state.tree[1] = ticket(13, { last: { kind: "gate", head, handle: "build", iso: ago(5), at: "10:25" } });
+  await open(page, { state, flow });
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/msg/build", async (route) => {
+    await ready;
+    await route.fulfill({ json: { body } });
+  });
+  await inspectRow(page, /^Inspect widgets#13/);
+  const deck = drawer(page).locator(".insp-now-deck");
+  await expect(deck.getByText("Behind this decision")).toBeVisible();
+  const pre = deck.locator("pre");
+  const copy = deck.getByRole("button", { name: /^Copy code/ });
+  await expect(pre).toHaveText("verify --artifact...");
+  await expect(copy).toHaveCount(0);
+  release();
+  await expect(pre).toHaveText(command);
+  await expect(deck.getByText("Confirm only after the command succeeds.")).toBeVisible();
+  const clipped = await deck.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    return [...el.querySelectorAll("p, pre, .insp-text")].filter((part) => {
+      const box = part.getBoundingClientRect();
+      return box.left < bounds.left - 1 || box.right > bounds.right + 1 || part.scrollWidth > part.clientWidth + 1;
+    }).map((part) => part.tagName);
+  });
+  expect(clipped).toEqual([]);
+  await copy.click();
+  await expect(deck.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(copied).toEqual([command]);
+});
+
+test("selects all lines of only the requested code block when clipboard access fails", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  const { state, flow } = fixture();
+  const code = "prepare --release\n  verify --verbose";
+  const head = ["```sh", "list --artifacts", "```", "Run both checks.", "```", code, "```", "Check the output."].join("\n");
+  state.tree[1] = ticket(13, { last: { kind: "gate", head, iso: ago(5), at: "10:25" } });
+  await open(page, { state, flow });
+  await inspectRow(page, /^Inspect widgets#13/);
+  const buttons = drawer(page).getByRole("button", { name: /^Copy code/ });
+  await expect(buttons).toHaveCount(2);
+  await buttons.last().press("Enter");
+  await expect(drawer(page).getByText("Press Ctrl+C to copy")).toBeVisible();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(code);
+});
+
 test.describe("desktop", () => {
   test.skip(({ isMobile }) => isMobile, "desktop viewport");
 
