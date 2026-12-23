@@ -10,51 +10,92 @@ import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, ticketState
 
 const PR_TROUBLE_VERDICTS: ReadonlySet<string> = new Set(["failing", "checksFailing", "conflict", "changes"]);
 
-export function groupHasTrouble(g: IssueGroup): boolean {
-  return g.rows.some((r) => {
-    if (r.watcher) return false;
+export function groupTroubleWord(g: IssueGroup): string | null {
+  for (const r of g.rows) {
+    if (r.watcher) continue;
     const prs = [r.t.pr, ...(r.t.workers ?? []).filter((w) => !w.done).map((w) => w.pr)];
-    return prs.some((raw) => {
+    for (const raw of prs) {
       const pr = livePr(raw);
-      return !!pr && (PR_TROUBLE_VERDICTS.has(prVerdict(pr)) || pr.readiness?.checks === "failing");
-    });
-  });
+      if (!pr) continue;
+      const v = prVerdict(pr);
+      if (v === "checksFailing" || pr.readiness?.checks === "failing") return "CI failing";
+      if (v === "conflict") return "Conflict";
+      if (v === "changes") return "Changes requested";
+      if (v === "failing") return "PR failing";
+    }
+  }
+  return null;
+}
+
+export function groupHasTrouble(g: IssueGroup): boolean {
+  return groupTroubleWord(g) !== null;
+}
+
+const MARK_WORST: Readonly<Record<string, number>> = { fail: 0, need: 1, alert: 2, pause: 3 };
+
+export function groupHeaderMark<T extends { mark: MarkState; word: string; silent: number | null }>(g: IssueGroup, project: T): Omit<T, "mark"> & { mark: MarkState } {
+  const rank = (m: MarkState) => MARK_WORST[m] ?? 4;
+  const trouble = groupTroubleWord(g);
+  if (trouble && rank("alert") < rank(project.mark)) {
+    return { ...project, mark: "alert" as MarkState, word: trouble, silent: null };
+  }
+  return project;
 }
 
 export interface GroupCount {
   state: MarkState;
   count: number;
   label: string;
+  thread?: string;
 }
 
 export function groupCounts(g: IssueGroup, by: TixBy): GroupCount[] {
   const work = g.rows.filter((r) => !(r.watcher && by === "initiative"));
   if (!work.length) return [];
   const counts = new Map<string, number>();
+  const threads = new Map<string, string | null>();
   let troublePrs = 0;
+  let troubleThread: string | null = null;
   for (const r of work) {
     const prs = [r.t.pr, ...(r.t.workers ?? []).filter((w) => !w.done).map((w) => w.pr)];
     const hasBadPr = prs.some((raw) => {
       const pr = livePr(raw);
       return !!pr && (PR_TROUBLE_VERDICTS.has(prVerdict(pr)) || pr.readiness?.checks === "failing");
     });
-    if (hasBadPr && r.st !== "blocked" && r.st !== "fail") troublePrs += 1;
-    counts.set(r.st, (counts.get(r.st) ?? 0) + 1);
+    if (hasBadPr && r.st !== "blocked" && r.st !== "fail") {
+      troublePrs += 1;
+      troubleThread = troublePrs === 1 ? (r.t.thread ?? null) : null;
+    }
+    const next = (counts.get(r.st) ?? 0) + 1;
+    counts.set(r.st, next);
+    threads.set(r.st, next === 1 ? (r.t.thread ?? null) : null);
   }
   const out: GroupCount[] = [];
-  const push = (state: MarkState, n: number, one: string, many = one) => {
-    if (n > 0) out.push({ state, count: n, label: `${n} ${n === 1 ? one : many}` });
+  const push = (state: MarkState, n: number, one: string, many = one, thread?: string | null) => {
+    if (n > 0) out.push({ state, count: n, label: `${n} ${n === 1 ? one : many}`, ...(n === 1 && thread ? { thread } : {}) });
   };
-  push("fail", counts.get("blocked") ?? 0, "blocked");
-  push("fail", counts.get("fail") ?? 0, "failed");
-  push("need", counts.get("need") ?? 0, "needs you", "need you");
-  push("alert", troublePrs, "CI failing", "PRs failing");
-  push("run", counts.get("run") ?? 0, "running");
-  push("launch", counts.get("launch") ?? 0, "launching");
-  push("pause", counts.get("pause") ?? 0, "paused");
-  push("wait", counts.get("wait") ?? 0, "waiting");
-  push("idle", counts.get("idle") ?? 0, "idle");
+  push("fail", counts.get("blocked") ?? 0, "blocked", "blocked", threads.get("blocked"));
+  push("fail", counts.get("fail") ?? 0, "failed", "failed", threads.get("fail"));
+  push("need", counts.get("need") ?? 0, "needs you", "need you", threads.get("need"));
+  push("alert", troublePrs, "CI failing", "PRs failing", troubleThread);
+  push("run", counts.get("run") ?? 0, "running", "running", threads.get("run"));
+  push("launch", counts.get("launch") ?? 0, "launching", "launching", threads.get("launch"));
+  push("pause", counts.get("pause") ?? 0, "paused", "paused", threads.get("pause"));
+  push("wait", counts.get("wait") ?? 0, "waiting", "waiting", threads.get("wait"));
+  push("idle", counts.get("idle") ?? 0, "idle", "idle", threads.get("idle"));
   return out;
+}
+
+export function trimWords(text: string, maxChars: number): string {
+  const s = text.trim();
+  if (s.length <= maxChars) return s;
+  const head = s.slice(0, maxChars);
+  const minEnd = Math.floor(maxChars * 0.45);
+  const stop = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  if (stop >= minEnd) return head.slice(0, stop + 1).trim();
+  const space = head.lastIndexOf(" ");
+  if (space >= minEnd) return `${head.slice(0, space).replace(/[,;:\-–]+$/, "").trim()}…`;
+  return `${head.trim()}…`;
 }
 
 export function autoOpenGroups(
@@ -62,28 +103,51 @@ export function autoOpenGroups(
   roomPx: number,
   projects?: ReadonlyMap<string, { state: string; sig?: { holds: number } | null }> | null,
   phone = false,
+  withSilentCause = phone,
 ): ReadonlySet<string> {
   const open = new Set<string>();
   for (const g of groups) if (g.attention) open.add(g.id);
   if (roomPx <= 0 || !groups.length) return open;
-  const headH = phone ? 44 : 30;
-  const rowH = phone ? 54 : 28;
-  const gap = 6;
-  const rowCount = (g: IssueGroup) => {
-    const foldedQuiet = g.quiet.length > 1 ? g.quiet.length - 1 : 0;
-    return Math.max(1, g.items.length - foldedQuiet);
+  const headH = phone ? 48 : 32;
+  const openGap = 12;
+  const rowCost = (r: IssueRow): number => {
+    const title = (r.t.humanTitle || r.t.title || r.t.label || "").trim();
+    const hasPill = r.cards.length > 0 || (r.t.workers ?? []).filter((w) => !w.done).length > 1 || !!r.t.progress?.of || (!!r.t.pr && PR_TROUBLE_VERDICTS.has(prVerdict(r.t.pr)));
+    const hasCause = r.st === "fail" || r.st === "pause" || r.st === "wait" || (withSilentCause && r.st === "idle");
+    if (phone) {
+      return 70 + (title.length > 26 ? 22 : 0) + (hasPill ? 32 : 0) + (hasCause ? 30 : 0);
+    }
+    return 30 + (title.length > 44 ? 20 : 0) + (hasCause ? 22 : 0);
   };
-  const costOf = (g: IssueGroup) => rowCount(g) * rowH + gap;
-  let spare = roomPx - groups.length * headH;
+  const costOf = (g: IssueGroup) => {
+    let h = openGap;
+    let quietCounted = false;
+    for (const item of g.items) {
+      if (item.sub) {
+        h += 22;
+        continue;
+      }
+      if (item.r.quiet) {
+        if (!quietCounted) {
+          h += 32;
+          quietCounted = true;
+        }
+        continue;
+      }
+      h += rowCost(item.r);
+    }
+    return h;
+  };
+  let spare = roomPx - groups.length * headH - (phone ? 20 : 8);
   for (const g of groups) if (open.has(g.id)) spare -= costOf(g);
-  if (spare < rowH) return open;
+  if (spare <= 0) return open;
 
   const tierOf = (g: IssueGroup): number => {
     if (groupHasTrouble(g)) return 0;
     const proj = projects?.get(g.id);
     if (proj?.state === "stalled" && (proj.sig?.holds ?? 0) > 0) return 1;
-    if (g.rows.some((r) => !r.watcher && (r.st === "run" || r.st === "launch"))) return 2;
-    if (proj?.state === "stalled" || g.rows.some((r) => r.st === "pause")) return 3;
+    if (proj?.state === "stalled" || g.rows.some((r) => r.st === "pause")) return 2;
+    if (g.rows.some((r) => !r.watcher && (r.st === "run" || r.st === "launch"))) return 3;
     return 4;
   };
   const candidates = groups
@@ -91,17 +155,10 @@ export function autoOpenGroups(
     .filter((x) => !open.has(x.g.id))
     .sort((a, b) => a.tier - b.tier || a.i - b.i);
 
-  let openedAny = open.size > 0;
   for (const c of candidates) {
-    if (c.tier === 4 && openedAny && c.cost > spare) continue;
     if (c.cost <= spare) {
       open.add(c.g.id);
       spare -= c.cost;
-      openedAny = true;
-    } else if (!openedAny && spare >= rowH * 2) {
-      open.add(c.g.id);
-      spare = 0;
-      openedAny = true;
     }
   }
   return open;

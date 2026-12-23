@@ -1780,12 +1780,16 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(ids()).toEqual(["epic:acme/widgets#40"]);
   });
 
-  it("shows a stalled ticket's last known feed note instead of Cause unknown", async () => {
-    const tree = [ticket(12, { title: "Reindex search on deploy", lastProgressAt: minsAgo(300) })];
-    const feed = [{ handle: "n1", label: "widgets#12", ticket: "th-12", head: "Bulk write refused on [[pr:widgets#410]].", kind: "note", iso: minsAgo(300) }];
+  it("names every stalled ticket with its own silence duration and last known feed note instead of Cause unknown", async () => {
+    const tree = [
+      ticket(12, { title: "Reindex search on deploy", lastProgressAt: minsAgo(49 * 60) }),
+      ticket(13, { title: "Alert on reindex lag", lastProgressAt: minsAgo(25 * 60) }),
+    ];
+    const feed = [{ handle: "n1", label: "widgets#12", ticket: "th-12", head: "Bulk write refused on [[pr:widgets#410]]. Retry with a smaller batch.", kind: "note", iso: minsAgo(49 * 60) }];
     await mount({ tree, feed })();
     const r = row("repo:acme/widgets");
-    expect(r.querySelector(".ini-why")).toHaveTextContent("widgets#12: Bulk write refused on widgets#410.");
+    expect(r.querySelector(".ini-c-health")).toHaveTextContent(/^Stalled 25h$/);
+    expect(r.querySelector(".ini-why")).toHaveTextContent("widgets#13 (25h), widgets#12 (49h) · widgets#12: Bulk write refused on widgets#410.");
     expect(r.querySelector(".ini-why")).not.toHaveTextContent(/Cause unknown/i);
   });
 });

@@ -4,7 +4,7 @@ import { useOptionalComposer } from "../launch/ComposerProvider";
 import { Icon, type IconName } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import { Glyph, type MarkState } from "./Mark";
-import { offlineStamp, slotCellCount, type AwayMark, type CalmKind, type CalmSummary, type NextAction } from "./calm";
+import { offlineStamp, slotCellCount, type AwayMark, type CalmKind, type CalmSummary, type NextAction, type QueuePreview } from "./calm";
 import "./calm.css";
 
 export function SlotCells({ used, cap, label }: { used: number; cap: number; label?: string }) {
@@ -250,6 +250,44 @@ function StatusChip({ state, text, tone, onClick }: { state: MarkState; text: st
   );
 }
 
+function QueueNextBand({ queue, multi, onOpen }: { queue: QueuePreview; multi: boolean; onOpen: () => void }) {
+  const { next, following, sharedStatus } = queue;
+  const list = multi ? following : [];
+  const shared = multi ? sharedStatus : null;
+  return (
+    <button type="button" className="cm-queue" data-multi={multi ? "" : undefined} onClick={onOpen}>
+      <span className="cm-queue-lead">
+        Next in queue <Icon name="chevron" small />
+      </span>
+      {shared ? (
+        <span className="cm-queue-why" data-tone={shared.tone} title={shared.detail}>
+          {shared.text}
+        </span>
+      ) : null}
+      <span className="cm-queue-row">
+        <span className="cm-queue-ref num">{next.ref}</span>
+        <span className="cm-queue-title">{next.title}</span>
+        {!shared && next.status.text ? (
+          <span className="cm-queue-why" data-tone={next.status.tone} title={next.status.detail}>
+            {next.status.text}
+          </span>
+        ) : null}
+      </span>
+      {list.map((item) => (
+        <span key={item.url} className="cm-queue-row cm-queue-more">
+          <span className="cm-queue-ref num">{item.ref}</span>
+          <span className="cm-queue-title">{item.title}</span>
+          {!shared && item.status.text ? (
+            <span className="cm-queue-why" data-tone={item.status.tone} title={item.status.detail}>
+              {item.status.text}
+            </span>
+          ) : null}
+        </span>
+      ))}
+    </button>
+  );
+}
+
 export function NeedsCalm({
   mode,
   summary,
@@ -331,10 +369,11 @@ export function NeedsCalm({
     );
   }
 
-  const { away, moving, nextAction } = summary;
+  const { away, moving, flowReady, nextAction } = summary;
   const hasAway = away.merges > 0 || away.starts > 0 || away.doneToSettle > 0;
   const hasMoving = moving.workers > 0 || moving.ciRunning > 0 || moving.prsReady > 0 || moving.prsFailing > 0 || moving.nextWake !== null;
   const canAct = !!nextAction && (nextAction.kind !== "launch" || !!composer);
+  const showQueue = !filterOn && !offline && !!flowReady;
 
   if (phone) {
     return (
@@ -394,12 +433,18 @@ export function NeedsCalm({
                 <StatusChip state="fail" text={moving.broken} onClick={() => reveal("prs")} />
               ) : null}
               {moving.prsReady > 0 ? (
-                <StatusChip state="pr-green" text={`${moving.prsReady} PRs ready`} onClick={() => reveal("prs")} />
+                <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR ready" : "PRs ready"}`} onClick={() => reveal("prs")} />
               ) : null}
               {moving.ciRunning > 0 ? (
                 <StatusChip state="pr-review" text={`${moving.ciRunning} in CI`} onClick={() => reveal("prs")} />
               ) : null}
             </div>
+          </section>
+        ) : null}
+
+        {showQueue && flowReady ? (
+          <section className="cm-band" aria-label="Next in queue">
+            <QueueNextBand queue={flowReady} multi onOpen={() => reveal("flow")} />
           </section>
         ) : null}
 
@@ -414,60 +459,68 @@ export function NeedsCalm({
   }
 
   return (
-    <div className="cm-needs cm-rail" data-mode="clear" data-fit-row="">
-      <div className="cm-verdict-wrap">
-        <p className="all-clear cm-verdict" role="status" tabIndex={-1} {...freeMark}>
-          <Icon name="clear" small />
-          <span className="all-clear-text">No decisions due.</span>
-        </p>
-        {trail}
-      </div>
-      {hasAway || hasMoving ? (
-        <div className="cm-rail-facts" aria-label="Board summary">
-          {away.merges > 0 ? (
-            <button
-              type="button"
-              className="cm-chip is-link"
-              data-tone="done"
-              aria-label={`${away.merges} merged${away.starts ? `, ${away.starts} started` : ""} in the last ${away.windowMins === 60 ? "hour" : `${away.windowMins} minutes`}`}
-              onClick={() => reveal("activity")}
-            >
-              {away.events.length > 0 ? <AwayPulse events={away.events} /> : <Glyph state="done" />}
-              <span className="num">{away.merges} merged · {away.windowMins === 60 ? "1h" : `${away.windowMins}m`}</span>
-            </button>
-          ) : null}
-          {away.doneToSettle > 0 && nextAction?.kind !== "settle" ? (
-            <StatusChip state="pr-green" text={`${away.doneToSettle} to settle`} onClick={() => reveal("finished")} />
-          ) : null}
-          {moving.workers > 0 ? (
-            <StatusChip state="run" text={`${moving.workers} running`} onClick={() => reveal("issues")} />
-          ) : null}
-          {moving.prsFailing > 0 ? (
-            <StatusChip state="fail" text={moving.broken} onClick={() => reveal("prs")} />
-          ) : null}
-          {moving.prsReady > 0 ? (
-            <span className="cm-extra">
-              <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR ready" : "PRs ready"}`} onClick={() => reveal("prs")} />
-            </span>
-          ) : moving.ciRunning > 0 ? (
-            <span className="cm-extra">
-              <StatusChip state="pr-review" text={`${moving.ciRunning} in CI`} onClick={() => reveal("prs")} />
-            </span>
-          ) : null}
-          {moving.nextWake ? (
-            <span className="cm-chip" data-tone="pause">
-              <Icon name="snooze" small />
-              <span className="num">Wakes {moving.nextWake.label}</span>
-            </span>
-          ) : null}
+    <div className="cm-needs cm-rail-wrap" data-mode="clear" data-has-queue={showQueue ? "" : undefined} data-fit-row="">
+      <div className="cm-rail-top">
+        <div className="cm-verdict-wrap">
+          <p className="all-clear cm-verdict" role="status" tabIndex={-1} {...freeMark}>
+            <Icon name="clear" small />
+            <span className="all-clear-text">No decisions due.</span>
+          </p>
+          {trail}
         </div>
-      ) : null}
-      {filterOn && ctl ? (
-        <button type="button" className="cm-btn cm-next-btn" onClick={() => ctl.pick("")}>
-          Clear filter
-        </button>
-      ) : canAct && nextAction ? (
-        <ActionButton action={nextAction} onRun={(el) => runAction(nextAction, el)} />
+        {hasAway || hasMoving ? (
+          <div className="cm-rail-facts" aria-label="Board summary">
+            {away.merges > 0 ? (
+              <button
+                type="button"
+                className="cm-chip is-link"
+                data-tone="done"
+                title={`${away.merges} pull ${away.merges === 1 ? "request" : "requests"} merged across all tickets in the last ${away.windowMins === 60 ? "hour" : `${away.windowMins} minutes`}`}
+                aria-label={`${away.merges} merged${away.starts ? `, ${away.starts} started` : ""} in the last ${away.windowMins === 60 ? "hour" : `${away.windowMins} minutes`}`}
+                onClick={() => reveal("activity")}
+              >
+                {away.events.length > 0 ? <AwayPulse events={away.events} /> : <Glyph state="done" />}
+                <span className="num">{away.merges} merged · {away.windowMins === 60 ? "1h" : `${away.windowMins}m`}</span>
+              </button>
+            ) : null}
+            {away.doneToSettle > 0 && nextAction?.kind !== "settle" ? (
+              <StatusChip state="pr-green" text={`${away.doneToSettle} to settle`} onClick={() => reveal("finished")} />
+            ) : null}
+            {moving.workers > 0 ? (
+              <StatusChip state="run" text={`${moving.workers} ${moving.workers === 1 ? "worker" : "workers"} running`} onClick={() => reveal("issues")} />
+            ) : null}
+            {moving.prsFailing > 0 ? (
+              <StatusChip state="fail" text={moving.broken} onClick={() => reveal("prs")} />
+            ) : null}
+            {moving.prsReady > 0 ? (
+              <span className="cm-extra">
+                <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR ready" : "PRs ready"}`} onClick={() => reveal("prs")} />
+              </span>
+            ) : moving.ciRunning > 0 ? (
+              <span className="cm-extra">
+                <StatusChip state="pr-review" text={`${moving.ciRunning} in CI`} onClick={() => reveal("prs")} />
+              </span>
+            ) : null}
+            {moving.nextWake ? (
+              <span className="cm-chip" data-tone="pause">
+                <Icon name="snooze" small />
+                <span className="num">Wakes {moving.nextWake.label}</span>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {filterOn && ctl ? (
+          <button type="button" className="cm-btn cm-next-btn" onClick={() => ctl.pick("")}>
+            Clear filter
+          </button>
+        ) : canAct && nextAction ? (
+          <ActionButton action={nextAction} onRun={(el) => runAction(nextAction, el)} />
+        ) : null}
+      </div>
+      {showQueue && flowReady ? (
+        <div className="cm-rail-queue">
+          <QueueNextBand queue={flowReady} multi={false} onOpen={() => reveal("flow")} />
+        </div>
       ) : null}
     </div>
   );
@@ -476,74 +529,46 @@ export function NeedsCalm({
 export function NeedsSingleAside({ summary }: { summary: CalmSummary }) {
   const reveal = useRevealPane();
   const { away, moving, flowReady, triageCount } = summary;
-  const hasAway = away.merges > 0 || away.starts > 0 || away.doneToSettle > 0;
-  const hasMoving = moving.workers > 0 || moving.ciRunning > 0 || moving.prsFailing > 0 || moving.crew !== null;
-  const hasNext = !!flowReady || triageCount > 0;
-  if (!hasAway && !hasMoving && !hasNext) return null;
+  const hasAway = away.merges > 0 || away.doneToSettle > 0;
+  const hasFooter = hasAway || moving.prsFailing > 0 || triageCount > 0;
+  if (!flowReady && !hasFooter) return null;
   return (
     <aside className="cm-aside" aria-label="Elsewhere on the board">
-      <div className="cm-aside-head">
-        <span className="cm-aside-k">Rest of the board</span>
-      </div>
-      <div className="cm-aside-body">
-        {hasMoving ? (
-          <div className="cm-aside-row">
-            <span className="cm-aside-l">Moving</span>
-            <div className="cm-aside-v">
-              {moving.workers > 0 ? (
-                <StatusChip state="run" text={`${moving.workers} ${moving.workers === 1 ? "worker" : "workers"} running`} onClick={() => reveal("issues")} />
-              ) : null}
-              {moving.crew ? (
-                <button type="button" className="cm-aside-note" onClick={() => reveal("issues")}>
-                  <span className="cm-aside-ref num">{moving.crew.workers} on {moving.crew.label}</span>
-                  <span className="cm-aside-title">{moving.crew.title}</span>
-                </button>
-              ) : null}
-              {moving.prsFailing > 0 ? (
-                <StatusChip state="fail" text={moving.broken} onClick={() => reveal("prs")} />
-              ) : null}
-              {moving.ciRunning > 0 ? (
-                <StatusChip state="pr-review" text={`${moving.ciRunning} in CI`} onClick={() => reveal("prs")} />
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        {hasAway ? (
-          <div className="cm-aside-row">
-            <span className="cm-aside-l">Last {away.windowMins === 60 ? "hour" : `${away.windowMins}m`}</span>
-            <div className="cm-aside-v">
-              {away.merges > 0 ? (
-                <button type="button" className="cm-chip is-link" data-tone="done" onClick={() => reveal("activity")}>
-                  {away.events.length > 0 ? <AwayPulse events={away.events} /> : <Glyph state="done" />}
-                  <span className="num">{away.merges} merged</span>
-                </button>
-              ) : null}
-              {away.doneToSettle > 0 ? (
-                <StatusChip state="pr-green" text={`${away.doneToSettle} to settle`} onClick={() => reveal("finished")} />
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        {flowReady ? (
-          <div className="cm-aside-row">
-            <span className="cm-aside-l">Start next</span>
-            <div className="cm-aside-v">
-              <button type="button" className="cm-aside-note is-ready" onClick={() => reveal("flow")}>
-                <Glyph state="pr-green" />
-                <span className="num">{flowReady.count} ready</span>
-                <span className="cm-aside-ref num">{flowReady.ref}</span>
-                <span className="cm-aside-title">{flowReady.title}</span>
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-      {triageCount > 0 ? (
+      {flowReady ? (
+        <QueueNextBand queue={flowReady} multi onOpen={() => reveal("flow")} />
+      ) : (
+        <div className="cm-aside-head">
+          <span className="cm-aside-k">Rest of the board</span>
+        </div>
+      )}
+      {hasFooter ? (
         <div className="cm-aside-foot">
-          <button type="button" className="cm-btn cm-aside-act" onClick={() => reveal("newIssues")}>
-            <span>{triageCount === 1 ? "Triage 1 report" : `Triage ${triageCount} reports`}</span>
-            <Icon name="chevron" small />
-          </button>
+          <div className="cm-aside-facts">
+            {away.merges > 0 ? (
+              <button
+                type="button"
+                className="cm-chip is-link"
+                data-tone="done"
+                title={`${away.merges} pull ${away.merges === 1 ? "request" : "requests"} merged across all tickets in the last ${away.windowMins === 60 ? "hour" : `${away.windowMins} minutes`}`}
+                onClick={() => reveal("activity")}
+              >
+                {away.events.length > 0 ? <AwayPulse events={away.events} /> : <Glyph state="done" />}
+                <span className="num">{away.merges} merged · {away.windowMins === 60 ? "1h" : `${away.windowMins}m`}</span>
+              </button>
+            ) : null}
+            {away.doneToSettle > 0 ? (
+              <StatusChip state="pr-green" text={`${away.doneToSettle} to settle`} onClick={() => reveal("finished")} />
+            ) : null}
+            {moving.prsFailing > 0 ? (
+              <StatusChip state="fail" text={moving.broken} onClick={() => reveal("prs")} />
+            ) : null}
+          </div>
+          {triageCount > 0 ? (
+            <button type="button" className="cm-btn cm-aside-act" onClick={() => reveal("newIssues")}>
+              <span>{triageCount === 1 ? "Triage 1 report" : `Triage ${triageCount} reports`}</span>
+              <Icon name="chevron" small />
+            </button>
+          ) : null}
         </div>
       ) : null}
     </aside>

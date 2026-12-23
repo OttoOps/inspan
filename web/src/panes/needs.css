@@ -572,12 +572,26 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .pane[data-pane="needs"]:not(.phone-pane) :is(.pane-signal.is-clear, .pane-signal.is-gate[title="Waiting"]) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 
 .bench[data-preset="stacked-dispatch"] .pane[data-pane="needs"]:not([data-folded], [data-maximized]):has(> .pane-body[data-room] > .nc-pane[data-empty]) {
+  position: relative;
   background: var(--surface-2);
   @container pane (min-width: 610px) {
-    .pane-bar { position: relative; top: calc(50% - var(--pane-bar) / 2); border-bottom-color: transparent; }
+    .pane-bar {
+      position: absolute;
+      top: 6px;
+      inset-inline: 0;
+      border-bottom-color: transparent;
+      pointer-events: none;
+    }
+    .pane-bar :is(button, a) {
+      pointer-events: auto;
+    }
     .pane-body {
-      position: relative; top: calc(var(--pane-bar) / -2); margin-inline: max(142px, 18ch) min(40%, 270px);
-      display: flex; align-items: center; overflow: visible;
+      position: relative;
+      top: 0;
+      margin-inline: max(136px, 16ch) 108px;
+      display: flex;
+      align-items: flex-start;
+      overflow: visible;
     }
     .all-clear { font-weight: 500; color: var(--fg-2); }
     .all-clear .ico { color: var(--done); }

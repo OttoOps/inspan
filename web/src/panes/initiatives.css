@@ -1,5 +1,6 @@
 .ini-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .pane[data-pane="initiatives"] > .pane-body { scrollbar-gutter: stable; }
+.pane[data-pane="initiatives"] > .pane-body:has(> .ini-pane > .ini-recap) { scrollbar-gutter: auto; }
 .pane:not(.phone-pane) > .pane-body:has(> .ini-pane):not([data-tight]) { padding-bottom: 0; border-bottom: var(--sp-md) solid transparent; }
 .ini-fresh { align-self: flex-end; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 
@@ -428,30 +429,28 @@
   & .ini-inv-acts { grid-area: 2 / 5 / auto / 6; justify-self: end; flex-wrap: nowrap; }
   & .ini-inv-btn { min-height: 20px; }
 }
+.ini-pane[data-pattern="split"][data-heavy-inv] .ini-inv-row:not(:has(.ini-inv-ask)) .ini-inv-sub {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 17px;
+}
 
 .ini-recap {
-  display: flex; align-items: center; gap: 8px; min-height: 34px;
+  display: flex; align-items: center; gap: 14px; min-height: 34px;
   color: var(--fg-2); font: 500 13px/1.35 var(--sans);
 }
-.ini-recap .mark { gap: 6px; min-width: 12ch; }
+.ini-recap .mark { gap: 6px; }
 .ini-recap .mark-w { color: var(--fg-2); font-size: 13px; font-weight: 500; }
-.ini-recap-label { border-inline-start: 1px solid var(--border-strong); padding-inline-start: 14px; margin-inline-start: 8px; white-space: nowrap; }
+.ini-recap-label { border-inline-start: 1px solid var(--border-strong); padding-inline-start: 14px; white-space: nowrap; }
 .ini-recap button {
-  display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px;
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px; margin-inline: -6px;
   min-width: 0; background: none; border: none; border-radius: var(--r-md); cursor: pointer;
   color: var(--fg); font: 600 13.5px/1.3 var(--sans); text-align: left; overflow-wrap: anywhere;
 }
-.ini-recap [data-key] { flex: 0 1 248px; }
+.ini-recap [data-key] { flex: 0 1 auto; }
 .ini-recap [data-key][aria-disabled="true"] { cursor: default; color: var(--fg-2); }
 .ini-recap .ini-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ini-recap .num { color: var(--fg-2); font-size: 13px; font-weight: 450; }
 .ini-recap button .ico { flex: none; transform: rotate(-90deg); color: var(--fg-2); }
-.ini-recap .ini-recap-ready {
-  flex: none; border-inline-start: 1px solid var(--border-strong); padding-inline-start: 14px; margin-inline-start: 6px;
-}
-.ini-recap .ini-recap-ready .mark { min-width: 0; }
-.ini-recap .ini-recap-ready .mark-w { color: var(--done); font-weight: 550; }
-.ini-recap .ini-show { flex: none; margin-left: auto; padding-inline: 12px; color: var(--accent); }
+.ini-recap .ini-show { flex: none; margin-inline: auto -6px; padding-inline: 6px; color: var(--accent); }
 .ini-recap button:hover, .ini-recap button:focus-visible { background: var(--surface-hover); }
 @media (pointer: coarse) {
   .ini-recap button { min-height: 44px; }

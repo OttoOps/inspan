@@ -185,7 +185,7 @@ describe("NeedsCalm view states", () => {
     expect(reveal).toHaveBeenCalledWith("newIssues");
   });
 
-  it("renders a quiet companion summary beside a single decision with moving crew and next ready issue", async () => {
+  it("shows Next in queue with wait reason or Can start now, explicit worker units, and up to three titles beside a single decision", async () => {
     const user = userEvent.setup();
     const reveal = vi.fn();
     const b = boardState({
@@ -216,34 +216,86 @@ describe("NeedsCalm view states", () => {
         },
       ],
     });
-    const flow = {
-      enabled: true,
-      queue: [
-        {
-          repo: "acme/ledger",
-          number: 900,
-          label: "ledger#900",
-          url: "https://github.com/acme/ledger/issues/900",
-          title: "Verify the backfill on empty accounts",
-          priority: null,
-          milestone: null,
-          createdAt: "2026-12-22T16:00:00Z",
-          parent: null,
-          unblockedBy: [],
-        },
-      ],
-    } as unknown as FlowView;
-    const summary = calmSummary(b, flow, attentionOf([], NOW), NOW);
-    expect(summary.moving.crew).toEqual({ label: "atlas#400", title: "Reindex search on deploy", workers: 2 });
-    expect(summary.flowReady).toEqual({ ref: "ledger#900", title: "Verify the backfill on empty accounts", count: 1 });
-    render(
+    const mkFlow = (waitKind: "flowFull" | "starts", free: number) =>
+      ({
+        enabled: true,
+        launch: "auto",
+        capacity: { free },
+        queue: [
+          {
+            repo: "acme/ledger",
+            number: 900,
+            label: "ledger#900",
+            url: "https://github.com/acme/ledger/issues/900",
+            title: "Verify the backfill on empty accounts",
+            priority: null,
+            milestone: null,
+            createdAt: "2026-12-22T16:00:00Z",
+            parent: null,
+            unblockedBy: [],
+            wait: { kind: waitKind, actor: "work", hold: "enforced", next: "waiting", targets: [] },
+          },
+          {
+            repo: "acme/ledger",
+            number: 901,
+            label: "ledger#901",
+            url: "https://github.com/acme/ledger/issues/901",
+            title: "Keep cursors across retries",
+            priority: null,
+            milestone: null,
+            createdAt: "2026-12-22T16:05:00Z",
+            parent: null,
+            unblockedBy: [],
+            wait: { kind: waitKind, actor: "work", hold: "enforced", next: "waiting", targets: [] },
+          },
+          {
+            repo: "acme/atlas",
+            number: 900,
+            label: "atlas#900",
+            url: "https://github.com/acme/atlas/issues/900",
+            title: "Highlight blocked branches",
+            priority: null,
+            milestone: null,
+            createdAt: "2026-12-22T16:10:00Z",
+            parent: null,
+            unblockedBy: [],
+            wait: { kind: waitKind, actor: "work", hold: "enforced", next: "waiting", targets: [] },
+          },
+        ],
+      }) as unknown as FlowView;
+
+    const fullSummary = calmSummary(b, mkFlow("flowFull", 0), attentionOf([], NOW), NOW);
+    expect(fullSummary.flowReady?.next.status.text).toBe("Flow limit full");
+    expect(fullSummary.flowReady?.following.map((x) => x.ref)).toEqual(["ledger#901", "atlas#900"]);
+    const openSummary = calmSummary(b, mkFlow("starts", 2), attentionOf([], NOW), NOW);
+    expect(openSummary.flowReady?.next.status.text).toBe("Can start now");
+
+    const { rerender } = render(
       <PaneNavContext.Provider value={reveal}>
-        <NeedsSingleAside summary={summary} />
+        <NeedsCalm mode="clear" summary={fullSummary} hiddenCount={0} filterOn={false} offline={false} lastLiveAt={NOW} phone={false} trail={null} freeMark={{}} />
       </PaneNavContext.Provider>,
     );
-    expect(screen.getByText("Rest of the board")).toBeInTheDocument();
-    expect(screen.getByText("2 on atlas#400")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /ledger#900/ }));
+    expect(screen.getByText("9 workers running")).toBeInTheDocument();
+    expect(screen.getByText("Flow limit full")).toBeInTheDocument();
+    expect(screen.getByText("Verify the backfill on empty accounts")).toBeInTheDocument();
+
+    rerender(
+      <PaneNavContext.Provider value={reveal}>
+        <NeedsCalm mode="clear" summary={openSummary} hiddenCount={0} filterOn={false} offline={false} lastLiveAt={NOW} phone trail={null} freeMark={{}} />
+      </PaneNavContext.Provider>,
+    );
+    expect(screen.getByText("Can start now")).toBeInTheDocument();
+    expect(screen.getByText("Highlight blocked branches")).toBeInTheDocument();
+
+    rerender(
+      <PaneNavContext.Provider value={reveal}>
+        <NeedsSingleAside summary={fullSummary} />
+      </PaneNavContext.Provider>,
+    );
+    expect(screen.getByText("Flow limit full")).toBeInTheDocument();
+    expect(screen.getByText("Keep cursors across retries")).toBeInTheDocument();
+    expect(screen.getByText("Highlight blocked branches")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Next in queue/ }));
     expect(reveal).toHaveBeenCalledWith("flow");
   });
 });

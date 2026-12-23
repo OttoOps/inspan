@@ -11,7 +11,7 @@ import { PhoneTabsContext } from "../layout/context";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
-import { autoOpenGroups, groupCounts, issueLayout } from "./issues";
+import { autoOpenGroups, groupCounts, groupHeaderMark, issueLayout } from "./issues";
 import { FlowIndex } from "./needs";
 import { dispatchOf } from "./tickets";
 
@@ -550,7 +550,7 @@ describe("Issues in progress pane", () => {
     await user.click(head("repo:acme/widgets"));
     const r = row("th-12");
     expect(r.querySelector(".ix-crew")).toHaveTextContent("2 workers");
-    expect(r.querySelectorAll(".ix-crew svg")).toHaveLength(2);
+    expect(r.querySelectorAll(".ix-crew svg")).toHaveLength(1);
     expect([...r.querySelectorAll<HTMLElement>(".story .ix-w")].map((w) => w.dataset.worker)).toEqual(["w-b", "w-a", "w-c"]);
   });
 
@@ -1094,7 +1094,7 @@ describe("Issues in progress pane", () => {
     expect(blocks.get("max-width: 220px")).toMatch(/\.ix-age \{ display: none; \}/);
   });
 
-  it("auto-opens PR trouble and active groups while vertical room lasts, and folds when room is tight", () => {
+  it("auto-opens PR trouble and active groups only when they fit whole, handles 40 issues, and sums counts by ticket", () => {
     const tree = [
       ticket(12, { repo: "acme/alpha", issue: "acme/alpha#12", label: "alpha#12", status: "running" }),
       ticket(20, { repo: "acme/beta", issue: "acme/beta#20", label: "beta#20", status: "idle" }),
@@ -1103,9 +1103,79 @@ describe("Issues in progress pane", () => {
     const d = dispatchOf(tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
     const L = issueLayout(d, "initiative", { fx: new FlowIndex(null), cards: [], tree });
     expect([...autoOpenGroups(L.groups, 0)]).toEqual([]);
-    expect([...autoOpenGroups(L.groups, 130)]).toEqual(["repo:acme/gamma"]);
+    expect([...autoOpenGroups(L.groups, 130)]).toEqual([]);
+    expect([...autoOpenGroups(L.groups, 160)]).toEqual(["repo:acme/gamma"]);
     expect([...autoOpenGroups(L.groups, 360)].sort()).toEqual(["repo:acme/alpha", "repo:acme/beta", "repo:acme/gamma"]);
     const alpha = L.groups.find((g) => g.id === "repo:acme/alpha")!;
+    const gamma = L.groups.find((g) => g.id === "repo:acme/gamma")!;
     expect(groupCounts(alpha, "initiative").map((c) => c.label)).toEqual(["1 running"]);
+    expect(groupHeaderMark(gamma, { mark: "adv", word: "Advancing", silent: null }).mark).toBe("alert");
+    expect(groupHeaderMark(alpha, { mark: "adv", word: "Advancing", silent: null }).mark).toBe("adv");
+    const forty = Array.from({ length: 40 }, (_, i) => ticket(100 + i, { repo: `acme/r${i % 8}`, issue: `acme/r${i % 8}#${100 + i}`, label: `r${i % 8}#${100 + i}`, status: i % 2 === 0 ? "running" : "idle" }));
+    const d40 = dispatchOf(forty, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    const L40 = issueLayout(d40, "initiative", { fx: new FlowIndex(null), cards: [], tree: forty });
+    expect(autoOpenGroups(L40.groups, 280).size).toBe(0);
+    expect(autoOpenGroups(L40.groups, 500).size).toBe(1);
+    const css = readFileSync(resolve(__dirname, "issues.css"), "utf8");
+    expect(css).toMatch(/\.ix-silent\[data-stalled\] \+ \.ix-age \{[^}]*color: var\(--pause\)/);
+    expect(css).not.toMatch(/\.ix-hd-w\[data-stall\]/);
+  });
+
+  it("keeps the owner's fold over automatic opening, freezes on resize while the pointer rests on a row, and formats crew and silence clearly", async () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    let height = 420;
+    const origRO = globalThis.ResizeObserver;
+    class MockRO {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", MockRO);
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return this.classList.contains("pane-body") || this.querySelector(":scope > .ix-pane") ? height : 0;
+      },
+    });
+    try {
+      const crewWorkers = Array.from({ length: 9 }, (_, i) => worker(`w-${i}`, { label: `widgets#12 PR 1/2 ${i + 1}`, status: "running", upAt: minsAgo(1) }));
+      const tree = [
+        ticket(12, { repo: "acme/widgets", issue: "acme/widgets#12", label: "widgets#12", status: "running", workers: crewWorkers }),
+        ticket(20, { repo: "acme/gizmo", issue: "acme/gizmo#20", label: "gizmo#20", status: "idle", lastProgressAt: minsAgo(49 * 60 + 1) }),
+      ];
+      const { user } = await mount({ tree });
+      expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
+      expect(head("repo:acme/gizmo")).toHaveAttribute("aria-expanded", "true");
+      expect(row("th-12").querySelector(".ix-crew")).toHaveTextContent("9 workers");
+      expect(row("th-20").querySelector(".ix-silent")).toHaveTextContent("silent");
+      expect(row("th-20").querySelector(".ix-age")).toHaveTextContent(/^49h$/);
+      expect(row("th-12").querySelector(".ix-silent")).toBeNull();
+
+      await user.click(head("repo:acme/gizmo"));
+      expect(head("repo:acme/gizmo")).toHaveAttribute("aria-expanded", "false");
+      expect(head("repo:acme/gizmo").querySelector(".ix-hd-w")).toHaveTextContent("Stalled, silent 49h");
+      height = 600;
+      act(() => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
+      expect(head("repo:acme/gizmo")).toHaveAttribute("aria-expanded", "false");
+
+      head("repo:acme/gizmo").blur();
+      const list = document.querySelector<HTMLElement>(".ix-list")!;
+      fireEvent.pointerEnter(list);
+      height = 120;
+      act(() => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
+      expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
+
+      fireEvent.pointerLeave(list);
+      await act(() => vi.advanceTimersByTimeAsync(1100));
+      expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      vi.stubGlobal("ResizeObserver", origRO);
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+      else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    }
   });
 });

@@ -20,7 +20,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     title: "Needs you",
     icon: "gate",
     get constraints() {
-      return { minimumWidth: coarsePointer() ? 260 : 240, minimumHeight: 96 };
+      return { minimumWidth: coarsePointer() ? 260 : 240, minimumHeight: 56 };
     },
     Body: NeedsYou,
     useSummary: useNeedsYouSummary,
