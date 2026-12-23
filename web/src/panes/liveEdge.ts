@@ -152,6 +152,43 @@ function clipped(el: HTMLElement): boolean {
   return false;
 }
 
+export function useInUse(frameOf: () => HTMLElement | null): boolean {
+  const [frame, setFrame] = useState<HTMLElement | null>(null);
+  const inside = useCallback((t: EventTarget | null) => t instanceof Node && !!frame?.contains(t), [frame]);
+  const [pointer, setPointer, leave, enter] = useHover(inside);
+  const away = useAway();
+  const [focus, setFocus] = useState(false);
+  useLayoutEffect(() => {
+    setFrame(frameOf());
+    if (!focus || frame?.contains(document.activeElement)) return;
+    const t = window.setTimeout(() => setFocus(!!frame?.contains(document.activeElement)), 0);
+    return () => window.clearTimeout(t);
+  });
+  useEffect(() => {
+    if (!frame) return;
+    const exit = (e: globalThis.PointerEvent) => leave(e as unknown as PointerEvent<HTMLElement>);
+    const into = () => setFocus(true);
+    const out = (e: globalThis.FocusEvent) => {
+      if (!(e.relatedTarget instanceof Node && frame.contains(e.relatedTarget))) setFocus(false);
+    };
+    frame.addEventListener("pointerenter", enter);
+    frame.addEventListener("pointerleave", exit);
+    frame.addEventListener("focusin", into);
+    frame.addEventListener("focusout", out);
+    if (hovered(frame)) enter();
+    setFocus(frame.contains(document.activeElement));
+    return () => {
+      frame.removeEventListener("pointerenter", enter);
+      frame.removeEventListener("pointerleave", exit);
+      frame.removeEventListener("focusin", into);
+      frame.removeEventListener("focusout", out);
+      setPointer(false);
+      setFocus(false);
+    };
+  }, [frame, enter, leave, setPointer]);
+  return pointer || (focus && !away);
+}
+
 export interface LiveEdge<T extends HTMLElement> {
   live: boolean;
   ref: (el: T | null) => void;

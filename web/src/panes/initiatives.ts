@@ -11,7 +11,8 @@ import type { InspectTarget } from "./inspect";
 import type { Milestone, Placer } from "./movement";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { taskTitle } from "./glanceBrief";
-import { prRepoName, routeOf } from "./prs";
+import type { LastNote } from "./issues";
+import { prRepoName, routeOf, shortLabel } from "./prs";
 import { wakeText, wakeTime } from "./snooze";
 import { issueId, WAIT_WORD } from "./queue";
 import { runHeld, startOrder } from "./queueLead";
@@ -1104,30 +1105,30 @@ function cutNote(text: string, maxChars: number): string {
   return `${(sp >= 20 ? head.slice(0, sp) : head).trim()}…`;
 }
 
-export function stallDetail(group: TicketGroup, latest: (t: Ticket) => string, now: number): StallNote | null {
+export function stallDetail(group: TicketGroup, latest: (t: Ticket) => LastNote | null, now: number): StallNote | null {
   const silent = silentMembers(group, now)
     .sort((a, b) => a[1] - b[1])
-    .map(([r, mins]) => ({
-      r,
-      label: r.t.label,
-      age: minsText(mins),
-      note: latest(r.t),
-      idle: !(r.t.workers ?? []).some((w) => !w.done) && !r.t.pr,
-    }));
+    .map(([r, mins]) => {
+      const crew = (r.t.workers ?? []).filter((w) => !w.done);
+      return { r, label: r.t.label, age: minsText(mins), note: latest(r.t), idle: !crew.length, crew: crew.map((w) => shortLabel(w, r.t)).filter(Boolean).join(", ") };
+    });
   const first = silent[0];
   if (!first) return null;
   const full = [
     "Cause unknown.",
-    ...silent.map((x) => `${x.label}, silent ${x.age}${x.idle ? ", no worker" : ""}. ${x.note ? `Last note: ${x.note}` : "No note."}`),
+    ...silent.map((x) => {
+      const crew = x.idle ? ", no worker" : x.crew ? `, worker ${x.crew}` : "";
+      return `${x.label}, silent ${x.age}${crew}. ${x.note ? `Last note${x.note.by ? ` from ${x.note.by}` : ""}: ${x.note.text}` : "No note."}`;
+    }),
   ].join("\n");
   if (silent.length === 1) {
-    if (first.note) return { text: `${first.label}: ${cutNote(first.note, 110)}`, full };
+    if (first.note) return { text: `${first.label}: ${cutNote(first.note.text, 110)}`, full };
     const title = taskTitle(titleOf(first.r.t) || first.r.n?.title || "");
     const parts = [first.label, title && title.toLowerCase() !== group.name.toLowerCase() ? title : "", first.idle ? "no worker" : ""];
     return { text: parts.filter(Boolean).join(" · "), full };
   }
   const refs = silent.map((x) => `${x.label} (${x.age})`).join(", ");
   const noted = silent.find((x) => x.note);
-  const tail = noted ? `${noted.label}: ${cutNote(noted.note, 56)}` : silent.every((x) => x.idle) ? "no workers" : "";
+  const tail = noted?.note ? `${noted.label}: ${cutNote(noted.note.text, 56)}` : silent.every((x) => x.idle) ? "no workers" : "";
   return { text: [refs, tail].filter(Boolean).join(" · "), full };
 }

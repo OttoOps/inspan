@@ -436,6 +436,26 @@ test.describe("icon row actions", () => {
   });
 });
 
+test("shows a long group name whole on a phone and still keeps every group header in view", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone layout");
+  const long = "customer-notification-preferences-service-for-enterprise-accounts";
+  const tree = [ticket(long, 1, { status: "running", upAt: ago(3), lastProgressAt: ago(3) }), ticket(long, 2), ticket("bravo", 3), ticket("charlie", 4), ticket("delta", 5)];
+  await serveBoard(page, { ...boardState(), tree });
+  await page.goto("/");
+  await phoneSection(page, /^Issues in progress/);
+  const name = page.locator(".ix-hd-t", { hasText: long });
+  await expect(name).toBeVisible();
+  const seen = await page.locator(".ix-list").evaluate((list) => {
+    const bottom = list.getBoundingClientRect().bottom;
+    const cut = (t: HTMLElement) => t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1;
+    return {
+      cut: [...list.querySelectorAll<HTMLElement>(".ix-hd-t")].filter(cut).map((t) => t.textContent),
+      below: [...list.querySelectorAll(".ix-hd")].filter((h) => h.getBoundingClientRect().bottom > bottom + 1).length,
+    };
+  });
+  expect(seen).toEqual({ cut: [], below: 0 });
+});
+
 test("opens groups by itself only while every group header stays in view, failing checks first", async ({ page, isMobile }) => {
   const failing = { isDraft: false, checks: "failing", mergeStateStatus: "BLOCKED", reviewDecision: null };
   const run = { status: "running", upAt: ago(3), lastProgressAt: ago(3) };

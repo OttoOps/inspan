@@ -24,7 +24,7 @@ import { EvidenceLink, GlanceMovement, MOVE_WORD, whenTitle } from "./GlanceMove
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { capacityOf, doneOf, INV_SHAPE, invTally, invTarget, invWord, keepSlots, placerOf, stallDetail, type StallNote, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { feedOf } from "./activity";
-import { noteOf, ticketFeedNote } from "./issues";
+import { lastNote } from "./issues";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { glancePortfolio, glanceState, type GlanceList, type GlanceScope } from "./glance";
@@ -826,7 +826,7 @@ export function Initiatives() {
     return sizes.current.get(key);
   };
   const feed = feedOf(shown.source.board);
-  const latest = (t: Ticket) => ((t.latest ?? t.last)?.kind === "gate" ? "" : noteOf(t)) || ticketFeedNote(t.thread, feed);
+  const latest = (t: Ticket) => lastNote(t, feed);
   const stallNotes = new Map(shown.source.d.groups.map((g) => [g.id, stallDetail(g, latest, shown.source.read)] as const));
   const row = ({ key, x, gone }: Kept<ShownRow>) => {
     if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} request={glance && focusKey.current === key ? focusAsk.current : null} />;

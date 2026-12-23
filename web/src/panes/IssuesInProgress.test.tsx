@@ -1159,6 +1159,47 @@ describe("Issues in progress pane", () => {
     expect([...row("th-12").querySelectorAll(".ix-state .ix-pr")].map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/widgets/pull/81", "https://github.com/acme/widgets/pull/82"]);
   });
 
+  it("counts idle Standalone tickets you unfolded toward the room a group takes", () => {
+    const tree = [ticket(1), ticket(2), ticket(3), ticket(12, { issue: "acme/gamma#12", label: "gamma#12", repo: "acme/gamma", status: "running" })];
+    const flow = new FlowIndex(null);
+    const L = issueLayout(dispatchOf(tree, [], flow, { stallThresholdMins: 240, now: NOW }), "initiative", { fx: flow, cards: [], tree });
+    const standalone = { ...L.groups[0]!, id: "ad_hoc", items: L.groups[0]!.items.map((x) => ("r" in x && x.r ? { ...x, r: { ...x.r, quiet: true } } : x)) };
+    const groups = [standalone, L.groups.find((g) => g.id === "repo:acme/gamma")!];
+    const chosen = new Map([["ad_hoc", true]]);
+    expect(autoOpenGroups(groups, 170, { chosen }).has("repo:acme/gamma")).toBe(true);
+    expect(autoOpenGroups(groups, 170, { chosen, quietOpen: (id) => id === "ad_hoc" }).has("repo:acme/gamma")).toBe(false);
+    expect(autoOpenGroups(groups, 170, { chosen, headOf: () => 60 }).has("repo:acme/gamma")).toBe(false);
+  });
+
+  it("calls the same pull requests broken in the row and the header, says how many more there are, and opens the one you press", async () => {
+    const at = (over: object) => ({ isDraft: false, checks: "passing", mergeStateStatus: "BLOCKED", reviewDecision: null, ...over });
+    const tree = [
+      ticket(12, {
+        status: "running",
+        workers: [
+          worker("w-1", {
+            label: "widgets#12 PR 1/2",
+            status: "running",
+            pr: pr(80, { verdict: "draft", readiness: at({ isDraft: true, checks: "failing" }) }),
+            otherPrs: [pr(81, { verdict: "changes", readiness: at({ reviewDecision: "CHANGES_REQUESTED", checks: "failing" }) }), pr(82, { verdict: "checksFailing", readiness: at({ checks: "failing" }) }), pr(83, { verdict: "conflict", readiness: at({ mergeStateStatus: "DIRTY" }) })],
+          }),
+        ],
+      }),
+    ];
+    const { user, inspected } = await mount({ tree });
+    expect(head("repo:acme/widgets").querySelector(".ix-counts")).toHaveTextContent("1 to change");
+    await user.click(head("repo:acme/widgets"));
+    const shown = [...row("th-12").querySelectorAll(".ix-state .ix-pr")];
+    expect(shown.map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/widgets/pull/81", "https://github.com/acme/widgets/pull/82"]);
+    await user.click(shown[1]!);
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: "w-1", pr: "https://github.com/acme/widgets/pull/82" });
+    const more = screen.getByRole("button", { name: "Inspect widgets#12: 1 more pull request to fix" });
+    expect(more).toHaveTextContent("+1");
+    expect(more).toHaveAttribute("title", expect.stringContaining("#83"));
+    await user.click(more);
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: null });
+  });
+
   it("keeps the owner's fold over automatic opening, freezes on resize while the pointer rests on a row, and formats crew and silence clearly", async () => {
     const callbacks: ResizeObserverCallback[] = [];
     let height = 420;
