@@ -953,7 +953,9 @@ their usual controls.
 Each swipe gives you **Undo** above the bottom bar, even if you switch views.
 The board waits at least five seconds before sending the action, longer if
 you set a longer `board.undoSecs`. Undo during that countdown prevents the
-request, including a launch. Once a dismissal goes through, choose
+request, including a launch. A launch stays tied to the issue you swiped.
+If GitHub transfers it during the countdown, check the new target and
+swipe again. Once a dismissal goes through, choose
 **Dismissed** and then **Restore** to put the report back. Dismissing it
 leaves GitHub alone.
 

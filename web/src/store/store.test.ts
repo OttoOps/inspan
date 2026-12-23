@@ -1636,10 +1636,33 @@ describe("new issue actions", () => {
     expect(api.newIssue).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(await result).toMatchObject({ status: "sent" });
-    expect(api.newIssue).toHaveBeenCalledExactlyOnceWith("a", "launch");
+    expect(api.newIssue).toHaveBeenCalledExactlyOnceWith("a", "launch", { target: "acme/widgets#21", nodeId: null });
     expect(store.getState().issueBusy).toEqual(["launch:a"]);
     expect(store.cancelSwipe("a")).toBe(false);
     expect(store.getState().swipes).toEqual([]);
+  });
+
+  it("cancels a launch if GitHub transfers the same issue during Undo", async () => {
+    const issue = fixtureIssue("a");
+    issue.github = { ...issue.github, state: "open", nodeId: "I_1", repo: issue.repo, number: issue.number };
+    const { store, api, sources } = await live({}, boardState({ rev: 1, newIssues: [issue] }));
+    const outcome = store.swipeIssue(issue, "launch");
+    const moved = { ...issue, github: { ...issue.github, repo: "acme/gadgets", number: 17 } };
+    sources.last().emit("state", boardState({ rev: 2, newIssues: [moved] }));
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(await outcome).toMatchObject({ status: "skipped" });
+    expect(api.newIssue).not.toHaveBeenCalled();
+  });
+
+  it("pins a previously transferred launch to its current target and node even without a new snapshot", async () => {
+    const issue = fixtureIssue("a");
+    issue.github = { ...issue.github, state: "open", nodeId: "I_1", repo: "acme/gadgets", number: 17 };
+    const { store, api } = await live({}, boardState({ rev: 1, newIssues: [issue] }));
+    const outcome = store.swipeIssue(issue, "launch");
+    expect(store.getState().swipes).toMatchObject([{ label: "Launching acme/gadgets#17" }]);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(api.newIssue).toHaveBeenCalledExactlyOnceWith("a", "launch", { target: "acme/gadgets#17", nodeId: "I_1" });
+    expect(await outcome).toMatchObject({ status: "sent" });
   });
 
   it.each(["routed", "replaced", "offline", "stop"])("never launches when the report or connection changes (%s)", async reason => {

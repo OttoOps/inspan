@@ -8,6 +8,7 @@ import type { ContextSaved } from "./generated/ContextSaved";
 import type { FlowView } from "./generated/FlowView";
 import type { LaunchOverrides } from "./generated/LaunchOverrides";
 import type { MapPreview } from "./generated/MapPreview";
+import type { NewIssueView } from "./generated/NewIssueView";
 import type { PlacedCard } from "./generated/PlacedCard";
 import type { RestartView } from "./generated/RestartView";
 import type { Saved } from "./generated/Saved";
@@ -95,6 +96,11 @@ export interface IssueLaunchConfirm {
   target?: string;
   nodeId?: string | null;
   relaunch?: boolean;
+}
+
+export function issueLaunchIdentity(i: NewIssueView) {
+  const target = i.github?.repo != null && i.github.number != null ? i.github : i;
+  return { target: `${target.repo}#${target.number}`, nodeId: i.github?.nodeId ?? null };
 }
 
 export interface IssueReply {
