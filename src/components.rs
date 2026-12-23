@@ -333,6 +333,9 @@ impl Wf {
         worker.required = Some(required.clone());
         worker.running = local.as_ref().and_then(|m| m.running_version());
         worker.pair(&required, server, local.as_ref().is_some_and(|m| m.needs_repair(server)));
+        if let Some(why) = local.as_ref().and_then(|m| m.catching_up()) {
+            worker.reason = Some(why);
+        }
         if let Some(manager) = &local
             && manager.checking_pair()
         {

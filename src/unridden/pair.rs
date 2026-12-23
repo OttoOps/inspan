@@ -2,6 +2,8 @@ use super::*;
 use crate::unridden_run::WorkerState;
 use anyhow::{bail, ensure};
 
+pub(super) mod skipped;
+
 const PAIR: &str = "paired-update.json";
 const HEALTH_MARGIN_SECS: u64 = 60;
 
@@ -21,6 +23,10 @@ struct Pair {
     id: String,
     #[serde(default)]
     armed: bool,
+    /// Prepared by the service itself, because the update that brought it here staged no worker. No updater waits
+    /// for the result, and there is no previous Inspan to go back to.
+    #[serde(default)]
+    skipped: bool,
     binary: String,
     target: String,
     previous: Option<String>,
@@ -168,23 +174,19 @@ impl Manager {
         })
     }
 
-    async fn stage_runtime(&self, plan: &Plan, original: &Record) -> Result<RuntimeRecord> {
+    async fn stage_runtime(&self, job: &Job, plan: &Plan, original: &Record) -> Result<RuntimeRecord> {
         let Some((flavor, archives)) = &plan.runtime else {
             return self.runtime_ready_for(original, plan.server).context("no compatible Sidepull worker");
         };
-        let job = Job::quiet();
-        job.update(|view| {
-            view.id = crate::board::random_id();
-            view.total = plan.downloads().iter().map(|a| a.size).sum();
-        });
+        job.update(|view| view.total = plan.downloads().iter().map(|a| a.size).sum());
         let mut files = BTreeMap::new();
         let mut base = 0;
         for artifact in archives.artifacts() {
-            let path = self.fetch(&job, &artifact, base).await.map_err(failed)?;
+            let path = self.fetch(job, &artifact, base).await.map_err(failed)?;
             base += artifact.size;
             files.insert(artifact.sha256.clone(), path);
         }
-        let built = self.build(&job, *flavor, archives, &files).await;
+        let built = self.build(job, *flavor, archives, &files).await;
         let _ = tokio::fs::remove_dir_all(self.root.join(STAGING).join(job.view().id)).await;
         Ok(built.map_err(failed)?.1)
     }
@@ -199,6 +201,20 @@ impl Manager {
             return Ok(());
         }
         let _folder = self.try_lock().await?.context("a Local install is running. Retry when it finishes")?;
+        let job = Job::quiet();
+        job.update(|view| view.id = crate::board::random_id());
+        self.stage_pair(&job, active, previous, previous_hash, false).await
+    }
+
+    /// The caller holds the folder lock.
+    async fn stage_pair(
+        &self,
+        job: &Job,
+        active: bool,
+        previous: Option<String>,
+        previous_hash: Option<String>,
+        skipped: bool,
+    ) -> Result<()> {
         let original = self.load_record()?;
         let Some(model) = original.active.as_deref() else { return Ok(()) };
         let pin = self.manifest.model(model).context("the new release does not support the active model")?;
@@ -217,7 +233,7 @@ impl Manager {
                 self.checked_plan(pin, Some(quant.clone()), u64::MAX, false).await.map_err(|e| anyhow!("{e}"))?;
         }
         ensure!(original == checked && !plan.fetch_model, "the selected model changed during staging");
-        let replacement = self.stage_runtime(&plan, &original).await?;
+        let replacement = self.stage_runtime(job, &plan, &original).await?;
         let staged = async {
             if let WorkerCheck::Mismatch(why) =
                 self.check_worker(plan.server, &self.runtime_dir(&replacement.dir), &replacement.worker).await?
@@ -228,9 +244,11 @@ impl Manager {
                 .await
                 .map_err(anyhow::Error::msg)?;
             ensure!(self.load_record()? == original, "Local changed while preparing the update");
+            ensure!(!job.cancelled(), "Sidepull staging was cancelled");
             let pair = Pair {
                 id: crate::board::random_id(),
                 armed: false,
+                skipped,
                 binary: hash(&std::env::current_exe()?).await?,
                 target: env!("CARGO_PKG_VERSION").into(),
                 previous,
@@ -306,7 +324,7 @@ impl Manager {
         if pair.target != here {
             return self.discard_foreign_pair();
         }
-        if pair.phase == Phase::Healthy {
+        if pair.skipped || pair.phase == Phase::Healthy {
             return Ok(());
         }
         let held = self.try_lock().await?.context("Local is busy during cutover")?;
@@ -345,6 +363,7 @@ impl Manager {
                 "{} to finish checking the update before changing installed models.",
                 self.deferred_step()
             ))),
+            Phase::Failed if pair.skipped => Ok(()),
             Phase::Testing | Phase::Failed => Err(Refused::Unsupported(
                 "Local is checking or restoring the previous installation. Try again when it finishes.".into(),
             )),
@@ -354,7 +373,7 @@ impl Manager {
     }
 
     pub(super) fn finish_removal(&self) -> Result<(), Refused> {
-        if self.deferred_pair() {
+        if self.deferred_pair() || self.skipped_pair()?.is_some() {
             std::fs::remove_file(self.root.join(PAIR)).context("retiring the pending Local update")?;
         }
         Ok(())
@@ -447,12 +466,19 @@ impl Manager {
         if pair.target != env!("CARGO_PKG_VERSION") || !matches!(pair.phase, Phase::Testing | Phase::Deferred) {
             return Ok(());
         }
-        if ok && self.load_record()? == pair.next() {
+        let healthy = ok && self.load_record()? == pair.next();
+        if healthy && pair.skipped {
+            self.retire_skipped(&pair)?;
+        } else if healthy {
             pair.phase = Phase::Healthy;
             pair.save(&self.root)?;
         } else {
+            let why = self.runtime.failure();
             self.stop_worker().await;
             pair.rollback(self)?;
+            if pair.skipped {
+                self.skipped_failed(&pair, why);
+            }
         }
         Ok(())
     }
@@ -565,7 +591,7 @@ impl crate::wf::Wf {
         if !self.drain.hold_if_quiet() {
             return Ok(MayRestart::Wait);
         }
-        pair.active = m.owns_ready_worker();
+        pair.active = m.owns_ready_worker() || m.catch_up_starts_worker();
         pair.armed = true;
         pair.save(&m.root)?;
         Ok(MayRestart::Go)

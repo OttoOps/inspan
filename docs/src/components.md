@@ -85,11 +85,41 @@ the runtime there if Local doesn't start.
   decided. After a successful, cancelled or failed update, Inspan deletes the
   one it no longer uses. A runtime that a running worker may use stays until
   Inspan next stops its worker or starts.
-- **Local already needs repair.** An older installer or a manually replaced
-  host may have left an incompatible runtime, or the worker's files changed
-  and failed the check at its last start. Open **Decisions & provider**
-  and choose **Repair runtime**. A newer upstream publication alone is no
-  reason to repair.
+- **The update skipped Local.** Updaters before v1.10.0, the install script
+  and a manually replaced host can't prepare the worker. The new Inspan does
+  it when its service starts, as the next section describes.
+- **Local already needs repair.** The worker's files changed and failed the
+  check at its last start, or the selected server can't use the runtime. Open
+  **Decisions & provider** and choose **Repair runtime**. A newer upstream
+  publication alone is no reason to repair.
+
+### After an update that skipped Local
+
+If the installed runtime belongs to another release, the service prepares the
+matching one in the background as soon as it starts. The board works in the
+meantime, but Local is unavailable. **Decisions & provider** shows the
+download, and the Sidepull row here says what Local waits for. The model files
+don't change.
+
+- **Local was running when Inspan was replaced.** The new worker starts once it
+  is ready and must answer a local test decision.
+- **Local was stopped.** It stays stopped, and the first requested start checks
+  the new worker. Do this before you install another Inspan release.
+- **There is no local installation or no active model.** Nothing is downloaded.
+- **The download fails.** Inspan tries again after a minute, then less often, up
+  to an hour apart. **Start** in Settings tries at once. A retry resumes the
+  download.
+- **You cancel it.** Inspan waits until you start Local or the service restarts.
+- **The new worker fails its check.** Inspan restores the previous install
+  record and keeps the old runtime. Start Local or restart the service to check
+  again, or choose **Repair runtime**.
+- **Another Inspan update or inspan service is using Local.** The preparation
+  waits for it to finish.
+
+The old runtime stays on disk until the new worker answers. It can't run under
+the new Inspan, and Inspan can't bring back the previous executable, because
+the older updater has already deleted it. To go back, install the earlier
+release yourself. If Local doesn't start there, choose **Repair runtime**.
 
 ## Choose whether to use Drawbar
 

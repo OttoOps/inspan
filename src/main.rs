@@ -1662,6 +1662,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 manager.recover_pair().await?;
                 return Err(error);
             }
+            if let (Some(manager), Ok(exe)) = (app.wf.unridden(), std::env::current_exe()) {
+                manager.catch_up(&exe);
+            }
             tracing::info!(%addr, store = %app.store.path().display(), "inspan serving MCP at /mcp");
             tokio::spawn(warm_up(app.clone()));
             if port.port != 0 {
