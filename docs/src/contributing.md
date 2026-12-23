@@ -75,16 +75,36 @@ fetch no checksum file. There are two sets:
 When you change either file, check both sets against their releases once:
 
 ```sh
-cargo test --locked --lib -- --ignored every_pinned_worker_matches_the_release_checksums the_pinned_runtime_source_downloads_and_matches_its_digest the_python_servers
+cargo test --locked --lib -- --ignored every_pinned_worker_matches_the_release_checksums the_python_servers
 ```
 
 The checksum tests download each release's `SHA256SUMS`. They compare that
 file's own digest with `checksums_sha256`, then match every worker pin by file
-name and digest. The others download each pinned source asset, which
-`SHA256SUMS` does not list, and the pinned `uv` archives, and check their
-sizes and digests. For a new release, put the new `SHA256SUMS` digest in
-`checksums_sha256` and confirm it against the release's attestation or another
-copy you trust.
+name and digest. The third test downloads the Python server's source archive
+and its `uv` archives, and checks their sizes and digests. For a new release,
+put the new `SHA256SUMS` digest in `checksums_sha256` and confirm it against the
+release's attestation or another copy you trust.
+
+`.github/workflows/sidepull.yml` runs these tests and two wider checks:
+
+- **The linked pin.** Twice an hour it looks for a newer stable Sidepull
+  release. A candidate needs a `SHA256SUMS` file and four worker bundles that
+  match it, each attested by Sidepull's release workflow for that tag and
+  commit. It doesn't need Python files or a source archive. A candidate that
+  passes becomes a pull request. A changed Glimmer prompt compiler holds it for
+  review and fails the run.
+- **The Python pins.** The four 0.6.1 workers get the same check. The 0.6.1
+  source archive can't, because that release's `SHA256SUMS` doesn't list it
+  and GitHub has no attestation for it. The job compares it with its pinned
+  size and digest and with the digest GitHub reports for the asset, then looks
+  for the files the Python server needs. This job also runs on a pull request
+  that changes `src/sidepull_python.json`, a Sidepull script or the workflow.
+
+A scheduled run remembers a held release and a passed Python check, and repeats
+the work only when its inputs change. A held release therefore fails one run,
+and later runs pass. Broken Python pins fail every run until they are fixed.
+GitHub can start a scheduled run hours late. See
+[ADR 0111](https://github.com/OttoOps/inspan/blob/main/docs/adr/0111-check-a-sidepull-candidate-against-the-linked-server.md).
 
 ### Board browser checks
 
