@@ -124,19 +124,18 @@ describe("Inspector drawer", () => {
     expect(within(d).getByText("priority: high")).toBeInTheDocument();
     expect(within(d).getByText("M1")).toHaveAttribute("title", "Milestone M1, due 2026-12-20");
     expect(within(d).getByText("acme/widgets")).toBeInTheDocument();
-    expect(within(d).getByText("PR 1/2")).toBeInTheDocument();
+    expect(within(d).queryByText("PR 1/2")).toBeNull();
     expect(within(d).getByRole("link", { name: "Open issue widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
     expect(within(d).getByRole("link", { name: "Open PR #81 for widgets#12 on GitHub" })).toBeInTheDocument();
     expect(within(d).getByRole("link", { name: "Open the T3 thread for widgets#12" })).toBeInTheDocument();
     expect(within(d).getByRole("button", { name: "Pause ticket widgets#12" })).toBeInTheDocument();
     const workers = within(d).getByRole("region", { name: /Workers/ });
     expect(within(workers).getByText("PR 1/2 build")).toBeInTheDocument();
-    const deps = within(d).getByRole("region", { name: "Dependencies" });
-    expect(within(deps).getByText("Track: core.")).toBeInTheDocument();
-    expect(within(deps).getByRole("group", { name: "Blocked by, 1 issue" })).toHaveTextContent("widgets#7ready");
-    const down = within(d).getByRole("region", { name: /Downstream impact/ });
-    expect(down).toHaveTextContent("1 direct · 2 transitive");
-    expect(within(down).getAllByRole("row").map((r) => r.textContent)).toEqual(["IssueHeld as", "widgets#13Direct unlock", "widgets#14Transitive via widgets#13"]);
+    const links = within(d).getByRole("region", { name: /Links & impact/ });
+    expect(within(links).getByRole("group", { name: "Blocked by, 1 issue" })).toHaveTextContent("widgets#7ready");
+    expect(within(links).getByRole("group", { name: "Unlocks, 2 issues" })).toHaveTextContent("widgets#13");
+    expect(within(links).getByRole("group", { name: "Unlocks, 2 issues" })).toHaveTextContent("via widgets#13");
+    expect(within(d).getByText(/Track: core/)).toBeInTheDocument();
     expect(document.querySelector('.ix-row[data-thread="th-12"]')).toHaveAttribute("data-inspected", "true");
 
     body.scrollTop = 0;
@@ -536,9 +535,9 @@ describe("Inspector drawer", () => {
     const d = drawer();
     expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Issue 7");
     expect(within(d).getByRole("heading", { level: 2 })).toHaveFocus();
-    expect(within(d).getByRole("region", { name: "Flow" })).toHaveTextContent("In the ready queue: opted in, no open blocker and no ticket yet.");
-    expect(within(d).getByRole("group", { name: "Unlocks, 1 issue" })).toHaveTextContent("widgets#12running");
-    expect(within(d).getByRole("region", { name: /Downstream impact/ })).toHaveTextContent("1 direct · 3 transitive");
+    expect(within(d).getByRole("region", { name: "Flow" })).toHaveTextContent("In the ready queue.");
+    expect(within(d).getByRole("group", { name: "Unlocks, 3 issues" })).toHaveTextContent("widgets#12running");
+    expect(within(d).getByRole("region", { name: /Links & impact/ })).toHaveTextContent("1 direct · 3 total");
     expect(within(d).queryByRole("button", { name: /Pause/ })).toBeNull();
     expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("InitiativesInitiative run-1widgets#7");
 
@@ -561,6 +560,8 @@ describe("Inspector drawer", () => {
     const d = drawer();
     const deps = d.querySelector<HTMLElement>(".insp-deps")!;
     const acts = () => [...deps.querySelectorAll<HTMLButtonElement>("button[data-edge-act]")].map((b) => [b.textContent, b.dataset.writes]);
+    expect(acts()).toEqual([]);
+    await user.click(within(d).getByRole("button", { name: "Edit flow, links, track and priority" }));
     expect(acts()).toEqual([
       ["Remove GitHub link", "github"],
       ["Remove GitHub link", "github"],
@@ -648,16 +649,17 @@ describe("Inspector drawer", () => {
     const { user } = await mount({ flow: true, tree }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#15" }, "issue 15"]] });
     await user.click(screen.getByRole("button", { name: "issue 15" }));
     const d = drawer();
-    expect(within(d).getByRole("region", { name: "Flow" })).toHaveTextContent("Held by a file conflict with a running ticket.");
-    const deps = within(d).getByRole("region", { name: "Dependencies" });
-    const hold = within(deps).getByRole("group", { name: "File conflict, 1 issue" });
-    expect(hold).toHaveTextContent("widgets#12");
-    expect(within(hold).getByText("Holds this issue")).toHaveAttribute("title", expect.stringContaining("serialization is on"));
-    expect(within(hold).queryByText("src/a.rs, src/b.rs")).toBeNull();
-    await user.click(within(hold).getByRole("button", { name: "Show 2 files shared with widgets#12" }));
-    expect(within(hold).getByText("src/a.rs, src/b.rs")).toBeVisible();
-    expect(within(hold).getByRole("button", { name: "Review blocker for GitHub: mark widgets#15 blocked by widgets#12" })).toHaveAttribute("data-writes", "github");
-    expect(deps.querySelectorAll(".insp-dep")).toHaveLength(1);
+    const flowReg = within(d).getByRole("region", { name: "Flow" });
+    expect(flowReg).toHaveTextContent("Held by a file conflict with a running ticket.");
+    const blockersList = within(flowReg).getByRole("list", { name: "Blocking issues" });
+    expect(blockersList).toHaveTextContent("widgets#12");
+    expect(within(blockersList).getByText("Holds this issue")).toHaveAttribute("title", expect.stringContaining("serialization is on"));
+    expect(within(blockersList).queryByText("src/a.rs, src/b.rs")).toBeNull();
+    await user.click(within(blockersList).getByRole("button", { name: "Show 2 files shared with widgets#12" }));
+    expect(within(blockersList).getByText("src/a.rs, src/b.rs")).toBeVisible();
+    expect(within(blockersList).getByRole("button", { name: "Review blocker for GitHub: mark widgets#15 blocked by widgets#12" })).toHaveAttribute("data-writes", "github");
+    const deps = within(d).getByRole("region", { name: /Links & impact/ });
+    expect(deps.querySelectorAll(".insp-dep")).toHaveLength(0);
 
     const sug = within(deps).getByRole("button", { name: "Suggested links (2)" });
     expect(within(deps).queryByText("widgets#16")).toBeNull();
@@ -846,12 +848,12 @@ describe("Inspector drawer", () => {
     await user.click(screen.getByRole("button", { name: "open ticket 12" }));
     const d = drawer();
     const prMarks = [...d.querySelectorAll<HTMLElement>(".insp-prl .mark")];
-    expect(prMarks.length).toBeGreaterThan(0);
-    for (const m of prMarks) {
-      expect(m).toHaveAttribute("data-mark", "alert");
-      expect(m).toHaveTextContent("#410 CI failing");
-    }
-    expect(d.querySelector(".insp-route .jr")).toHaveAttribute("data-at", "2");
+    expect(prMarks).toHaveLength(1);
+    expect(prMarks[0]).toHaveAttribute("data-mark", "alert");
+    expect(prMarks[0]).toHaveTextContent("#410 CI failing");
+    const steps = [...d.querySelectorAll<HTMLElement>(".insp-ribbon .insp-rib-btn")];
+    expect(steps.map((s) => s.dataset.status)).toEqual(["past", "past", "now", "next"]);
+    expect(d.querySelector(".insp-then-deck")).toHaveTextContent("#410 failing CI");
   });
 
   describe("Full message", () => {
@@ -1008,9 +1010,9 @@ describe("Inspector drawer", () => {
     let done: (v: { body: string }) => void = () => {};
     vi.mocked(api.message).mockImplementationOnce(() => new Promise((r) => (done = r)));
     await user.click(screen.getByRole("button", { name: "open" }));
-    const latest = within(drawer()).getByRole("region", { name: "Handoff" });
+    const latest = within(drawer()).getByRole("region", { name: /^Progress:/ });
     expect(latest).toHaveTextContent("The start of a long handoff...");
-    expect(latest).toHaveTextContent("3m · Loading the full message.");
+    expect(latest).toHaveTextContent("Handoff · 3m · Loading the full message.");
     await act(async () => done({ body: "The start of a long handoff, and the rest of it." }));
     expect(api.message).toHaveBeenCalledWith("h-1");
     expect(latest).toHaveTextContent("The start of a long handoff, and the rest of it.");
@@ -1104,9 +1106,9 @@ describe("Inspector drawer", () => {
     const c = card({ id: "c5", ticket: "elsewhere", label: "gizmo#5", text: "Please **merge** it:\n\n1. rebase\n2. merge" });
     const { user } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"], [{ kind: "card", key: "c5" }, "card c5"]] });
     await user.click(screen.getByRole("button", { name: "open" }));
-    const latest = within(drawer()).getByRole("region", { name: "Handoff" });
+    const latest = within(drawer()).getByRole("region", { name: /^Progress:/ });
     expect(latest.querySelector("strong")).toHaveTextContent("the fix");
-    expect(within(latest).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["one", "two"]);
+    expect(within(latest).getAllByRole("listitem").map((li) => li.textContent)).toEqual(expect.arrayContaining(["one", "two"]));
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "card c5" }));
     const msg = within(drawer()).getByRole("region", { name: "Message" });
@@ -1343,8 +1345,8 @@ describe("Inspector drawer on a new issue", () => {
     const d = drawer();
     expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Add retry");
     expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Triagewidgets#21");
-    expect(within(d).getByText("open")).toBeInTheDocument();
     expect(within(d).getByText("acme/widgets")).toBeInTheDocument();
+    expect(within(d).getByRole("region", { name: "Why it waits" })).toHaveTextContent("Verified open · checked 10m");
     expect(within(d).getByRole("link", { name: "Open issue widgets#21 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/21");
     expect(within(d).getByRole("link", { name: "Open the thread that filed widgets#21" })).toHaveTextContent("Filing thread");
     const note = within(d).getByRole("region", { name: "Note from the filing thread" });
@@ -1367,7 +1369,7 @@ describe("Inspector drawer on a new issue", () => {
     const cov = within(d).getByRole("region", { name: /Previous coverage/ });
     expect(cov).toHaveTextContent("Fixed by PR #88 from widgets#12 PR 1/1");
     const acts = [...within(d).getByRole("group", { name: "Actions" }).children].map((el) => el.textContent);
-    expect(acts).toEqual(["Issue", "Filing thread", "View PR #88", "Relaunch…", "Dismiss"]);
+    expect(acts).toEqual(["View PR #88", "Relaunch…", "Dismiss", "Issue", "Filing thread"]);
     expect(within(d).queryByRole("button", { name: /^Launch/ })).toBeNull();
 
     // Opening Relaunch prepares inline confirmation bound to the report without touching the generic composer.
@@ -1485,18 +1487,18 @@ describe("Inspector drawer on a new issue", () => {
     await user.click(screen.getByRole("button", { name: "open n5" }));
     expect(within(drawer()).getByText("needs you")).toBeInTheDocument();
     expect(within(drawer()).getByRole("region", { name: "Where its work is" })).toHaveTextContent("Card b7 in Needs you asks about it.");
-    expect(acts()).toEqual(["Issue", "Filing thread", "Follow work", "Dismiss"]);
+    expect(acts()).toEqual(["Follow work", "Dismiss", "Issue", "Filing thread"]);
     await user.click(within(drawer()).getByRole("button", { name: "Answer the card about widgets#23 in Needs you, card b7" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "open n6" }));
     expect(within(drawer()).getByText("closed")).toBeInTheDocument();
     expect(within(drawer()).getByRole("region", { name: "Closed" })).toHaveTextContent("Closed on GitHub.");
-    expect(acts()).toEqual(["Issue", "Filing thread", "Dismiss"]);
+    expect(acts()).toEqual(["Dismiss", "Issue", "Filing thread"]);
 
     await user.click(screen.getByRole("button", { name: "open n7" }));
     expect(within(drawer()).getByText("closed")).toBeInTheDocument();
-    expect(acts()).toEqual(["Issue", "Filing thread", "View PR #1090", "Dismiss"]);
+    expect(acts()).toEqual(["View PR #1090", "Dismiss", "Issue", "Filing thread"]);
   });
 
   it("restores a dismissed issue and offers no launch", async () => {
@@ -1530,5 +1532,250 @@ describe("Inspector drawer on a new issue", () => {
     const d = drawer();
     expect(within(d).getByText("This issue is no longer in Triage. Its last known state is below.")).toBeInTheDocument();
     expect(within(d).getByRole("button", { name: "Dismiss widgets#22" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("shows triage severity, launch capacity and clickable overlapping active tickets", async () => {
+    const severe = newIssue("n10", "acme/widgets", 49, {
+      title: "Sync deletes pending invoices after disconnect",
+      github: { ...newIssue("x").github, state: "open", checkedAt: "2026-12-01T10:29:00Z" },
+    });
+    const active = ticket(12, { status: "running", repo: "acme/widgets", title: "Split the sync engine write path" });
+    const { user } = await mount(
+      {
+        tree: [active as JsonValue],
+        newIssues: [severe],
+        capacity: {
+          slotsUsed: 2,
+          slotsCap: 8,
+          slotsFree: 6,
+          activeWorkUsed: 1,
+          activeWorkCap: 8,
+          activeWorkFree: 7,
+          activeRunningWorkers: 1,
+          waitingPersonOpenTickets: 0,
+          waitingPersonLaunchOffers: 0,
+        },
+      },
+      { openers: [[{ kind: "new", key: "n10" }, "open severe"]] },
+    );
+    await user.click(screen.getByRole("button", { name: "open severe" }));
+    const d = drawer();
+    expect(within(d).getByRole("region", { name: "Why it waits" })).toHaveTextContent('Looks broken: the title says "deletes"');
+    expect(within(d).getByText("Room to start now")).toBeInTheDocument();
+    const overlap = within(d).getByRole("region", { name: /Possible overlap in widgets/ });
+    await user.click(within(overlap).getByRole("button", { name: /Inspect related running ticket widgets#12/ }));
+    expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Split the sync engine write path");
+  });
+
+  it("folds extra workers on a large crew and unfolds them on demand", async () => {
+    const nine = Array.from({ length: 9 }, (_, idx) =>
+      worker(`w-${idx + 1}`, { status: "running", label: `widgets#12 PR ${idx + 1}/9 part ${idx + 1}` }),
+    );
+    const { user } = await mount({ tree: [ticket(12, { status: "running", workers: nine })] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open crew"]] });
+    await user.click(screen.getByRole("button", { name: "open crew" }));
+    const workers = within(drawer()).getByRole("region", { name: "Workers 9" });
+    expect(workers.querySelectorAll(".insp-w")).toHaveLength(5);
+    const more = within(workers).getByRole("button", { name: "Show 4 more workers" });
+    await user.click(more);
+    expect(workers.querySelectorAll(".insp-w")).toHaveLength(9);
+  });
+
+  it("shows live blocker stage and flow slot standing when inspecting a blocked issue", async () => {
+    const blocker = ticket(12, {
+      status: "running",
+      title: "Split the sync engine",
+      pr: pr(150, { readiness: { isDraft: false, checks: "pending", reviewDecision: null, mergeStateStatus: "UNKNOWN" } }),
+    });
+    const flow = flowView({
+      enabled: true,
+      free: 0, active: 4,
+      maxTickets: 4,
+      graph: {
+        nodes: [
+          node(12, "run-1", { title: "Split the sync engine", unlocks: ["acme/widgets#99"] }),
+          node(99, "run-1", { ticket: null, title: "Migrate checkpoints", blockedBy: ["acme/widgets#12"], flowList: "blocked", tracked: true }),
+        ],
+        edges: [],
+        warnings: [],
+      },
+    });
+    const { user } = await mount({ flow: true, tree: [blocker] }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#99" }, "open blocked"]] });
+    await user.click(screen.getByRole("button", { name: "open blocked" }));
+    const flowReg = within(drawer()).getByRole("region", { name: "Flow" });
+    expect(flowReg).toHaveTextContent("Split the sync engine");
+    expect(flowReg).toHaveTextContent("Review");
+    expect(flowReg).toHaveTextContent("#150 CI");
+    expect(flowReg).toHaveTextContent("Flow limit full: 4 of 4 in use");
+  });
+
+  it("navigates stage ribbon tabs by keyboard and shows stage history and duration", async () => {
+    const t = ticket(12, {
+      status: "running",
+      workers: [worker("w-1", { label: "widgets#12 PR 1/2", pr: pr(150, { readiness: { isDraft: false, checks: "pending", reviewDecision: null, mergeStateStatus: "BLOCKED" } }) })],
+    });
+    const feed = [
+      { handle: "f3", ticket: "th-12", label: "widgets#12 PR 1/2", head: "Waiting for CI on #150", kind: "note", activity: "waiting_for_ci", iso: "2026-12-01T10:15:00Z", at: "10:15" },
+      { handle: "f2", ticket: "th-12", label: "widgets#12 PR 1/2", head: "Implemented writer split", kind: "note", activity: "implementation", iso: "2026-12-01T09:30:00Z", at: "09:30" },
+      { handle: "f1", ticket: "th-12", label: "widgets#12", head: "**PR 1 worker launched**", kind: "note", activity: null, iso: "2026-12-01T09:00:00Z", at: "09:00" },
+    ];
+    const { user } = await mount({ tree: [t], feed: feed as JsonValue[] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    const d = drawer();
+    const list = within(d).getByRole("tablist", { name: "Ticket stages" });
+    const revTab = within(list).getByRole("tab", { name: /Review/ });
+    const buildTab = within(list).getByRole("tab", { name: /Build/ });
+    expect(revTab).toHaveAttribute("aria-selected", "true");
+    revTab.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(buildTab).toHaveFocus();
+    expect(buildTab).toHaveAttribute("aria-selected", "true");
+    const panel = within(d).getByRole("tabpanel");
+    expect(panel).toHaveTextContent("took 45m");
+    expect(panel).toHaveTextContent("Implemented writer split");
+    await user.keyboard("{ArrowRight}");
+    expect(revTab).toHaveFocus();
+    expect(within(d).getByRole("tabpanel")).toHaveTextContent("Happening now");
+  });
+
+  it("shows PR part tag only when opened from a specific worker, and links every open PR in the header", async () => {
+    const t = ticket(12, {
+      status: "running",
+      workers: [
+        worker("w-1", { label: "widgets#12 PR 1/2", pr: pr(150) }),
+        worker("w-2", { label: "widgets#12 PR 2/2", pr: pr(153) }),
+      ],
+    });
+    const { user } = await mount(
+      { tree: [t] },
+      {
+        openers: [
+          [{ kind: "ticket", key: "th-12", worker: null }, "open ticket"],
+          [{ kind: "ticket", key: "th-12", worker: "w-2" }, "open worker 2"],
+        ],
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "open ticket" }));
+    let d = drawer();
+    expect(within(d.querySelector<HTMLElement>(".insp-head")!).queryByText("PR 2/2")).toBeNull();
+    expect(within(d).getByRole("link", { name: "Open PR #150 for widgets#12 on GitHub" })).toBeInTheDocument();
+    expect(within(d).getByRole("link", { name: "Open PR #153 for widgets#12 on GitHub" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "open worker 2" }));
+    d = drawer();
+    expect(within(d.querySelector<HTMLElement>(".insp-head")!).getByText("PR 2/2")).toBeInTheDocument();
+  });
+
+  it("marks a cleared condition with a green tick in place and holds it while pointer is inside", async () => {
+    const mkTicket = (ci: "pending" | "passing") =>
+      ticket(12, {
+        status: "running",
+        workers: [
+          worker("w-1", { label: "widgets#12 PR 1/2", pr: pr(150, { readiness: { isDraft: false, checks: ci, reviewDecision: null, mergeStateStatus: "BLOCKED" } }) }),
+          worker("w-2", { label: "widgets#12 PR 2/2", pr: pr(153, { readiness: { isDraft: true, checks: null, reviewDecision: null, mergeStateStatus: "DRAFT" } }) }),
+        ],
+      });
+    const { user, emit } = await mount({ tree: [mkTicket("pending")] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    const deck = drawer().querySelector<HTMLElement>(".insp-then-deck")!;
+    expect(deck).toHaveTextContent("#150 still in CI");
+    expect(deck).toHaveTextContent("#153 is still a draft");
+    fireEvent.pointerEnter(deck);
+    await emit(boardState({ rev: 2, tree: [mkTicket("passing")] }));
+    const cleared = deck.querySelector<HTMLElement>('[data-cond-state="cleared"]');
+    expect(cleared).not.toBeNull();
+    expect(cleared).toHaveAttribute("data-tone", "done");
+    expect(cleared).toHaveTextContent("#150 CI passed");
+    expect(deck).toHaveAttribute("data-held", "");
+    fireEvent.pointerLeave(deck);
+    await vi.waitFor(() => expect(deck.querySelector('[data-cond-state="cleared"]')).toBeNull(), { timeout: 2000 });
+  });
+
+  it.each([
+    ["the checks fail", { readiness: { isDraft: false, checks: "failing", reviewDecision: null, mergeStateStatus: "BLOCKED" } }, "#150 failing CI"],
+    ["the pull request closes", { state: "closed", readiness: { isDraft: false, checks: "pending", reviewDecision: null, mergeStateStatus: "BLOCKED" } }, null],
+    ["GitHub stops answering", { readiness: null }, null],
+  ])("never ticks a condition off when %s", async (_, next, text) => {
+    const mk = (over: Record<string, unknown>) =>
+      ticket(12, { status: "running", workers: [worker("w-1", { label: "widgets#12 PR 1/1", pr: pr(150, over) })] });
+    const pending = { readiness: { isDraft: false, checks: "pending", reviewDecision: null, mergeStateStatus: "BLOCKED" } };
+    const { user, emit } = await mount({ tree: [mk(pending)] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(drawer().querySelector(".insp-then-deck")).toHaveTextContent("#150 still in CI");
+    await emit(boardState({ rev: 2, tree: [mk(next)] }));
+    const deck = drawer().querySelector(".insp-then-deck");
+    expect(deck?.querySelector('[data-cond-state="cleared"]') ?? null).toBeNull();
+    expect(deck?.textContent ?? "").not.toContain("CI passed");
+    expect(deck?.textContent ?? "").not.toContain("still in CI");
+    if (text) expect(deck).toHaveTextContent(text);
+  });
+
+  it("shows Finished heading with Settle beside Ready for you to settle, and drops duplicate CI failing on worker row when a blocker card states it", async () => {
+    const doneTicket = ticket(201, {
+      done: true,
+      status: "done",
+      workers: [],
+      pr: pr(305, { state: "merged", verdict: "merged" }),
+    });
+    const failing = pr(410, {
+      url: "https://github.com/acme/widgets/pull/410",
+      verdict: "checksFailing",
+      readiness: { isDraft: false, mergeStateStatus: "BLOCKED", reviewDecision: null, checks: "failing" },
+    });
+    const failTicket = ticket(400, {
+      status: "idle",
+      pr: failing,
+      workers: [worker("w-400", { status: "failed", label: "widgets#400 PR 1/1", pr: failing })],
+    });
+    const failCard = card({ id: "c-fail", kind: "blocker", ticket: "th-400", label: "widgets#400", text: "Retry or drop #410?" });
+    const feed = [
+      { handle: "f-done", ticket: "th-201", label: "widgets#201", head: "Merged #305 at 80487d8", kind: "note", activity: null, iso: "2026-12-01T10:15:00Z", at: "10:15" },
+    ];
+    const { user } = await mount(
+      { tree: [doneTicket, failTicket], cards: [failCard], feed: feed as JsonValue[] },
+      {
+        openers: [
+          [{ kind: "ticket", key: "th-201", worker: null }, "open done"],
+          [{ kind: "ticket", key: "th-400", worker: null }, "open fail"],
+        ],
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "open done" }));
+    let d = drawer();
+    expect(d.querySelector(".insp-now-k")).toHaveTextContent("Finished");
+    expect(d.querySelector(".insp-then-deck")).toHaveTextContent("Ready for you to settle");
+    expect(within(d.querySelector<HTMLElement>(".insp-then-deck")!).getByRole("button", { name: "Settle widgets#201" })).toBeInTheDocument();
+    expect(d.querySelector(".insp-head .insp-acts")?.textContent).not.toContain("Settle");
+    expect(d.querySelector(".insp-now-body")?.textContent).not.toContain("#305 merged");
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "open fail" }));
+    d = drawer();
+    const wRow = d.querySelector<HTMLElement>(".insp-w")!;
+    expect(wRow).toHaveTextContent("#410");
+    expect(wRow).not.toHaveTextContent("CI failing");
+  });
+
+  it("keeps the header status slot and right-aligned action group stable when a card resolves, and names a long handoff region", async () => {
+    const t = ticket(12, {
+      status: "running",
+      last: { handle: "m-ho", kind: "handoff", head: "The start of a long handoff...", iso: "2026-12-01T10:15:00Z", at: "10:15" },
+    });
+    const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81?" });
+    const { user, emit, api } = await mount({ tree: [t], cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "open card"]] });
+    vi.mocked(api.message).mockResolvedValue({ body: "The start of a long handoff, and the rest of it." });
+    await user.click(screen.getByRole("button", { name: "open card" }));
+    await settle();
+    const d = drawer();
+    expect(within(d).getByRole("region", { name: "Handoff" })).toHaveTextContent("and the rest of it.");
+    const bar = d.querySelector<HTMLElement>(".insp-head-bar")!;
+    const statusSlot = bar.querySelector<HTMLElement>(".insp-head-status")!;
+    const actsGroup = bar.querySelector<HTMLElement>(".insp-head-acts")!;
+    expect(statusSlot).toHaveAttribute("aria-hidden", "true");
+    expect(bar.lastElementChild).toBe(actsGroup);
+    await emit(boardState({ rev: 2, tree: [t], cards: [] }));
+    expect(bar.querySelector<HTMLElement>(".insp-head-status")).toBe(statusSlot);
+    expect(statusSlot).not.toHaveAttribute("aria-hidden");
+    expect(statusSlot).toHaveTextContent("running");
+    expect(bar.lastElementChild).toBe(actsGroup);
   });
 });

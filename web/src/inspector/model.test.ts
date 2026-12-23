@@ -8,7 +8,7 @@ import { boardState, exceptionCard, flowView } from "../test/fixtures";
 import { node, NOW, ticket } from "../test/tickets";
 import { queuedFlow, rootedFlow } from "../test/queued";
 import { prChip } from "../panes/issues";
-import { backlogOf, cardLeftSaid, ctxOf, depsOf, find, goneSaid, hitGroup, holdOrder, initRowOf, laneSaid, prExact, refNamer, resolve, SHOWN_SUGGESTIONS, ticketPr, workerMins, type Deps } from "./model";
+import { backlogOf, blockerProgressOf, cardLeftSaid, ctxOf, depsOf, find, gateClears, goneSaid, hitGroup, holdOrder, initRowOf, issueNextStep, laneSaid, prExact, refNamer, reportInsights, resolve, SHOWN_SUGGESTIONS, ticketNextGates, ticketPr, ticketRoute, ticketStory, workerMins, type Deps } from "./model";
 
 const pr = (n: number) => ({ url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" });
 
@@ -293,5 +293,290 @@ describe("holdOrder", () => {
     const now = Date.parse("2026-12-21T20:00:00Z");
     expect(workerMins({ upAt: "2026-12-21T19:45:00Z" }, "run", now)).toBe(15);
     expect(workerMins({ upAt: "2026-12-21T19:45:00Z" }, "idle", now)).toBeNull();
+  });
+});
+
+describe("ticketRoute & ticketNextGates", () => {
+  it("derives concrete unmet PR gates and downstream unlock hints without inventing data", () => {
+    const raw = ticket(12, {
+      status: "running",
+      workers: [
+        {
+          thread: "w-1",
+          label: "widgets#12 PR 1/2",
+          status: "running",
+          done: false,
+          pr: { url: "https://github.com/acme/widgets/pull/150", number: 150, state: "open", readiness: { isDraft: false, checks: "pending", reviewDecision: null, mergeStateStatus: "UNKNOWN" } },
+        },
+        {
+          thread: "w-2",
+          label: "widgets#12 PR 2/2",
+          status: "running",
+          done: false,
+          pr: { url: "https://github.com/acme/widgets/pull/153", number: 153, state: "open", readiness: { isDraft: true, checks: "passing", reviewDecision: null, mergeStateStatus: "CLEAN" } },
+        },
+      ],
+    });
+    const nodes = [node(12, null, { unlocks: [id(99)] }), free(99, { blockedBy: [id(12)], flowList: "blocked" })];
+    const view = flowView({ graph: { nodes, edges: [], warnings: [] } });
+    const board = boardState({ flow: true, tree: [raw] });
+    const fx = new FlowIndex(view);
+    const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
+    const ctx = ctxOf(board, fx, d, NOW);
+    const t = d.tickets[0]!;
+    const story = ticketStory(t, [], false, ctx);
+    const route = ticketRoute(t, [], false, story, fx.nodes.get(id(12))!, null, null, ctx);
+    expect(route.stage).toBe(2);
+    expect(route.waitingOn.map((g) => g.text)).toEqual(["#150 still in CI", "#153 is still a draft"]);
+    expect(route.waitingOn.every((g) => !g.owner)).toBe(true);
+    expect(route.stops[0]?.proven).toBe(false);
+    expect(route.stops[1]?.proven).toBe(false);
+    expect(route.stops[3]?.summary).toContain("Merge gate once #150 & #153 are ready");
+    expect(route.stops[3]?.summary).toContain("Merging unlocks widgets#99");
+  });
+
+  it("covers every condition kind and marks owner-only waits in amber", () => {
+    const makePr = (n: number, readiness: Record<string, unknown>) => ({
+      url: `https://github.com/acme/widgets/pull/${n}`,
+      number: n,
+      state: "open",
+      readiness,
+    });
+    const raw = ticket(12, {
+      status: "running",
+      paused: true,
+      workers: [
+        { thread: "w-1", label: "w1", status: "running", done: false, pr: makePr(10, { isDraft: true, checks: "failing", mergeStateStatus: "DIRTY", reviewDecision: "CHANGES_REQUESTED" }) },
+        { thread: "w-2", label: "w2", status: "running", done: false, pr: makePr(11, { isDraft: false, checks: "pending", mergeStateStatus: "BEHIND", reviewDecision: "REVIEW_REQUIRED" }) },
+      ],
+    });
+    const board = boardState({ tree: [raw] });
+    const d = dispatchOf(board.tree, board.cards, new FlowIndex(null), { stallThresholdMins: board.stallThresholdMins, now: NOW });
+    const gates = ticketNextGates(d.tickets[0]!, [], false, null);
+    expect(gates.map((g) => [g.key, g.tone, g.text, Boolean(g.owner)])).toEqual([
+      ["paused", "need", "Paused by you - resume to continue", true],
+      ["cifail:https://github.com/acme/widgets/pull/10", "fail", "#10 failing CI", false],
+      ["dirty:https://github.com/acme/widgets/pull/10", "fail", "#10 has merge conflicts", false],
+      ["rc:https://github.com/acme/widgets/pull/10", "run", "#10 waiting on reviewer re-review", false],
+      ["draft:https://github.com/acme/widgets/pull/10", "run", "#10 is still a draft", false],
+      ["ci:https://github.com/acme/widgets/pull/11", "run", "#11 still in CI", false],
+      ["behind:https://github.com/acme/widgets/pull/11", "run", "#11 is behind base", false],
+      ["rev:https://github.com/acme/widgets/pull/11", "run", "#11 waiting for review approval", false],
+    ]);
+
+    const openRcRaw = ticket(120, {
+      status: "running",
+      pr: makePr(810, {
+        isDraft: false,
+        checks: "passing",
+        mergeStateStatus: "BLOCKED",
+        reviewDecision: "CHANGES_REQUESTED",
+        requestedChanges: {
+          total: 2,
+          items: [
+            { id: 1, summary: "Keep coupon above total", path: "a.tsx", line: 10, author: "rev", excerpt: "move it" },
+            { id: 2, summary: "Hide empty row", path: "b.tsx", line: 12, author: "rev", excerpt: "hide it" },
+          ],
+        },
+      }),
+    });
+    const openRcD = dispatchOf(boardState({ tree: [openRcRaw] }).tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    expect(ticketNextGates(openRcD.tickets[0]!, [], false, null)).toMatchObject([
+      { key: "rc:https://github.com/acme/widgets/pull/810", tone: "fail", text: "2 requested changes to fix, then a re-review" },
+    ]);
+
+    const answeredRcRaw = ticket(121, {
+      status: "running",
+      pr: makePr(811, {
+        isDraft: false,
+        checks: "passing",
+        mergeStateStatus: "BLOCKED",
+        reviewDecision: "CHANGES_REQUESTED",
+      }),
+    });
+    const answeredRcD = dispatchOf(boardState({ tree: [answeredRcRaw] }).tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    expect(ticketNextGates(answeredRcD.tickets[0]!, [], false, null)).toMatchObject([
+      { key: "rc:https://github.com/acme/widgets/pull/811", tone: "run", text: "#811 waiting on reviewer re-review" },
+    ]);
+
+    const stuckBoard = boardState({ tree: [ticket(13, { thread: null, joined: false, status: "stuck", workers: [], pr: null })] });
+    const stuckD = dispatchOf(stuckBoard.tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    expect(ticketNextGates(stuckD.tickets[0]!, [], false, null)).toMatchObject([{ key: "stuck", tone: "need", owner: true }]);
+
+    const doneBoard = boardState({ tree: [ticket(14, { done: true, status: "done", workers: [], pr: null })] });
+    const doneD = dispatchOf(doneBoard.tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    expect(ticketNextGates(doneD.tickets[0]!, [], false, null)).toMatchObject([{ key: "settle", tone: "need", text: "Ready for you to settle", owner: true }]);
+  });
+
+  it("names the limit that holds a queued issue and its own place in the queue", () => {
+    const q = (n: number) => ({ repo: "acme/widgets", number: n, label: `widgets#${n}`, url: "", title: `Issue ${n}`, priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] });
+    const said = (over: Record<string, unknown>) => {
+      const nodes = [free(1, { flowList: "queue", tracked: true, ready: true }), free(2, { flowList: "queue", tracked: true, ready: true })];
+      const view = flowView({ enabled: true, launch: "ask", free: 0, active: 4, maxTickets: 4, queue: [q(1), q(2)], graph: { nodes, edges: [], warnings: [] }, ...over } as never);
+      const board = boardState({ flow: true });
+      const fx = new FlowIndex(view);
+      const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW });
+      return issueNextStep(fx.nodes.get(id(2))!, [], ctxOf(board, fx, d, NOW));
+    };
+    const cap = (heldBy: string | null, room: number) => ({
+      flow: { used: 1, cap: 4, free: 3 }, tickets: { used: 12, cap: 12, free: 0 }, execution: { used: 40, cap: 40, free: 0 }, room, free: room, heldBy,
+      runningWorkers: 0, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 2, runs: [], idleReleaseMinutes: 120,
+    });
+    expect(said({}).nowDetail).toBe("In the ready queue, 2 of 2.");
+    expect(said({}).nextDetail).toBe("Flow limit full: 4 of 4 in use, 1 ready ahead. Waits until one frees.");
+    expect(said({ active: 1 }).nextDetail).toBe("No slot free, 1 ready ahead. Waits until one frees.");
+    expect(said({ capacity: cap("tickets", 0) }).nextDetail).toBe("Ticket cap full: 12 of 12 in use, 1 ready ahead. Waits until one frees.");
+    expect(said({ capacity: cap("execution", 0) }).nextDetail).toBe("Execution slots full: 40 of 40 in use, 1 ready ahead. Waits until one frees.");
+    expect(said({ capacity: cap(null, 1) }).nextDetail).toBe("Room for 1 more ticket - offers a launch card.");
+    expect(said({ capacity: cap(null, 3) }).nextDetail).toBe("3 of 4 flow slots free - offers a launch card.");
+  });
+
+  it("clears a condition only on positive evidence", () => {
+    const url = (n: number) => `https://github.com/acme/widgets/pull/${n}`;
+    const clearsOf = (pr: Record<string, unknown> | null, more: Record<string, unknown> = {}, settled = false) => {
+      const raw = ticket(17, { status: "running", workers: [], pr: pr && { url: url(10), number: 10, state: "open", ...pr }, ...more } as never);
+      const d = dispatchOf(boardState({ tree: [raw] }).tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+      return gateClears(d.tickets[0]!, settled);
+    };
+    const kinds = ["cifail", "dirty", "rc", "draft", "ci", "behind", "rev"];
+    const proven = (m: Map<string, string>) => kinds.filter((k) => m.has(`${k}:${url(10)}`));
+
+    expect(proven(clearsOf({ readiness: { isDraft: true, checks: "failing", mergeStateStatus: "UNKNOWN", reviewDecision: "CHANGES_REQUESTED" } }))).toEqual([]);
+    expect(proven(clearsOf({ readiness: { isDraft: true, checks: "pending", mergeStateStatus: "DIRTY", reviewDecision: null } }))).toEqual([]);
+    expect(proven(clearsOf({ readiness: null }))).toEqual([]);
+    expect(proven(clearsOf({ state: "closed", readiness: { isDraft: false, checks: "passing", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED" } }))).toEqual([]);
+    expect(proven(clearsOf({ readiness: { isDraft: false, checks: "passing", mergeStateStatus: "BEHIND", reviewDecision: null } }))).toEqual(["cifail", "dirty", "draft", "ci"]);
+    expect(proven(clearsOf({ readiness: { isDraft: false, checks: "passing", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED" } }))).toEqual(kinds);
+    const merged = clearsOf({ state: "merged", readiness: null });
+    expect(new Set(kinds.map((k) => merged.get(`${k}:${url(10)}`)))).toEqual(new Set(["#10 merged"]));
+
+    expect(clearsOf(null).has("idle-build")).toBe(false);
+    expect(clearsOf(null, { paused: true }).has("paused")).toBe(false);
+    expect(clearsOf(null).get("paused")).toBe("Resumed");
+    expect(clearsOf(null).has("settle")).toBe(false);
+    expect(clearsOf(null, {}, true).get("settle")).toBe("Settled");
+  });
+
+  it("marks passed stages as unproven unless data proves approval or merge, and computes real stage durations", () => {
+    const rawUnproven = ticket(15, {
+      status: "idle",
+      pr: { url: "https://github.com/acme/widgets/pull/152", number: 152, state: "open", verdict: "ready", readiness: { isDraft: false, checks: "passing", reviewDecision: null, mergeStateStatus: "CLEAN" } },
+    });
+    const feed = [
+      { handle: "f1", ticket: "th-15", label: "widgets#15", head: "**PR 1 worker launched**", kind: "note", activity: null, iso: "2026-12-01T08:00:00Z", at: "08:00" },
+      { handle: "f2", ticket: "th-15", label: "widgets#15", head: "Implemented v2", kind: "note", activity: "implementation", iso: "2026-12-01T08:30:00Z", at: "08:30" },
+      { handle: "f3", ticket: "th-15", label: "widgets#15", head: "All checks passed", kind: "note", activity: "review", iso: "2026-12-01T09:15:00Z", at: "09:15" },
+    ];
+    const board = boardState({ tree: [rawUnproven], feed: feed as never });
+    const fx = new FlowIndex(null);
+    const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW });
+    const ctx = ctxOf(board, fx, d, NOW);
+    const t = d.tickets[0]!;
+    const route = ticketRoute(t, [], false, ticketStory(t, [], false, ctx), null, null, null, ctx);
+    expect(route.stage).toBe(3);
+    expect(route.stops[0]).toMatchObject({ status: "past", proven: false, duration: "30m" });
+    expect(route.stops[1]).toMatchObject({ status: "past", proven: false, duration: "45m" });
+    expect(route.stops[2]).toMatchObject({ status: "past", proven: false, duration: null });
+
+    const rawApproved = ticket(16, {
+      status: "idle",
+      pr: { url: "https://github.com/acme/widgets/pull/153", number: 153, state: "open", verdict: "ready", readiness: { isDraft: false, checks: "passing", reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" } },
+    });
+    const b2 = boardState({ tree: [rawApproved] });
+    const d2 = dispatchOf(b2.tree, [], fx, { stallThresholdMins: 240, now: NOW });
+    const ctx2 = ctxOf(b2, fx, d2, NOW);
+    const t2 = d2.tickets[0]!;
+    const route2 = ticketRoute(t2, [], false, ticketStory(t2, [], false, ctx2), null, null, null, ctx2);
+    expect(route2.stops[2]).toMatchObject({ status: "past", proven: true });
+  });
+
+  it("handles sparse idle tickets with no workers or PRs cleanly", () => {
+    const board = boardState({ tree: [ticket(40, { status: "idle", workers: [], pr: null })] });
+    const d = dispatchOf(board.tree, board.cards, new FlowIndex(null), { stallThresholdMins: board.stallThresholdMins, now: NOW });
+    expect(ticketNextGates(d.tickets[0]!, [], false, null).map((g) => g.text)).toEqual(["Waiting for a worker to open a PR"]);
+  });
+});
+
+describe("blockerProgressOf & issueNextStep", () => {
+  it("reports live blocker stage, PRs, note and flow slot capacity for a blocked issue", () => {
+    const runningBlocker = ticket(101, {
+      status: "running",
+      title: "Split sync write path",
+      last: { kind: "note", head: "Rebased on main", iso: "2026-12-01T10:27:00Z", at: "10:27" } as never,
+      pr: { url: "https://github.com/acme/widgets/pull/150", number: 150, state: "open", readiness: { isDraft: false, checks: "pending", reviewDecision: null, mergeStateStatus: "UNKNOWN" } },
+    });
+    const nodes = [
+      node(101, null, { title: "Split sync write path", unlocks: [id(910)] }),
+      free(910, { title: "Migrate checkpoints", blockedBy: [id(101)], flowList: "blocked", tracked: true }),
+    ];
+    const view = flowView({ enabled: true, free: 0, active: 4, maxTickets: 4, queue: [{ repo: "acme/widgets", number: 1, label: "widgets#1", url: "", title: "Next", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] }], graph: { nodes, edges: [], warnings: [] } });
+    const board = boardState({ flow: true, tree: [runningBlocker as never] });
+    const fx = new FlowIndex(view);
+    const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
+    const ctx = ctxOf(board, fx, d, NOW);
+    const n910 = fx.nodes.get(id(910))!;
+    const blockers = blockerProgressOf(n910, ctx);
+    expect(blockers).toHaveLength(1);
+    expect(blockers[0]?.live?.stageLabel).toBe("Review");
+    expect(blockers[0]?.live?.prs).toEqual([{ num: "#150", word: "CI", mark: "pr-review" }]);
+    expect(blockers[0]?.live?.note).toBe("Rebased on main");
+    const next = issueNextStep(n910, blockers, ctx);
+    expect(next.nowTitle).toBe("Blocked");
+    expect(next.nextTitle).toBe("Joins ready queue");
+    expect(next.nextDetail).toContain("Flow limit full: 4 of 4 in use, 1 ready ahead. Waits until one frees.");
+  });
+});
+
+describe("reportInsights", () => {
+  it("surfaces severity, overlapping active tickets and launch capacity for a triage report", () => {
+    const active = ticket(101, { status: "running", repo: "acme/widgets", title: "Split the sync engine write path" });
+    const report = {
+      id: "r1",
+      repo: "acme/widgets",
+      number: 490,
+      label: "widgets#490",
+      url: "https://github.com/acme/widgets/issues/490",
+      title: "Sync deletes pending invoices after disconnect",
+      note: "",
+      thread: "th-rev",
+      threadTitle: "Review",
+      threadLink: null,
+      at: "2026-12-01T10:00:00Z",
+      atLocal: "10:00",
+      dismissed: false,
+      dismissedAt: null,
+      dismissedAtLocal: null,
+      restoredAt: null,
+      checkedAtLocal: null,
+      coveredBy: [],
+      github: { state: "open" as const, checkedAt: "2026-12-01T10:29:00Z", stale: null, nodeId: null, repoId: null, repo: "acme/widgets", number: 490, closedAt: null, history: [] },
+      disposition: "triage" as const,
+      reason: "open" as const,
+      why: "Open on GitHub.",
+      route: null,
+    };
+    const board = boardState({
+      tree: [active as never],
+      newIssues: [report],
+      capacity: {
+        slotsUsed: 2,
+        slotsCap: 8,
+        slotsFree: 6,
+        activeWorkUsed: 1,
+        activeWorkCap: 8,
+        activeWorkFree: 7,
+        activeRunningWorkers: 1,
+        waitingPersonOpenTickets: 0,
+        waitingPersonLaunchOffers: 0,
+      },
+    });
+    const fx = new FlowIndex(null);
+    const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
+    const ctx = ctxOf(board, fx, d, NOW);
+    const ins = reportInsights(report, ctx);
+    expect(ins.severity.tier).toBe(3);
+    expect(ins.severity.plainReason).toContain("deletes");
+    expect(ins.overlaps.map((o) => o.ticket.label)).toEqual(["widgets#101"]);
+    expect(ins.room?.free).toBe(6);
   });
 });
