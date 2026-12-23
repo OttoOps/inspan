@@ -4080,11 +4080,11 @@ inspector stays where it was.
   and a `Before it can merge` section listing each unmet condition (with owner
   waits in amber) plus what merging unlocks. Pressing any stop on the ribbon
   (or using `ArrowLeft`/`ArrowRight`, `Home`/`End`) opens that stage's
-  history; pressing the current stop returns to live work. Build and Review
-  show how long they took, or have run so far, only while the board's feed
-  still reaches back to the ticket's `PR 1 worker launched` note. Build
-  runs from that note to the first review or CI report. Past stages show a
-  neutral filled dot. A green tick means every open pull request is approved
+  history; pressing the current stop returns to live work. Build shows how long
+  it took or has run so far, and Review how long it has run so far, only while
+  the board's feed still reaches back to the ticket's `PR 1 worker launched`
+  note. Build runs from that note to the first review or CI report, where
+  Review starts. Past stages show a neutral filled dot. A green tick means every open pull request is approved
   with passing checks, or every pull request merged. When a condition clears
   while the drawer is open and GitHub's answer proves it, it turns to a green
   tick in place and folds away once pointer and focus leave; without that proof
