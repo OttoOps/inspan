@@ -106,9 +106,10 @@ test("puts progress and capacity beside their tickets and keeps the oldest idle 
   await expect(search.locator(".ix-progress b")).toHaveText("1/6 done");
   await expect(search.locator(".ix-hd")).toHaveAttribute("aria-expanded", "true");
   await expect(search.locator(".ix-row").first()).toContainText("#410 CI failing");
-  const sync = groups.filter({ hasText: "Sync engine v2" }).locator(".ix-hd");
-  await expect(sync).toHaveAttribute("aria-expanded", "false");
-  expect(await sync.locator(".ix-cnt").evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.count, e.querySelector(".mark-w, .ix-cnt-idle")?.textContent]))).toEqual([["run", "3 running"], ["idle", "1 idle"]]);
+  await expect(groups.filter({ hasText: "Sync engine v2" }).locator(".ix-hd")).toHaveAttribute("aria-expanded", "true");
+  const billing = groups.filter({ hasText: "Billing" }).locator(".ix-hd");
+  await expect(billing).toHaveAttribute("aria-expanded", "false");
+  expect(await billing.locator(".ix-cnt").evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.count, e.querySelector(".mark-w, .ix-cnt-idle")?.textContent]))).toEqual([["run", "2 running"], ["idle", "1 idle"]]);
   await expect(page.locator(".pr-row").first()).toContainText(/#410.*CI failing/);
   for (const g of await groups.all()) await expect(g.locator(".ix-hd")).toBeInViewport({ ratio: 1 });
   await links.first().click();

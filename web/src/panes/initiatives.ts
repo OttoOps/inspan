@@ -9,7 +9,7 @@ import type { WaitTarget } from "../api/generated/WaitTarget";
 import { activityOf, type ActivityKind } from "./activity";
 import type { InspectTarget } from "./inspect";
 import type { Milestone, Placer } from "./movement";
-import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, tidy, untok, type FlowIndex } from "./needs";
+import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { taskTitle } from "./glanceBrief";
 import { prRepoName, routeOf } from "./prs";
 import { wakeText, wakeTime } from "./snooze";
@@ -338,6 +338,13 @@ const quietRow = (r: TicketRow) => !r.watcher && !r.cards.length && !r.pending.l
 
 function silentRows(g: TicketGroup): TicketRow[] {
   return g.rows.filter((r) => quietRow(r) && (r.st === "idle" || r.st === "pause"));
+}
+
+function silentMembers(g: TicketGroup, now: number): (readonly [TicketRow, number])[] {
+  return g.rows
+    .filter((r) => quietRow(r) && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
+    .map((r) => [r, sinceMins(r.t, now)] as const)
+    .filter((x): x is readonly [TicketRow, number] => x[1] !== null);
 }
 
 function silentFact(health: Health, quiet: readonly TicketRow[]): string {
@@ -904,10 +911,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
       });
     }
     if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r, node => !prWaits(node).length))) continue;
-    const quiet = g.rows
-      .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
-      .map((r) => [r, sinceMins(r.t, ctx.now)] as const)
-      .filter((x): x is readonly [TicketRow, number] => x[1] !== null);
+    const quiet = silentMembers(g, ctx.now).filter(([r]) => !used.has(r.key));
     if (!quiet.length) continue;
     const m = Math.min(...quiet.map(([, n]) => n));
     if (m < lim) continue;
@@ -1086,40 +1090,44 @@ export function invTally(items: readonly Investigation[]): string {
   return [...n].map(([k, c]) => `${c} ${KIND_WORD[k]}`).join(" · ");
 }
 
-export function stallDetail(
-  group: TicketGroup,
-  feed: readonly { ticket?: string | null; head?: string | null }[],
-  now: number,
-): string {
-  const silent = group.rows
-    .filter(
-      (r) => !r.watcher && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t),
-    )
-    .map((r) => ({ r, mins: sinceMins(r.t, now) }))
-    .sort((a, b) => (a.mins ?? Infinity) - (b.mins ?? Infinity));
-  if (!silent.length) return "";
-  const noteFor = (r: TicketRow, maxChars: number) => {
-    const raw = r.t.latest?.head || r.t.last?.head || feed.find((f) => f.ticket && f.ticket === r.t.thread && f.head)?.head || "";
-    const text = untok(tidy(raw));
-    if (text.length <= maxChars) return text;
-    const head = text.slice(0, maxChars);
-    const stop = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
-    if (stop >= 20) return head.slice(0, stop + 1).trim();
-    const sp = head.lastIndexOf(" ");
-    return `${(sp >= 20 ? head.slice(0, sp) : head).trim()}…`;
-  };
-  const hasWorker = (r: TicketRow) => (r.t.workers ?? []).some((w) => !w.done) || !!r.t.pr;
+export interface StallNote {
+  text: string;
+  full: string;
+}
+
+function cutNote(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const head = text.slice(0, maxChars);
+  const stop = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  if (stop >= 20) return head.slice(0, stop + 1).trim();
+  const sp = head.lastIndexOf(" ");
+  return `${(sp >= 20 ? head.slice(0, sp) : head).trim()}…`;
+}
+
+export function stallDetail(group: TicketGroup, latest: (t: Ticket) => string, now: number): StallNote | null {
+  const silent = silentMembers(group, now)
+    .sort((a, b) => a[1] - b[1])
+    .map(([r, mins]) => ({
+      r,
+      label: r.t.label,
+      age: minsText(mins),
+      note: latest(r.t),
+      idle: !(r.t.workers ?? []).some((w) => !w.done) && !r.t.pr,
+    }));
+  const first = silent[0];
+  if (!first) return null;
+  const full = [
+    "Cause unknown.",
+    ...silent.map((x) => `${x.label}, silent ${x.age}${x.idle ? ", no worker" : ""}. ${x.note ? `Last note: ${x.note}` : "No note."}`),
+  ].join("\n");
   if (silent.length === 1) {
-    const { r } = silent[0]!;
-    const note = noteFor(r, 110);
-    if (note) return `${r.t.label}: ${note}`;
-    const title = taskTitle(titleOf(r.t) || r.n?.title || "");
-    const parts = [r.t.label, title && title.toLowerCase() !== group.name.toLowerCase() ? title : "", hasWorker(r) ? "" : "no worker"].filter(Boolean);
-    return parts.join(" · ");
+    if (first.note) return { text: `${first.label}: ${cutNote(first.note, 110)}`, full };
+    const title = taskTitle(titleOf(first.r.t) || first.r.n?.title || "");
+    const parts = [first.label, title && title.toLowerCase() !== group.name.toLowerCase() ? title : "", first.idle ? "no worker" : ""];
+    return { text: parts.filter(Boolean).join(" · "), full };
   }
-  const refs = silent.map(({ r, mins }) => (mins !== null ? `${r.t.label} (${minsText(mins)})` : r.t.label));
-  const noted = silent.map(({ r }) => ({ label: r.t.label, note: noteFor(r, 56) })).find((x) => x.note);
-  if (noted) return `${refs.join(", ")} · ${noted.label}: ${noted.note}`;
-  const noneActive = silent.every(({ r }) => !hasWorker(r));
-  return `${refs.join(", ")}${noneActive ? " · no workers" : ""}`;
+  const refs = silent.map((x) => `${x.label} (${x.age})`).join(", ");
+  const noted = silent.find((x) => x.note);
+  const tail = noted ? `${noted.label}: ${cutNote(noted.note, 56)}` : silent.every((x) => x.idle) ? "no workers" : "";
+  return { text: [refs, tail].filter(Boolean).join(" · "), full };
 }

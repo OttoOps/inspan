@@ -1791,5 +1791,31 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(r.querySelector(".ini-c-health")).toHaveTextContent(/^Stalled 25h$/);
     expect(r.querySelector(".ini-why")).toHaveTextContent("widgets#13 (25h), widgets#12 (49h) · widgets#12: Bulk write refused on widgets#410.");
     expect(r.querySelector(".ini-why")).not.toHaveTextContent(/Cause unknown/i);
+    expect(r.querySelector(".ini-why")).toHaveAttribute("title", "Cause unknown.\nwidgets#13, silent 25h, no worker. No note.\nwidgets#12, silent 49h, no worker. Last note: Bulk write refused on widgets#410. Retry with a smaller batch.");
+  });
+
+  it("quotes a real note, never a gate that was dismissed", async () => {
+    const gate = { handle: "g1", kind: "gate", head: "Ship now?", iso: minsAgo(25 * 60), at: "09:00", dismissed: true };
+    const tree = [
+      ticket(12, { title: "Reindex search on deploy", lastProgressAt: minsAgo(49 * 60) }),
+      ticket(13, { title: "Alert on reindex lag", lastProgressAt: minsAgo(25 * 60), last: gate }),
+    ];
+    const feed = [{ handle: "n1", label: "widgets#12", ticket: "th-12", head: "Bulk write refused", kind: "note", iso: minsAgo(49 * 60) }];
+    await mount({ tree, feed })();
+    const why = row("repo:acme/widgets").querySelector(".ini-why");
+    expect(why).toHaveTextContent("widgets#13 (25h), widgets#12 (49h) · widgets#12: Bulk write refused");
+    expect(why).not.toHaveTextContent("Ship now?");
+  });
+
+  it("keeps a paused ticket beside the silent one and quotes notes, not board events", async () => {
+    const tree = [
+      ticket(12, { title: "Reindex search on deploy", status: "paused", paused: true, lastProgressAt: minsAgo(9 * 60) }),
+      ticket(13, { title: "Alert on reindex lag", lastProgressAt: minsAgo(25 * 60) }),
+    ];
+    const feed = [{ handle: "e1", label: "widgets#13", ticket: "th-13", head: "widgets#13 moved to another track", kind: "event", iso: minsAgo(25 * 60) }];
+    await mount({ tree, feed })();
+    const why = row("repo:acme/widgets").querySelector(".ini-why");
+    expect(why).toHaveTextContent("widgets#13 · Alert on reindex lag · no worker · widgets#12 · Paused");
+    expect(why).not.toHaveTextContent("another track");
   });
 });

@@ -435,3 +435,40 @@ test.describe("icon row actions", () => {
     }
   });
 });
+
+test("opens groups by itself only while every group header stays in view, failing checks first", async ({ page, isMobile }) => {
+  const failing = { isDraft: false, checks: "failing", mergeStateStatus: "BLOCKED", reviewDecision: null };
+  const run = { status: "running", upAt: ago(3), lastProgressAt: ago(3) };
+  const tree = [
+    ticket("alpha", 1, run),
+    ticket("alpha", 2, run),
+    ticket("alpha", 3, run),
+    ticket("alpha", 4),
+    ticket("bravo", 5, run),
+    ticket("bravo", 6, run),
+    ticket("charlie", 7, { title: "Reindex on deploy", ...run, pr: { url: "https://github.com/acme/charlie/pull/70", number: 70, state: "open", readiness: failing } }),
+    ticket("charlie", 8, { title: "Drop stale shards" }),
+    ticket("delta", 9),
+    ticket("echo", 10),
+    ticket("foxtrot", 11),
+    ticket("golf", 12),
+  ];
+  await serveBoard(page, { ...boardState(), tree });
+  if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  if (isMobile) await phoneSection(page, /^Issues in progress/);
+  await expect(page.locator(".ix-group")).toHaveCount(7);
+  await expect(page.locator(".ix-hd", { hasText: "charlie" })).toHaveAttribute("aria-expanded", "true");
+  const seen = await page.locator(".ix-list").evaluate((list) => {
+    const bottom = list.getBoundingClientRect().bottom;
+    const folded = list.querySelector<HTMLElement>('.ix-hd[aria-expanded="false"] .ix-hd-l')!;
+    folded.dataset.change = "alpha#1 → Review";
+    return {
+      below: [...list.querySelectorAll(".ix-hd")].filter((h) => h.getBoundingClientRect().bottom > bottom + 1).length,
+      cut: [...list.querySelectorAll<HTMLElement>(".ix-hd-t")].filter((t) => t.scrollWidth > t.clientWidth + 1).map((t) => t.textContent),
+      change: getComputedStyle(folded, "::after").content,
+      room: parseFloat(getComputedStyle(folded, "::after").width) > 60,
+    };
+  });
+  expect(seen).toEqual({ below: 0, cut: [], change: '"alpha#1 → Review"', room: true });
+});

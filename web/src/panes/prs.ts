@@ -276,6 +276,24 @@ export function prPart(r: PrRow): string {
   return r.pr?.head ? r.pr.head.slice(0, 7) : "";
 }
 
+export function prFamily(r: PrRow): string {
+  if (!r.t.loose) return tixKey(r.t);
+  return r.t.issue ? `issue:${refKey(r.t.issue)}` : r.key;
+}
+
+export function sharedParts(rows: readonly PrRow[]): ReadonlyMap<string, string> {
+  const same = new Map<string, PrRow[]>();
+  for (const r of rows) {
+    const k = `${prFamily(r)}|${prTitle(r)}`;
+    same.set(k, [...(same.get(k) ?? []), r]);
+  }
+  return new Map(
+    [...same.values()].flatMap((list) =>
+      list.length > 1 ? list.map((r) => [r.key, prPart(r) || (r.pr ? changeNum(r.pr) : "")] as const) : [],
+    ),
+  );
+}
+
 export function shortLabel(w: TreeWorker, t: Ticket): string {
   const l = w.label ?? "";
   if (t.label && l.startsWith(`${t.label} `)) return l.slice(t.label.length + 1);
@@ -285,8 +303,9 @@ export function shortLabel(w: TreeWorker, t: Ticket): string {
 
 export const prKey = (t: Ticket) => (t.issue ? shortRef(t.issue) : t.label);
 
-export function prParent(r: PrRow): string {
-  return [prKey(r.t), r.pr ? stepText(r.w, r.of) : ""].filter(Boolean).join(" · ");
+export function prParent(r: PrRow, part = ""): string {
+  const step = r.pr ? stepText(r.w, r.of) : "";
+  return [prKey(r.t), step === part ? "" : step].filter(Boolean).join(" · ");
 }
 
 export function prBadge(r: PrRow): string {
@@ -372,18 +391,17 @@ export function prGroups(rows: readonly PrRow[], d: Dispatch, order: Dispatch = 
   for (const g of groups) {
     if (g.rows.length > 1) {
       const idx = new Map(g.rows.map((r, i) => [r, i] as const));
-      const firstAt = new Map<string, number>();
+      const lead = new Map<string, { rank: number; at: number }>();
       g.rows.forEach((r, i) => {
-        const k = `${RANK[r.s.kind]}:${tixKey(r.t)}`;
-        if (!firstAt.has(k)) firstAt.set(k, i);
+        const k = prFamily(r);
+        const was = lead.get(k);
+        const mine = RANK[r.s.kind];
+        if (!was || mine < was.rank) lead.set(k, { rank: mine, at: i });
       });
       g.rows.sort((a, b) => {
-        const ra = RANK[a.s.kind];
-        const rb = RANK[b.s.kind];
-        if (ra !== rb) return ra - rb;
-        const ka = `${ra}:${tixKey(a.t)}`;
-        const kb = `${rb}:${tixKey(b.t)}`;
-        if (ka !== kb) return (firstAt.get(ka) ?? 0) - (firstAt.get(kb) ?? 0);
+        const la = lead.get(prFamily(a))!;
+        const lb = lead.get(prFamily(b))!;
+        if (la !== lb) return la.rank - lb.rank || la.at - lb.at;
         const oa = partOrder(a);
         const ob = partOrder(b);
         if (oa !== null && ob !== null && oa !== ob) return oa - ob;

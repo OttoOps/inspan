@@ -251,20 +251,25 @@ room for what is moving, what went silent and what comes next.
 
 - **Needs you** adds the running workers, the merges of the last hour and a
   **Next in queue** line. The line names the next issue with the same word
-  Queue uses, such as `Starts next` or `Flow limit full`. Beside a single
-  decision on desktop it lists up to three queued issues.
+  Queue uses, such as `Starts next` or `Flow limit full`, or `Waits on GitHub`
+  while GitHub has not confirmed that the issue is free. Beside a single
+  decision on desktop, and on a phone, it lists up to three queued issues.
+  Press an issue to open its details, or **Next in queue** to open Queue.
 - **Initiatives** names each silent ticket of a stalled initiative with how
-  long it has been silent and its latest note, or `no worker`, instead of
-  `Cause unknown`.
+  long it has been silent, then the latest note of the first that has one,
+  instead of `Cause unknown`. With no note it says `no worker` when none is on
+  the work. Its tooltip gives every silent ticket's last note.
 - **Issues in progress** opens groups by itself while each one fits whole and
   every other group header stays in view: pull requests to fix first, then
   stalled groups that hold other work, other stalled groups and running work.
   It never opens or folds a group while the pointer or focus is in the pane,
-  and a group you folded stays folded. A folded header counts its tickets by
-  state, each ticket once, such as `1 CI failing · 2 running · 1 idle`.
-- **PRs in progress** keeps the pull requests of one ticket together, told
-  apart by part (`PR 1/2`, `└ PR 2/2`). `Merged` counts merged pull requests on
-  open tickets and shows no number at zero.
+  and a group you folded or opened stays that way. A folded header counts its
+  tickets by state, each ticket once, such as
+  `1 CI failing · 2 running · 1 idle`. A running or idle ticket with a broken pull request counts as that pull
+  request, whichever of its workers opened it.
+- **PRs in progress** keeps the pull requests of one ticket together. Those
+  with the same title are told apart by part (`PR 1/2`, `└ PR 2/2`). `Merged`
+  counts merged pull requests on open tickets and shows no number at zero.
 
 An initiative has one status, one name and one reason wherever the board
 shows them: [Glance](#glance), the Initiatives table, the Issues in progress

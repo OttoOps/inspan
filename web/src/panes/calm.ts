@@ -7,7 +7,7 @@ import { hmAt } from "../shell/time";
 import { doneTickets, feedOf, settledItems } from "./activity";
 import type { Attention } from "./attention";
 import { livePr, prVerdict } from "./prs";
-import { WAIT_WORD } from "./queue";
+import { issueId, WAIT_WORD, waitSentence } from "./queue";
 import { nextUp, runHeld, startOrder } from "./queueLead";
 import { wakeTime } from "./snooze";
 import { taskTitle } from "./glanceBrief";
@@ -52,6 +52,7 @@ export interface QueueWaitStatus {
 }
 
 export interface QueuedItem {
+  id: string;
   ref: string;
   title: string;
   url: string;
@@ -68,7 +69,9 @@ const READY_KINDS: ReadonlySet<string> = new Set(["starts", "offerNext", "runSta
 
 function queueItemStatus({ wait: w }: FlowIssue): QueueWaitStatus {
   if (!w) return { text: "", tone: "hold" };
-  return { text: WAIT_WORD[w.kind], tone: READY_KINDS.has(w.kind) ? "ready" : "hold", detail: w.next };
+  const ready = READY_KINDS.has(w.kind);
+  if (ready && w.hold === "enforced") return { text: "Waits on GitHub", tone: "hold", detail: waitSentence(w) };
+  return { text: WAIT_WORD[w.kind], tone: ready ? "ready" : "hold", detail: waitSentence(w) };
 }
 
 function queuePreviewOf(flow: FlowView | null): QueuePreview | null {
@@ -76,6 +79,7 @@ function queuePreviewOf(flow: FlowView | null): QueuePreview | null {
   const first = nextUp(flow);
   if (!first) return null;
   const toItem = (i: FlowIssue): QueuedItem => ({
+    id: issueId(i),
     ref: i.label,
     title: taskTitle(i.title),
     url: i.url,

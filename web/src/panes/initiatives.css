@@ -416,7 +416,8 @@
   & .ini-inv-work { display: contents; }
   & .ini-inv-sub { grid-area: 2 / 2 / 3 / 6; margin: 0; font-size: 12.5px; color: var(--fg-2); }
   & .ini-inv-row:has(.ini-inv-ask) .ini-inv-sub { grid-area: 2 / 2 / 3 / 3; }
-  & .ini-inv-row:hover .ini-inv-sub, & .ini-inv-row:focus-within .ini-inv-sub { grid-column-end: 5; }
+  & .ini-inv-row:is(:hover, :focus-within) .ini-inv-sub { grid-column-end: 5; }
+  & .ini-inv-row:is(:hover, :focus-within):has(.ini-inv-ref:not([data-redundant])) .ini-inv-sub { grid-column-end: 4; }
   & .ini-inv-sub b { color: var(--fg-2); font-weight: 500; }
   & .ini-inv-sub b ~ .ini-inv-detail { display: none; }
   & :is(.ini-inv-ref, .ini-inv-imp, .ini-inv-sub) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

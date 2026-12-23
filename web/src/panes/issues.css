@@ -103,6 +103,10 @@
 .ix-virgin-stop { display: inline-flex; align-items: center; gap: 5px; }
 .ix-virgin-stop > i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--fg-2); display: inline-block; }
 .ix-virgin-line { width: 20px; height: 1.5px; background: var(--border-strong); }
+.ix-hd-l[data-change]::after {
+  content: attr(data-change); color: var(--change); font: 650 13px/20px var(--sans);
+  flex: 1 0 0; width: 0; white-space: pre; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
 .ix-hd-m { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--fg-2); font-size: 12.5px; line-height: 16px; white-space: nowrap; }
 .ix-hd-w { flex: none; color: var(--fail); font-size: 12.5px; line-height: 16px; font-weight: 600; white-space: nowrap; }
 .ix-hd-s .s-pause .mark-w, .ix-hd-s:has(.s-pause) ~ .ix-hd-l .ix-hd-w { color: color-mix(in srgb, var(--pause) 85%, var(--fg)); }
@@ -125,7 +129,7 @@
 }
 .ix-row > .jr { grid-area: 1 / 3; }
 .ix-when { grid-area: 1 / 4; display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
-.ix-when > .ix-age { margin-inline-start: auto; }
+.ix-when > .ix-age { margin-inline-start: auto; min-width: 3ch; text-align: end; }
 .ix-stage { color: var(--fg-2); font: 500 12px/16px var(--sans); }
 .ix-silent { display: inline-flex; align-items: center; color: var(--fg-2); font: 600 11.5px/16px var(--sans); }
 .ix-silent[data-stalled] .mark { gap: 3px; font: 650 11.5px/16px var(--sans); }
@@ -272,9 +276,11 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   }
 }
 @container pane (max-width: 560px) {
-  .ix-hd { grid-template-columns: 14px minmax(0, 1fr) auto; }
-  .ix-hd > .ix-hd-m { display: none; }
-  .ix-hd > .ix-counts { justify-self: end; }
+  .ix-hd, .ix-hd[aria-expanded="true"] { display: flex; flex-wrap: wrap; gap: 1px 8px; }
+  .ix-hd > .ix-hd-s { flex: 0 0 14px; }
+  .ix-hd > .ix-hd-l { flex: 1 1 auto; max-width: calc(100% - 44px); padding-inline-start: 0; }
+  .ix-hd > .ix-hd-m { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ix-hd > .ix-counts { flex: 0 1 auto; margin-inline-start: auto; }
   .ix-hd:hover > .ix-counts, .ix-hd:focus-visible > .ix-counts { opacity: 1; }
 }
 
@@ -311,7 +317,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pane-slot > .ix-ctl { flex-wrap: nowrap; }
 
 @container pane (min-width: 800px) {
-  .ix-row { padding-inline-end: max(8px, 100% - 768px); }
+  .ix-row { padding-inline-end: max(8px, 100% - 900px); }
 }
 
 @media (hover: none) {

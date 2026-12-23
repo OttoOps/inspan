@@ -81,6 +81,7 @@ const rows = (page: Page) => ini(page).locator("tbody tr[data-init]");
 const effort = (page: Page, id: string) => ini(page).locator(`tr[data-init="${id}"]`);
 const moveHead = (page: Page) => ini(page).getByRole("region", { name: "Last hour" }).locator(".mv-head");
 const drawer = (page: Page) => page.getByRole("dialog");
+const settled = (l: Locator) => l.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)));
 const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
 const lastHour = `Last hour · ${MOVEMENT.merges} PRs merged · ${MOVEMENT.starts} tickets started`;
 
@@ -593,6 +594,7 @@ test.describe("the phone keeps Stacked Dispatch under the same load", () => {
         await stalled.getByRole("button", { name: /^Inspect .+ in Docs refresh/ }).tap();
         await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText("Docs refresh");
         await noSideways(page);
+        await settled(drawer(page));
         await drawer(page).getByRole("button", { name: "Close details" }).tap();
         await expect(drawer(page)).toHaveCount(0);
         expect(layouts.puts).toEqual([]);
@@ -607,6 +609,7 @@ test.describe("the phone keeps Stacked Dispatch under the same load", () => {
     await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText("Billing");
     await emit(loadBoard(asksFor(1, [URGENT])));
     await expect(drawer(page).getByRole("region", { name: /^Needs you/ }).locator('[data-ask-item="c9"]')).toContainText("Retry the run, or revert #991?");
+    await settled(drawer(page));
     await drawer(page).getByRole("button", { name: "Close details" }).tap();
     await phoneSection(page, /^Needs you/);
     await expect(tiles(page).first()).toHaveAttribute("data-card", "c9");

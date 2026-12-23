@@ -5,23 +5,41 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { countsOf, progressOf, trackerOf, type Progress } from "./initiatives";
 import type { MarkState } from "./Mark";
 import { answeredText, FAIL_KINDS, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
-import { livePr, prExec, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
-import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, ticketState, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
+import { livePr, prExec, prIdentity, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
+import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, ticketState, titleOf, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
 
-const PR_TROUBLE_VERDICTS: ReadonlySet<string> = new Set(["failing", "checksFailing", "conflict", "changes"]);
+const SHUT_PR: ReadonlySet<string> = new Set(["merged", "closed"]);
 
-function troubleOf(r: IssueRow): string | null {
-  const prs = [r.t.pr, ...(r.t.workers ?? []).filter((w) => !w.done).map((w) => w.pr)];
-  for (const raw of prs) {
-    const pr = livePr(raw);
-    if (!pr) continue;
-    const v = prVerdict(pr);
-    if (v === "checksFailing" || v === "failing" || pr.readiness?.checks === "failing") return "CI failing";
-    if (v === "conflict") return "in conflict";
-    if (v === "changes") return "to change";
-  }
-  return null;
+export interface BrokenPr {
+  pr: LivePr;
+  w: TreeWorker | null;
+  word: string;
 }
+
+function brokenWord(pr: LivePr): string | null {
+  if (SHUT_PR.has(prState(pr))) return null;
+  const v = prVerdict(pr);
+  if (v === "checksFailing" || v === "failing" || pr.readiness?.checks === "failing") return "CI failing";
+  return v === "conflict" ? "in conflict" : v === "changes" ? "to change" : null;
+}
+
+export function brokenPrs(t: Ticket): BrokenPr[] {
+  const seen = new Set<string>();
+  const out: BrokenPr[] = [];
+  for (const w of [null, ...(t.workers ?? [])]) {
+    const x = w ?? t;
+    for (const raw of [x.pr, ...(x.otherPrs ?? [])]) {
+      const pr = livePr(raw);
+      const word = pr && brokenWord(pr);
+      if (!word || seen.has(prIdentity(pr.url))) continue;
+      seen.add(prIdentity(pr.url));
+      out.push({ pr, w, word });
+    }
+  }
+  return out;
+}
+
+const troubleOf = (r: IssueRow): string | null => brokenPrs(r.t)[0]?.word ?? null;
 
 export interface GroupCount {
   state: MarkState;
@@ -29,7 +47,7 @@ export interface GroupCount {
   threads: string[];
 }
 
-const STATED: ReadonlySet<string> = new Set(["blocked", "fail", "need"]);
+const STATED: ReadonlySet<string> = new Set(["blocked", "fail", "need", "pause"]);
 const COUNT_WORDS: readonly (readonly [key: string, mark: MarkState, one: string, many?: string])[] = [
   ["blocked", "fail", "blocked"],
   ["fail", "fail", "failed"],
@@ -42,17 +60,21 @@ const COUNT_WORDS: readonly (readonly [key: string, mark: MarkState, one: string
   ["idle", "idle", "idle"],
 ];
 
-export function groupCounts(g: IssueGroup, by: TixBy): GroupCount[] {
+function sortedRows(g: IssueGroup, by: TixBy): { rows: Map<string, IssueRow[]>; fix: string } {
   const rows = new Map<string, IssueRow[]>();
-  const trouble = new Set<string>();
+  const words = new Set<string>();
   for (const r of g.rows) {
     if (r.watcher && by === "initiative") continue;
     const word = STATED.has(r.st) ? null : troubleOf(r);
-    if (word) trouble.add(word);
+    if (word) words.add(word);
     const k = word ? "trouble" : r.st;
     rows.set(k, [...(rows.get(k) ?? []), r]);
   }
-  const fix = trouble.size === 1 ? [...trouble][0]! : "to fix";
+  return { rows, fix: words.size === 1 ? [...words][0]! : "to fix" };
+}
+
+export function groupCounts(g: IssueGroup, by: TixBy): GroupCount[] {
+  const { rows, fix } = sortedRows(g, by);
   return COUNT_WORDS.flatMap(([key, state, one, many = one]) => {
     const list = rows.get(key);
     if (!list) return [];
@@ -73,79 +95,61 @@ export function trimWords(text: string, maxChars: number): string {
   return `${head.trim()}…`;
 }
 
-export function autoOpenGroups(
-  groups: readonly IssueGroup[],
-  roomPx: number,
-  projects?: ReadonlyMap<string, { state: string; sig?: { holds: number } | null }> | null,
-  phone = false,
-  withSilentCause = phone,
-): ReadonlySet<string> {
+export interface AutoOpen {
+  projects?: ReadonlyMap<string, { state: string; sig?: { holds: number } | null }> | null;
+  narrow?: boolean;
+  head?: number;
+  explained?: (r: IssueRow) => boolean;
+  chosen?: ReadonlyMap<string, boolean>;
+}
+
+const OPEN_GAP = 6;
+const SPARE = 8;
+
+export function autoOpenGroups(groups: readonly IssueGroup[], roomPx: number, { projects, narrow = false, head = 32, explained = () => false, chosen }: AutoOpen = {}): ReadonlySet<string> {
   const open = new Set<string>();
-  for (const g of groups) if (g.attention) open.add(g.id);
+  for (const g of groups) if (chosen?.get(g.id) ?? g.attention) open.add(g.id);
   if (roomPx <= 0 || !groups.length) return open;
-  const headH = phone ? 48 : 32;
-  const openGap = 12;
-  const rowCost = (r: IssueRow): number => {
-    const title = (r.t.humanTitle || r.t.title || r.t.label || "").trim();
-    const hasPill = r.cards.length > 0 || (r.t.workers ?? []).filter((w) => !w.done).length > 1 || !!r.t.progress?.of || (!!r.t.pr && PR_TROUBLE_VERDICTS.has(prVerdict(r.t.pr)));
-    const hasCause = r.st === "fail" || r.st === "pause" || r.st === "wait" || (withSilentCause && r.st === "idle");
-    if (phone) {
-      return 70 + (title.length > 26 ? 22 : 0) + (hasPill ? 32 : 0) + (hasCause ? 30 : 0);
-    }
-    return 30 + (title.length > 44 ? 20 : 0) + (hasCause ? 22 : 0);
+  const rowHeight = (r: IssueRow): number => {
+    const title = titleOf(r.t) || r.t.label;
+    const pill = r.cards.length > 0 || (r.t.workers ?? []).filter((w) => !w.done).length > 1 || !!r.t.progress?.of || !!troubleOf(r);
+    const cause = r.st === "fail" || r.st === "pause" || r.st === "wait" || explained(r);
+    if (narrow) return 56 + (title.length > 32 ? 20 : 0) + (pill ? 24 : 0) + (cause ? 36 : 0);
+    return Math.max(30, head) + (cause ? 38 : 0);
   };
-  const costOf = (g: IssueGroup) => {
-    let h = openGap;
-    let quietCounted = false;
-    for (const item of g.items) {
-      if (item.sub) {
-        h += 22;
-        continue;
-      }
-      if (item.r.quiet) {
-        if (!quietCounted) {
-          h += 32;
-          quietCounted = true;
-        }
-        continue;
-      }
-      h += rowCost(item.r);
-    }
-    return h;
+  const rowsHeight = (g: IssueGroup) => {
+    const shown = g.items.reduce((h, x) => h + (x.sub ? 22 : x.r.quiet ? 0 : rowHeight(x.r)), 0);
+    return shown + (g.items.some((x) => !x.sub && x.r.quiet) ? 32 : 0);
   };
-  let spare = roomPx - groups.length * headH - (phone ? 20 : 8);
-  for (const g of groups) if (open.has(g.id)) spare -= costOf(g);
-  if (spare <= 0) return open;
+  const heights = new Map(groups.map((g) => [g.id, rowsHeight(g)]));
+  const fits = (ids: ReadonlySet<string>) => {
+    const gaps = groups.filter((g, i) => i > 0 && (ids.has(g.id) || ids.has(groups[i - 1]!.id))).length;
+    const rows = [...ids].reduce((h, id) => h + (heights.get(id) ?? 0), 0);
+    return groups.length * head + rows + gaps * OPEN_GAP + SPARE <= roomPx;
+  };
 
   const tierOf = (g: IssueGroup): number => {
     if (g.rows.some((r) => !r.watcher && troubleOf(r))) return 0;
-    const proj = projects?.get(g.id);
-    if (proj?.state === "stalled" && (proj.sig?.holds ?? 0) > 0) return 1;
-    if (proj?.state === "stalled" || g.rows.some((r) => r.st === "pause")) return 2;
+    const project = projects?.get(g.id);
+    if (project?.state === "stalled" && (project.sig?.holds ?? 0) > 0) return 1;
+    if (project?.state === "stalled" || g.rows.some((r) => r.st === "pause")) return 2;
     if (g.rows.some((r) => !r.watcher && (r.st === "run" || r.st === "launch"))) return 3;
     return 4;
   };
-  const candidates = groups
-    .map((g, i) => ({ g, i, tier: tierOf(g), cost: costOf(g) }))
-    .filter((x) => !open.has(x.g.id))
-    .sort((a, b) => a.tier - b.tier || a.i - b.i);
-
-  for (const c of candidates) {
-    if (c.cost <= spare) {
-      open.add(c.g.id);
-      spare -= c.cost;
-    }
+  const order = groups.map((g, at) => ({ id: g.id, at, tier: tierOf(g) })).sort((a, b) => a.tier - b.tier || a.at - b.at);
+  for (const { id } of order) {
+    if (chosen?.get(id) !== false && !open.has(id) && fits(new Set([...open, id]))) open.add(id);
   }
   return open;
 }
 
 export function ticketFeedNote(
   thread: string | null | undefined,
-  feed: readonly { ticket?: string | null; head?: string | null }[] | undefined,
+  feed: readonly { ticket?: string | null; head?: string | null; kind?: string | null }[] | undefined,
 ): string {
   if (!thread || !feed?.length) return "";
   for (const entry of feed) {
-    if (entry.ticket !== thread || !entry.head) continue;
+    if (entry.ticket !== thread || entry.kind !== "note" || !entry.head) continue;
     const text = untok(tidy(entry.head));
     if (text) return text;
   }
@@ -412,15 +416,19 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   return { by, groups, deco, live: new Set(ctx.cards.map(cardKey)) };
 }
 
+const TALLY_ORDER: readonly (OpenState | "trouble")[] = ["blocked", "need", "fail", "trouble", "run", "launch", "wait", "pause", "idle"];
 const PR_PILLS: ReadonlySet<MarkState> = new Set(["pr-green", "alert", "pr-review"]);
 
 export function tixTally(g: IssueGroup, by: TixBy, open = false): string {
   const n = g.rows.length;
   const out = [`${n} ${n === 1 ? "ticket" : "tickets"}`];
-  const c = new Map<OpenState, number>();
+  const { rows, fix } = sortedRows(g, by);
   const masked = (r: IssueRow) => !r.cards.length && PR_PILLS.has(ticketPill(r.t, r.cards, ticketState(r.t, r.cards))[0]);
-  for (const r of g.rows) if (!(r.watcher && by === "initiative") && (!open || masked(r))) c.set(r.st as OpenState, (c.get(r.st as OpenState) ?? 0) + 1);
-  if (by !== "state") for (const k of Object.keys(TIX_RANK) as OpenState[]) if (c.get(k)) out.push(`${c.get(k)} ${TIX_TALLY[k]}`);
+  const hidden = [...rows.values()].flat().filter(masked);
+  for (const k of TALLY_ORDER) {
+    const m = open ? hidden.filter((r) => r.st === k).length : (rows.get(k)?.length ?? 0);
+    if (m && (by !== "state" || k === "trouble")) out.push(`${m} ${k === "trouble" ? fix : TIX_TALLY[k]}`);
+  }
   const p = g.init?.progress;
   const runLine = open && by === "initiative" && !!g.init?.runId && g.rows.some((r) => r.watcher && !r.cards.length);
   if (p && typeof p.total === "number" && g.progress && !runLine) out.push(g.progress.lead);

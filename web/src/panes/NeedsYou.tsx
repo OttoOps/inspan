@@ -2806,6 +2806,7 @@ export function NeedsYou() {
     "card" in slots[0]! &&
     !slots[0]!.stale &&
     !allOn.current &&
+    !filter.on &&
     !!calmData &&
     !calmData.virgin;
   return (
@@ -2917,7 +2918,7 @@ export function NeedsYou() {
                 );
               })}
             </ul>
-            {singleAside && calmData ? <NeedsSingleAside summary={calmData} /> : null}
+            {singleAside && calmData ? <NeedsSingleAside summary={calmData} offline={offline} /> : null}
           </>
         ) : glance ? null : calmData ? (
           <NeedsCalm
