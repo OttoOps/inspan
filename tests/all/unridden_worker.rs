@@ -2531,12 +2531,13 @@ async fn components_ask_for_a_repair_when_the_runtime_cannot_serve_the_selected_
     }
 }
 
-#[tokio::test]
-async fn a_changed_worker_is_refused_and_repaired_from_its_own_servers_release() {
+/// Hosts whose linked pin moved to a Rust-only release, one for each server this build has, with a changed worker.
+async fn changed_workers() -> Vec<(Fixture, UnriddenServer, &'static str, tempfile::TempDir)> {
     let mut servers = vec![(UnriddenServer::Python, "0.4.0")];
     if UnriddenServer::linked_available() {
         servers.push((UnriddenServer::Linked, RUST_ONLY));
     }
+    let mut hosts = Vec::new();
     for (server, version) in servers {
         let keys = tempfile::tempdir().unwrap();
         let run = UnriddenRunConfig { server: Some(server), ..Default::default() };
@@ -2545,6 +2546,14 @@ async fn a_changed_worker_is_refused_and_repaired_from_its_own_servers_release()
         assert_eq!(f.install("small").await.stage, JobStage::Done);
         let worker = f.root().join("runtime").join(&f.runtimes()[0]).join("worker");
         std::fs::write(worker.join("build/unridden-worker"), b"changed").unwrap();
+        hosts.push((f, server, version, keys));
+    }
+    hosts
+}
+
+#[tokio::test]
+async fn a_changed_worker_is_refused_and_repaired_from_its_own_servers_release() {
+    for (f, server, version, _keys) in changed_workers().await {
         f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
         let view = until(&f, WorkerState::Unavailable).await;
         let why = view.reason.unwrap();
@@ -2559,6 +2568,20 @@ async fn a_changed_worker_is_refused_and_repaired_from_its_own_servers_release()
         assert_eq!(f.install("small").await.stage, JobStage::Done);
         assert_eq!(f.fetched()[fetched..], *rust_only_files(server), "{server:?}");
         assert_eq!(f.manager.status().await.runtime.unwrap().version, version);
+    }
+}
+
+#[tokio::test]
+async fn an_update_replaces_a_changed_worker_from_its_own_servers_release() {
+    for (f, server, version, _keys) in changed_workers().await {
+        let (before, fetched) = (f.record(), f.downloads());
+        host_with(&f, f.manifest.clone()).prepare_pair(false, None, None).await.unwrap();
+        assert_eq!(f.fetched()[fetched..], *rust_only_files(server), "{server:?}");
+        let staged = &pair(&f)["replacement"];
+        assert_ne!(staged["dir"], before["runtime"]["dir"]);
+        assert_eq!((&staged["version"], &staged["server"]), (&json!(version), &json!(server)));
+        assert_eq!(f.record(), before);
+        assert!(f.manager.status().await.runtime.is_some(), "staging leaves the installed runtime unmarked");
     }
 }
 
