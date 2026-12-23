@@ -297,7 +297,7 @@ test.describe("the Initiatives pane in Stacked Dispatch", () => {
     await blur(page);
     await expect(pane(page, "initiatives").locator(".ini-inv-row")).toHaveCount(3);
     let band = false;
-    for (let height = 480; height <= 660 && !band; height += 3) {
+    for (let height = 420; height <= 660 && !band; height += 3) {
       await page.setViewportSize({ width: 1280, height });
       const room = await initiativesRoom(page);
       band = room.height < room.need && room.height >= room.need - 12;

@@ -11,7 +11,7 @@ import { WAIT_WORD } from "./queue";
 import { nextUp, runHeld, startOrder } from "./queueLead";
 import { wakeTime } from "./snooze";
 import { taskTitle } from "./glanceBrief";
-import { ticketLive, ticketsOf, titleOf, workerState, type Ticket } from "./tickets";
+import { ticketLive, ticketsOf, type Ticket } from "./tickets";
 
 export type CalmKind = "loading" | "offline" | "filtered" | "clear" | "empty";
 
@@ -35,12 +35,6 @@ export interface NextWake {
   count: number;
 }
 
-export interface CrewHighlight {
-  label: string;
-  title: string;
-  workers: number;
-}
-
 export interface MovingSummary {
   workers: number;
   openTickets: number;
@@ -49,7 +43,6 @@ export interface MovingSummary {
   prsFailing: number;
   broken: string;
   nextWake: NextWake | null;
-  crew: CrewHighlight | null;
 }
 
 export interface QueueWaitStatus {
@@ -69,29 +62,24 @@ export interface QueuePreview {
   next: QueuedItem;
   following: readonly QueuedItem[];
   sharedStatus: QueueWaitStatus | null;
-  count: number;
 }
 
-const CAN_START_KINDS: ReadonlySet<string> = new Set(["starts", "offerNext", "runStarts"]);
+const READY_KINDS: ReadonlySet<string> = new Set(["starts", "offerNext", "runStarts"]);
 
-export function queueItemStatus(issue: FlowIssue, freeFlow: number | null): QueueWaitStatus {
-  const w = issue.wait;
-  if (w && CAN_START_KINDS.has(w.kind)) return { text: "Can start now", tone: "ready", detail: w.next };
-  if (!w && freeFlow !== null && freeFlow > 0) return { text: "Can start now", tone: "ready" };
-  if (w) return { text: WAIT_WORD[w.kind], tone: "hold", detail: w.next };
-  return { text: "Waiting", tone: "hold" };
+function queueItemStatus({ wait: w }: FlowIssue): QueueWaitStatus {
+  if (!w) return { text: "", tone: "hold" };
+  return { text: WAIT_WORD[w.kind], tone: READY_KINDS.has(w.kind) ? "ready" : "hold", detail: w.next };
 }
 
-export function queuePreviewOf(flow: FlowView | null, flowError = false): QueuePreview | null {
-  if (!flow || !flow.enabled || flow.stale || flowError) return null;
+function queuePreviewOf(flow: FlowView | null): QueuePreview | null {
+  if (!flow || !flow.enabled || flow.stale) return null;
   const first = nextUp(flow);
   if (!first) return null;
-  const free = flow.capacity?.free ?? null;
   const toItem = (i: FlowIssue): QueuedItem => ({
     ref: i.label,
     title: taskTitle(i.title),
     url: i.url,
-    status: queueItemStatus(i, free),
+    status: queueItemStatus(i),
   });
   const next = toItem(first);
   const following = startOrder(flow.queue)
@@ -104,7 +92,7 @@ export function queuePreviewOf(flow: FlowView | null, flowError = false): QueueP
     all.every((x) => x.status.text === next.status.text && x.status.detail === next.status.detail)
       ? next.status
       : null;
-  return { next, following, sharedStatus, count: flow.queue.length };
+  return { next, following, sharedStatus };
 }
 
 export interface SlotSummary {
@@ -257,14 +245,6 @@ export function calmSummary(
   const openTickets = Math.max(open.length, board.openTickets);
   const prCounts = collectOpenPrs(open);
 
-  let crew: CrewHighlight | null = null;
-  for (const t of open) {
-    const activeW = (t.workers ?? []).filter((w) => !w.done && workerState(w, []) === "run").length;
-    if (activeW > 1 && (!crew || activeW > crew.workers)) {
-      crew = { label: t.label, title: taskTitle(titleOf(t) || t.label), workers: activeW };
-    }
-  }
-
   const nextWake: NextWake | null =
     attention && attention.nextWake !== null && attention.waits.length > 0
       ? { at: attention.nextWake, label: wakeTime(attention.nextWake, now), count: attention.waits.length }
@@ -322,7 +302,6 @@ export function calmSummary(
       openTickets,
       ...prCounts,
       nextWake,
-      crew,
     },
     slots,
     flowReady,

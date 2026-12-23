@@ -146,9 +146,11 @@ test("aligns idle and running tickets under their headings, with a first ticket 
   const ix = pane(page, "issues");
   await expect(ix.locator(".ix-group")).toHaveCount(3);
   const widgets = head(page, "repo:acme/widgets");
+  await expect(widgets).toHaveAttribute("aria-expanded", "true");
+  await ix.getByRole("button", { name: "Fold healthy groups in Issues in progress" }).click();
   await expect(widgets.locator(".ix-hd-peek")).toHaveText("Prepare invoices");
-  await expect(widgets.locator(".pip")).toHaveCount(2);
-  const lefts = await ix.locator(".ix-hd .pips").evaluateAll((els) => els.map((e) => [...e.children].map((s) => [(s as HTMLElement).dataset.pip, Math.round(s.getBoundingClientRect().left)])));
+  await expect(widgets.locator("[data-count]")).toHaveCount(2);
+  const lefts = await ix.locator(".ix-hd .ix-counts").evaluateAll((els) => els.map((e) => [...e.children].map((s) => [(s as HTMLElement).dataset.count, Math.round(s.getBoundingClientRect().left)])));
   expect(lefts[0]!.map(([state]) => state)).toEqual(["run", "idle"]);
   for (const row of lefts.slice(1)) expect(row).toEqual(lefts[0]);
   await widgets.click();
@@ -170,7 +172,7 @@ test("keeps the worker and its ticket distinct on pause", async ({ page, isMobil
   await page.goto("./");
   if (isMobile) await phoneSection(page, /^Issues/);
   const ix = pane(page, "issues");
-  await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+  await expect(ix.locator('[data-group="repo:acme/widgets"] > .ix-hd')).toHaveAttribute("aria-expanded", "true");
   const r = row(page, "th-widgets-12");
   if (isMobile) await r.getByRole("button", { name: /^Inspect widgets#12/ }).tap();
   else await unfold(page, "th-widgets-12");

@@ -10,80 +10,55 @@ import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, ticketState
 
 const PR_TROUBLE_VERDICTS: ReadonlySet<string> = new Set(["failing", "checksFailing", "conflict", "changes"]);
 
-export function groupTroubleWord(g: IssueGroup): string | null {
-  for (const r of g.rows) {
-    if (r.watcher) continue;
-    const prs = [r.t.pr, ...(r.t.workers ?? []).filter((w) => !w.done).map((w) => w.pr)];
-    for (const raw of prs) {
-      const pr = livePr(raw);
-      if (!pr) continue;
-      const v = prVerdict(pr);
-      if (v === "checksFailing" || pr.readiness?.checks === "failing") return "CI failing";
-      if (v === "conflict") return "Conflict";
-      if (v === "changes") return "Changes requested";
-      if (v === "failing") return "PR failing";
-    }
+function troubleOf(r: IssueRow): string | null {
+  const prs = [r.t.pr, ...(r.t.workers ?? []).filter((w) => !w.done).map((w) => w.pr)];
+  for (const raw of prs) {
+    const pr = livePr(raw);
+    if (!pr) continue;
+    const v = prVerdict(pr);
+    if (v === "checksFailing" || v === "failing" || pr.readiness?.checks === "failing") return "CI failing";
+    if (v === "conflict") return "in conflict";
+    if (v === "changes") return "to change";
   }
   return null;
 }
 
-export function groupHasTrouble(g: IssueGroup): boolean {
-  return groupTroubleWord(g) !== null;
-}
-
-const MARK_WORST: Readonly<Record<string, number>> = { fail: 0, need: 1, alert: 2, pause: 3 };
-
-export function groupHeaderMark<T extends { mark: MarkState; word: string; silent: number | null }>(g: IssueGroup, project: T): Omit<T, "mark"> & { mark: MarkState } {
-  const rank = (m: MarkState) => MARK_WORST[m] ?? 4;
-  const trouble = groupTroubleWord(g);
-  if (trouble && rank("alert") < rank(project.mark)) {
-    return { ...project, mark: "alert" as MarkState, word: trouble, silent: null };
-  }
-  return project;
-}
-
 export interface GroupCount {
   state: MarkState;
-  count: number;
   label: string;
-  thread?: string;
+  threads: string[];
 }
 
+const STATED: ReadonlySet<string> = new Set(["blocked", "fail", "need"]);
+const COUNT_WORDS: readonly (readonly [key: string, mark: MarkState, one: string, many?: string])[] = [
+  ["blocked", "fail", "blocked"],
+  ["fail", "fail", "failed"],
+  ["need", "need", "needs you", "need you"],
+  ["trouble", "alert", ""],
+  ["run", "run", "running"],
+  ["launch", "launch", "launching"],
+  ["pause", "pause", "paused"],
+  ["wait", "wait", "waiting"],
+  ["idle", "idle", "idle"],
+];
+
 export function groupCounts(g: IssueGroup, by: TixBy): GroupCount[] {
-  const work = g.rows.filter((r) => !(r.watcher && by === "initiative"));
-  if (!work.length) return [];
-  const counts = new Map<string, number>();
-  const threads = new Map<string, string | null>();
-  let troublePrs = 0;
-  let troubleThread: string | null = null;
-  for (const r of work) {
-    const prs = [r.t.pr, ...(r.t.workers ?? []).filter((w) => !w.done).map((w) => w.pr)];
-    const hasBadPr = prs.some((raw) => {
-      const pr = livePr(raw);
-      return !!pr && (PR_TROUBLE_VERDICTS.has(prVerdict(pr)) || pr.readiness?.checks === "failing");
-    });
-    if (hasBadPr && r.st !== "blocked" && r.st !== "fail") {
-      troublePrs += 1;
-      troubleThread = troublePrs === 1 ? (r.t.thread ?? null) : null;
-    }
-    const next = (counts.get(r.st) ?? 0) + 1;
-    counts.set(r.st, next);
-    threads.set(r.st, next === 1 ? (r.t.thread ?? null) : null);
+  const rows = new Map<string, IssueRow[]>();
+  const trouble = new Set<string>();
+  for (const r of g.rows) {
+    if (r.watcher && by === "initiative") continue;
+    const word = STATED.has(r.st) ? null : troubleOf(r);
+    if (word) trouble.add(word);
+    const k = word ? "trouble" : r.st;
+    rows.set(k, [...(rows.get(k) ?? []), r]);
   }
-  const out: GroupCount[] = [];
-  const push = (state: MarkState, n: number, one: string, many = one, thread?: string | null) => {
-    if (n > 0) out.push({ state, count: n, label: `${n} ${n === 1 ? one : many}`, ...(n === 1 && thread ? { thread } : {}) });
-  };
-  push("fail", counts.get("blocked") ?? 0, "blocked", "blocked", threads.get("blocked"));
-  push("fail", counts.get("fail") ?? 0, "failed", "failed", threads.get("fail"));
-  push("need", counts.get("need") ?? 0, "needs you", "need you", threads.get("need"));
-  push("alert", troublePrs, "CI failing", "PRs failing", troubleThread);
-  push("run", counts.get("run") ?? 0, "running", "running", threads.get("run"));
-  push("launch", counts.get("launch") ?? 0, "launching", "launching", threads.get("launch"));
-  push("pause", counts.get("pause") ?? 0, "paused", "paused", threads.get("pause"));
-  push("wait", counts.get("wait") ?? 0, "waiting", "waiting", threads.get("wait"));
-  push("idle", counts.get("idle") ?? 0, "idle", "idle", threads.get("idle"));
-  return out;
+  const fix = trouble.size === 1 ? [...trouble][0]! : "to fix";
+  return COUNT_WORDS.flatMap(([key, state, one, many = one]) => {
+    const list = rows.get(key);
+    if (!list) return [];
+    const word = key === "trouble" ? fix : list.length === 1 ? one : many;
+    return [{ state, label: `${list.length} ${word}`, threads: list.flatMap((r) => r.t.thread ?? []) }];
+  });
 }
 
 export function trimWords(text: string, maxChars: number): string {
@@ -143,7 +118,7 @@ export function autoOpenGroups(
   if (spare <= 0) return open;
 
   const tierOf = (g: IssueGroup): number => {
-    if (groupHasTrouble(g)) return 0;
+    if (g.rows.some((r) => !r.watcher && troubleOf(r))) return 0;
     const proj = projects?.get(g.id);
     if (proj?.state === "stalled" && (proj.sig?.holds ?? 0) > 0) return 1;
     if (proj?.state === "stalled" || g.rows.some((r) => r.st === "pause")) return 2;

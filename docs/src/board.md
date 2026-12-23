@@ -246,32 +246,31 @@ below, quiet. The
 [verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
 records these layouts at each reference size.
 
-On a calm board, when zero decisions wait or only one decision waits, Dispatch
-uses the spare space to answer what is moving, what went silent and why, and
-what is next in the queue. Needs you shows the calm summary band with worker
-counts, recent merges and the **Next in queue** line naming the next issue and
-whether it can start now or why it waits (such as `Flow limit full`); beside a
-single decision card on desktop it shows up to three queued issues and the
-last-hour summary without crowding the card. Initiatives names every silent
-ticket with its own silence duration and what is known (its latest note or
-`no worker`), without duplicating that text in Issues in progress while
-Initiatives is open. Issues in progress opens groups automatically while each
-group fits whole with every remaining group header in view (troubled PRs,
-stalled groups holding downstream work, other stalled groups and moving work in
-that order), keeps folded group headers readable with ticket state counts (and
-stalled status on open and shut stalled groups), gives each group header the
-worst mark inside it, never changes which groups are open while the pointer or
-focus rests inside it, and keeps any fold the owner chose. In
-PRs in progress, sibling pull requests of one ticket stay grouped with a part
-tag (`PR 1/2`, `└ PR 2/2`) and keep their ticket reference so each row reads on
-its own; the `Merged` filter counts only merged pull requests on still-open
-tickets and omits `0` when none exist. On a brand-new empty board, Needs you
-carries the launch prompt while the lower panes stay to one short line each.
+On a calm board, with no decision or only one waiting, Dispatch uses the spare
+room for what is moving, what went silent and what comes next.
+
+- **Needs you** adds the running workers, the merges of the last hour and a
+  **Next in queue** line. The line names the next issue with the same word
+  Queue uses, such as `Starts next` or `Flow limit full`. Beside a single
+  decision on desktop it lists up to three queued issues.
+- **Initiatives** names each silent ticket of a stalled initiative with how
+  long it has been silent and its latest note, or `no worker`, instead of
+  `Cause unknown`.
+- **Issues in progress** opens groups by itself while each one fits whole and
+  every other group header stays in view: pull requests to fix first, then
+  stalled groups that hold other work, other stalled groups and running work.
+  It never opens or folds a group while the pointer or focus is in the pane,
+  and a group you folded stays folded. A folded header counts its tickets by
+  state, each ticket once, such as `1 CI failing · 2 running · 1 idle`.
+- **PRs in progress** keeps the pull requests of one ticket together, told
+  apart by part (`PR 1/2`, `└ PR 2/2`). `Merged` counts merged pull requests on
+  open tickets and shows no number at zero.
 
 An initiative has one status, one name and one reason wherever the board
 shows them: [Glance](#glance), the Initiatives table, the Issues in progress
-headers, the grouped graph on Queue and the inspector. PRs in progress uses
-the same name. The words are `Blocked`, `Blocked on you`, `Stalled`,
+headers, the grouped graph on Queue and the inspector. The one exception is
+the Initiatives table, which names the silent tickets where the others say
+`Cause unknown`. PRs in progress uses the same name. The words are `Blocked`, `Blocked on you`, `Stalled`,
 `Needs you`, `Advancing`, `Ready`, `Waiting`, `Snoozed`, `Idle`,
 `Status unconfirmed` and `Completed`. Stopped work comes first, so an
 initiative with a failed worker beside a running one reads `Blocked`. How

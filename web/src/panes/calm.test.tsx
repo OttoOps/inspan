@@ -268,7 +268,7 @@ describe("NeedsCalm view states", () => {
     expect(fullSummary.flowReady?.next.status.text).toBe("Flow limit full");
     expect(fullSummary.flowReady?.following.map((x) => x.ref)).toEqual(["ledger#901", "atlas#900"]);
     const openSummary = calmSummary(b, mkFlow("starts", 2), attentionOf([], NOW), NOW);
-    expect(openSummary.flowReady?.next.status.text).toBe("Can start now");
+    expect(openSummary.flowReady?.next.status).toMatchObject({ text: "Starts next", tone: "ready" });
 
     const { rerender } = render(
       <PaneNavContext.Provider value={reveal}>
@@ -284,7 +284,7 @@ describe("NeedsCalm view states", () => {
         <NeedsCalm mode="clear" summary={openSummary} hiddenCount={0} filterOn={false} offline={false} lastLiveAt={NOW} phone trail={null} freeMark={{}} />
       </PaneNavContext.Provider>,
     );
-    expect(screen.getByText("Can start now")).toBeInTheDocument();
+    expect(screen.getByText("Starts next")).toBeInTheDocument();
     expect(screen.getByText("Highlight blocked branches")).toBeInTheDocument();
 
     rerender(

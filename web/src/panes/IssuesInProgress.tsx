@@ -29,7 +29,6 @@ import {
   canClose,
   canPause,
   groupCounts,
-  groupHeaderMark,
   groupKeys,
   inheritedStatus,
   issueLayout,
@@ -617,6 +616,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   );
 }
 
+const LOUD: ReadonlySet<MarkState> = new Set(["fail", "alert", "pause"]);
+
 function GroupCounts({ g, by, now }: { g: IssueGroup; by: TixBy; now: number }) {
   const items = groupCounts(g, by);
   if (!items.length) return null;
@@ -630,7 +631,7 @@ function GroupCounts({ g, by, now }: { g: IssueGroup; by: TixBy; now: number }) 
   return (
     <span className="ix-counts num" aria-hidden="true">
       {items.map((c, i) => (
-        <span key={`${c.state}-${c.label}`} className={`ix-cnt${c.thread ? " pip" : ""} s-${c.state}`} data-count={c.state} data-pip-thread={c.thread}>
+        <span key={`${c.state}-${c.label}`} className={`ix-cnt s-${c.state}`} data-count={c.state} data-threads={c.threads.join(" ") || undefined}>
           {i > 0 ? <span className="ix-cnt-sep">·</span> : null}
           {c.state === "idle" ? (
             <span className="ix-cnt-idle">{c.label}</span>
@@ -705,7 +706,6 @@ function Group({
   const tally = tixTally(g, by);
   const shown = tixTally(g, by, open);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
-  const headerStatus = project ? groupHeaderMark(g, project) : undefined;
   const progress = measured ? project : undefined;
   const slots = progress ? slotsText(progress) : "";
   const keys = open ? "" : groupKeys(g, project && project.silent !== null ? ctx.read : null);
@@ -739,20 +739,16 @@ function Group({
         <span className="ix-chev" aria-hidden="true">
           <Icon name="chevron" small />
         </span>
-        {headerStatus ? (
-          <span className="ix-hd-s" title={project?.why || undefined}>
-            <ProjectStatus x={headerStatus} />
+        {project ? (
+          <span className="ix-hd-s" title={project.why || undefined}>
+            <ProjectStatus x={project} />
           </span>
         ) : null}
         <span className="ix-hd-l">
           <span className="ix-hd-t">
             <ShortName full={g.name} short={project?.short ?? g.name} />
           </span>
-          {headerStatus && project && (headerStatus.mark === "fail" || headerStatus.mark === "pause" || (headerStatus.mark === "alert" && open)) ? (
-            <span className="ix-hd-w" data-stall={headerStatus.mark === "pause" ? "" : undefined} aria-hidden="true">
-              {headerStatus.mark === "alert" ? headerStatus.word : statusText(project)}
-            </span>
-          ) : null}
+          {project && LOUD.has(project.mark) ? <span className="ix-hd-w" aria-hidden="true">{statusText(project)}</span> : null}
           {g.sub ? <span className="ix-hd-sub">{g.sub}</span> : null}
           {keys ? <span className="ix-hd-keys">{keys}</span> : null}
         </span>

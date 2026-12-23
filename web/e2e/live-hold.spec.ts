@@ -311,7 +311,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
   }
 
   test("Show N new keeps focus as the pending count grows and shrinks", async ({ page }) => {
-    await page.setViewportSize({ width: 938, height: 480 });
+    await page.setViewportSize({ width: 912, height: 480 });
     const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
@@ -759,7 +759,8 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
     test(`gives Needs you the room a live update frees once the window loses focus with the ${left} left on a card`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       const [c0, ...rest] = gateCards(20);
-      const first = { ...boardState([c0, ...rest.slice(0, 13).map((c) => ({ ...(c as object), ticket: "th-10" }))]), tree: [ticket(10)] };
+      const failed = { ...ticket(10), status: "failed", last: { kind: "note", head: "The build failed on a missing file.", iso: ago(10), at: "" } };
+      const first = { ...boardState([c0, ...rest.slice(0, 13)]), tree: [failed] };
       const emit = await liveStream(page, first);
       await serveBoard(page, first);
       await page.goto("./");
@@ -771,17 +772,16 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
       const row = issues.locator(".ix-row").first();
       await page.mouse.move(0, 0);
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      await expect(row).toBeVisible();
+      await expect(row.locator(".ix-cause")).toBeVisible();
       await expect(body).toHaveAttribute("data-room", /\d+/);
       await frames(page, 15);
       const room = await body.getAttribute("data-room");
-      const tall = (await row.boundingBox())!.height;
       const card = needs.locator('article[data-card="c0"]');
       if (left === "focus") await card.focus();
       else await card.locator(".nc-act").first().hover();
       await blurWindow(page);
-      await emit({ ...first, rev: 2, cards: [c0, ...rest.slice(13)] });
-      await expect.poll(async () => (await row.boundingBox())?.height ?? 0).toBeLessThan(tall);
+      await emit({ ...first, rev: 2, cards: [c0, ...rest.slice(13)], tree: [ticket(10)] });
+      await expect(row.locator(".ix-cause")).toHaveCount(0);
       await expect.poll(() => body.getAttribute("data-room")).not.toBe(room);
     });
   }

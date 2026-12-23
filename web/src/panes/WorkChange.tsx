@@ -85,7 +85,7 @@ function play(rail: HTMLDivElement, event: Change) {
   const { thread, now, was } = event;
   const id = CSS.escape(thread);
   const ask = now.ask && now.ask !== was.ask ? CSS.escape(now.ask) : null;
-  const pip = find(`.pip[data-pip-thread="${id}"]`);
+  const pip = find(`.ix-cnt[data-threads~="${id}"]`);
   const issue = pip?.closest<HTMLElement>(".ix-hd") ?? find(`.ix-row[data-thread="${id}"]`);
   const init = ask ? find(`.ini-pane [data-ask="${ask}"]`)?.closest("[data-init], [data-inv]") : null;
   const card = ask
