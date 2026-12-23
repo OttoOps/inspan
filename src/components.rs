@@ -231,6 +231,7 @@ impl Wf {
         let discovery = ComponentId::Inspan.last(self);
         !release::check_disabled(self.config().update_check)
             && discovery.fresh()
+            && !self.unridden().is_some_and(|m| m.checking_pair())
             && version > &Version::current()
             && version.pre.is_none()
             && discovery.success.and_then(|c| c.version()).as_ref() == Some(version)
@@ -318,6 +319,19 @@ impl Wf {
                 }
                 .into(),
             );
+        }
+        if let Some(manager) = &local
+            && manager.checking_pair()
+        {
+            let reason = if manager.deferred_pair() {
+                "Start Local in Decisions & provider to check the new worker. The previous pair is kept until it answers."
+            } else {
+                "Checking a local decision on the new pair. The previous pair is still available for recovery."
+            };
+            worker.reason = Some(reason.into());
+            if host.action == ComponentAction::Update {
+                host.block("Finish the pending Local health check before installing another Inspan release.");
+            }
         }
         let mut tool = make(ComponentId::Drawbar, tool_info.version.clone());
         let drawbar = tool_info.describe(self, &mut tool);

@@ -238,6 +238,50 @@ impl Manager {
         Ok(())
     }
 
+    pub(super) fn changing_models(&self) -> Result<(), Refused> {
+        let Some(pair) = Pair::read(&self.root)? else { return Ok(()) };
+        match pair.phase {
+            Phase::Deferred => Err(Refused::Unsupported(
+                "Start Local to finish checking the update before changing installed models.".into(),
+            )),
+            Phase::Testing | Phase::Failed => Err(Refused::Unsupported(
+                "Local is checking or restoring the previous installation. Try again when it finishes.".into(),
+            )),
+            Phase::Prepared if pair.armed => Err(Refused::Busy),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn finish_removal(&self) -> Result<(), Refused> {
+        if self.deferred_pair() {
+            std::fs::remove_file(self.root.join(PAIR)).context("retiring the pending Local update")?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn deferred_pair(&self) -> bool {
+        Pair::read(&self.root)
+            .is_ok_and(|pair| pair.is_some_and(|p| p.target == env!("CARGO_PKG_VERSION") && p.phase == Phase::Deferred))
+    }
+
+    pub(crate) async fn begin_deferred_check(&self) -> Result<bool> {
+        if !self.deferred_pair() {
+            return Ok(false);
+        }
+        let _held = self.try_lock().await?.context("Local is busy. Retry when it finishes.")?;
+        let Some(mut pair) = Pair::read(&self.root)? else { return Ok(false) };
+        ensure!(
+            pair.phase == Phase::Deferred
+                && pair.target == env!("CARGO_PKG_VERSION")
+                && self.load_record()? == pair.next(),
+            "Local changed before the first start"
+        );
+        pair.active = true;
+        pair.phase = Phase::Testing;
+        pair.save(&self.root)?;
+        Ok(true)
+    }
+
     pub(crate) fn checking_pair(&self) -> bool {
         Pair::read(&self.root).is_ok_and(|pair| {
             pair.is_some_and(|p| {
@@ -384,8 +428,11 @@ pub(crate) async fn settle(state: &Path, exe: &Path) -> Result<()> {
     let Some(pair) = Pair::read(&root)? else { return Ok(()) };
     let Some(previous) = &pair.previous_hash else { return Ok(()) };
     let backup = crate::upgrade::sibling(exe, ".old");
-    if pair.previous.as_deref() == Some(env!("CARGO_PKG_VERSION")) && pair.armed && pair.phase == Phase::Prepared {
+    if pair.previous.as_deref() == Some(env!("CARGO_PKG_VERSION")) && pair.phase == Phase::Prepared {
         let on_disk = hash(exe).await?;
+        if !pair.armed && on_disk == pair.binary {
+            return Ok(());
+        }
         if on_disk == pair.binary {
             ensure!(&hash(&backup).await? == previous, "the previous Inspan binary changed");
             std::fs::rename(&backup, exe)?;

@@ -278,6 +278,11 @@ impl Wf {
     }
 
     async fn no_automatic_install(&self, v: &Version) -> Option<AutoUpdate> {
+        if self.unridden().is_some_and(|m| m.checking_pair()) {
+            return Some(AutoUpdate::Unavailable {
+                reason: "Finish the pending Local health check in Decisions & provider first.".into(),
+            });
+        }
         let Some(u) = self.updater() else {
             let reason = "this service has no fixed port, so it cannot check an update".to_string();
             return Some(AutoUpdate::Unavailable { reason });
