@@ -1957,6 +1957,26 @@ mod linked {
     }
 
     #[tokio::test]
+    async fn switching_to_python_before_a_restart_keeps_a_pending_linked_pair() {
+        let (l, _dir) =
+            linked_setup(r#"shift; exec "$0" "$@""#, false, "local-muse-glimmer-unridden-v1", true, false).await;
+        let next = paired_host(&l.f);
+        next.prepare_pair(false, None, None).await.unwrap();
+        next.resume_pair().await.unwrap();
+        pair_phase(&l.f, "deferred").await;
+        crate::unridden::set_server(&l.f, UnriddenServer::Python).await;
+        for before in [json!({}), json!({ "phase": "testing", "active": true })] {
+            edit_pair(&l.f, before);
+            paired_host(&l.f).resume_pair().await.unwrap();
+            let kept = pair(&l.f);
+            assert_eq!((&kept["phase"], &kept["active"]), (&json!("deferred"), &json!(false)));
+            let record: Value =
+                serde_json::from_slice(&std::fs::read(l.f.root().join("install.json")).unwrap()).unwrap();
+            assert_eq!(record["runtime"]["version"], "0.5.0");
+        }
+    }
+
+    #[tokio::test]
     async fn linked_glimmer_without_prepared_opt_in_serves_v1_only_without_capability() {
         let (l, dir) =
             linked_setup(r#"shift; exec "$0" "$@""#, false, "local-muse-glimmer-unridden-v1", true, false).await;
