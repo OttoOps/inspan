@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0](https://github.com/OttoOps/inspan/compare/v1.11.0...v1.12.0) - 2026-12-23
+
+### Added
+
+- *(activity)* tell the last hour in lanes
+
+### Fixed
+
+- *(board)* clarify one-time exception review
+- *(board)* preserve spaces in copied commands
+- *(board)* wrap and copy inspector commands
+- *(shell)* ignore hover from a sliding strip
+- *(settings)* name the server a repair is for
+- *(unridden)* pin the Python runtime separately
+- *(unridden)* delete the unused update runtime
+- *(components)* always show Local needs repair
+- *(unridden)* repair workers that fail checks
+
+### Other
+
+- match 0.6.1 to its old repository name
+- say which releases the old check blocked
+- record the split Sidepull release checks
+- check Sidepull against the linked runtime
+- update a changed worker from its own pins
+- say when an update rebuilds Python
+- repair a changed worker from its own pins
+- record separate Python pins in ADR 0110
+- expect no prepared route without linking
+
 ## [1.11.0](https://github.com/OttoOps/inspan/compare/v1.10.0...v1.11.0) - 2026-12-23
 
 ### Added
