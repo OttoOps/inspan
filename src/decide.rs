@@ -106,6 +106,37 @@ pub enum Verdict {
     Score { score: f64, confidence: f64, legend: BTreeMap<String, Value>, probabilities: BTreeMap<String, f64> },
 }
 
+/// How sure a choice is. A feature acts on a choice only when it meets the feature's own limits, so what Inspan
+/// decides and what a release check measures come from these numbers alone.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scores {
+    pub confidence: f64,
+    pub top: f64,
+    pub margin: f64,
+}
+
+impl Scores {
+    pub fn meet(self, limits: Scores) -> bool {
+        [(self.confidence, limits.confidence), (self.top, limits.top), (self.margin, limits.margin)]
+            .into_iter()
+            .all(|(score, limit)| score.is_finite() && score >= limit)
+    }
+}
+
+impl Verdict {
+    /// The option this verdict chose and how sure it is, or `None` when it isn't a choice.
+    pub fn choice(&self) -> Option<(&str, Scores)> {
+        let Verdict::Choice { choice, confidence, probabilities } = self else { return None };
+        let top = probabilities.get(choice).copied().unwrap_or(0.0);
+        let runner_up = probabilities
+            .iter()
+            .filter(|(option, _)| *option != choice)
+            .map(|(_, p)| if p.is_finite() { *p } else { 1.0 })
+            .fold(0.0_f64, f64::max);
+        Some((choice, Scores { confidence: *confidence, top, margin: top - runner_up }))
+    }
+}
+
 impl TryFrom<Answer> for Verdict {
     type Error = DecideError;
 
@@ -382,6 +413,22 @@ impl Wf {
             .await
     }
 
+    /// Asks one of the fixed question sets as its board feature does, and returns the scores its limits then read.
+    #[cfg(any(test, feature = "test-faults"))]
+    pub async fn decide_fixed_for_test(
+        &self,
+        fixed: FixedRubric,
+        state: &str,
+        deadline: Duration,
+    ) -> Result<Decision, DecideError> {
+        let rubric = match fixed {
+            FixedRubric::Activity => crate::activity::RUBRIC,
+            FixedRubric::Ask => crate::ask_local::RUBRIC,
+            FixedRubric::Wait => crate::wait_label::RUBRIC,
+        };
+        self.decide_fixed(&self.config(), fixed, state.into(), rubric, deadline, None).await
+    }
+
     /// Asks which wait an open gate's words describe, under the activity opt-in's limits. A `gate` runs before
     /// every hosted attempt, and on the local worker once it is free to answer.
     pub(crate) async fn decide_wait(
@@ -441,6 +488,34 @@ mod tests {
         );
         let bare = serde_json::to_value(Question::from(Query::Noul { instructions: None, yes: None, no: None }));
         assert_eq!(bare.unwrap(), json!({ "type": "noul" }));
+    }
+
+    #[test]
+    fn a_choice_meets_its_limits_only_when_every_score_does() {
+        let limits = Scores { confidence: 0.8, top: 0.7, margin: 0.5 };
+        assert!(limits.meet(limits), "a score at its limit meets it");
+        for under in [
+            Scores { confidence: 0.79, ..limits },
+            Scores { top: 0.69, ..limits },
+            Scores { margin: 0.49, ..limits },
+            Scores { confidence: f64::NAN, ..limits },
+            Scores { confidence: f64::INFINITY, ..limits },
+            Scores { top: f64::INFINITY, ..limits },
+        ] {
+            assert!(!under.meet(limits), "{under:?}");
+        }
+        let choice = |chosen: &str, probabilities: &[(&str, f64)]| Verdict::Choice {
+            choice: chosen.into(),
+            confidence: 0.9,
+            probabilities: probabilities.iter().map(|(k, p)| (k.to_string(), *p)).collect(),
+        };
+        let sure = choice("a", &[("a", 0.75), ("b", 0.25), ("c", 0.0)]);
+        assert_eq!(sure.choice(), Some(("a", Scores { confidence: 0.9, top: 0.75, margin: 0.5 })));
+        let unlisted = choice("d", &[("a", 0.75)]);
+        assert_eq!(unlisted.choice(), Some(("d", Scores { confidence: 0.9, top: 0.0, margin: -0.75 })));
+        let broken = choice("a", &[("a", 0.75), ("b", f64::NAN)]);
+        assert_eq!(broken.choice().unwrap().1.margin, -0.25, "an unreadable runner-up counts as certain");
+        assert_eq!(Verdict::Noul { noul: 1.0 }.choice(), None);
     }
 
     #[test]

@@ -5,15 +5,14 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::board::{BoardState, Capacity};
-use crate::decide::{Decide, Decision, Query, Verdict};
+use crate::decide::{Decide, Decision, Query, Scores, Verdict};
 use crate::wf::Wf;
 
 pub const RUBRIC: &str = "ask-intent-1";
 pub const INTENT: &str = "intent";
 pub const SCOPE: &str = "scope";
 pub const DEADLINE: Duration = Duration::from_secs(3);
-const MIN_CONFIDENCE: f64 = 0.8;
-const MIN_MARGIN: f64 = 0.5;
+pub const LIMITS: Scores = Scores { confidence: 0.8, top: 0.8, margin: 0.5 };
 const LISTED: usize = 12;
 const REASON_CHARS: usize = 100;
 const STALE_FLOOR_MINS: f64 = 30.0;
@@ -236,20 +235,8 @@ pub fn build_query(question: &str, deadline: Duration) -> Decide {
 }
 
 fn confident(verdict: Option<&Verdict>) -> Result<&str, Fallback> {
-    let Some(Verdict::Choice { choice, confidence, probabilities }) = verdict else { return Err(Fallback::Failed) };
-    if !confidence.is_finite() || *confidence < MIN_CONFIDENCE {
-        return Err(Fallback::Uncertain);
-    }
-    let top = probabilities.get(choice).copied().filter(|p| p.is_finite()).ok_or(Fallback::Uncertain)?;
-    let runner_up = probabilities
-        .iter()
-        .filter(|(k, _)| k.as_str() != choice.as_str())
-        .map(|(_, v)| if v.is_finite() { *v } else { 1.0 })
-        .fold(0.0_f64, f64::max);
-    if top < MIN_CONFIDENCE || top - runner_up < MIN_MARGIN {
-        return Err(Fallback::Uncertain);
-    }
-    Ok(choice)
+    let (choice, scores) = verdict.and_then(Verdict::choice).ok_or(Fallback::Failed)?;
+    if scores.meet(LIMITS) { Ok(choice) } else { Err(Fallback::Uncertain) }
 }
 
 pub fn classify(decision: &Decision) -> Result<(Intent, Reach), Fallback> {
