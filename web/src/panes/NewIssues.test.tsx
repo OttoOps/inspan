@@ -696,7 +696,7 @@ describe("Triage pane", () => {
             : i,
       );
       await mount(handled({ newIssues: flagged }));
-      expect(lead()).toHaveTextContent("1 needs a second look · 1 not rechecked on GitHub");
+      expect(lead()).toHaveTextContent("1 needs a second look · 1 unverified");
       const look = place(/^Needs a second look, 1 report$/);
       expect(within(look).getByText("Needs you")).toBeInTheDocument();
       expect(within(look).getByRole("button", { name: "Answer the card about widgets#22 in Needs you, card c1" })).toHaveTextContent("Answer");
@@ -1565,7 +1565,7 @@ describe("Triage pane", () => {
       expect(document.querySelector(".ni-cluster")).toBeInTheDocument();
       expect(document.querySelector(".ni-cluster-hd")).toHaveTextContent("2 similar titles");
       const deck = screen.getByLabelText("Focused report: ledger#490");
-      expect(within(deck).getByText("Room to start now")).toBeInTheDocument();
+      expect(within(deck).getByText("Room for 7 more tickets")).toBeInTheDocument();
       expect(within(deck).getByText('Looks broken: the title says "deletes"')).toBeInTheDocument();
 
       row("b1").querySelector<HTMLElement>(".ni-t")!.focus();

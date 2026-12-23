@@ -1788,7 +1788,7 @@ export function NewIssues() {
                 onClick={() => setShow(v)}
               >
                 {NEW_SHOW_LABEL[v]}
-                <span className={!filter.on && (show === v || !tally[v]) ? "sr" : "ni-seg-n num"}>{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
+                <span className={!filter.on && (show === v || !tally[v] || (v === "all" && tally.all === tally[show])) ? "sr" : "ni-seg-n num"}>{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
               </button>
             );
           })}
@@ -1853,7 +1853,7 @@ export function NewIssues() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <TriageLead groups={listedGroups} by={by} show={show} dismissed={dismissed} now={now} room={room} showRoom={narrow && !activeItem} onLane={toLane} clear={reports ? <SortedLead reports={reports} /> : null} right={topControls} />
+      <TriageLead groups={listedGroups} by={by} show={show} dismissed={dismissed} now={now} room={room} showRoom={narrow && !activeItem} onLane={toLane} clear={reports ? <SortedLead reports={reports} unverified={globalTally.unverified} /> : null} right={topControls} />
       {hasBars || heldBarsH.current > 0 ? (
         <div ref={barsRef} className="ni-bars">
           {scopeLine ? (

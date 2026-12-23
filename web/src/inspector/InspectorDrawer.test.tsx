@@ -1561,7 +1561,7 @@ describe("Inspector drawer on a new issue", () => {
     await user.click(screen.getByRole("button", { name: "open severe" }));
     const d = drawer();
     expect(within(d).getByRole("region", { name: "Why it waits" })).toHaveTextContent('Looks broken: the title says "deletes"');
-    expect(within(d).getByText("Room to start now")).toBeInTheDocument();
+    expect(within(d).getByText("Room for 6 more tickets")).toBeInTheDocument();
     const overlap = within(d).getByRole("region", { name: /Possible overlap in widgets/ });
     await user.click(within(overlap).getByRole("button", { name: /Inspect related running ticket widgets#12/ }));
     expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Split the sync engine write path");

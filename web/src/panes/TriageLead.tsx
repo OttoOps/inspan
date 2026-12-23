@@ -109,7 +109,7 @@ export function TriageLead({
                   <span className="ni-lead-room" data-tone={room.tone} title={room.detail}>
                     {" · "}
                     <span className="ni-lead-room-dot" aria-hidden="true" />
-                    {room.tone === "full" ? "cap full" : room.tone === "tight" ? `${room.free} ${room.free === 1 ? "slot" : "slots"} left` : "room to start"}
+                    {room.tone === "full" ? "cap full" : `room for ${room.free} more`}
                   </span>
                 ) : null}
                 {last ? (
