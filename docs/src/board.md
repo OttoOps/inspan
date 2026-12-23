@@ -2822,7 +2822,11 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   flavor. When a model is installed but the next install would build the
   runtime, because it is missing, damaged or built for another worker flavor
   than this machine now needs, **Repair runtime** builds it again and keeps
-  the model's file.
+  the model's file. Inspan checks the worker's executable and build metadata
+  against the pinned release each time it starts the worker. If either
+  differs, the worker line gives the reason and **Repair runtime** appears.
+  A file that inspan can't read stops that start and leaves the runtime
+  installed.
 - **Make active** switches the active model, after you confirm, and restarts
   a running worker on it. **Remove** deletes the model file inspan recorded,
   after you confirm, as long as it is unchanged since inspan wrote it or still
@@ -6733,12 +6737,12 @@ install's status:
 | `version`, `flavor` | The pinned Sidepull version, and the worker flavor (`cpu`, `cuda12`, `cuda13` or `metal`) an install would pick here |
 | `free` | Free disk space in that folder, in bytes, or `null` |
 | `memory` | This Mac's physical memory, in bytes, or `null` elsewhere and when inspan can't read it |
-| `runtime` | The installed runtime's `{version, flavor}`, or `null` |
+| `runtime` | The installed runtime's `{version, flavor}`, or `null` when none is ready to use, as when its worker failed the file check |
 | `active` | The active model's id, or `null` |
 | `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one the install record names when this machine runs it, else the one inspan picks here; an install without `quant` takes the same quant, except that it replaces an installed quant this machine no longer runs), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why an install of it would be refused here: the device of the worker an install builds can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Sidepull has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; on the `python` server path, building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
 | `job` | The latest install: `{id, model, quant, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
 | `removable` | Whether removing Sidepull may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
-| `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor, server path or pin set than this machine now needs. `false` when the platform is refused |
+| `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, its worker failed the file check, or it was built for another worker flavor, server path or pin set than this machine now needs. `false` when the platform is refused |
 | `server` | The effective server path: `linked` (inspan's linked Rust worker server, needing no Python) or `python` (the legacy Python server) |
 
 `POST /api/settings/unridden/install` `{"model": "e4b"}` starts an install in

@@ -755,6 +755,10 @@ pub(crate) async fn detach<T: Send + 'static>(step: impl Future<Output = T> + Se
 }
 
 impl Manager {
+    fn not_ready(&self) -> String {
+        self.rejection().unwrap_or_else(not_installed)
+    }
+
     pub fn worker(&self) -> UnriddenWorker {
         let (phase, current) = self.runtime().snapshot();
         let spec = self.launch_spec();
@@ -779,7 +783,7 @@ impl Manager {
         };
         match phase {
             Phase::Starting | Phase::Validating => view(WorkerState::Starting, None),
-            Phase::Ready if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
+            Phase::Ready if spec.is_none() => view(WorkerState::Unavailable, Some(self.not_ready())),
             Phase::Ready if stale => view(
                 WorkerState::Unavailable,
                 Some("the worker runs a model or server that is no longer active; the next start replaces it".into()),
@@ -787,7 +791,7 @@ impl Manager {
             Phase::Ready => view(WorkerState::Ready, None),
             Phase::Contended => view(WorkerState::Unavailable, Some(LEASE_BUSY.into())),
             Phase::Failed(why) => view(WorkerState::Unavailable, Some(why)),
-            _ if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
+            _ if spec.is_none() => view(WorkerState::Unavailable, Some(self.not_ready())),
             Phase::Stopped => view(WorkerState::Stopped, None),
             Phase::Idle => view(WorkerState::Installed, None),
         }
@@ -940,7 +944,9 @@ impl Manager {
                 return;
             }
             let server = cfg.effective_server();
-            let Some(spec) = self.launch_spec_for(server) else { break Spawned::Missing };
+            let Some(spec) = self.launch_spec_for(server) else {
+                break self.rejection().map_or(Spawned::Missing, Spawned::Refused);
+            };
             let result = self.spawn_worker(&cfg, &spec).await;
             let conflict = match &result {
                 Spawned::Changed => true,
@@ -1005,7 +1011,7 @@ impl Manager {
             Err(why) => return Spawned::Refused(why),
         };
         if let Err(why) = self.verify_worker(&spec.runtime, &spec.worker).await {
-            return Spawned::Refused(format!("Sidepull worker mismatch: {why:#}. Repair Local in Settings."));
+            return Spawned::Refused(format!("{why:#}"));
         }
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
         let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
@@ -1192,7 +1198,7 @@ impl Manager {
             {
                 tokio::spawn(self.clone().stop_if_uninstalled(p.launch_id, cfg.clone()));
             }
-            return Asked::refused(DecideError::unavailable(not_installed()));
+            return Asked::refused(DecideError::unavailable(self.not_ready()));
         };
         let (phase, current) = self.runtime().snapshot();
         let p = match (phase, current) {

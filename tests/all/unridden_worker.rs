@@ -1216,24 +1216,170 @@ mod linked {
     }
 
     fn native_fake(runtime: &std::path::Path, advertise_prepared: bool) -> PathBuf {
-        use sha2::{Digest, Sha256};
-
         let dir = runtime.join("worker");
         let exe = dir.join("build/unridden-worker");
         std::fs::copy(env!("CARGO_BIN_EXE_inspan-fake-unridden"), &exe).unwrap();
+        let build = native_build(&std::fs::read(&exe).unwrap(), advertise_prepared);
+        std::fs::write(dir.join("build.json"), build.to_string()).unwrap();
+        dir
+    }
+
+    fn native_build(executable: &[u8], advertise_prepared: bool) -> Value {
+        use sha2::{Digest, Sha256};
+
         let sha = |data: &[u8]| Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>();
         let files = json!({"libggml.so":sha(b"so")});
         let mut manifest = json!({
             "schema_version":2,"executable":"build/unridden-worker","runtime_dir":"runtime",
-            "llama_revision":"fixture", "executable_sha256":sha(&std::fs::read(&exe).unwrap()),
+            "llama_revision":"fixture", "executable_sha256":sha(executable),
             "runtime_sha256":files,"runtime_bundle_sha256":sha(files.to_string().as_bytes()),
             "execution_mode":"full","callbacks_enabled":false,"generated_tokens":0
         });
         if advertise_prepared {
             manifest["prepared_capability"] = json!("rubric-prefix-v1");
         }
-        std::fs::write(dir.join("build.json"), manifest.to_string()).unwrap();
-        dir
+        manifest
+    }
+
+    async fn checked_local() -> Local {
+        let (mut l, _) =
+            linked_setup(r#"shift; exec "$0" "$@""#, false, "local-muse-glimmer-unridden-v1", true, false).await;
+        l.f.manager.remove_all().await.unwrap();
+        let executable = std::fs::read(env!("CARGO_BIN_EXE_inspan-fake-unridden")).unwrap();
+        let build = native_build(&executable, true).to_string();
+        l.f.publish_checked_worker(build.as_bytes(), &executable);
+        l.f.h.app.wf.set_unridden(inspan::unridden::Manager::with(l.f.root(), l.f.manifest.clone(), l.f.host.clone()));
+        l.f.manager = l.f.h.app.wf.unridden().unwrap();
+        assert_eq!(l.f.install("small").await.stage, JobStage::Done);
+        l
+    }
+
+    fn worker_file(f: &Fixture, runtime: &str, file: &str) -> PathBuf {
+        f.root().join("runtime").join(runtime).join("worker").join(file)
+    }
+
+    fn tamper(file: &std::path::Path) {
+        let changed = file.with_extension("changed");
+        std::fs::copy(file, &changed).unwrap();
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&changed).unwrap(), b" ").unwrap();
+        std::fs::rename(changed, file).unwrap();
+    }
+
+    fn updated_host(f: &Fixture) -> Arc<inspan::unridden::Manager> {
+        Arc::new(
+            inspan::unridden::Manager::with(f.root(), f.manifest.clone(), f.host.clone())
+                .bound(f.h.app.wf.config_changes()),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_fails_its_file_check_is_repaired_without_fetching_the_model() {
+        let l = checked_local().await;
+        let f = &l.f;
+        for (file, what) in [("build/unridden-worker", "executable"), ("build.json", "build metadata")] {
+            ready(&l).await;
+            f.manager.stop_worker().await;
+            let old = f.runtimes();
+            tamper(&worker_file(f, &old[0], file));
+            assert!(!f.manager.status().await.builds_runtime, "nothing has checked the {what} yet");
+
+            let failed = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+            let why = failed.reason.clone().unwrap();
+            assert_eq!(failed.state, WorkerState::Unavailable, "{failed:?}");
+            assert!(why.contains(&format!("the worker's {what} does not match")), "{why}");
+            assert!(why.contains("Repair runtime"), "{why}");
+            let status = f.manager.status().await;
+            assert!(status.builds_runtime && status.runtime.is_none(), "{status:?}");
+            assert!(status.models.iter().any(|m| m.id == "small" && m.installed && m.active));
+
+            let restarted = updated_host(f);
+            assert_eq!(restarted.worker().reason.as_ref(), Some(&why), "the reason outlives the service");
+            let retried = restarted.start_worker(&f.h.app.wf.unridden_run_config()).await;
+            assert_eq!((retried.state, retried.reason), (WorkerState::Unavailable, Some(why.clone())));
+            assert!(f.h.app.wf.decide(ask()).await.unwrap_err().to_string().contains(&why));
+
+            let fetched = f.downloads();
+            assert_eq!(f.install("small").await.stage, JobStage::Done);
+            assert_eq!(f.fetched()[fetched..], ["/worker-checked.tar.gz"]);
+            assert!(f.runtimes().len() == 1 && f.runtimes() != old);
+            assert!(!f.manager.status().await.builds_runtime);
+            ready(&l).await;
+            assert!(f.manager.test_worker(&f.h.app.wf.unridden_run_config()).await.ok);
+        }
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn a_worker_file_that_cannot_be_read_leaves_the_runtime_ready() {
+        use std::os::unix::fs::PermissionsExt;
+        let l = checked_local().await;
+        let f = &l.f;
+        let runtimes = f.runtimes();
+        for (file, locked, open) in [("build/unridden-worker", 0o111, 0o755), ("build.json", 0o000, 0o644)] {
+            let path = worker_file(f, &runtimes[0], file);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(locked)).unwrap();
+            let failed = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+            assert_eq!(failed.state, WorkerState::Unavailable, "{failed:?}");
+            let why = failed.reason.unwrap();
+            assert!(why.contains("could not check") && !why.contains("Repair runtime"), "{why}");
+            let status = f.manager.status().await;
+            assert!(status.runtime.is_some() && !status.builds_runtime, "{file}: {status:?}");
+            assert!(updated_host(f).prepare_pair(false, None, None).await.is_err());
+            assert_eq!(f.runtimes(), runtimes, "an update can't tell that {file} is wrong either");
+
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(open)).unwrap();
+            ready(&l).await;
+            f.manager.stop_worker().await;
+        }
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn an_update_replaces_a_rejected_worker() {
+        let l = checked_local().await;
+        let f = &l.f;
+        let old = f.runtimes();
+        tamper(&worker_file(f, &old[0], "build/unridden-worker"));
+        let cfg = f.h.app.wf.unridden_run_config();
+        assert_eq!(f.manager.start_worker(&cfg).await.state, WorkerState::Unavailable);
+
+        let next = updated_host(f);
+        let fetched = f.downloads();
+        next.prepare_pair(false, None, None).await.unwrap();
+        assert_eq!(f.fetched()[fetched..], ["/worker-checked.tar.gz"]);
+        assert_ne!(pair(f)["replacement"]["dir"], json!(old[0]));
+        next.resume_pair().await.unwrap();
+        pair_phase(f, "deferred").await;
+        assert!(!next.status().await.builds_runtime);
+        next.start_worker(&cfg).await;
+        pair_phase(f, "healthy").await;
+        assert!(next.test_worker(&cfg).await.ok);
+        l.no_hosted_request();
+        next.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn an_update_that_finds_a_changed_worker_replaces_it_and_leaves_the_running_one_alone() {
+        let l = checked_local().await;
+        let f = &l.f;
+        let pid = ready(&l).await.pid;
+        let old = f.runtimes();
+        tamper(&worker_file(f, &old[0], "build/unridden-worker"));
+        let cfg = f.h.app.wf.unridden_run_config();
+
+        let next = updated_host(f);
+        next.prepare_pair(true, None, None).await.unwrap();
+        assert_ne!(pair(f)["replacement"]["dir"], json!(old[0]));
+        assert!(f.manager.test_worker(&cfg).await.ok, "staging doesn't take Local away");
+        assert_eq!(f.manager.worker().pid, pid);
+
+        f.manager.stop_worker().await;
+        next.resume_pair().await.unwrap();
+        pair_phase(f, "healthy").await;
+        assert!(next.test_worker(&cfg).await.ok);
+        l.no_hosted_request();
+        next.shutdown_worker().await;
     }
 
     async fn prepared_local() -> (Local, PathBuf) {
