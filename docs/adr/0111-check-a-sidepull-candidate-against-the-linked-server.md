@@ -37,7 +37,9 @@ Choose option 3.
   provenance, worker identity and Glimmer prompt checks stay as they were.
   `src/sidepull_release.json` no longer has a `source`.
 - A separate job checks `src/sidepull_python.json` against its own release. Its
-  workers get the same full check as a candidate's.
+  workers get the same full check as a candidate's. The one difference is the
+  repository their attestations must name. It is `OttoOps/unridden` for 0.6.1,
+  which was built before the repository was renamed.
 - The Python source archive is checked against its pinned size and digest, the
   digest GitHub reports for the asset, and the files the Python server needs.
 - That job also runs on a pull request that changes the Python pins, the

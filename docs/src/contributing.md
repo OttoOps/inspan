@@ -93,12 +93,15 @@ release's attestation or another copy you trust.
   commit. It doesn't need Python files or a source archive. A candidate that
   passes becomes a pull request. A changed Glimmer prompt compiler holds it for
   review and fails the run.
-- **The Python pins.** The four 0.6.1 workers get the same check. The 0.6.1
-  source archive can't, because that release's `SHA256SUMS` doesn't list it
-  and GitHub has no attestation for it. The job compares it with its pinned
-  size and digest and with the digest GitHub reports for the asset, then looks
-  for the files the Python server needs. This job also runs on a pull request
-  that changes `src/sidepull_python.json`, a Sidepull script or the workflow.
+- **The Python pins.** The four 0.6.1 workers get the same check. Their
+  attestations name `OttoOps/unridden`, which is what the Sidepull repository
+  was called when it built them, so the check requires that name. The 0.6.1
+  source archive can't get this check, because that release's `SHA256SUMS`
+  doesn't list it and GitHub has no attestation for it. The job compares it
+  with its pinned size and digest and with the digest GitHub reports for the
+  asset, then looks for the files the Python server needs. This job also runs
+  on a pull request that changes `src/sidepull_python.json`, a Sidepull script
+  or the workflow.
 
 A scheduled run remembers a held release and a passed Python check, and repeats
 the work only when its inputs change. A held release therefore fails one run,

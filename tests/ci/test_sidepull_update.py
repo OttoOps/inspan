@@ -150,16 +150,20 @@ class SidepullReleases(unittest.TestCase):
                 return_value=subprocess.CompletedProcess([], 0, b"[{}]"),
             ) as run,
         ):
-            artifacts.attest(Path("worker"), "c" * 64, "0.9.0", "a" * 40)
-            args = run.call_args.args[0]
-            for key, value in [
-                ("--repo", "OttoOps/sidepull"),
-                ("--source-ref", "refs/tags/v0.9.0"),
-                ("--source-digest", "a" * 40),
-                ("--signer-workflow", "OttoOps/sidepull/.github/workflows/release.yml"),
-            ]:
-                self.assertEqual(args[args.index(key) + 1], value)
-            self.assertTrue(run.call_args.kwargs["check"])
+            for repo, version in (
+                (artifacts.REPO, "0.9.0"),
+                (python.BUILDER, "0.6.1"),
+            ):
+                artifacts.attest(Path("worker"), "c" * 64, version, "a" * 40, repo)
+                args = run.call_args.args[0]
+                for key, value in [
+                    ("--repo", repo),
+                    ("--source-ref", "refs/tags/v" + version),
+                    ("--source-digest", "a" * 40),
+                    ("--signer-workflow", repo + "/.github/workflows/release.yml"),
+                ]:
+                    self.assertEqual(args[args.index(key) + 1], value)
+                self.assertTrue(run.call_args.kwargs["check"])
             run.return_value = subprocess.CompletedProcess([], 0, b"[]")
             with self.assertRaisesRegex(ValueError, "no verified build"):
                 artifacts.attest(Path("worker"), "c" * 64, "0.9.0", "a" * 40)
@@ -355,7 +359,10 @@ class SidepullContracts(unittest.TestCase):
                 pins = artifacts.verify(directory, version, "c" * 40, checksums)
                 updates.validate(pins)
                 self.assertNotIn("source", pins)
-                self.assertEqual(self.attest.call_count, len(artifacts.FLAVORS))
+                self.assertEqual(
+                    [call.args[-1] for call in self.attest.call_args_list],
+                    ["OttoOps/sidepull"] * len(artifacts.FLAVORS),
+                )
 
     def frozen(
         self, name: str, files: set[str] = python.SERVER
@@ -393,6 +400,7 @@ class SidepullContracts(unittest.TestCase):
                     w["sha256"],
                     "0.6.1",
                     pins["commit"],
+                    "OttoOps/unridden",
                 )
                 for w in pins["workers"]
             ],
