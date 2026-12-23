@@ -2540,6 +2540,11 @@ fn lock_updates(f: &Fixture) -> std::fs::File {
     updating
 }
 
+fn digest(exe: &std::path::Path) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(std::fs::read(exe).unwrap()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn serve_updates(f: &Fixture) -> PathBuf {
     let exe = f.h.dir.path().join("inspan");
     std::fs::write(&exe, "previous").unwrap();
@@ -2609,6 +2614,46 @@ async fn a_rolled_back_update_deletes_the_new_runtime() {
 }
 
 #[tokio::test]
+async fn a_rollback_at_service_start_deletes_the_new_runtime_before_the_service_exits() {
+    for refuses_to_start in [false, true] {
+        let l = Local::new(UnriddenRunConfig::default()).await;
+        let next = paired_target(&l, true, false).await;
+        let (old, _) = old_and_new(&l.f);
+        if refuses_to_start {
+            *l.f.host.worker_limit.lock().unwrap() = Some(1);
+        } else {
+            crate::unridden::set_device(&l.f, "cpu").await;
+        }
+        let _updating = lock_updates(&l.f);
+        next.resume_pair().await.unwrap_err();
+        assert_eq!(pair(&l.f)["phase"], "failed");
+        assert_eq!(l.f.runtimes(), [old], "refuses to start: {refuses_to_start}");
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_update_that_ends_while_it_waits_for_local_deletes_the_new_runtime() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let exe = serve_updates(&l.f);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    paired_target(&l, true, false).await;
+    let (old, _) = old_and_new(&l.f);
+    let staged = edit_pair(
+        &l.f,
+        json!({ "previous": env!("CARGO_PKG_VERSION"), "target": "999.0.0", "previousHash": digest(&exe) }),
+    );
+    control(&l.f, json!({ "startupMs": 60_000 }));
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    let updating = lock_updates(&l.f);
+    let b = Board::on(l.f).await;
+    let (_, answer) = b.send("POST", "/update/pair", Some(json!({ "id": staged["id"] }))).await;
+    assert_eq!(answer["answer"], "wait");
+    updating.unlock().unwrap();
+    until_runtimes(&b.f, &[&old]).await;
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
 async fn a_service_that_starts_after_a_rollback_deletes_the_new_runtime() {
     let l = Local::new(UnriddenRunConfig::default()).await;
     paired_target(&l, false, false).await;
@@ -2630,11 +2675,10 @@ async fn a_cancelled_update_deletes_the_new_runtime_while_local_runs() {
     let both = l.f.runtimes();
     let updating = lock_updates(&l.f);
     let exe = serve_updates(&l.f);
-    let hash: String = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(exe).unwrap())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    edit_pair(&l.f, json!({ "previous": env!("CARGO_PKG_VERSION"), "target": "999.0.0", "previousHash": hash }));
+    edit_pair(
+        &l.f,
+        json!({ "previous": env!("CARGO_PKG_VERSION"), "target": "999.0.0", "previousHash": digest(&exe) }),
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(l.f.runtimes(), both, "a running update keeps both");
     updating.unlock().unwrap();
