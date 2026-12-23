@@ -809,6 +809,59 @@ async fn a_cli_read_that_a_reload_overtakes_leaves_the_new_request_open() {
     assert_eq!(pending(&h), ["jr-1"], "the overtaken CLI read leaves the new config's request open");
 }
 
+fn with_upstream(sites: Value) -> Value {
+    json!({
+        "upstreams": [{"name": "atlassian", "transport": "http", "http": {"url": "http://127.0.0.1:9/mcp"}}],
+        "trackers": { "jira": { "PROJ": { "project": "p-widgets", "site": SITE } }, "sites": sites }
+    })
+}
+
+fn bound_site() -> Value {
+    with_upstream(json!({ SITE: { "upstream": "atlassian", "adapter": "mcp-atlassian" } }))
+}
+
+#[tokio::test]
+async fn a_restart_with_the_site_bound_to_an_upstream_drops_its_requests_and_their_wakes() {
+    let mut h = h_file();
+    on_board(&h).await;
+    h.fake.put(inspan::fake::thread(WORKER, "idle", T0));
+    h.tick(0).await;
+    read_for(&h, "PROJ-7", TICKET).await;
+    search_for(&h, TICKET).await;
+    h.fake.start_run(WORKER, None);
+    read_for(&h, "PROJ-8", WORKER).await;
+    assert_eq!(pending(&h), ["jr-1", "jr-2", "js-1"]);
+    assert!(asks(&h, WORKER).is_empty(), "the worker's ask waits in the outbox while it runs");
+
+    h.config = Config::from_value(bound_site()).unwrap();
+    h.reopen();
+    let actions = h.tick(2).await;
+    for request in ["read request jr-1", "read request jr-2", "search request js-1"] {
+        let dropped = format!("dropped Jira {request}: {SITE} now reads through upstream atlassian");
+        assert!(actions.contains(&dropped), "{dropped}: {actions:?}");
+    }
+    assert!(pending(&h).is_empty());
+    h.fake.finish_run(WORKER, "idle");
+    h.tick(3).await;
+    h.tick(4).await;
+    let sent = (asks(&h, TICKET).len(), search_asks(&h, TICKET).len(), asks(&h, WORKER).len());
+    assert_eq!(sent, (1, 1, 0), "no agent is asked once the site is bound");
+}
+
+#[tokio::test]
+async fn a_reload_that_binds_the_site_to_an_upstream_refuses_the_answer_it_had_asked_for() {
+    let h = H::build(Vec::new(), Config::from_value(with_upstream(json!({}))).unwrap());
+    on_board(&h).await;
+    assert_eq!(read_for(&h, "PROJ-7", TICKET).await.request.as_deref(), Some("jr-1"));
+    std::fs::write(h.dir.path().join("inspan-config.json"), bound_site().to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    let late = answer(&h, TICKET, "jr-1", json!({"issue": done_issue()})).await;
+    assert_eq!(refusal(&late), (Some("refused"), Some("notAsked")), "{late}");
+    assert!(late["detail"].as_str().unwrap().contains("now reads through upstream atlassian"), "{late}");
+    assert!(pending(&h).is_empty());
+    assert!(h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-7").unwrap().is_none());
+}
+
 const MAP_URL: &str = "https://jira.acme.example/jira/browse/PROJ-1";
 
 fn map() -> JiraRef {

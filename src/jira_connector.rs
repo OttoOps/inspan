@@ -483,7 +483,14 @@ impl Wf {
         Ok(self.store.link_get(thread)?.filter(|l| !l.closed).map(|l| l.stamp()))
     }
 
+    fn bound_upstream(&self, req: &JiraRequest) -> Option<String> {
+        self.config().trackers.bound(&req.site).map(|(upstream, _)| upstream.to_string())
+    }
+
     fn still_asked(&self, req: &JiraRequest) -> Result<bool> {
+        if self.bound_upstream(req).is_some() {
+            return Ok(false);
+        }
         let asked = Stamp { binding: req.binding, epoch: req.epoch };
         Ok(self.open_stamp(&req.thread)?.is_some_and(|now| now.same_link(asked)))
     }
@@ -545,8 +552,11 @@ impl Wf {
             let noun = req.kind().noun();
             if !self.still_asked(&req)? {
                 self.store.jira_request_drop(&req.id)?;
-                actions
-                    .push(format!("dropped Jira {noun} request {}: {}'s link closed or rejoined", req.id, req.thread));
+                let why = match self.bound_upstream(&req) {
+                    Some(upstream) => format!("{} now reads through upstream {upstream}", req.site),
+                    None => format!("{}'s link closed or rejoined", req.thread),
+                };
+                actions.push(format!("dropped Jira {noun} request {}: {why}", req.id));
                 continue;
             }
             if req.sent_at >= started {
@@ -788,10 +798,15 @@ impl Wf {
         }
         if !self.still_asked(&req)? {
             self.store.jira_request_drop(id)?;
-            let detail = format!(
-                "request {id} was asked before this thread's link closed or rejoined, so it was dropped; the next {} asks again",
-                kind.noun()
-            );
+            let detail = match self.bound_upstream(&req) {
+                Some(upstream) => {
+                    format!("{} now reads through upstream {upstream}, so request {id} was dropped", req.site)
+                }
+                None => format!(
+                    "request {id} was asked before this thread's link closed or rejoined, so it was dropped; the next {} asks again",
+                    kind.noun()
+                ),
+            };
             return Ok(Err(refused(id, "notAsked", detail)));
         }
         if jira_site(site).as_deref() != Some(req.site.as_str()) {
