@@ -155,7 +155,8 @@ jobs:
       - name: Rebuild the four-file change without running dependency code
         id: restore
         run: |
-          python3 .github/scripts/sidepull_update.py restore \
+          git clone --no-checkout --quiet https://github.com/OttoOps/sidepull "$RUNNER_TEMP/source"
+          python3 .github/scripts/sidepull_update.py restore --repo "$RUNNER_TEMP/source" \
             --releases "$RUNNER_TEMP/review/releases.json" --proposal "$RUNNER_TEMP/review/files" \
             --output "$GITHUB_OUTPUT"
           git diff --check
