@@ -92,7 +92,9 @@ release's attestation or another copy you trust.
   match it, each attested by Sidepull's release workflow for that tag and
   commit. It doesn't need Python files or a source archive. A candidate that
   passes becomes a pull request. A changed Glimmer prompt compiler holds it for
-  review and fails the run.
+  review and fails the run, until a code owner accepts that exact release as
+  [Compare a Sidepull release](unridden-checks.md#compare-a-sidepull-release)
+  describes.
 - **The Python pins.** The four 0.6.1 workers get the same check. Their
   attestations name `OttoOps/unridden`, which is what the Sidepull repository
   was called when it built them, so the check requires that name. The 0.6.1

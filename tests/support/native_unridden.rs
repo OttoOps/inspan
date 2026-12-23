@@ -83,9 +83,12 @@ pub fn run(args: &[String]) {
             resident = key;
             let used = if warm { 12 } else { 0 };
             let n = q["labels"].as_array().unwrap().len();
-            let mut logits = vec![0; n];
-            if c["abstain"] != true {
-                logits[usize::from(state.contains("Running tests"))] = 8;
+            let mut logits = json!(vec![0; n]);
+            let scripted = c["logits"].as_object().and_then(|all| all.iter().find(|(said, _)| state.contains(*said)));
+            if let Some((_, questions)) = scripted {
+                logits = questions[q["id"].as_str().unwrap()].clone();
+            } else if c["abstain"] != true {
+                logits[usize::from(state.contains("Running tests"))] = json!(8);
             }
             writeln!(
                 events,

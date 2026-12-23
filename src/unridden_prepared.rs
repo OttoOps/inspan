@@ -48,6 +48,11 @@ pub fn route() -> &'static str {
     &ROUTE
 }
 
+#[cfg(any(test, feature = "test-faults"))]
+pub fn question_for_test() -> &'static Value {
+    &QUESTION
+}
+
 pub(crate) fn native_identity(spec: &LaunchSpec) -> Option<Value> {
     use std::io::Read;
 
