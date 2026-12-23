@@ -1097,7 +1097,7 @@ fn held_child(m: &MapMember, ticket: Option<RunTicket>) -> Option<RunChild> {
     Some(child_of(m, RUN_SKIPPED, Some("launchFailed"), why))
 }
 
-fn left_child(m: &MapMember, map: &JiraRef, whole: bool, ticket: Option<RunTicket>) -> RunChild {
+fn left_child(m: &MapMember, map: &JiraRef, whole: bool, ticket: Option<RunTicket>, failure: Option<&str>) -> RunChild {
     held_child(m, ticket).unwrap_or_else(|| match whole {
         true => {
             let why = format!("No longer a child of {} in Jira, so the run plans it no more", map.key);
@@ -1109,6 +1109,10 @@ fn left_child(m: &MapMember, map: &JiraRef, whole: bool, ticket: Option<RunTicke
                  a child",
                 map.key
             );
+            let why = match failure {
+                Some(failure) => format!("{why}; {failure}"),
+                None => why,
+            };
             child_of(m, RUN_SKIPPED, Some("unread"), why)
         }
     })
@@ -1361,7 +1365,7 @@ impl Wf {
                     let pick = Pick { starts: starts.contains(&id), now: now.contains(&id), stale, unread, failure };
                     planned_child(run, e, pick, ticket, at)
                 }
-                (Some(m), ticket, None) => left_child(m, map, whole, ticket),
+                (Some(m), ticket, None) => left_child(m, map, whole, ticket, failure),
                 (None, _, None) => continue,
             };
             out.push(child);
