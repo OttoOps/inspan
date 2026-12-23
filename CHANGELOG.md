@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.0](https://github.com/OttoOps/inspan/compare/v1.17.0...v1.18.0) - 2026-12-23
+
+### Added
+
+- *(upstream)* refresh expired OAuth access
+
+### Other
+
+- keep OAuth expiry tests off slow clocks
+
 ## [1.17.0](https://github.com/OttoOps/inspan/compare/v1.16.0...v1.17.0) - 2026-12-23
 
 ### Added
