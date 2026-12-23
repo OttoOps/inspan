@@ -277,11 +277,12 @@ test.describe("the last hour in lanes", () => {
       await expect(lane(page, name).locator(".hl-wait")).toHaveCount(trails);
     }
     await expect(pane(page, "activity").getByText("Nothing failing now")).toHaveCount(0);
-    const x = async (name: string, i: number, part = ".hl-mark .hl-shape") => {
-      const b = (await lane(page, name).locator(part).nth(i).boundingBox())!;
+    const x = async (name: string, i: number) => {
+      const b = (await lane(page, name).locator(".hl-mark .hl-shape").nth(i).boundingBox())!;
       return b.x + b.width / 2;
     };
-    const order = [await x("Merged, 2", 0), await x("Broken, 1", 0, ".hl-from"), await x("Merged, 2", 1), await x("Broken, 1", 0), await x("Waiting, 1", 0)];
+    const left = async (name: string, part: string) => (await lane(page, name).locator(part).boundingBox())!.x;
+    const order = [await x("Merged, 2", 0), await left("Broken, 1", ".hl-wait"), await x("Merged, 2", 1), await x("Broken, 1", 0), await x("Waiting, 1", 0)];
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });

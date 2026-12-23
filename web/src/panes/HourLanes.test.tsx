@@ -15,7 +15,7 @@ const LABEL: Record<LaneKind, string> = { fail: "Broken", done: "Merged", need: 
 const ask = (n: number, mins = n): LaneItem => {
   const c: PlacedCard = card({ id: `c${n}`, ticket: `th-${n}`, kind: "gate", at: minsAgo(mins) });
   const at = Date.parse(minsAgo(mins));
-  return { id: `card:c${n}`, at, from: at, ticket: `th-${n}`, row: null, title: `Ask ${n}`, ref: `widgets#${n}`, href: null, said: `question, ${mins}m ago`, card: c };
+  return { id: `card:c${n}`, at, from: at, began: "question", ticket: `th-${n}`, row: null, title: `Ask ${n}`, ref: `widgets#${n}`, href: null, said: `question, ${mins}m ago`, card: c, pr: null };
 };
 
 function storyOf(lanes: Lanes): ActivityStoryModel {
@@ -97,12 +97,56 @@ describe("hour lanes", () => {
     expect(landed()).toBe(0);
   });
 
+  it("does not land a merge again when the record takes over from its note", () => {
+    const pr = { host: "", repo: "acme/widgets", n: "99", gitlab: null };
+    const merge = (id: string, over = {}): LaneItem => ({ ...ask(3), id, title: id, from: null, card: null, pr: { ...pr, ...over } });
+    const { update } = mount({ done: [merge("note:1")] });
+    fireEvent.click(screen.getByRole("button", { name: "Merged, 1" }));
+    update({ done: [merge("merge:1", { host: "github.com", gitlab: false })] });
+    expect(document.querySelector(".hl-mark[data-new]")).toBeNull();
+    update({ done: [merge("merge:1", { host: "github.com", gitlab: false }), merge("merge:2", { host: "gitlab.acme.example", gitlab: true })] });
+    expect(document.querySelectorAll(".hl-mark[data-new]")).toHaveLength(1);
+  });
+
+  it("gives touching marks each their own half of the space between them", () => {
+    mount({ need: [ask(10), ask(10.75), ask(30)] });
+    const boxes = [...document.querySelectorAll(".hl-hit")].map((r) => [Number(r.getAttribute("x")), Number(r.getAttribute("width"))] as const);
+    expect(boxes).toHaveLength(3);
+    for (const [i, [x, w]] of boxes.entries()) if (i) expect(boxes[i - 1]![0] + boxes[i - 1]![1]).toBeLessThanOrEqual(x + 0.001), expect(w).toBeGreaterThan(0);
+  });
+
+  it("keeps marks on both sides of the last look apart and says how many asks are new", () => {
+    const at = NOW - 10 * 60_000;
+    const look = { since: { at, from: at }, story: { ...storyOf({ need: [ask(10.1), ask(9.9), ask(40)] }), visitAt: at } };
+    const { update } = mount({ need: [ask(1)] });
+    update({}, look);
+    expect(document.querySelectorAll(".hl-mark")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Waiting, 3, 1 new" })).toBeInTheDocument();
+  });
+
+  it("holds an empty clock as well, so the first lane does not push the feed down", () => {
+    const { update } = mount({});
+    update({ need: [ask(1)] }, { steady: true });
+    expect(document.querySelector(".hl-board")).toBeNull();
+    expect(document.querySelector(".hl-late")).toHaveTextContent("Waiting 1");
+    update({ need: [ask(1)] });
+    expect(document.querySelector(".hl-board")).not.toBeNull();
+  });
+
   it("measures the clock when the first lane arrives after the pane opened", () => {
     const { update } = mount({});
     const width = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 260 } as DOMRect);
     update({ need: [ask(1)] });
     expect(document.querySelector(".hl-track svg")).toHaveAttribute("viewBox", "0 0 260 24");
     width.mockRestore();
+  });
+
+  it("says what began at the start of the oldest line, unless it is too short for the word", () => {
+    const from = (mins: number) => Date.parse(minsAgo(mins));
+    const { update } = mount({ fail: [{ ...ask(2), from: from(50), began: "blocker" }, { ...ask(3), from: from(30), began: "error" }] });
+    expect([...document.querySelectorAll(".hl-began")].map((x) => x.textContent)).toEqual(["blocker"]);
+    update({ fail: [{ ...ask(2), from: from(5), began: "blocker" }], need: [ask(9)] });
+    expect(document.querySelector(".hl-began")).toBeNull();
   });
 
   it("links an untitled merge by its reference", async () => {
@@ -126,7 +170,7 @@ describe("hour lanes", () => {
     expect([...document.querySelectorAll(".hl-mark")].map((m) => m.querySelector(".hl-many")?.textContent ?? "")).toEqual(["", "2"]);
     const track = screen.getByRole("group", { name: /^Waiting over time/ });
     fireEvent.keyDown(track, { key: "End" });
-    expect(document.querySelector(".hl-aim")).toHaveTextContent("+1 at the same time");
+    expect(document.querySelector(".hl-aim")).toHaveTextContent("+1 more here");
     fireEvent.click(document.querySelectorAll(".hl-mark")[1]!);
     expect(items()).toHaveLength(3);
   });

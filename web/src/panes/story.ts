@@ -2,15 +2,16 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { cardThread } from "../api/board";
 import type { FeedEntry, FeedGroup } from "./activity";
 import { activityLabel, eventLine, eventVerb, feedHead, feedKey, movedNote } from "./activity";
 import { askTone } from "./AskLink";
-import { feedTime, isFresh, pushLanded, pushOf, type Since } from "./digest";
-import { prChip } from "./issues";
+import { feedTime, isFresh, pushGoing, pushLanded, pushOf, type Since } from "./digest";
 import { lanesOf, type HourLane } from "./lanes";
 import type { MarkState } from "./Mark";
 import type { Links, Movement } from "./movement";
 import { age } from "./needs";
+import { loosePrs, prTrouble } from "./prs";
 import { refIndex, ticketRef } from "./refs";
 import { hasFailed, type Ticket } from "./tickets";
 import { titlesOf } from "./titles";
@@ -91,6 +92,7 @@ export function redNotes(feed: readonly FeedEntry[], tickets: readonly Ticket[])
   return [...feed]
     .sort((a, b) => feedTime(b) - feedTime(a))
     .filter((f) => {
+      if (pushGoing(f)) return false;
       const alone = !f.ticket && f.label === "board" && !movedNote(f);
       const about = f.ticket ?? ticketForFeed(f, tickets)?.thread ?? (alone ? (pushOf(f) ?? feedKey(f)) : `${f.repo ?? ""} ${f.ticketLabel ?? f.label ?? ""}`);
       if (newer.has(about)) return false;
@@ -198,7 +200,7 @@ function dedupeNearby(steps: StoryStep[]): StoryStep[] {
 }
 
 function liveWord(mk: MarkState | null, word: string, t: Ticket | undefined): string | null {
-  if (!t || t.statusStale) return null;
+  if (!t || [t, ...(t.workers ?? []).filter((w) => !w.done)].some((x) => x.statusStale)) return null;
   if (mk === "run") return "Running now";
   if (mk === "done") return "Done now";
   if (mk === "pause") return word === "paused" ? "Paused now" : "Silent now";
@@ -236,7 +238,7 @@ export function buildActivityStory(opts: {
 
   const rows = new Map<string, StoryRowMeta>();
   const freshTickets = new Set<string>();
-  let freshNotices = 0;
+  const freshLoose = new Set<string>();
 
   groups.forEach((g, i) => {
     const latest = g.rows[0]!;
@@ -246,13 +248,15 @@ export function buildActivityStory(opts: {
     const mark = ix && t ? ticketRef(ix, t) : null;
     const req = thread ? requests.get(thread) : undefined;
     const asked = !!thread && requests.has(thread);
-    const failed = !asked && !!t && !mark?.settled && hasFailed(t);
+    const down = !!t && hasFailed(t);
+    const failed = !asked && !mark?.settled && down;
+    const asksOnly = asked && !down && mark?.mk === "fail" && !due.some((c) => cardThread(c) === thread && askTone(c) === "fail");
     const snoozed = !failed && !asked && !!thread && asleep.has(thread) && (mark?.mk === "need" || mark?.mk === "fail");
-    const mk = failed ? "fail" : snoozed ? "wait" : (mark?.mk ?? null);
+    const mk = failed ? "fail" : asksOnly ? "need" : snoozed ? "wait" : (mark?.mk ?? null);
     const tone = req && askTone(req) === "fail" ? "fail" : mark ? markToTone(mk) : entryTone(latest);
     const fresh = isFresh(g, since);
     if (fresh && thread) freshTickets.add(thread);
-    else if (fresh) freshNotices += 1;
+    else if (fresh) freshLoose.add(g.key);
 
     const steps: StoryStep[] = g.rows.map((r, idx) => ({
       key: feedKey(r),
@@ -274,13 +278,13 @@ export function buildActivityStory(opts: {
     const at = feedTime(latest);
     const alone = prevAt > 0 && at > 0 && !times.some((ts) => ts > at + 30_000 && ts < prevAt - 30_000);
     const wordOf = { fail: "failed", done: "merged", need: "needs you", pause: "silent", move: "activity" } as const;
-    const word = failed ? (t.status === "stuck" ? "stuck" : "failed") : snoozed ? "snoozed" : mark ? mark.word : wordOf[tone];
+    const word = failed ? (t?.status === "stuck" ? "stuck" : "failed") : asksOnly ? wordOf.need : snoozed ? "snoozed" : mark ? mark.word : wordOf[tone];
     const ref = move?.item ?? t?.label ?? latest.ticketLabel ?? latest.label ?? "";
 
     rows.set(g.key, {
       groupKey: g.key,
       ticket: thread,
-      title: titles({ thread, repo: latest.repo, ref }) || (latest.ticketTitle?.trim() ?? ""),
+      title: (move && !t && !/^[\w./-]*[#!]\d+$/.test(ref) ? "" : titles({ thread, repo: latest.repo, ref })) || (latest.ticketTitle?.trim() ?? ""),
       ref,
       tone,
       mark: mark ? mk : tone === "move" ? null : tone,
@@ -297,11 +301,14 @@ export function buildActivityStory(opts: {
   const edge = since.at ?? windowStart;
   const past = lanes.flatMap((l) => (l.kind === "done" || l.kind === "start" ? l.items : l.items.filter((it) => (it.from ?? it.at) > edge)));
   for (const it of past) if (it.ticket) freshTickets.add(it.ticket);
-  const loose = freshNotices + past.filter((it) => !it.ticket).length;
-  const changed = freshTickets.size || loose;
+    else freshLoose.add(it.row ?? it.id);
+  const changed = freshTickets.size || freshLoose.size;
   const settled = ix?.settled ?? new Set<Ticket>();
   const open = tickets.filter((t) => !t.done && !settled.has(t));
-  const unsure = open.flatMap((t) => [t, ...(t.workers ?? []).filter((w) => !w.done)]).some((x) => x.statusStale || [x.pr, ...(x.otherPrs ?? [])].some((pr) => prChip(pr)?.mark === "alert"));
+  const live = tickets.filter((t) => !settled.has(t)).flatMap((t) => [t.pr, ...(t.otherPrs ?? []), ...(t.workers ?? []).map((w) => w.pr)]);
+  const unsure =
+    [...live, ...loosePrs(board?.loosePrs)].some(prTrouble) ||
+    open.some((t) => [t, ...(t.workers ?? []).filter((w) => !w.done)].some((x) => x.statusStale) || entryTone({ head: t.latest?.head } as FeedEntry) === "fail");
 
   const newestFeed = feedTime(groups[0]?.rows[0]);
   const newestEvent = events.reduce((m, e) => Math.max(m, Date.parse(e.observedAt) || 0), 0);

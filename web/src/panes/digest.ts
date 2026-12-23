@@ -43,4 +43,6 @@ export function routineText(rows: readonly FeedEntry[]): string {
 
 export const pushOf = (f: FeedEntry): string | null => (f.label === "board" && !f.ticket ? (PUSH.exec(f.head ?? "")?.[1] ?? null) : null);
 
+export const pushGoing = (f: FeedEntry): boolean => !!pushOf(f) && /^GitHub push in progress\b/.test(f.head ?? "");
+
 export const pushLanded = (f: FeedEntry): boolean => !!pushOf(f) && PUSHED.test(f.head ?? "");

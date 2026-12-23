@@ -59,6 +59,11 @@ export function prExec(pr: TreePr): "pr-green" | "pr-review" | "alert" | null {
   return green ? "pr-green" : "pr-review";
 }
 
+export function prTrouble(pr: TreePr | null | undefined): boolean {
+  const r = pr && prState(pr) === "open" ? pr.readiness : null;
+  return !!r && (r.checks === "failing" || r.reviewDecision === "CHANGES_REQUESTED" || r.mergeStateStatus === "DIRTY");
+}
+
 export function prVerdict(pr: TreePr): string {
   if (pr.verdict && PR_KIND[pr.verdict]) return pr.verdict;
   const st = prState(pr);
@@ -91,7 +96,7 @@ export function prRefIn(pr: TreePr & { number: number | string }, t: Ticket | nu
   return `${forgeLabel(pr.url).change} ${prNumIn(pr, t)}`;
 }
 
-function changeAt(url: string) {
+export function changeAt(url: string) {
   const m = /^https?:\/\/([^\s/]+)\/([^\s?#]+?)\/(?:-\/)?(pull|merge_requests)\/(\d+)(?:[/?#]|$)/.exec(url.trim().toLowerCase());
   if (!m) return null;
   const host = m[1]!.replace(/^www\.github\.com$/, "github.com");

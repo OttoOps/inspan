@@ -10,6 +10,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { Movement } from "./movement";
 import type { LaneKind } from "./lanes";
 import { threadLinks } from "./movement";
+import { sameItem } from "./lanes";
 import { buildActivityStory, entryTone, formatGap, HOUR_MS, mergeNote, transitionText, type ActivityStoryModel, type StoryStep } from "./story";
 import { hasFailed, ticketsOf, type Ticket } from "./tickets";
 
@@ -115,7 +116,7 @@ describe("story model", () => {
     const entries = [ev("m2", "widgets#12", "th-12", "Bulk write refused", 2)];
     const board = boardState({ tree: [ticket(12)], cards: [card({ id: "c1", ticket: "th-12", kind: "blocker", at: minsAgo(50), options: ["retry", "drop"] })] });
     const [it] = refs(build({ entries, board }), "fail");
-    expect(it).toMatchObject({ at: Date.parse(minsAgo(2)), from: Date.parse(minsAgo(50)), said: "blocker, 50m ago, last update 2m ago" });
+    expect(it).toMatchObject({ at: Date.parse(minsAgo(2)), from: Date.parse(minsAgo(50)), began: "blocker", said: "blocker, 50m ago, last update 2m ago" });
   });
 
   it("does not call the board sound beside a failing pull request or an update that says refused", () => {
@@ -124,6 +125,14 @@ describe("story model", () => {
     expect(quiet({ pr: pull("passing") })).toBe(true);
     expect(quiet({ pr: pull("failing") })).toBe(false);
     expect(quiet({ status: "running", workers: [{ label: "w", status: "running", pr: pull("failing") }] })).toBe(false);
+    expect(quiet({ workers: [{ label: "w", status: "done", done: true, pr: pull("failing") }] })).toBe(false);
+    const facts = (over: object) => ({ ...pull("passing"), readiness: { ...pull("passing").readiness, ...over } });
+    expect(quiet({ pr: facts({ isDraft: true, checks: "failing" }) })).toBe(false);
+    expect(quiet({ pr: facts({ checks: "pending", mergeStateStatus: "DIRTY" }) })).toBe(false);
+    expect(quiet({ pr: { ...pull("failing"), state: "merged" } })).toBe(true);
+    const loose = (checks: string) => build({ entries: [], board: boardState({ tree: [], loosePrs: [pull(checks)] as unknown as JsonValue[] }) }).sound;
+    expect([loose("passing"), loose("failing")]).toEqual([true, false]);
+    expect(quiet({ latest: { head: "Import failed on the last chunk", iso: minsAgo(50) } })).toBe(false);
     expect(build({ entries: [ev("m1", "widgets#12", "th-12", "Bulk write refused", 2)], board: boardState({ tree: [ticket(12, { status: "running" })] }) }).sound).toBe(false);
   });
 
@@ -163,11 +172,11 @@ describe("story model", () => {
       ev("f3", "widgets#9", "th-9", "Merged acme/widgets#81 after review.", 4),
     ];
     const movement = moved([{ id: "m", kind: "merge", mins: 20, thread: "th-12", pr: 48 }]);
-    movement.events[0]!.pr!.reference = "gitlab.acme.example/group/gizmo!48";
+    Object.assign(movement.events[0]!.pr!, { forge: "gitlab", repo: "gitlab.acme.example/group/gizmo", reference: "gitlab.acme.example/group/gizmo#48", url: "https://gitlab.acme.example/group/gizmo/-/merge_requests/48" });
     const story = build({ entries, movement });
     expect(refs(story, "done").map((i) => [i.ref, i.said])).toEqual([
       ["widgets#81", "reported 12m ago"],
-      ["gizmo!48", "20m ago"],
+      ["gizmo#48", "20m ago"],
     ]);
   });
 
@@ -203,6 +212,9 @@ describe("story model", () => {
     expect(story.sound).toBe(false);
     const other = build({ entries: [note("c", 2, "GitHub push confirmed. acme/widgets branch fix/y at abc123 as @sam."), rejected] });
     expect(count(other)).toMatchObject({ fail: 1 });
+    const going = build({ entries: [note("p", 2, `GitHub push in progress. ${at}`), rejected] });
+    expect(count(going)).toMatchObject({ fail: 1 });
+    expect(going.sound).toBe(false);
     const landed = build({ entries: [note("c", 2, `GitHub push confirmed. ${at}`), rejected] });
     expect(count(landed)).toMatchObject({ fail: 0 });
     expect(landed.sound).toBe(true);
@@ -220,6 +232,8 @@ describe("story model", () => {
     const old = moved([{ id: "m", kind: "merge", mins: 8, thread: "th-12", pr: 99 }], { asOf: NOW - 6 * 60_000, from: NOW - HOUR_MS + 1000 });
     expect(build({ entries: [], movement: old }).lanes.every((l) => !l.atLeast)).toBe(true);
     expect(build({ entries: [], movement: old, lookMinsAgo: 180 }).lanes.filter((l) => l.atLeast).map((l) => l.kind)).toEqual(["done", "start"]);
+    expect(build({ entries: [], movement: moved([]), lookMinsAgo: 60.5 }).lanes[1]!.atLeast).toBe(true);
+    expect(build({ entries: [], movement: moved([]), lookMinsAgo: 59 }).lanes[1]!.atLeast).toBe(false);
   });
 
   it("does not say nothing is new beside an ask raised since the last look", () => {
@@ -231,8 +245,18 @@ describe("story model", () => {
 
   it("keeps one identity for a merge whether a note or the record tells it", () => {
     const entries = [ev("f1", "widgets#12", "th-12", "Merged acme/widgets#99 by squash.", 5)];
-    const id = (story: ActivityStoryModel) => refs(story, "done").map((i) => i.id);
-    expect(id(build({ entries }))).toEqual(id(build({ entries, movement: moved([{ id: "m", kind: "merge", mins: 5, thread: "th-12", pr: 99 }]) })));
+    const [said] = refs(build({ entries }), "done");
+    const [told] = refs(build({ entries, movement: moved([{ id: "m", kind: "merge", mins: 5, thread: "th-12", pr: 99 }]) }), "done");
+    expect([said!.id, told!.id]).toEqual(["note:f1", "merge:m"]);
+    expect(sameItem(said!, told!)).toBe(true);
+  });
+
+  it("counts two merges that share a path and a number on two forges, each with its own link", () => {
+    const entries = [ev("f1", "widgets#12", "th-12", "Merged gitlab.other.example/acme/widgets!99 by squash.", 5)];
+    const mine = { url: "https://github.com/acme/widgets/pull/99", number: 99, state: "merged", repository: "acme/widgets" };
+    const story = build({ entries, board: boardState({ tree: [ticket(12, { pr: mine })] }), movement: moved([{ id: "m", kind: "merge", mins: 8, thread: "th-12", pr: 99 }]) });
+    expect(refs(story, "done").map((i) => i.id)).toEqual(["note:f1", "merge:m"]);
+    expect(refs(story, "done")[0]!.href).toBeNull();
   });
 
   it("does not count a snoozed blocker as broken", () => {
@@ -242,13 +266,17 @@ describe("story model", () => {
     const story = build({ entries, board, due: [], asleep: ["th-12"] });
     expect(count(story)).toMatchObject({ fail: 0, need: 0 });
     expect(story.rows.get("m1")).toMatchObject({ word: "snoozed", tone: "move" });
+    const question = card({ id: "q", ticket: "th-12", kind: "question", at: minsAgo(4) });
+    const both = build({ entries, board: boardState({ tree: [ticket(12)], cards: [blocker, question] }), due: [question], asleep: ["th-12"] });
+    expect(count(both)).toMatchObject({ fail: 0, need: 1 });
+    expect(both.rows.get("m1")).toMatchObject({ word: "needs you", tone: "need" });
   });
 
   it("matches a board note to the ticket it names and to no other", () => {
     const note = (head: string): FeedEntry => ({ handle: "mv", label: "board", head, iso: minsAgo(4) });
     const row = (head: string) => build({ entries: [note(head)] }).rows.get("mv")!;
     expect(row("Moved widgets#12 from worker-1 to th-x on worker-2 (load)").ticket).toBe("th-12");
-    expect(row("Moved widgets#12 resolver from worker-1 to th-x on worker-2 (load)").ticket).toBeNull();
+    expect(row("Moved widgets#12 resolver from worker-1 to th-x on worker-2 (load)")).toMatchObject({ ticket: null, title: "", ref: "widgets#12 resolver" });
     const gone = { ...ev("g1", "widgets#12", "th-gone", "Tests passed", 3), ticketLabel: "widgets#12" };
     expect(build({ entries: [gone] }).rows.get("g1")!.ref).toBe("widgets#12");
     expect(build({ entries: [gone] }).rows.get("g1")!.ticket).toBe("th-gone");
@@ -272,6 +300,7 @@ describe("story model", () => {
     expect(build({ entries: [], movement }).headline).toBe("2 tickets changed");
     expect(build({ entries: [], movement, lookMinsAgo: 2 }).headline).toBe("Nothing new");
     expect(build({ entries: [ev("n1", "board", null, "Disk is nearly full", 3)] }).headline).toBe("1 update");
+    expect(build({ entries: [ev("n1", "board", null, "Backup failed", 3)] }).headline).toBe("1 update");
   });
 
   it("makes no live claim from a status it could not refresh", () => {
@@ -279,6 +308,7 @@ describe("story model", () => {
     const at = (over: object) => build({ entries, board: boardState({ tree: [ticket(12, { status: "running", ...over })] }) });
     expect(at({}).rows.get("m1")!.liveNote).toBe("Running now");
     expect(at({ statusStale: STALE }).rows.get("m1")!.liveNote).toBeNull();
+    expect(at({ status: "idle", workers: [worker("w1", { status: "running", statusStale: STALE })] }).rows.get("m1")!.liveNote).toBeNull();
     expect(build({ entries: [], board: boardState({ tree: [ticket(12, { status: "running", statusStale: STALE })] }) }).sound).toBe(false);
   });
 

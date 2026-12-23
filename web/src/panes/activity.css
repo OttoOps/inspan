@@ -77,7 +77,7 @@
 .hl-visit { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 3 2; }
 .hl-wait { stroke: currentColor; stroke-width: 3; opacity: .2; }
 .hl-wait[data-lit] { opacity: .75; }
-.hl-from { stroke: currentColor; stroke-width: 2; opacity: .55; }
+.hl-began { fill: currentColor; font: 600 10px/1 var(--sans); }
 .hl-hit { fill: transparent; }
 .hl-many { fill: currentColor; font: 700 9px/1 var(--mono); }
 .hl-mark { cursor: pointer; transition: opacity var(--spring-tint); }
@@ -387,7 +387,7 @@ button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; co
 
 .fin-row {
   display: grid; grid-template-columns: 18px minmax(0, 1fr) auto;
-  align-items: start; gap: 2px 8px; min-width: 0;
+  align-items: start; gap: 5px 8px; min-width: 0;
   padding: 7px 9px; border-radius: var(--r-md);
   border: 1px solid var(--border); background: var(--surface);
   transition: background-color var(--spring-tint), border-color var(--spring-tint);
