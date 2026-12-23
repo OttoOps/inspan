@@ -1561,10 +1561,11 @@ ask no agent.
 
 A request ends when its thread's link closes or the thread rejoins its
 parent: the next read or watcher pass drops it, with its wake if that still
-waits in the outbox, and an answer to it is refused. On each watcher pass
-after it starts, the service sends again every open request it last sent
-before it started, unless that wake still waits in its outbox, so a restart
-never loses one. A read of the ticket through the Jira CLI drops a kept
+waits in the outbox, and an answer to it is refused. The same happens when its
+site gets an [upstream entry](#reading-through-an-mcp-upstream). On each
+watcher pass after it starts, the service sends again every other open request
+it last sent before it started, unless that wake still waits in its outbox, so
+a restart never loses one. A read of the ticket through the Jira CLI drops a kept
 connector answer and any open request for it, as a change of access drops a
 kept CLI answer.
 
