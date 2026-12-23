@@ -358,23 +358,28 @@
   gap: 4px 12px;
   min-width: 0;
   max-width: 100%;
+  color: var(--fg-2);
+  font: 500 13px/18px var(--sans);
+}
+
+:is(.cm-queue-lead, .cm-queue-row) {
   padding: 3px 6px;
-  margin-inline-start: -6px;
+  margin-inline: -6px;
   border: 0;
   border-radius: var(--r-md);
   background: transparent;
-  color: var(--fg-2);
-  font: 500 13px/18px var(--sans);
-  text-align: left;
+  color: inherit;
+  font: inherit;
+  text-align: start;
   cursor: pointer;
   transition: background-color var(--spring-tint);
 }
 
-.cm-queue:hover {
+:is(.cm-queue-lead, .cm-queue-row):hover {
   background: var(--surface-hover);
 }
 
-.cm-queue:focus-visible {
+:is(.cm-queue-lead, .cm-queue-row):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -426,11 +431,7 @@
 .cm-brief .cm-queue {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 12px;
-  width: 100%;
-  margin-inline-start: 0;
-  padding: 6px 8px;
-  margin-inline: -8px;
+  gap: 0 12px;
 }
 
 .cm-brief .cm-queue-lead {
@@ -764,22 +765,23 @@
   .cm-aside .cm-queue {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 10px 16px;
-    margin-inline-start: 0;
-    padding: 4px 6px;
-    margin: -4px -6px;
-  }
-  .cm-aside .cm-queue:has(> .cm-queue-why) {
-    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 16px;
+    margin-block: -3px;
   }
   .cm-aside .cm-queue-lead {
     grid-column: 1;
+    margin-inline-end: 0;
   }
   .cm-aside .cm-queue > .cm-queue-why {
     grid-column: 2 / -1;
   }
   .cm-aside .cm-queue-row {
-    display: contents;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+  .cm-aside .cm-queue:has(> .cm-queue-why) .cm-queue-title {
+    grid-column: 2 / -1;
   }
   .cm-aside .cm-queue-title {
     font-size: 13.5px;
@@ -832,17 +834,23 @@
 }
 
 @media (pointer: coarse) {
+  :is(.cm-queue-lead, .cm-queue-row) {
+    min-height: 44px;
+    align-content: center;
+  }
   .cm-btn {
     min-height: 44px;
     padding-inline: 12px;
   }
   .cm-chip.is-link {
-    min-height: 40px;
+    min-height: 44px;
     padding-inline: 8px;
   }
-  .cm-brief .cm-chip.is-link {
-    min-height: 32px;
-    padding: 4px 7px;
+  .cm-brief .cm-band {
+    gap: 0;
+  }
+  .cm-brief .cm-band-facts {
+    row-gap: 0;
   }
   .cm-brief-act .cm-next-btn {
     min-height: 44px;

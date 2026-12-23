@@ -119,7 +119,7 @@ function play(rail: HTMLDivElement, event: Change) {
     if (label && pip && (now.state !== was.state || now.stage !== was.stage)) {
       label.style.setProperty("--change", ink);
       label.dataset.change = caption(event);
-      animations.push(pip.animate([{ scale: "1.55" }, { scale: "1" }], { ...timing("move"), delay: HOP }));
+      animations.push((pip.querySelector(".mark-ico") ?? pip).animate([{ scale: "1.55" }, { scale: "1" }], { ...timing("move"), delay: HOP }));
     }
     if (!pip && now.stage > was.stage) issue.dataset.advance = String(now.stage - was.stage);
   }

@@ -20,9 +20,9 @@ import { prChecks, prStage, stageWord } from "./journey";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
-import { buildingTogether, loosePrs, prBadge, prCount, prIdentity, prKeys, prParent, prPart, prTally, prTitle, prView, usualState, workerCount, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
+import { buildingTogether, loosePrs, prBadge, prCount, prFamily, prIdentity, prKeys, prParent, prTally, prTitle, prView, sharedParts, usualState, workerCount, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
 import { ctlItem, linkItem } from "./rowItems";
-import { titleOf, tixKey } from "./tickets";
+import { titleOf } from "./tickets";
 import { taskTitle } from "./glanceBrief";
 import { projectsOf } from "./projects";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
@@ -113,7 +113,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories, part, threade
   const title = prTitle(r);
   const name = member ? r.w?.label || title : title;
   const full = member && name !== title ? `${name}, ${title}` : part ? `${title} (${part})` : title;
-  const parent = prParent(r);
+  const parent = prParent(r, part);
   const pt = titleOf(r.t);
   const subject = pt && title !== pt ? pt : undefined;
   const src = r.w ?? r.t;
@@ -301,7 +301,10 @@ function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stan
 function priorities(frame: PrGroup[] | null): PrRow[] {
   if (!frame || frame.filter((g) => g.attention).length < 2) return [];
   const rank = (r: PrRow) => r.s.kind === "blocked" || r.s.mark === "alert" ? 0 : r.s.mark === "pr-green" ? 1 : 2;
-  return frame.flatMap((g) => g.rows.filter(attentive)).sort((a, b) => rank(a) - rank(b));
+  const rows = frame.flatMap((g) => g.rows.filter(attentive));
+  const lead = new Map<string, number>();
+  for (const r of rows) lead.set(prFamily(r), Math.min(lead.get(prFamily(r)) ?? Infinity, rank(r)));
+  return rows.sort((a, b) => lead.get(prFamily(a))! - lead.get(prFamily(b))!);
 }
 
 function byPriority(groups: HeldGroup[], frame: PrGroup[] | null) {
@@ -330,7 +333,7 @@ function GoneLine({ k, s }: { k: string; s: Stand }) {
   );
 }
 
-function Group({ g, name, open, onToggle, now, jump, pin, stories }: { g: HeldGroup; name: string | undefined; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"]; stories: Stories }) {
+function Group({ g, name, open, onToggle, now, jump, pin, stories, parts }: { parts: ReadonlyMap<string, string>; g: HeldGroup; name: string | undefined; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"]; stories: Stories }) {
   const id = useId();
   const tally = prTally(g.rows);
   const team = buildingTogether(g.rows);
@@ -379,42 +382,26 @@ function Group({ g, name, open, onToggle, now, jump, pin, stories }: { g: HeldGr
         ) : null}
       </button>
       <div role="list" id={id} aria-label={`${g.name} pull requests`} hidden={!open}>
-        {(() => {
-          const titleCounts = new Map<string, number>();
-          if (!team) {
-            for (const x of g.slots) {
-              if (!("r" in x)) continue;
-              const k = `${tixKey(x.r.t)}|${prTitle(x.r)}`;
-              titleCounts.set(k, (titleCounts.get(k) ?? 0) + 1);
-            }
-          }
-          let prevSig = "";
-          return g.slots.map((x) => {
-            if (!("r" in x)) {
-              prevSig = "";
-              return <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />;
-            }
-            const sig = `${tixKey(x.r.t)}|${prTitle(x.r)}`;
-            const shared = !team && (titleCounts.get(sig) ?? 0) > 1;
-            const part = shared ? prPart(x.r) || (x.r.pr ? `#${x.r.pr.number}` : "") : undefined;
-            const threaded = shared && sig === prevSig && !!part;
-            prevSig = shared ? sig : "";
-            return (
-              <Row
-                key={idOf(x.key)}
-                r={x.r}
-                now={now}
-                jump={jump}
-                pin={pin}
-                stories={stories}
-                member={!!team}
-                usual={x.r.s.word === usual?.word && !attentive(x.r)}
-                part={part}
-                threaded={threaded}
-              />
-            );
-          });
-        })()}
+        {g.slots.map((x, i) => {
+          if (!("r" in x)) return <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />;
+          const above = g.slots[i - 1];
+          const part = team ? undefined : parts.get(x.r.key);
+          const threaded = !!part && !!above && "r" in above && parts.has(above.r.key) && prFamily(above.r) === prFamily(x.r) && prTitle(above.r) === prTitle(x.r);
+          return (
+            <Row
+              key={idOf(x.key)}
+              r={x.r}
+              now={now}
+              jump={jump}
+              pin={pin}
+              stories={stories}
+              member={!!team}
+              usual={x.r.s.word === usual?.word && !attentive(x.r)}
+              part={part}
+              threaded={threaded}
+            />
+          );
+        })}
       </div>
     </div>
   );
@@ -522,6 +509,7 @@ export function PrsInProgress() {
   if (!v || !view) return <p className="pane-note">Loading the board.</p>;
   const { filter } = view;
   const prioritize = mode === "active" && !filter.on;
+  const parts = sharedParts(groups.flatMap((g) => g.rows));
   const { first, rest } = byPriority(groups, prioritize ? frame.current?.groups ?? null : null);
   const other = first.length && frame.current ? frame.current.groups.flatMap((g) => g.rows.filter((r) => !attentive(r))) : [];
   const foldKey = (g: PrGroup) => `${mode}${filter.on ? `?${filter.sig}` : ""}:${g.id}`;
@@ -656,7 +644,7 @@ export function PrsInProgress() {
         >
           {first.map(({ slot, group }) =>
             "r" in slot ? (
-              <Row key={idOf(slot.key)} r={slot.r} project={group} now={now} jump={jump} pin={pins.pin} stories={stories} member={false} usual={false} />
+              <Row key={idOf(slot.key)} r={slot.r} project={group} now={now} jump={jump} pin={pins.pin} stories={stories} member={false} usual={false} part={parts.get(slot.r.key)} />
             ) : (
               <GoneLine key={`gone:${slot.key}`} k={slot.key} s={slot.gone} />
             ),
@@ -667,7 +655,7 @@ export function PrsInProgress() {
             </div>
           ) : null}
           {rest.map((g) => (
-            <Group key={g.id} g={g} name={projects?.get(g.id)?.short} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} stories={stories} />
+            <Group key={g.id} g={g} name={projects?.get(g.id)?.short} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} stories={stories} parts={parts} />
           ))}
         </div>
       ) : offline && !(filter.on && v.totalPrs) ? (
@@ -741,8 +729,9 @@ export function usePrsSummary(): PaneSummary {
     const n = view.filter.count(v.counts[mode] - workers, v.totalPrs);
     const pick = mode === "active" ? (v.active.length ? "" : "None active") : FILTER_WORD[mode];
     const gates = v.gates ? `${v.gates} ${v.gates === 1 ? "merge gate" : "merge gates"}` : "";
-    const text = [pick, gates, v.gates ? "" : workerCount(workers)].filter(Boolean).join(" · ");
-    const title = v.gates && workers ? [pick, gates, workerCount(workers)].filter(Boolean).join(" · ") : undefined;
-    return { count: n, text, title, urgency: v.gates ? "gate" : null };
+    const crew = workerCount(workers);
+    const text = [pick, gates, v.gates ? "" : crew].filter(Boolean).join(" · ");
+    const folded = v.gates && crew ? crew : undefined;
+    return { count: n, text, folded, title: folded && `${text} · ${folded}`, urgency: v.gates ? "gate" : null };
   }, [view, mode]);
 }

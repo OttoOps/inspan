@@ -28,6 +28,7 @@ import {
   autoOpenGroups,
   canClose,
   canPause,
+  brokenPrs,
   groupCounts,
   groupKeys,
   inheritedStatus,
@@ -189,7 +190,7 @@ interface RowCtx {
   flipStory: (key: string, label: string) => void;
   external: ReadonlySet<string>;
   projects: ReadonlyMap<string, Project> | null;
-  feed: readonly { ticket?: string | null; head?: string | null }[];
+  feed: readonly { ticket?: string | null; head?: string | null; kind?: string | null }[];
   read: number;
   arrive: (key: string) => boolean;
   pin: HeldHeights["pin"];
@@ -375,8 +376,9 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   };
   const tlink = safeUrl(t.link);
   const run = d?.run ?? null;
-  const note = noteOf(t) || (st === "idle" ? ticketFeedNote(t.thread, ctx.feed) : "");
-  const by = noteOf(t) ? noteBy(t) : null;
+  const own = noteOf(t);
+  const note = own || (st === "idle" ? ticketFeedNote(t.thread, ctx.feed) : "");
+  const by = own ? noteBy(t) : null;
   const act = activityOf(t);
   const first = cards[0];
   const workers = (
@@ -395,8 +397,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const stalledSilent = silent && st !== "wait" && quietFor !== null && quietFor >= ctx.stallMins;
   const trouble = !!chip && PR_TROUBLE.has(chip.word);
   const live = wv.all.filter((w) => !w.done);
-  const failing = live.flatMap((w) => {
-    const c = w.pr?.url !== t.pr?.url ? prChip(w.pr) : null;
+  const failing = brokenPrs(t).flatMap(({ pr, w }) => {
+    const c = pr.url !== t.pr?.url ? prChip(pr) : null;
     return c && PR_TROUBLE.has(c.word) ? [{ w, c }] : [];
   });
   const checks = prChecks(chip?.pr);
@@ -495,8 +497,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             </span>
           ) : null}
           {failing.slice(0, 2).map(({ w, c }) => (
-            <span key={w.thread ?? w.label} className="ix-tp">
-              <PrLink chip={c} t={t} owner={workerName(w, t)} withState onInspect={target ? (from) => open(from, w.thread ?? w.label ?? null) : null} />
+            <span key={c.pr.url} className="ix-tp">
+              <PrLink chip={c} t={t} owner={w ? workerName(w, t) : label} withState onInspect={target ? (from) => open(from, w?.thread ?? w?.label ?? null) : null} />
             </span>
           ))}
           {d?.holds ? (
@@ -893,7 +895,7 @@ export function IssuesInProgress() {
   const [err, setErr] = usePaneMemory<string | null>("issues:error", null);
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
-  const [roomPx, setRoomPx] = useState(0);
+  const [room, setRoom] = useState({ px: 0, head: 32, narrow: false, told: false });
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
@@ -902,6 +904,7 @@ export function IssuesInProgress() {
   const { slot, extra, below, newsRef } = useSlotRoom(pane, !edge.live);
   const prior = useRef<Seen[] | null>(null);
   const wasOpen = useRef(new Map<string, boolean>());
+  const over = useRef(false);
   const shownL = useRef<IssueLayout | null>(null);
   const gone = useRef(new Map<string, Stand>());
   const known = useRef<Set<string> | null>(null);
@@ -1075,14 +1078,27 @@ export function IssuesInProgress() {
       const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
       const ctl = pane.current?.querySelector<HTMLElement>(":scope > .ix-ctl");
       const runsEl = pane.current?.querySelector<HTMLElement>(":scope > .ix-runs");
-      const used = pad + (ctl?.offsetHeight ?? 0) + (runsEl?.offsetHeight ?? 0) + (ctl ? 8 : 0) + (runsEl ? 8 : 0);
-      setRoomPx(Math.max(0, body.clientHeight - used));
+      const stories = [...(pane.current?.querySelectorAll<HTMLElement>(".ix-row[data-open] .story-facts") ?? [])].reduce((h, el) => h + el.offsetHeight, 0);
+      const used = pad + stories + (ctl?.offsetHeight ?? 0) + (runsEl?.offsetHeight ?? 0) + (ctl ? 8 : 0) + (runsEl ? 8 : 0);
+      const px = Math.max(0, body.clientHeight - used);
+      const narrow = body.clientWidth <= 560;
+      const told = !!body.closest(".bench-dock")?.querySelector('.pane[data-pane="initiatives"]:not([data-folded]) .ini-inv');
+      const shut = [...(pane.current?.querySelectorAll<HTMLElement>('.ix-hd[aria-expanded="false"]') ?? [])].map((h) => h.offsetHeight);
+      setRoom((was) => {
+        const head = shut.length ? Math.max(30, ...shut) : was.head;
+        return was.px === px && was.head === head && was.narrow === narrow && was.told === told ? was : { px, head, narrow, told };
+      });
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(body);
-    return () => ro.disconnect();
-  }, [loaded]);
+    const mo = new MutationObserver(measure);
+    if (pane.current) mo.observe(pane.current, { childList: true, subtree: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [loaded, sopen]);
 
   useLayoutEffect(() => {
     const was = spot.current;
@@ -1104,15 +1120,24 @@ export function IssuesInProgress() {
 
   if (!L) return <p className="pane-note">Loading the board.</p>;
 
-  const autoOpen = by === "initiative" ? autoOpenGroups(L.groups, roomPx, projects, tabbed) : null;
-  const holdOf = (g: IssueGroup) => {
+  const feed = view ? feedOf(view.board) : [];
+  const explained = (r: IssueRow) =>
+    !room.told && r.st === "idle" && silentAt(ticketStage(r.t), r.st, sinceMins(r.t, now), r.cards) && !!(noteOf(r.t) || ticketFeedNote(r.t.thread, feed));
+  const chosenOf = (g: IssueGroup): boolean | undefined => {
     const o = folds.get(`${by}:${g.id}`);
-    return o && o.cards.every((k) => L.live.has(k)) ? o : null;
+    return o && o.att === g.attention && o.cards.every((k) => L.live.has(k)) ? o.open : undefined;
   };
-  const heldOpen = still || !edge.live;
+  const chosen = new Map(
+    L.groups.flatMap((g) => {
+      const open = chosenOf(g) ?? (g.rows.some((r) => sopen.has(r.key)) || undefined);
+      return open === undefined ? [] : [[g.id, open] as const];
+    }),
+  );
+  const autoOpen = by === "initiative" ? autoOpenGroups(L.groups, room.px, { projects, narrow: room.narrow, head: room.head, explained, chosen }) : null;
+  const heldOpen = still || !edge.live || ((over.current || !!spot.current) && document.hasFocus());
   const isOpen = (g: IssueGroup) => {
-    const o = holdOf(g);
-    if (o && o.att === g.attention) return o.open;
+    const o = chosenOf(g);
+    if (o !== undefined) return o;
     return (heldOpen ? wasOpen.current.get(g.id) : undefined) ?? (by !== "initiative" || g.attention || !!autoOpen?.has(g.id));
   };
   wasOpen.current = new Map(L.groups.map((g) => [g.id, isOpen(g)]));
@@ -1167,7 +1192,6 @@ export function IssuesInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const feed = view ? feedOf(view.board) : [];
   const ctx: RowCtx = { now, stallMins: view?.board.stallThresholdMins ?? 240, busy, act, jump, sopen, flipStory, external, projects, feed, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
   const frame = shownL.current?.groups ?? L.groups;
@@ -1223,6 +1247,12 @@ export function IssuesInProgress() {
       data-news-below={below ? "" : undefined}
       onFocus={track}
       onBlur={untrack}
+      onPointerEnter={() => {
+        over.current = true;
+      }}
+      onPointerLeave={() => {
+        over.current = false;
+      }}
     >
       <p className="sr" role="status" aria-live="polite">
         {said}

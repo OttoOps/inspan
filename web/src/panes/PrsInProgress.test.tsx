@@ -825,5 +825,43 @@ describe("PRs in progress pane", () => {
       const mergedBtn = screen.getByRole("button", { name: "Merged, 0 pull requests" });
       expect(mergedBtn).toHaveTextContent(/^Merged$/);
     });
+
+    it("never joins two standalone pull requests that share a number and a title", async () => {
+      const alone = { source: "standalone", thread: null, threadLink: null, threadTitle: null, issue: null, issueRef: null, issueTitle: null, title: "Bump dependencies", verdict: "draft", readiness: undefined };
+      await mount({ tree: [], loosePrs: [loose(9, alone), loose(9, { ...alone, url: "https://github.com/acme/gizmo/pull/9" })] });
+      expect(document.querySelectorAll(".pr-row")).toHaveLength(2);
+      expect(document.querySelector(".pr-row[data-sibling], .pr-row .pr-part")).toBeNull();
+    });
+
+    it("keeps one ticket's pull requests next to each other among the ones that need you", async () => {
+      const split = ticket(101, {
+        title: "Split the write path",
+        workers: [
+          worker("w-1", { label: "widgets#101 PR 1/2", upAt: minsAgo(9), pr: pr(150, { verdict: "ready" }) }),
+          worker("w-2", { label: "widgets#101 PR 2/2", upAt: minsAgo(5), pr: pr(153, { verdict: "checksFailing" }) }),
+        ],
+      });
+      const other = ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", title: "Gizmo fix", pr: pr(90, { url: "https://github.com/acme/gizmo/pull/90", verdict: "checksFailing" }) });
+      await mount({ tree: [split, other], cards: [card({ kind: "gate", ticket: "th-101", text: "Merge [[pr:widgets#150]]?" })] });
+      const keys = [...document.querySelectorAll<HTMLElement>(".pr-row[data-priority]")].map((r) => r.dataset.key);
+      expect(keys).toEqual([url(150), url(153), "pr:https://github.com/acme/gizmo/pull/90"]);
+    });
+
+    it("keeps the pull requests of one ticket together across states and says its step once", async () => {
+      const split = ticket(101, {
+        title: "Split the write path",
+        progress: { of: 2 },
+        workers: [
+          worker("w-1", { step: { n: 1, of: 2 }, upAt: minsAgo(9), pr: pr(150, { verdict: "ready" }) }),
+          worker("w-2", { step: { n: 2, of: 2 }, upAt: minsAgo(5), pr: pr(153, { verdict: "draft" }) }),
+        ],
+      });
+      const other = ticket(102, { title: "Batch conflicts", workers: [worker("w-3", { upAt: minsAgo(1), pr: pr(151, { verdict: "open" }) })] });
+      await mount({ tree: [split, other] });
+      expect([...document.querySelectorAll<HTMLElement>(".pr-row")].map((r) => r.dataset.key)).toEqual([url(150), url(153), url(151)]);
+      const second = document.querySelector<HTMLElement>(`[data-key="${url(153)}"]`)!;
+      expect(second.querySelector(".pr-part")).toHaveTextContent("Step 2/2");
+      expect(second.querySelector(".pr-p")).toHaveTextContent(/^widgets#101$/);
+    });
   });
 });

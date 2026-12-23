@@ -4,6 +4,7 @@ import { useOptionalComposer } from "../launch/ComposerProvider";
 import { Icon, type IconName } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import { Glyph, type MarkState } from "./Mark";
+import { useInspector } from "./inspect";
 import { offlineStamp, slotCellCount, type AwayMark, type CalmKind, type CalmSummary, type NextAction, type QueuePreview } from "./calm";
 import "./calm.css";
 
@@ -251,40 +252,38 @@ function StatusChip({ state, text, tone, onClick }: { state: MarkState; text: st
 }
 
 function QueueNextBand({ queue, multi, onOpen }: { queue: QueuePreview; multi: boolean; onOpen: () => void }) {
-  const { next, following, sharedStatus } = queue;
-  const list = multi ? following : [];
-  const shared = multi ? sharedStatus : null;
+  const { inspect } = useInspector();
+  const items = multi ? [queue.next, ...queue.following] : [queue.next];
+  const shared = multi ? queue.sharedStatus : null;
   return (
-    <button type="button" className="cm-queue" data-multi={multi ? "" : undefined} onClick={onOpen}>
-      <span className="cm-queue-lead">
+    <div className="cm-queue">
+      <button type="button" className="cm-queue-lead" title="Open Queue" onClick={onOpen}>
         Next in queue <Icon name="chevron" small />
-      </span>
+      </button>
       {shared ? (
         <span className="cm-queue-why" data-tone={shared.tone} title={shared.detail}>
           {shared.text}
         </span>
       ) : null}
-      <span className="cm-queue-row">
-        <span className="cm-queue-ref num">{next.ref}</span>
-        <span className="cm-queue-title">{next.title}</span>
-        {!shared && next.status.text ? (
-          <span className="cm-queue-why" data-tone={next.status.tone} title={next.status.detail}>
-            {next.status.text}
-          </span>
-        ) : null}
-      </span>
-      {list.map((item) => (
-        <span key={item.url} className="cm-queue-row cm-queue-more">
+      {items.map((item, i) => (
+        <button
+          key={item.id}
+          type="button"
+          className={i ? "cm-queue-row cm-queue-more" : "cm-queue-row"}
+          title={item.status.detail}
+          aria-label={[`Inspect ${item.ref}: ${item.title}`, item.status.text].filter(Boolean).join(", ")}
+          onClick={(e) => inspect({ kind: "issue", key: item.id }, e.currentTarget)}
+        >
           <span className="cm-queue-ref num">{item.ref}</span>
           <span className="cm-queue-title">{item.title}</span>
           {!shared && item.status.text ? (
-            <span className="cm-queue-why" data-tone={item.status.tone} title={item.status.detail}>
+            <span className="cm-queue-why" data-tone={item.status.tone}>
               {item.status.text}
             </span>
           ) : null}
-        </span>
+        </button>
       ))}
-    </button>
+    </div>
   );
 }
 
@@ -526,9 +525,10 @@ export function NeedsCalm({
   );
 }
 
-export function NeedsSingleAside({ summary }: { summary: CalmSummary }) {
+export function NeedsSingleAside({ summary, offline }: { summary: CalmSummary; offline: boolean }) {
   const reveal = useRevealPane();
-  const { away, moving, flowReady, triageCount } = summary;
+  const { away, moving, triageCount } = summary;
+  const flowReady = offline ? null : summary.flowReady;
   const hasAway = away.merges > 0 || away.doneToSettle > 0;
   const hasFooter = hasAway || moving.prsFailing > 0 || triageCount > 0;
   if (!flowReady && !hasFooter) return null;

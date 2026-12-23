@@ -26,7 +26,7 @@ export function SummaryView({ summary: given, folded = false, quietCount = false
         </span>
       ) : null}
       {summary.urgency ? (
-        <span className={`pane-signal is-${summary.urgency}`} title={summary.text}>
+        <span className={`pane-signal is-${summary.urgency}`} title={summary.title ?? summary.text}>
           <Icon name={SIGNAL[summary.urgency]} small />
           <span className="pane-signal-word">{summary.text}</span>
         </span>

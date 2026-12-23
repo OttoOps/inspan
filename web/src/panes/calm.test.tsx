@@ -8,8 +8,14 @@ import { boardState, card } from "../test/fixtures";
 import { attentionOf } from "./attention";
 import { calmSummary, isBoardVirgin } from "./calm";
 import { NeedsCalm, NeedsSingleAside } from "./Calm";
+import { InspectProvider, useInspector } from "./inspect";
 
 const NOW = Date.parse("2026-12-22T17:00:00Z");
+
+function Seen() {
+  const { current } = useInspector();
+  return <p data-testid="inspected">{current ? `${current.kind} ${current.key}` : ""}</p>;
+}
 
 function virginBoard(overrides: Partial<BoardState> = {}): BoardState {
   return boardState({
@@ -216,7 +222,7 @@ describe("NeedsCalm view states", () => {
         },
       ],
     });
-    const mkFlow = (waitKind: "flowFull" | "starts", free: number) =>
+    const mkFlow = (waitKind: "flowFull" | "starts", free: number, hold = waitKind === "starts" ? "none" : "enforced") =>
       ({
         enabled: true,
         launch: "auto",
@@ -233,7 +239,7 @@ describe("NeedsCalm view states", () => {
             createdAt: "2026-12-22T16:00:00Z",
             parent: null,
             unblockedBy: [],
-            wait: { kind: waitKind, actor: "work", hold: "enforced", next: "waiting", targets: [] },
+            wait: { kind: waitKind, actor: "work", hold, next: "a slot frees up", targets: [] },
           },
           {
             repo: "acme/ledger",
@@ -246,7 +252,7 @@ describe("NeedsCalm view states", () => {
             createdAt: "2026-12-22T16:05:00Z",
             parent: null,
             unblockedBy: [],
-            wait: { kind: waitKind, actor: "work", hold: "enforced", next: "waiting", targets: [] },
+            wait: { kind: waitKind, actor: "work", hold, next: "a slot frees up", targets: [] },
           },
           {
             repo: "acme/atlas",
@@ -259,7 +265,7 @@ describe("NeedsCalm view states", () => {
             createdAt: "2026-12-22T16:10:00Z",
             parent: null,
             unblockedBy: [],
-            wait: { kind: waitKind, actor: "work", hold: "enforced", next: "waiting", targets: [] },
+            wait: { kind: waitKind, actor: "work", hold, next: "a slot frees up", targets: [] },
           },
         ],
       }) as unknown as FlowView;
@@ -269,6 +275,8 @@ describe("NeedsCalm view states", () => {
     expect(fullSummary.flowReady?.following.map((x) => x.ref)).toEqual(["ledger#901", "atlas#900"]);
     const openSummary = calmSummary(b, mkFlow("starts", 2), attentionOf([], NOW), NOW);
     expect(openSummary.flowReady?.next.status).toMatchObject({ text: "Starts next", tone: "ready" });
+    const unconfirmed = calmSummary(b, mkFlow("starts", 2, "enforced"), attentionOf([], NOW), NOW);
+    expect(unconfirmed.flowReady?.next.status).toEqual({ text: "Waits on GitHub", tone: "hold", detail: "Waits until a slot frees up." });
 
     const { rerender } = render(
       <PaneNavContext.Provider value={reveal}>
@@ -289,7 +297,16 @@ describe("NeedsCalm view states", () => {
 
     rerender(
       <PaneNavContext.Provider value={reveal}>
-        <NeedsSingleAside summary={fullSummary} />
+        <NeedsSingleAside summary={fullSummary} offline />
+      </PaneNavContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: /Next in queue/ })).toBeNull();
+    rerender(
+      <PaneNavContext.Provider value={reveal}>
+        <InspectProvider>
+          <Seen />
+          <NeedsSingleAside summary={fullSummary} offline={false} />
+        </InspectProvider>
       </PaneNavContext.Provider>,
     );
     expect(screen.getByText("Flow limit full")).toBeInTheDocument();
@@ -297,5 +314,7 @@ describe("NeedsCalm view states", () => {
     expect(screen.getByText("Highlight blocked branches")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Next in queue/ }));
     expect(reveal).toHaveBeenCalledWith("flow");
+    await user.click(screen.getByRole("button", { name: /^Inspect atlas#900/ }));
+    expect(screen.getByTestId("inspected")).toHaveTextContent("issue acme/atlas#900");
   });
 });

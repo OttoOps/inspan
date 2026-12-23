@@ -595,6 +595,7 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
     }
     .all-clear { font-weight: 500; color: var(--fg-2); }
     .all-clear .ico { color: var(--done); }
+    @media (pointer: coarse) { .pane-body { margin-inline-end: 156px; } }
   }
 }
 

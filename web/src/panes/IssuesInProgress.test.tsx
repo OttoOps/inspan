@@ -787,7 +787,7 @@ describe("Issues in progress pane", () => {
     expect(to).toHaveFocus();
   });
 
-  it("moves focus to the group header when a live update folds the row focus is moving to", async () => {
+  it("keeps a group open when a live update lands while focus moves to one of its rows", async () => {
     const tree = [ticket(12), ticket(13)];
     const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
     const { push } = await mount({ tree, cards: [gate] });
@@ -800,8 +800,8 @@ describe("Issues in progress pane", () => {
     window.addEventListener("focusout", onOut, { once: true });
     act(() => screen.getByRole("button", { name: "Inspect widgets#13: Ticket 13" }).focus());
     document.removeEventListener("focusin", onIn, true);
-    expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
-    expect(landed[0]).toBe(head("repo:acme/widgets"));
+    expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
+    expect(landed).toEqual([screen.getByRole("button", { name: "Inspect widgets#13: Ticket 13" })]);
   });
 
   describe("latest activity", () => {
@@ -1118,6 +1118,16 @@ describe("Issues in progress pane", () => {
     const countsFor = (rows: typeof mixed) => groupCounts(issueLayout(dispatchOf(rows, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW }), "initiative", { fx: new FlowIndex(null), cards: [], tree: rows }).groups[0]!, "initiative").map((c) => c.label);
     expect(countsFor(mixed)).toEqual(["2 to fix", "1 running"]);
     expect(countsFor(mixed.slice(1))).toEqual(["1 in conflict", "1 running"]);
+    const failing = { isDraft: false, checks: "failing", mergeStateStatus: "BLOCKED", reviewDecision: null };
+    expect(
+      countsFor([
+        ticket(43, { repo: "acme/delta", issue: "acme/delta#43", label: "delta#43", status: "paused", paused: true, pr: pr(43, { verdict: "checksFailing" }) }),
+        ticket(44, { repo: "acme/delta", issue: "acme/delta#44", label: "delta#44", status: "idle", pr: pr(44, { verdict: undefined, state: "merged", readiness: failing }) }),
+      ]),
+    ).toEqual(["1 paused", "1 idle"]);
+    const chosen = new Map([["repo:acme/alpha", true]]);
+    expect([...autoOpenGroups(L.groups, 160, { chosen })]).toEqual(["repo:acme/alpha"]);
+    expect([...autoOpenGroups(L.groups, 160, { chosen: new Map([["repo:acme/gamma", false]]) })]).toEqual(["repo:acme/alpha"]);
     const forty = Array.from({ length: 40 }, (_, i) => ticket(100 + i, { repo: `acme/r${i % 8}`, issue: `acme/r${i % 8}#${100 + i}`, label: `r${i % 8}#${100 + i}`, status: i % 2 === 0 ? "running" : "idle" }));
     const d40 = dispatchOf(forty, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
     const L40 = issueLayout(d40, "initiative", { fx: new FlowIndex(null), cards: [], tree: forty });
@@ -1126,6 +1136,27 @@ describe("Issues in progress pane", () => {
     const css = readFileSync(resolve(__dirname, "issues.css"), "utf8");
     expect(css).toMatch(/\.ix-silent\[data-stalled\] \+ \.ix-age \{[^}]*color: var\(--pause\)/);
     expect(css).not.toMatch(/\.ix-hd-w\[data-stall\]/);
+  });
+
+  it("counts a broken pull request beside the ticket's main one in the same words for eyes and screen readers", async () => {
+    const clean = { isDraft: false, checks: "passing", mergeStateStatus: "BLOCKED", reviewDecision: null };
+    const tree = [
+      ticket(12, {
+        status: "running",
+        pr: pr(80, { verdict: "open" }),
+        workers: [
+          worker("w-1", { label: "widgets#12 PR 1/2", status: "running", otherPrs: [pr(81, { verdict: "checksFailing", readiness: { ...clean, checks: "failing" } })] }),
+          worker("w-2", { label: "widgets#12 PR 2/2", done: true, pr: pr(82, { verdict: "conflict", readiness: { ...clean, mergeStateStatus: "DIRTY" } }) }),
+        ],
+      }),
+      ticket(13, { status: "running" }),
+    ];
+    await mount({ tree });
+    const h = head("repo:acme/widgets");
+    expect(h.querySelector(".ix-counts")).toHaveTextContent("1 CI failing·1 running");
+    expect(h.getAttribute("aria-label")).toMatch(/^acme\/widgets, 2 tickets · 1 CI failing · 1 running, collapsed/);
+    expect(h.querySelector(".ix-hd-r")).toHaveTextContent("2 tickets · 1 CI failing · 1 running");
+    expect([...row("th-12").querySelectorAll(".ix-state .ix-pr")].map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/widgets/pull/81", "https://github.com/acme/widgets/pull/82"]);
   });
 
   it("keeps the owner's fold over automatic opening, freezes on resize while the pointer rests on a row, and formats crew and silence clearly", async () => {
@@ -1176,8 +1207,17 @@ describe("Issues in progress pane", () => {
       act(() => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
       expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
 
+      const pane = document.querySelector<HTMLElement>(".ix-pane")!;
+      const byState = screen.getByRole("button", { name: "Initiative" });
+      act(() => byState.focus());
       fireEvent.pointerLeave(list);
+      fireEvent.pointerLeave(pane);
       await act(() => vi.advanceTimersByTimeAsync(1100));
+      expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
+
+      act(() => byState.blur());
+      act(() => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
     } finally {
       vi.stubGlobal("ResizeObserver", origRO);
