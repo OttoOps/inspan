@@ -49,11 +49,11 @@
 .nc-jump-gone { grid-template-columns: 1fr; }
 .nc-jump > .ico { transform: rotate(-90deg); }
 @container decisions (max-width: 480px) {
-  .nc-jump:has(.nc-jump-about) {
-    grid-template: "about age go" auto "kind age go" auto / minmax(0, 1fr) auto 13px; row-gap: 2px;
+  .nc-jump:has(.nc-jump-about, .dc-verdict) {
+    grid-template: "about about age go" auto "kind target age go" auto / auto minmax(0, 1fr) auto 13px; gap: 2px 8px;
     & .nc-jump-about { grid-area: about; -webkit-line-clamp: 1; line-clamp: 1; }
     & .nc-jump-kind { grid-area: kind; }
-    & .nc-jump-target { grid-area: kind; margin-left: 78px; }
+    & .nc-jump-target { grid-area: target; }
     & .nc-jump-age { grid-area: age; }
     & > .ico { grid-area: go; }
   }
