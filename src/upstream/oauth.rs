@@ -9,7 +9,7 @@ use reqwest::{StatusCode, Url};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::client_http::{bearer_param, read_limited, reqwest_error};
+use super::client_http::{EXPIRED, bearer_param, read_limited, reqwest_error};
 use super::client_stdio::initialize_params;
 use super::config::is_scope;
 use super::grants::{ClientAuth, Grant, GrantClient, form_encoded, secret_forms};
@@ -38,6 +38,28 @@ pub struct Prompt {
     pub expires_in: Duration,
 }
 
+/// Why a refresh gave no new access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotRenewed {
+    /// The provider ended the grant, so its refresh token is worth nothing now.
+    Ended(String),
+    /// Only a new sign-in can help, or a change to the config.
+    Refused(String),
+    /// Nothing says the grant is bad, so a later try can work.
+    Failed(String),
+}
+
+impl NotRenewed {
+    fn map(self, f: impl FnOnce(String) -> String) -> NotRenewed {
+        match self {
+            NotRenewed::Ended(why) => NotRenewed::Ended(f(why)),
+            NotRenewed::Refused(why) => NotRenewed::Refused(f(why)),
+            NotRenewed::Failed(why) => NotRenewed::Failed(f(why)),
+        }
+    }
+}
+
+/// One upstream's side of OAuth: `run` gets a grant from the browser, and `refresh` renews one.
 pub struct SignIn<'a> {
     pub name: &'a str,
     pub server: Url,
@@ -66,6 +88,19 @@ struct Issuer {
     register: Option<Url>,
     auth_methods: Option<Vec<String>>,
     names_itself: bool,
+}
+
+struct Reply {
+    asked: Timestamp,
+    status: StatusCode,
+    body: Result<Value, String>,
+}
+
+struct Tokens {
+    access: Secret,
+    refresh: Option<Secret>,
+    expires_at: Option<String>,
+    scope: Option<String>,
 }
 
 struct Flow<'a> {
@@ -168,6 +203,19 @@ impl Http {
 impl SignIn<'_> {
     /// Runs one sign-in to its end. Every message it returns is redacted and free of control characters.
     pub async fn run(&self, announce: impl FnOnce(Prompt) + Send) -> Result<Grant, String> {
+        let flow = self.flow()?;
+        flow.run(announce).await.map_err(|e| flow.clean(&e))
+    }
+
+    /// Asks the recorded token endpoint for new access to the same resource. The new grant keeps the id of the
+    /// sign-in, and the refresh token and scope when the answer names no others. Messages are redacted as in `run`.
+    pub async fn refresh(&self, grant: &Grant) -> Result<Grant, NotRenewed> {
+        let flow = self.flow().map_err(NotRenewed::Failed)?;
+        grant.secrets().iter().for_each(|s| flow.keep(s));
+        flow.refresh(grant).await.map_err(|e| e.map(|why| flow.clean(&why)))
+    }
+
+    fn flow(&self) -> Result<Flow<'_>, String> {
         let flow = Flow { spec: self, http: Http::new()?, secrets: Mutex::new(Vec::new()) };
         for (_, value) in &self.headers {
             flow.keep(value);
@@ -175,7 +223,7 @@ impl SignIn<'_> {
         if let Some(secret) = &self.client_secret {
             flow.keep(secret);
         }
-        flow.run(announce).await.map_err(|e| flow.clean(&e))
+        Ok(flow)
     }
 }
 
@@ -524,24 +572,15 @@ impl Flow<'_> {
         format!("{what} (HTTP {}){detail}", status.as_u16())
     }
 
-    async fn exchange(
+    /// One token request, with the client's own authentication.
+    async fn ask_tokens(
         &self,
-        resource: &Resource,
-        issuer: &Issuer,
-        client: GrantClient,
-        redirect_uri: &str,
-        code: &Secret,
-        verifier: &Secret,
-    ) -> Result<Grant, String> {
-        let secret = client.secret.as_ref().or(self.spec.client_secret.as_ref());
-        let mut form = vec![
-            ("grant_type", "authorization_code"),
-            ("code", code.expose()),
-            ("redirect_uri", redirect_uri),
-            ("code_verifier", verifier.expose()),
-            ("resource", resource.id.as_str()),
-        ];
-        let mut request = self.http.request(reqwest::Method::POST, &issuer.token);
+        endpoint: &Url,
+        client: &GrantClient,
+        secret: Option<&Secret>,
+        mut form: Vec<(&str, &str)>,
+    ) -> Result<Reply, String> {
+        let mut request = self.http.request(reqwest::Method::POST, endpoint);
         match (client.auth, secret) {
             (ClientAuth::Basic, Some(secret)) => {
                 let pair = format!("{}:{}", form_encoded(&client.id), form_encoded(secret.expose()));
@@ -565,21 +604,23 @@ impl Flow<'_> {
             .await
             .map_err(|e| format!("cannot reach the token endpoint: {}", reqwest_error(e)))?;
         let status = resp.status();
-        let answer = self.body(resp, "the token endpoint's answer").await;
-        if status != StatusCode::OK {
-            return Err(self.oauth_error("the token endpoint refused the sign-in", status, answer.ok()));
-        }
-        let answer = answer?;
+        Ok(Reply { asked, status, body: self.body(resp, "the token endpoint's answer").await })
+    }
+
+    /// Reads a successful token answer. Its tokens are in the redactor before anything else sees them.
+    fn tokens(&self, answer: &Value, asked: Timestamp) -> Result<Tokens, String> {
         let token = |key: &str| answer[key].as_str().filter(|s| !s.is_empty()).map(|s| Secret::new(s.to_string()));
         let (access, refresh) = (token("access_token"), token("refresh_token"));
         for issued in [&access, &refresh].into_iter().flatten() {
             self.hide(issued);
+        }
+        for issued in [&access, &refresh].into_iter().flatten() {
             let raw = issued.expose();
             if raw.len() < MIN_ISSUED_SECRET || !raw.bytes().all(|b| b.is_ascii_graphic()) {
                 return Err("the token endpoint issued a token inspan cannot send or keep out of output".into());
             }
         }
-        let access_token = access.ok_or("the token endpoint's answer has no access_token")?;
+        let access = access.ok_or("the token endpoint's answer has no access_token")?;
         if !answer["token_type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("bearer")) {
             return Err("the token endpoint did not issue a bearer token".into());
         }
@@ -592,6 +633,32 @@ impl Flow<'_> {
             .map(|s| asked.checked_add(SignedDuration::from_secs(s)).map(|t| t.to_string()))
             .transpose()
             .map_err(|_| "the token endpoint's expiry is out of range".to_string())?;
+        let scope = answer["scope"].as_str().filter(|s| s.split(' ').all(is_scope)).map(String::from);
+        Ok(Tokens { access, refresh, expires_at, scope })
+    }
+
+    async fn exchange(
+        &self,
+        resource: &Resource,
+        issuer: &Issuer,
+        client: GrantClient,
+        redirect_uri: &str,
+        code: &Secret,
+        verifier: &Secret,
+    ) -> Result<Grant, String> {
+        let secret = client.secret.as_ref().or(self.spec.client_secret.as_ref());
+        let form = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code.expose()),
+            ("redirect_uri", redirect_uri),
+            ("code_verifier", verifier.expose()),
+            ("resource", resource.id.as_str()),
+        ];
+        let Reply { asked, status, body } = self.ask_tokens(&issuer.token, &client, secret, form).await?;
+        if status != StatusCode::OK {
+            return Err(self.oauth_error("the token endpoint refused the sign-in", status, body.ok()));
+        }
+        let tokens = self.tokens(&body?, asked)?;
         Ok(Grant {
             version: Grant::VERSION,
             id: random(12)?.expose().to_string(),
@@ -601,12 +668,71 @@ impl Flow<'_> {
             issuer: issuer.issuer.clone(),
             token_endpoint: issuer.token.to_string(),
             client,
-            scope: answer["scope"].as_str().filter(|s| s.split(' ').all(is_scope)).map(String::from),
-            access_token,
-            refresh_token: refresh,
-            expires_at,
+            scope: tokens.scope,
+            access_token: tokens.access,
+            refresh_token: tokens.refresh,
+            expires_at: tokens.expires_at,
             obtained_at: asked.to_string(),
         })
+    }
+
+    async fn refresh(&self, grant: &Grant) -> Result<Grant, NotRenewed> {
+        const FAILED: &str = "the token endpoint did not renew the sign-in";
+        let refresh = grant.refresh_token.as_ref().ok_or_else(|| NotRenewed::Refused(EXPIRED.into()))?;
+        let endpoint = self.endpoint(&grant.token_endpoint, "saved token endpoint").map_err(NotRenewed::Refused)?;
+        let client = &grant.client;
+        if !client.registered && self.spec.config.client_id.as_ref() != Some(&client.id) {
+            return Err(NotRenewed::Refused("http.oauth.client_id changed since the sign-in".into()));
+        }
+        let secret = if client.registered { client.secret.as_ref() } else { self.spec.client_secret.as_ref() };
+        if client.auth != ClientAuth::None && secret.is_none() {
+            return Err(NotRenewed::Refused("the client secret this sign-in used is gone".into()));
+        }
+        let form = vec![
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.expose()),
+            ("resource", grant.resource.as_str()),
+        ];
+        let Reply { asked, status, body } =
+            self.ask_tokens(&endpoint, client, secret, form).await.map_err(NotRenewed::Failed)?;
+        let code = body.as_ref().ok().and_then(|b| b["error"].as_str()).unwrap_or_default().to_string();
+        if status != StatusCode::OK || !code.is_empty() {
+            let why = self.oauth_error(FAILED, status, body.ok());
+            return Err(match verdict(status, &code) {
+                Verdict::Ended => NotRenewed::Ended(why),
+                Verdict::Refused => NotRenewed::Refused(why),
+                Verdict::Unclear => NotRenewed::Failed(why),
+            });
+        }
+        let tokens = self.tokens(&body.map_err(NotRenewed::Failed)?, asked).map_err(NotRenewed::Refused)?;
+        Ok(Grant {
+            scope: tokens.scope.or_else(|| grant.scope.clone()),
+            access_token: tokens.access,
+            refresh_token: tokens.refresh.or_else(|| grant.refresh_token.clone()),
+            expires_at: tokens.expires_at,
+            obtained_at: asked.to_string(),
+            ..grant.clone()
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Ended,
+    Refused,
+    Unclear,
+}
+
+/// What a failed refresh says about the grant. Only an OAuth error code is an answer about it: a proxy, a rate limit
+/// or an outage can produce any status. Some providers send their code with HTTP 200.
+fn verdict(status: StatusCode, code: &str) -> Verdict {
+    let busy = matches!(status, StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS);
+    let answered = status == StatusCode::OK || (status.is_client_error() && !busy);
+    match code {
+        _ if !answered => Verdict::Unclear,
+        "" | "server_error" | "temporarily_unavailable" | "slow_down" => Verdict::Unclear,
+        "invalid_grant" => Verdict::Ended,
+        _ => Verdict::Refused,
     }
 }
 
@@ -713,6 +839,30 @@ mod tests {
             (local, "/token", false),
         ] {
             assert_eq!(check(server, raw), ok, "{raw} for {server}");
+        }
+    }
+
+    #[test]
+    fn only_an_oauth_error_code_ends_a_grant() {
+        for (status, code, expected) in [
+            (400, "invalid_grant", Verdict::Ended),
+            (401, "invalid_grant", Verdict::Ended),
+            (200, "invalid_grant", Verdict::Ended),
+            (200, "bad_refresh_token", Verdict::Refused),
+            (401, "invalid_client", Verdict::Refused),
+            (400, "unauthorized_client", Verdict::Refused),
+            (400, "", Verdict::Unclear),
+            (403, "", Verdict::Unclear),
+            (404, "", Verdict::Unclear),
+            (302, "", Verdict::Unclear),
+            (408, "invalid_grant", Verdict::Unclear),
+            (429, "invalid_grant", Verdict::Unclear),
+            (500, "invalid_grant", Verdict::Unclear),
+            (503, "", Verdict::Unclear),
+            (400, "temporarily_unavailable", Verdict::Unclear),
+            (400, "server_error", Verdict::Unclear),
+        ] {
+            assert_eq!(verdict(StatusCode::from_u16(status).unwrap(), code), expected, "{status} {code:?}");
         }
     }
 

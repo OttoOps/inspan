@@ -807,7 +807,7 @@ fn github_error(method: &Method, path: &str, status: StatusCode, body: &Value) -
     }
 }
 
-fn private_parent(path: &Path) -> std::io::Result<&Path> {
+pub(crate) fn private_parent(path: &Path) -> std::io::Result<&Path> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if !dir.exists() {
         std::fs::create_dir_all(dir)?;

@@ -34,14 +34,32 @@ pub struct Script {
     pub issuer: Value,
     pub registration: Value,
     pub token: Value,
-    /// Whole answers by request line, such as `POST /token`. `{code}`, `{verifier}`, `{secret}` and `{basic}` in a
-    /// body become what the request sent.
+    /// Whole answers by request line, such as `POST /token`. `{code}`, `{verifier}`, `{refresh}`, `{secret}` and
+    /// `{basic}` in a body become what the request sent.
     pub canned: HashMap<&'static str, Canned>,
     pub no_challenge: bool,
     pub challenge_scope: Option<String>,
     pub decline: bool,
     pub iss: Option<String>,
     pub mcp_delay: Duration,
+    /// How long `POST /token` takes after it issued its tokens.
+    pub token_delay: Duration,
+    /// Answers 401 to this JSON-RPC method, whatever the token.
+    pub refuse_method: Option<&'static str>,
+    /// Hands out access tokens that the MCP server never accepts.
+    pub dead_tokens: bool,
+    /// Keeps a refresh token valid and leaves it out of the answer to a refresh.
+    pub no_rotation: bool,
+    /// Gives this session id at `initialize` and answers 404 to a request with any other.
+    pub session: Option<&'static str>,
+}
+
+/// What a refresh token is good for. A used one ends its whole family, as a provider that detects reuse does.
+#[derive(Clone)]
+struct Family {
+    id: usize,
+    client: String,
+    resource: String,
 }
 
 struct Pending {
@@ -56,6 +74,7 @@ struct Known {
     clients: HashMap<String, (String, Option<String>)>,
     codes: HashMap<String, Pending>,
     live: Vec<String>,
+    refresh: HashMap<String, (Family, bool)>,
     secrets: Vec<String>,
 }
 
@@ -65,6 +84,7 @@ pub struct OauthServer {
     pub auth: String,
     pub script: Mutex<Script>,
     hits: Mutex<Vec<Hit>>,
+    accepted: Mutex<Vec<String>>,
     known: Mutex<Known>,
 }
 
@@ -101,6 +121,7 @@ pub async fn start() -> Arc<OauthServer> {
         auth: format!("http://{}", auth.local_addr().unwrap()),
         script: Mutex::default(),
         hits: Mutex::default(),
+        accepted: Mutex::default(),
         known: Mutex::default(),
     });
     for (listener, is_auth) in [(mcp, false), (auth, true)] {
@@ -136,8 +157,26 @@ impl OauthServer {
         known.secrets.push(secret.into());
     }
 
+    /// Forgets every access token. Refresh tokens still work.
     pub fn revoke(&self) {
         self.known.lock().unwrap().live.clear();
+    }
+
+    /// Forgets every token, as when the user removes the app at the provider.
+    pub fn revoke_grants(&self) {
+        let mut known = self.known.lock().unwrap();
+        known.live.clear();
+        known.refresh.clear();
+    }
+
+    /// How many token requests asked for a refresh.
+    pub fn refreshes(&self) -> usize {
+        self.hits().iter().filter(|h| h.line == "POST /token" && h.body.contains("grant_type=refresh_token")).count()
+    }
+
+    /// How many times a JSON-RPC method reached the MCP server with a token it accepts.
+    pub fn accepted(&self, method: &str) -> usize {
+        self.accepted.lock().unwrap().iter().filter(|m| *m == method).count()
     }
 
     pub fn hits(&self) -> Vec<Hit> {
@@ -189,8 +228,9 @@ impl OauthServer {
         }
         match (is_auth, hit.line.as_str()) {
             (false, "POST /mcp") => {
+                let reply = self.mcp_answer(&script, &hit);
                 tokio::time::sleep(script.mcp_delay).await;
-                self.mcp_answer(&script, &hit)
+                reply
             }
             (false, "DELETE /mcp") => StatusCode::OK.into_response(),
             (false, "GET /.well-known/oauth-protected-resource/mcp") => answer(
@@ -217,7 +257,11 @@ impl OauthServer {
             ),
             (true, "POST /register") => self.register(&script, &hit),
             (true, "GET /authorize") => self.authorize(&script, &hit),
-            (true, "POST /token") => self.token(&script, &hit, &form),
+            (true, "POST /token") => {
+                let reply = self.token(&script, &hit, &form);
+                tokio::time::sleep(script.token_delay).await;
+                reply
+            }
             _ => StatusCode::NOT_FOUND.into_response(),
         }
     }
@@ -229,6 +273,7 @@ impl OauthServer {
             .body
             .replace("{code}", &sent("code"))
             .replace("{verifier}", &sent("code_verifier"))
+            .replace("{refresh}", &sent("refresh_token"))
             .replace("{secret}", &sent("client_secret"))
             .replace("{basic}", basic.trim_start_matches("Basic "));
         let mut resp = (StatusCode::from_u16(canned.status).unwrap(), body).into_response();
@@ -317,32 +362,57 @@ impl OauthServer {
         if !client.is_some_and(|(auth, expected)| auth == used && (auth == "none" || expected == secret)) {
             return answer(401, json!({"error": "invalid_client"}));
         }
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(sent("code_verifier").as_bytes()));
-        let good = known.codes.remove(&sent("code")).is_some_and(|p| {
-            p.challenge == challenge
-                && p.redirect_uri == sent("redirect_uri")
-                && p.client == id
-                && p.resource == sent("resource")
-        });
-        if !good || sent("grant_type") != "authorization_code" {
+        let family = match sent("grant_type").as_str() {
+            "authorization_code" => {
+                let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(sent("code_verifier").as_bytes()));
+                let pending = known.codes.remove(&sent("code")).filter(|p| {
+                    p.challenge == challenge
+                        && p.redirect_uri == sent("redirect_uri")
+                        && p.client == id
+                        && p.resource == sent("resource")
+                });
+                pending.map(|p| Family { id: self.hits.lock().unwrap().len(), client: p.client, resource: p.resource })
+            }
+            "refresh_token" => {
+                let used = known.refresh.get(&sent("refresh_token")).cloned();
+                if let Some((family, true)) = &used {
+                    known.refresh.retain(|_, (f, _)| f.id != family.id);
+                    known.live.clear();
+                }
+                used.filter(|(f, spent)| !spent && f.client == id && f.resource == sent("resource")).map(|(f, _)| f)
+            }
+            _ => None,
+        };
+        let Some(family) = family else {
             return answer(400, json!({"error": "invalid_grant"}));
+        };
+        let refreshing = sent("grant_type") == "refresh_token";
+        let mut honest = json!({"access_token": fresh("access"), "refresh_token": fresh("refresh"),
+            "token_type": "Bearer", "expires_in": 3600, "scope": "read write"});
+        if refreshing && script.no_rotation {
+            honest.as_object_mut().unwrap().remove("refresh_token");
+        } else if refreshing {
+            known.refresh.insert(sent("refresh_token"), (family.clone(), true));
         }
-        let reply = patched(
-            json!({"access_token": fresh("access"), "refresh_token": fresh("refresh"), "token_type": "Bearer",
-                "expires_in": 3600, "scope": "read write"}),
-            &script.token,
-        );
+        let reply = patched(honest, &script.token);
         for key in ["access_token", "refresh_token"] {
             known.secrets.extend(reply[key].as_str().map(String::from));
         }
-        known.live.extend(reply["access_token"].as_str().map(String::from));
+        if let Some(token) = reply["refresh_token"].as_str() {
+            known.refresh.insert(token.into(), (family, false));
+        }
+        if !script.dead_tokens {
+            known.live.extend(reply["access_token"].as_str().map(String::from));
+        }
         answer(200, reply)
     }
 
     fn mcp_answer(&self, script: &Script, hit: &Hit) -> Response {
         let given = hit.headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default();
         let token = given.strip_prefix("Bearer ").unwrap_or_default();
-        if !self.known.lock().unwrap().live.iter().any(|t| t == token) {
+        let method = serde_json::from_str::<Value>(&hit.body).unwrap()["method"].as_str().map(String::from);
+        let refused = script.refuse_method.is_some() && script.refuse_method == method.as_deref();
+        if refused || !self.known.lock().unwrap().live.iter().any(|t| t == token) {
             let mut resp = (StatusCode::UNAUTHORIZED, "sign in first").into_response();
             if !script.no_challenge {
                 let value = format!(
@@ -354,6 +424,11 @@ impl OauthServer {
             }
             return resp;
         }
+        let session = hit.headers.get("mcp-session-id").and_then(|v| v.to_str().ok());
+        if script.session.is_some() && method.as_deref() != Some("initialize") && session != script.session {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        self.accepted.lock().unwrap().extend(method.clone());
         let msg: Value = serde_json::from_str(&hit.body).unwrap();
         if msg.get("id").is_none() {
             return StatusCode::ACCEPTED.into_response();
@@ -374,7 +449,11 @@ impl OauthServer {
             }
             _ => text("wiped"),
         };
-        answer(200, json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}))
+        let mut resp = answer(200, json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}));
+        if let Some(id) = script.session.filter(|_| method.as_deref() == Some("initialize")) {
+            resp.headers_mut().insert("mcp-session-id", id.parse().unwrap());
+        }
+        resp
     }
 }
 

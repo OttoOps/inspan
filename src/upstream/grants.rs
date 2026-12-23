@@ -1,15 +1,24 @@
+use std::fs::{File, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 
 use super::config::read_regular_secret_file;
 use super::{Access, Secret, UpstreamConfig, UpstreamError};
-use crate::github_app::write_private;
+use crate::github_app::{private_parent, write_private};
 
 pub const GRANTS_DIR: &str = "upstream-oauth";
 const VERSION: u32 = 1;
 const MAX_GRANT_BYTES: u64 = 512 * 1024;
+const CHANGES_LOCK: &str = "changes.lock";
+const LOCK_PAUSE: Duration = Duration::from_millis(10);
+const CHANGE_WAIT: Duration = Duration::from_secs(2);
+/// Longer than one token request may take, so a waiter outlasts another process's refresh.
+const TURN_WAIT: Duration = Duration::from_secs(40);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientAuth {
@@ -118,7 +127,30 @@ impl Grant {
             Some(raw) => Some(raw.parse::<Timestamp>().map_err(|_| "the saved sign-in has a bad expiry".to_string())?),
             None => None,
         };
+        if !self.access_token.expose().bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("the saved sign-in has a token that cannot go in a header".into());
+        }
         Ok(Access { token: self.access_token.clone(), expires_at })
+    }
+}
+
+/// An exclusive lock on one file, released when dropped.
+pub struct Lock(File);
+
+impl Lock {
+    fn free(file: &File) -> std::io::Result<bool> {
+        match file.try_lock() {
+            Ok(()) => Ok(true),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+}
+
+impl Drop for Lock {
+    /// A child process that is just starting can hold a copy of the descriptor, so closing it is not enough.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
     }
 }
 
@@ -196,7 +228,7 @@ impl GrantStore {
         let path = self.path(name).ok_or(Missing::NotSignedIn)?;
         let text = match read_regular_secret_file(&path, Some(MAX_GRANT_BYTES)) {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Missing::NotSignedIn),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Err(Missing::NotSignedIn),
             Err(e) => return Err(Missing::Unreadable(e.kind().to_string())),
         };
         let grant: Grant =
@@ -207,33 +239,103 @@ impl GrantStore {
         Ok(grant)
     }
 
-    /// The grant this upstream may send to its configured server now, or why it has none.
-    pub fn usable(&self, config: &UpstreamConfig) -> Result<Grant, Missing> {
+    /// The grant saved for this upstream and its configured server, whether or not its access expired.
+    pub fn saved(&self, config: &UpstreamConfig) -> Result<Grant, Missing> {
         let grant = self.read(&config.name)?;
         let server = config.http.as_ref().and_then(|h| reqwest::Url::parse(&h.url).ok());
         if grant.upstream != config.name || Some(&grant.server) != server.map(String::from).as_ref() {
             return Err(Missing::OtherServer);
         }
-        let access = grant.access().map_err(Missing::Unreadable)?;
-        if access.expired() { Err(Missing::Expired) } else { Ok(grant) }
+        grant.access().map_err(Missing::Unreadable)?;
+        Ok(grant)
+    }
+
+    /// A saved grant that can give access now: its token has not expired, or a refresh token can replace it.
+    pub fn usable(&self, config: &UpstreamConfig) -> Result<Grant, Missing> {
+        let grant = self.saved(config)?;
+        let expired = grant.access().map_err(Missing::Unreadable)?.expired();
+        if expired && grant.refresh_token.is_none() { Err(Missing::Expired) } else { Ok(grant) }
     }
 
     pub fn secrets(&self, name: &str) -> Vec<Secret> {
         self.read(name).map(|g| g.secrets()).unwrap_or_default()
     }
 
+    fn lock_file(&self, name: &str) -> std::io::Result<File> {
+        let dir = self.dir.as_ref().ok_or(ErrorKind::NotFound)?;
+        private_parent(&dir.join(name))?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(dir.join(name))
+    }
+
+    /// Held for the moment a grant file changes, by every inspan process that shares this state directory.
+    fn change(&self) -> std::io::Result<Lock> {
+        let file = self.lock_file(CHANGES_LOCK)?;
+        let mut waited = Duration::ZERO;
+        while !Lock::free(&file)? {
+            if waited >= CHANGE_WAIT {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(LOCK_PAUSE);
+            waited += LOCK_PAUSE;
+        }
+        Ok(Lock(file))
+    }
+
+    /// Held while one process asks for new tokens, so two that share a state directory never spend the same refresh
+    /// token. It doesn't hold up a login or a logout.
+    pub async fn turn(&self, name: &str) -> Result<Lock, String> {
+        let failed = |e: std::io::Error| format!("cannot lock the saved sign-in: {}", e.kind());
+        let file = self.lock_file(&format!("grant-{name}.lock")).map_err(failed)?;
+        let deadline = Instant::now() + TURN_WAIT;
+        while !Lock::free(&file).map_err(failed)? {
+            if Instant::now() >= deadline {
+                return Err("another inspan process is still renewing the sign-in".into());
+            }
+            tokio::time::sleep(LOCK_PAUSE).await;
+        }
+        Ok(Lock(file))
+    }
+
+    fn write(&self, path: &Path, grant: &Grant) -> Result<(), String> {
+        let text = serde_json::to_vec_pretty(grant).map_err(|_| "cannot write the sign-in as JSON".to_string())?;
+        write_private(path, &text).map_err(|e| format!("cannot save the sign-in: {}", e.kind()))
+    }
+
     pub fn save(&self, grant: &Grant) -> Result<(), String> {
         let path = self.path(&grant.upstream).ok_or("this inspan has no state directory to keep a sign-in in")?;
-        let text = serde_json::to_vec_pretty(grant).map_err(|_| "cannot write the sign-in as JSON".to_string())?;
-        write_private(&path, &text).map_err(|e| format!("cannot save the sign-in: {}", e.kind()))
+        let _change = self.change().map_err(|e| format!("cannot save the sign-in: {}", e.kind()))?;
+        self.write(&path, grant)
+    }
+
+    /// Saves `new` only while `old` is still the saved grant. `false` means a login or a logout changed it.
+    pub fn replace(&self, old: &Grant, new: &Grant) -> Result<bool, String> {
+        let Some(path) = self.path(&old.upstream) else { return Ok(false) };
+        let _change = self.change().map_err(|e| format!("cannot save the sign-in: {}", e.kind()))?;
+        match self.read(&old.upstream) {
+            Ok(saved) if saved == *old => self.write(&path, new).map(|()| true),
+            Err(Missing::Unreadable(why)) => Err(format!("cannot read the saved sign-in ({why})")),
+            _ => Ok(false),
+        }
     }
 
     pub fn remove(&self, name: &str) -> Result<bool, String> {
         let Some(path) = self.path(name) else { return Ok(false) };
+        if !self.dir.as_ref().is_some_and(|d| d.exists()) {
+            return Ok(false);
+        }
+        let failed = |e: std::io::Error| format!("cannot delete the saved sign-in: {}", e.kind());
+        let _change = self.change().map_err(failed)?;
         match std::fs::remove_file(path) {
             Ok(()) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(format!("cannot delete the saved sign-in: {}", e.kind())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(failed(e)),
         }
     }
 }

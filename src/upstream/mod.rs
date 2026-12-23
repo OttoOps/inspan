@@ -247,6 +247,12 @@ pub enum UpstreamError {
     UnknownNamespace(String),
     Config(String),
     NeedsAuth(String),
+    /// The server refused this access token, or it expired before the request, so the request ran nothing. The
+    /// manager renews the access or turns this into `NeedsAuth`, and its callers never see it.
+    Refused {
+        token: Secret,
+        message: String,
+    },
 }
 
 impl UpstreamError {
@@ -259,7 +265,8 @@ impl UpstreamError {
             | UpstreamError::UnknownTool(m)
             | UpstreamError::UnknownNamespace(m)
             | UpstreamError::Config(m)
-            | UpstreamError::NeedsAuth(m) => m,
+            | UpstreamError::NeedsAuth(m)
+            | UpstreamError::Refused { message: m, .. } => m,
         }
     }
 
@@ -273,11 +280,12 @@ impl UpstreamError {
             UpstreamError::UnknownNamespace(m) => UpstreamError::UnknownNamespace(f(m)),
             UpstreamError::Config(m) => UpstreamError::Config(f(m)),
             UpstreamError::NeedsAuth(m) => UpstreamError::NeedsAuth(f(m)),
+            UpstreamError::Refused { token, message } => UpstreamError::Refused { token, message: f(message) },
         }
     }
 
     pub fn restarts_connection(&self) -> bool {
-        matches!(self, UpstreamError::Unavailable(_) | UpstreamError::NeedsAuth(_))
+        matches!(self, UpstreamError::Unavailable(_) | UpstreamError::NeedsAuth(_) | UpstreamError::Refused { .. })
     }
 
     pub fn not_implemented(what: &str) -> UpstreamError {
@@ -365,6 +373,10 @@ pub trait Upstream: Send + Sync {
     fn redact(&self, text: String) -> String {
         text
     }
+
+    /// Swaps the access token of a live connection. Requests already sent carry on. `secrets` replaces the values the
+    /// connection redacts.
+    fn renew(&self, _access: Access, _secrets: Vec<Secret>) {}
 
     fn shutdown(&self) -> BoxFut<'_, ()> {
         Box::pin(async {})

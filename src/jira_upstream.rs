@@ -366,7 +366,9 @@ impl<'a> Bridge<'a> {
                 "upstream {name}, which trackers.sites names for {site}, is not running; enable it and restart inspan"
             )),
             UpstreamError::Config(_) => barred(format!("upstream {name} can't start from its config")),
-            UpstreamError::NeedsAuth(_) => barred(format!("upstream {name} needs a login")),
+            UpstreamError::NeedsAuth(_) | UpstreamError::Refused { .. } => {
+                barred(format!("upstream {name} needs a login"))
+            }
             UpstreamError::Unavailable(_) => Held::No(Reason::Unreachable, format!("upstream {name} is unavailable")),
             UpstreamError::Timeout(_) => {
                 Held::No(Reason::Unreachable, format!("upstream {name} did not answer {tool} in time"))

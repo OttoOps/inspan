@@ -763,8 +763,9 @@ forward it to a loopback port.
   without `http.allow_insecure`, so use `https://` and references.
 - A [browser sign-in](upstreams.md#browser-sign-in) keeps its tokens out of the
   config, in an owner-only file for each upstream in the state directory. The
-  service sends an access token only to the server URL it was issued for, and
-  redacts every secret of a sign-in. `execute` and `search` can't start one.
+  service sends an access token only to the server URL it was issued for, and a
+  refresh token only to the token endpoint that issued it. It redacts every
+  secret of a sign-in. `execute` and `search` can't start one.
 - The host enforces `allow` and `deny` on every call.
 
 [Upstreams](upstreams.md#security) has the details.
