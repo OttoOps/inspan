@@ -681,7 +681,7 @@ impl Flow<'_> {
         let refresh = grant.refresh_token.as_ref().ok_or_else(|| NotRenewed::Refused(EXPIRED.into()))?;
         let endpoint = self.endpoint(&grant.token_endpoint, "saved token endpoint").map_err(NotRenewed::Refused)?;
         let client = &grant.client;
-        if !client.registered && self.spec.config.client_id.as_ref() != Some(&client.id) {
+        if self.spec.config.client_id.as_ref() != (!client.registered).then_some(&client.id) {
             return Err(NotRenewed::Refused("http.oauth.client_id changed since the sign-in".into()));
         }
         let secret = if client.registered { client.secret.as_ref() } else { self.spec.client_secret.as_ref() };

@@ -206,7 +206,9 @@ You have to sign in again, and the upstream goes to `needs_auth`, when:
   revoked Inspan's access,
 - the server answers 401 to the new access token too,
 - the server answers 403 while Inspan connects,
-- `http.oauth.client_id` or `http.url` changed since the sign-in.
+- `http.url` changed since the sign-in,
+- the access token has to be renewed and `http.oauth.client_id` changed since the
+  sign-in.
 
 If the provider can't be reached or answers with a server error, Inspan keeps the
 sign-in, and the upstream is in `backoff` until a later try works.
@@ -257,6 +259,8 @@ bring it back. Its last tool list stays in the catalog. An upstream with
 call contacts the server or the provider. A token refresh that fails for a
 temporary reason is a failure like any other, so it leads to backoff. The time a
 refresh takes, at most 30 s, comes on top of the connect or call time above. A
+second Inspan process that shares the state directory first waits up to 40 s for
+the one that is renewing the sign-in. A
 failed call is never retried, with two exceptions. When an HTTP upstream answers
 404 to an established session, the client starts a new session and sends the
 call once more, so a server that acted before answering 404 acts twice. When an

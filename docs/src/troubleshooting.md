@@ -80,8 +80,10 @@ token from that state directory, or signs in again on its own. See
   With no `retryAt`, the upstream uses a
   [browser sign-in](upstreams.md#browser-sign-in) and reconnects as soon as
   `inspan upstream login <name>` finishes. `cannot renew the sign-in` in
-  `lastError` means the provider can't be reached or has a problem of its own.
-  Inspan keeps the sign-in and tries again.
+  `lastError` means the sign-in is still good but Inspan couldn't renew it, and the
+  rest of the message says why. Usually the provider can't be reached or has
+  a problem of its own. It can also be a client secret that Inspan can't read, or a
+  state directory it can't write to. Inspan tries again.
   `disabled` means `enabled: false` in the config. A tool
   that `allow` leaves out, or `deny` names, has no catalog entry at all.
 - **The client's tool list.** Claude Code and Antigravity load MCP servers at
