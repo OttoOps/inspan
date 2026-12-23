@@ -5,8 +5,9 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
 import { PaneNavContext } from "../layout/nav";
 import { boardState, card } from "../test/fixtures";
+import { pr, ticket } from "../test/tickets";
 import { attentionOf } from "./attention";
-import { calmSummary, heldQueue, isBoardVirgin } from "./calm";
+import { calmSummary, heldQueue, heldSummary, isBoardVirgin } from "./calm";
 import { NeedsCalm, NeedsSingleAside } from "./Calm";
 import { InspectProvider, useInspector } from "./inspect";
 
@@ -77,6 +78,26 @@ describe("calm board model", () => {
     expect([now.split, now.sharedStatus]).toEqual([false, null]);
     expect(heldQueue(was, null).sharedStatus?.text).toBe("Not confirmed");
     expect(heldQueue(was, queueOf()).sharedStatus).toBeNull();
+  });
+
+  it("counts the held button's work again when some or all of it is gone", () => {
+    const at = (flow: FlowView | null, over = {}) => calmSummary(boardState({ flow: true, ...over }), flow, attentionOf([], NOW), NOW);
+    const was = at(queueOf(queuedIssue("acme/api", 1)));
+    const label = (flow: FlowView | null, over = {}) => heldSummary(was, at(flow, over), flow).nextAction?.label;
+    expect(was.nextAction?.label).toBe("1 ready in Queue");
+    expect(label(queueOf())).toBe("0 ready in Queue");
+    expect(label(null)).toBe("Open Queue");
+    const counts = { cards: 0, tickets: 0, running: 0, settled: 0, newIssues: 2, closedAsks: 0 };
+    expect(label(queueOf(queuedIssue("acme/api", 1), queuedIssue("acme/api", 2)), { counts })).toBe("2 ready in Queue");
+    const triage = at(null, { counts });
+    expect(triage.nextAction?.label).toBe("Triage 2 reports");
+    expect(heldSummary(triage, at(null), null).nextAction).toMatchObject({ kind: "triage", count: 0, label: "Triage 0 reports" });
+  });
+
+  it("counts a broken pull request a ticket holds beside its first one", () => {
+    const url = "https://github.com/acme/api/pull/8";
+    const tree = [ticket(7, { pr: pr(7, { verdict: "ready" }), otherPrs: [pr(8, { url, verdict: "checksFailing" })] })];
+    expect(calmSummary(boardState({ tree }), null, attentionOf([], NOW), NOW).moving).toMatchObject({ prsReady: 1, prsFailing: 1, broken: "api#8 CI failing" });
   });
 
   it("gives no row a line of its own when issues that shared a reason stop sharing it during a hold", () => {

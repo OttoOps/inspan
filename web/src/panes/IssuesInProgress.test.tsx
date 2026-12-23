@@ -1180,6 +1180,14 @@ describe("Issues in progress pane", () => {
     expect(row("th-12")).not.toHaveTextContent("CI failing");
   });
 
+  it("keeps an idle Standalone ticket with a broken pull request in sight", async () => {
+    await mount({ tree: [ticket(1, { repo: null }), ticket(2, { repo: null, pr: pr(81, { verdict: "checksFailing" }) })] });
+    if (head("ad_hoc").getAttribute("aria-expanded") === "false") fireEvent.click(head("ad_hoc"));
+    expect(row("th-2")).toBeVisible();
+    expect(row("th-2")).toHaveTextContent("CI failing");
+    expect(row("th-1")).not.toBeVisible();
+  });
+
   it("counts idle Standalone tickets you unfolded toward the room a group takes", () => {
     const tree = [ticket(1), ticket(2), ticket(3), ticket(12, { issue: "acme/gamma#12", label: "gamma#12", repo: "acme/gamma", status: "running" })];
     const flow = new FlowIndex(null);

@@ -301,9 +301,9 @@ function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stan
 function priorities(frame: PrGroup[] | null): PrRow[] {
   if (!frame || frame.filter((g) => g.attention).length < 2) return [];
   const rank = (r: PrRow) => r.s.kind === "blocked" || r.s.mark === "alert" ? 0 : r.s.mark === "pr-green" ? 1 : 2;
-  const rows = frame.flatMap((g) => g.rows.filter(attentive));
   const lead = new Map<string, number>();
-  for (const r of rows) lead.set(prFamily(r), Math.min(lead.get(prFamily(r)) ?? Infinity, rank(r)));
+  for (const r of frame.flatMap((g) => g.rows.filter(attentive))) lead.set(prFamily(r), Math.min(lead.get(prFamily(r)) ?? Infinity, rank(r)));
+  const rows = frame.flatMap((g) => g.rows.filter((r) => attentive(r) || (!!r.pr && lead.has(prFamily(r)))));
   return rows.sort((a, b) => lead.get(prFamily(a))! - lead.get(prFamily(b))!);
 }
 
@@ -511,7 +511,8 @@ export function PrsInProgress() {
   const prioritize = mode === "active" && !filter.on;
   const parts = sharedParts(groups.flatMap((g) => g.rows));
   const { first, rest } = byPriority(groups, prioritize ? frame.current?.groups ?? null : null);
-  const other = first.length && frame.current ? frame.current.groups.flatMap((g) => g.rows.filter((r) => !attentive(r))) : [];
+  const top = new Set(first.map(({ slot }) => idOf(slot.key)));
+  const other = first.length && frame.current ? frame.current.groups.flatMap((g) => g.rows.filter((r) => !top.has(prId(r)))) : [];
   const foldKey = (g: PrGroup) => `${mode}${filter.on ? `?${filter.sig}` : ""}:${g.id}`;
 
   const track = (e: FocusEvent<HTMLDivElement>) => {
