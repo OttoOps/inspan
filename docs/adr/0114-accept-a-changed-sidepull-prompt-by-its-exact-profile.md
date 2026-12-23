@@ -35,7 +35,8 @@ Choose option 4.
 
 - `.github/scripts/sidepull_accepted.json` holds `null` or one profile: the
   version, the commit, the digest of its `SHA256SUMS`, the SHA-256 of
-  `rust/src/compiler.rs`, and the path of the evidence in this repository.
+  `rust/src/compiler.rs`, and the path of a page under `docs/` with the
+  evidence.
 - The scan passes a changed compiler only when all four values match. Any other
   release stays held, and so does everything when the record is missing,
   malformed or names evidence that isn't there.

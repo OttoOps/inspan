@@ -20,6 +20,7 @@ from sidepull_artifacts import (
     checksums_for,
     require,
     verify,
+    worker_name,
 )
 from sidepull_releases import (
     Release,
@@ -27,6 +28,7 @@ from sidepull_releases import (
     describe,
     incomplete,
     newest,
+    package_at,
     record,
     review,
     scan,
@@ -86,6 +88,7 @@ def check_workers(pins: dict[str, Any]) -> None:
     version, binary = pins["version"], pins.get("worker_name", "unridden-worker")
     with tempfile.TemporaryDirectory() as temp:
         listed = checksums_for(Path(temp), version, pins["checksums_sha256"])
+    require(binary == worker_name(listed, version), "unexpected worker name")
     for w in pins["workers"]:
         name = f"{binary}-{version}-{w['platform']}-{w['flavor']}.tar.gz"
         require(listed.get(name) == w["sha256"], f"the proposal changed {name}")
@@ -169,6 +172,10 @@ def restore(root: Path, proposal: Path, candidate: Release, repo: Path) -> None:
     require(
         commit_for(repo, candidate.version) == candidate.commit,
         "the release tag moved after the scan",
+    )
+    require(
+        package_at(repo, candidate.commit, candidate.version) == candidate.package,
+        "the crate was renamed after the scan",
     )
     baseline = json.loads((root / PINS).read_bytes())["commit"]
     _, held = review(

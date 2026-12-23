@@ -604,6 +604,7 @@ class SidepullAcceptance(unittest.TestCase):
             "empty file": "",
             "not JSON": text[:-1],
             "not UTF-8": b"\xff",
+            "a byte order mark": b"\xef\xbb\xbf" + text.encode(),
             "a list of records": json.dumps([exact]),
             "a wildcard": '"*"',
             "true": "true",
@@ -622,6 +623,11 @@ class SidepullAcceptance(unittest.TestCase):
             "missing evidence": json.dumps({**exact, "evidence": "docs/none.md"}),
             "outside evidence": json.dumps({**exact, "evidence": str(self.file)}),
             "a parent path": json.dumps({**exact, "evidence": "../../etc/hosts"}),
+            "a detour": json.dumps({**exact, "evidence": "docs/src/../../" + EVIDENCE}),
+            "an absolute path": json.dumps({**exact, "evidence": str(ROOT / EVIDENCE)}),
+            "itself": json.dumps(
+                {**exact, "evidence": ".github/scripts/sidepull_accepted.json"}
+            ),
         }
         for field in exact:
             rest = {key: value for key, value in exact.items() if key != field}
@@ -700,6 +706,9 @@ class SidepullAcceptance(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "tag moved"):
                 updates.restore(root, proposal, moved, self.repo)
+            renamed = releases.Release(**{**asdict(release), "package": "unridden"})
+            with self.assertRaisesRegex(ValueError, "crate was renamed"):
+                updates.restore(root, proposal, renamed, self.repo)
             for blocked in (
                 releases.Release(**{**asdict(release), "blockers": ["incompatible"]}),
                 releases.Release(**{**asdict(release), "skip": "packaging"}),
@@ -737,6 +746,19 @@ class SidepullAcceptance(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "the proposal changed " + name),
                 ):
                     updates.restore(root, proposal, release, self.repo)
+        both = {
+            name.replace("sidepull", "unridden"): sha for name, sha in names.items()
+        }
+        pins = json.loads((proposal / updates.PINS).read_bytes())
+        (proposal / updates.PINS).write_text(
+            json.dumps({**pins, "worker_name": "unridden-worker"})
+        )
+        with (
+            patch.object(updates, "checksums_for", return_value={**names, **both}),
+            self.assertRaisesRegex(ValueError, "unexpected worker name"),
+        ):
+            updates.restore(root, proposal, release, self.repo)
+        (proposal / updates.PINS).write_text(json.dumps(pins))
         with patch.object(updates, "checksums_for", return_value=names) as table:
             updates.restore(root, proposal, release, self.repo)
             self.assertEqual(table.call_args.args[1:], ("0.11.1", SUMS))

@@ -116,7 +116,7 @@ impl UnriddenRunConfig {
         *self == UnriddenRunConfig::default()
     }
 
-    fn worker_threads(&self) -> usize {
+    pub fn worker_threads(&self) -> usize {
         self.threads.map_or(DEFAULT_THREADS, |n| n as usize)
     }
 

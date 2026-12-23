@@ -131,7 +131,7 @@ impl Verdict {
         let runner_up = probabilities
             .iter()
             .filter(|(option, _)| *option != choice)
-            .map(|(_, p)| if p.is_finite() { *p } else { 1.0 })
+            .map(|(_, p)| if p.is_finite() { *p } else { f64::INFINITY })
             .fold(0.0_f64, f64::max);
         Some((choice, Scores { confidence: *confidence, top, margin: top - runner_up }))
     }
@@ -514,7 +514,7 @@ mod tests {
         let unlisted = choice("d", &[("a", 0.75)]);
         assert_eq!(unlisted.choice(), Some(("d", Scores { confidence: 0.9, top: 0.0, margin: -0.75 })));
         let broken = choice("a", &[("a", 0.75), ("b", f64::NAN)]);
-        assert_eq!(broken.choice().unwrap().1.margin, -0.25, "an unreadable runner-up counts as certain");
+        assert!(!broken.choice().unwrap().1.meet(Scores { confidence: 0.0, top: 0.0, margin: -9.0 }));
         assert_eq!(Verdict::Noul { noul: 1.0 }.choice(), None);
     }
 
