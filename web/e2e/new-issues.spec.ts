@@ -503,7 +503,10 @@ for (const [action, id, x, direction, width] of [["Dismiss", "n1", 234, -1, 360]
     await expect.poll(pulses).toEqual([8, 16, [16, 64, 8]]);
     await expect(item).toHaveCount(0);
     if (expanded) await expect(page.locator(".ni-row[data-active]")).toHaveCount(0);
-    if (action === "Restore") await expect(page.locator(".ni-empty")).toContainText("Swipe actions in progress");
+    if (action === "Restore") {
+      await expect(page.locator(".ni-empty")).toContainText("Swipe actions in progress");
+      await expect(page.locator(".ni-scope")).toContainText("Showing 0 dismissed reports");
+    }
     await page.locator(".swipe-undo button").tap();
     await expect(item).toBeVisible();
     if (expanded) await expect(item).toHaveAttribute("data-active", "true");
@@ -635,6 +638,7 @@ test("a burst of swipes keeps the newest Undo in reach without overwriting earli
   const dock = page.getByRole("region", { name: "Triage actions" });
   for (let i = 1; i <= 7; i++) {
     const title = row(page, "b" + i).locator(".ni-t");
+    await title.scrollIntoViewIfNeeded();
     const y = await title.evaluate(el => {
       el.scrollIntoView({ block: "start" });
       el.closest(".ni-list")!.scrollTop -= 48;
@@ -644,6 +648,9 @@ test("a burst of swipes keeps the newest Undo in reach without overwriting earli
     await touch.move(40, y);
     await touch.up();
     await expect(dock.getByRole("button")).toHaveCount(i);
+    await expect(dock.getByRole("button", { name: "Undo Dismissing widgets#" + (10 + i) })).toBeVisible();
+    const drift = await page.locator(".ni-hd").evaluate(el => el.getBoundingClientRect().top - el.closest(".ni-list")!.getBoundingClientRect().top);
+    expect(Math.abs(drift)).toBeLessThanOrEqual(1);
   }
   const newest = dock.getByRole("button", { name: "Undo Dismissing widgets#17" });
   await expect(newest).toBeInViewport({ ratio: 1 });
@@ -729,6 +736,8 @@ test("a committed swipe reaches the server once, then a dismissed report can be 
   await expect(page.locator(".swipe-undo")).toContainText("Dismissing gizmo#7");
   expect(actions).toHaveLength(0);
   await expect.poll(() => actions.map(r => new URL(r.url()).pathname), { timeout: 10000 }).toEqual(["/api/new-issues/n3/dismiss"]);
+  await expect(page.locator(".swipe-undo")).toHaveCount(0);
+  await expect(row(page, "n3")).toHaveCount(0);
   const n3 = board.newIssues.find(i => i.id === "n3")!;
   await emit(counted({ ...board, rev: 2, newIssues: board.newIssues.filter(i => i.id !== "n3"), dismissedIssues: [...board.dismissedIssues, { ...n3, dismissed: true, disposition: "dismissed" }] }));
   const undo = page.locator(".nf-undo");

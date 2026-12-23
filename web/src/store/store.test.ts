@@ -1613,13 +1613,41 @@ describe("new issue actions", () => {
     const report = [...board.newIssues, ...board.dismissedIssues][0]!;
     const result = store.swipeIssue(report, kind);
     expect(store.getState().swipes).toMatchObject([{ key: "n3", sending: false }]);
+    expect(store.getState().swipedIssues.has("n3")).toBe(true);
     await vi.advanceTimersByTimeAsync(4999);
     expect(store.cancelSwipe("n3")).toBe(true);
+    expect(store.getState().swipedIssues.size).toBe(0);
     expect(await result).toEqual({ status: "cancelled" });
     await vi.advanceTimersByTimeAsync(6000);
     expect(api.newIssue).not.toHaveBeenCalled();
     expect(store.getState().swipes).toEqual([]);
     expect(store.getState().issueBusy).toEqual([]);
+  });
+
+  it.each(["dismiss", "restore", "launch"] as const)("keeps a swiped %s hidden only until its board update arrives", async kind => {
+    const before = kind === "restore" ? off : open;
+    const after = kind === "restore" ? open : off;
+    const board = before(1);
+    const { store, sources } = await live({}, board);
+    const result = store.swipeIssue([...board.newIssues, ...board.dismissedIssues][0]!, kind);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await result).toMatchObject({ status: "sent" });
+    expect(store.getState().swipes).toHaveLength(0);
+    expect(store.getState().swipedIssues.has("n3")).toBe(true);
+    sources.last().emit("state", before(2));
+    expect(store.getState().swipedIssues.has("n3")).toBe(true);
+    sources.last().emit("state", after(3));
+    expect(store.getState().swipedIssues.size).toBe(0);
+  });
+
+  it("puts a failed swipe back while its error stays visible", async () => {
+    const board = open(1);
+    const { store } = await live({ newIssue: vi.fn(async () => ({ ok: false, error: "No slots" })) }, board);
+    const result = store.swipeIssue(board.newIssues[0]!, "launch");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await result)?.status).toBe("failed");
+    expect(store.getState().swipes).toMatchObject([{ key: "n3", error: expect.stringContaining("No slots") }]);
+    expect(store.getState().swipedIssues.size).toBe(0);
   });
 
   it("keeps swipes independent, blocks conflicts and sends once after the configured window", async () => {
@@ -1677,6 +1705,7 @@ describe("new issue actions", () => {
     }
     await vi.advanceTimersByTimeAsync(5100);
     expect((await result)?.status).toBe(reason === "stop" ? "cancelled" : "skipped");
+    expect(store.getState().swipedIssues.size).toBe(0);
     expect(api.newIssue).not.toHaveBeenCalled();
     expect(store.getState().issueBusy).toEqual([]);
   });
@@ -1687,11 +1716,13 @@ describe("new issue actions", () => {
     const { store, sources } = await live({ newIssue }, open(1));
     const run = store.issueAction({ kind: "dismiss", id: "n3" });
     expect(newIssue).toHaveBeenCalledWith("n3", "dismiss");
+    expect(store.getState().swipedIssues.size).toBe(0);
     expect(store.getState().issueBusy).toEqual(["dismiss:n3"]);
     await store.issueAction({ kind: "dismiss", id: "n3" });
     expect(newIssue).toHaveBeenCalledTimes(1);
     done({ ok: true });
     await run;
+    expect(store.getState().swipedIssues.size).toBe(0);
     expect(store.getState().issueBusy).toEqual(["dismiss:n3"]);
     sources.last().emit("state", open(2));
     expect(store.getState().issueBusy).toEqual(["dismiss:n3"]);

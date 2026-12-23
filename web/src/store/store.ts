@@ -143,6 +143,7 @@ export interface BoardStoreState {
   readonly clarify: readonly CardClarify[];
   readonly notices: readonly Notice[];
   readonly issueBusy: readonly string[];
+  readonly swipedIssues: ReadonlySet<string>;
   readonly swipes: readonly (UndoEntry | { key: string; error: string })[];
   readonly liveNewIssues: readonly string[];
   readonly snoozeBusy: readonly string[];
@@ -190,6 +191,7 @@ export function initialState(): BoardStoreState {
     clarify: [],
     notices: [],
     issueBusy: [],
+    swipedIssues: new Set(),
     swipes: [],
     liveNewIssues: [],
     snoozeBusy: [],
@@ -478,7 +480,16 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
 
   const swipes = new UndoQueue({ windowMs: () => Math.max(5, state.board?.service.undoSecs || DEFAULT_UNDO_SECS) * 1000 });
   const swipeErrors = new Map<string, string>();
-  const showSwipes = () => set({ swipes: [...swipes.entries(), ...Array.from(swipeErrors, ([key, error]) => ({ key, error }))] });
+  const landing = new Map<string, { timer: ReturnType<typeof setTimeout>; landed: (b: BoardState) => boolean; swipe?: string }>();
+  function swipedIssues() {
+    const ids = new Set(swipes.entries().map(entry => entry.key));
+    for (const { swipe } of landing.values()) if (swipe !== undefined) ids.add(swipe);
+    return ids;
+  }
+  const showSwipes = () => set({
+    swipes: [...swipes.entries(), ...Array.from(swipeErrors, ([key, error]) => ({ key, error }))],
+    swipedIssues: swipedIssues(),
+  });
   swipes.subscribe(showSwipes);
 
   function clearSwipes() {
@@ -487,7 +498,6 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     showSwipes();
   }
 
-  const landing = new Map<string, { timer: ReturnType<typeof setTimeout>; landed: (b: BoardState) => boolean }>();
   let knownNewIssues: Set<string> | null = null;
   const liveNewSet = new Set<string>();
 
@@ -509,11 +519,12 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
   function unbusy(keys: readonly string[]): Partial<BoardStoreState> {
+    if (!keys.length) return {};
     for (const k of keys) {
       clearTimeout(landing.get(k)?.timer);
       landing.delete(k);
     }
-    return { issueBusy: state.issueBusy.filter((k) => !keys.includes(k)) };
+    return { issueBusy: state.issueBusy.filter((k) => !keys.includes(k)), swipedIssues: swipedIssues() };
   }
 
   function landedIn(board: BoardState): string[] {
@@ -1139,7 +1150,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       throw error;
     }
     if (!running || (state.board && landed(state.board))) return set(unbusy([key]));
-    landing.set(key, { timer: setTimeout(() => set(unbusy([key])), ISSUE_LAND_MS), landed });
+    landing.set(key, {
+      timer: setTimeout(() => set(unbusy([key])), ISSUE_LAND_MS),
+      landed,
+      swipe: swipes.has(a.id) ? a.id : undefined,
+    });
   }
 
   const signalOf = (signal?: AbortSignal) => (signal ? { signal } : undefined);
