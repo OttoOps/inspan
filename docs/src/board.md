@@ -4082,7 +4082,7 @@ inspector stays where it was.
   (or using `ArrowLeft`/`ArrowRight`, `Home`/`End`) opens that stage's
   history; pressing the current stop returns to live work. Build and Review
   show how long they took, or have run so far, only while the board's feed
-  still reaches back to the ticket's first `PR N worker launched` note. Build
+  still reaches back to the ticket's `PR 1 worker launched` note. Build
   runs from that note to the first review or CI report. Past stages show a
   neutral filled dot. A green tick means every open pull request is approved
   with passing checks, or every pull request merged. When a condition clears
@@ -4107,8 +4107,8 @@ inspector stays where it was.
 - **Flow standing, links and settings.** A graph issue with no ticket shows a
   flow ribbon (`Blocked`, `Ready queue`, `Launch`), live progress cards for
   each open blocker (stage, pull requests and latest note), and what happens
-  next. For a ready issue that is the same wait reason Queue shows, with the
-  slots in use and how many ready issues are ahead. For any issue or ticket in the graph, **Links &
+  next. For a ready issue that is the same wait reason Queue shows, with its
+  place in line and the slots in use when a cap is full. For any issue or ticket in the graph, **Links &
   impact** unifies `Unlocks` (direct and further downstream counts) with
   `Blocked by`, `Parent`, `Sub-issues`, `PR stack`, `Stacked`, `File conflict`,
   `Trace on Graph` and collapsed **Suggested links (N)**. Destructive link
