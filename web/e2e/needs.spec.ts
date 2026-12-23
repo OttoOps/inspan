@@ -1294,6 +1294,27 @@ test.describe("container reflow", () => {
     await check();
   });
 
+  test("keeps Up next and the card tools visible beside a long PR status and target", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await pinFonts(page);
+    const cards = gateCards(9);
+    cards[5]!.text = "Merge https://github.com/acme/release-automation/pull/85?";
+    const item = { ...processException(), id: "c6", token: "tok-6" };
+    await serveCards(page, cards.map(c => c.id === item.id ? item : c));
+    const next = pane(page, "needs").getByRole("group", { name: "Up next" });
+    const jump = next.getByRole("button", { name: /Go to Merge PR acme\/release-automation#85/ });
+    await expect(jump.getByText("PR state not known", { exact: true })).toBeVisible();
+    await expect(jump.getByText("PR acme/release-automation#85", { exact: true })).toBeVisible();
+    await expect(next).toBeInViewport({ ratio: 1 });
+    const heights = await next.locator("button[data-jump-card]").evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
+    expect(heights).toHaveLength(4);
+    expect(new Set(heights).size).toBe(1);
+    const tools = card(page, "c0").locator(".nc-quick");
+    await expect(tools).toBeInViewport({ ratio: 1 });
+    const row = (await tools.boundingBox())!;
+    expect((await next.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
+  });
+
   test("keeps Up next in view when only Snoozed needs scrolling", async ({ page }) => {
     await page.setViewportSize({ width: 1660, height: 700 });
     await pinFonts(page);

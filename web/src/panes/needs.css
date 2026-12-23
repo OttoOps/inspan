@@ -77,17 +77,21 @@
   .nc-inline-next .nc-next { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .nc-next-head { grid-area: 1 / 1; justify-self: start; min-height: 0; padding: 0 6px; }
   .nc-next .nc-btn.nc-all { grid-area: 1 / 1; }
-  .nc-jump, .nc-jump-gone { grid-column: auto; display: flex; gap: 6px; flex: 1 1 215px; min-width: 0; width: auto; min-height: 38px; border: none; background: var(--surface-2); border-radius: var(--r-md); }
+  .nc-jump, .nc-jump-gone { grid-column: auto; display: flex; align-self: stretch; gap: 6px; flex: 1 1 215px; min-width: 0; width: auto; min-height: 38px; border: none; background: var(--surface-2); border-radius: var(--r-md); }
   .nc-jump-kind { flex: none; gap: 4px; }
   .nc-jump > .ico { margin-left: auto; }
   .nc-jump-age { display: none; }
   .nc-jump-target { min-width: 0; }
-  .nc-jump:has(.nc-jump-about) {
+  .nc-jump:has(.nc-jump-about, .dc-verdict) {
     display: grid; grid-template: "kind target go" auto "about about go" auto / auto minmax(0, 1fr) 13px; gap: 0 6px; align-content: center; padding-block: 3px;
     & .nc-jump-kind { grid-area: kind; }
     & .nc-jump-target { grid-area: target; color: var(--fg); font-weight: 600; }
     & .nc-jump-about { grid-area: about; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: 12.5px; line-height: 16px; font-weight: 500; }
     & > .ico { grid-area: go; }
+  }
+  .nc-jump:has(.dc-verdict) {
+    grid-template: "kind go" auto "target go" auto "about go" auto / minmax(0, 1fr) 13px;
+    & .dc-verdict { white-space: normal; }
   }
 }
 @container inbox (min-width: 1048px) {
