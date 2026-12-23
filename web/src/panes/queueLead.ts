@@ -234,6 +234,7 @@ export function lastRead(held: Lead, now: Lead, cards: readonly PlacedCard[]): L
   const card = held.card !== null && cards.some((c) => c.id === held.card) ? held.card : null;
   const read = { slots: now.slots, fresh: now.fresh, stale: now.stale };
   if ((held.kind === "empty" || held.kind === "runs") && now.stale !== null) return { ...held, ...read, card, kind: "error", line: now.kind === "error" ? now.line : QUEUE_UNCONFIRMED };
+  if (held.kind === "error" && now.kind !== "error") return now;
   if (held.kind !== "next") return held.stale === null && now.stale !== null ? { ...held, ...read, card } : held;
   const same = now.stale === null && now.kind === "next" && now.next !== null && held.next !== null && issueId(now.next) === issueId(held.next);
   if (same) return { ...held, ...read, line: now.line, card: now.card };

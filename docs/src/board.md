@@ -1538,7 +1538,9 @@ then `i`, `s` or `r` groups Issues in progress by Initiative, State or Repo, `j`
 and `k` move between cards and rows, and `?` lists the rest. The list has a
 switch that turns them off. In Issues in progress, PRs in progress and Triage,
 `j` and `k` also stop on each group header. In Triage, `x` on a focused row
-toggles its selection checkbox. In Issues in progress and
+toggles its selection checkbox, and `e` dismisses or restores the focused
+report, also in the lists Triage shows once nothing is left to sort, whose
+rows have no checkbox. In Issues in progress and
 PRs in progress, Enter or Space on a header folds or opens its group. `j` and
 `k` also move through the flow queue's rows. Enter or Space on a focused card
 or row, a flow queue row included, opens it in [the inspector](#the-inspector),
@@ -4461,12 +4463,14 @@ need a second look, and the groups below each carry their count:
 
 | Group | Reports in it |
 |---|---|
-| Needs a second look | An open Needs you card asks about it, the ticket, worker or pull request that covers it needs you, is blocked or failed, its issue closed while work on it is still open, or GitHub no longer finds the issue or shows another one at its address |
+| Needs a second look | An open Needs you card asks about it, a ticket, worker or pull request that covers it needs you, is blocked or failed, its issue closed while work on it is still open, or GitHub no longer finds the issue or shows another one at its address |
 | Covered on the board | A pull request, worker, ticket, flow run or the Flow queue holds it, with that work's own state |
 | Dismissed here | Dismissed on this board, with Restore |
 | Closed on GitHub | Closed there, latest first. "Seen closed" marks a report whose close GitHub gave no time for. A merged pull request that covered it shows as "PR #N merged", and the heading counts those reports |
 
 Needs a second look comes first, in amber, and is left out when it is empty.
+When several pull requests or workers cover a report, the row, its menu and
+the inspector lead to the one that needs the look.
 A group of more than 11 shows its first 10 behind a "Show N earlier" button,
 except Needs a second look, which always shows every report. A closed report
 carries a neutral mark, since inspan does not know who closed the issue or

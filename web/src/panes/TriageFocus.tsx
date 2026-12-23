@@ -11,7 +11,7 @@ import { clock, stamp } from "../shell/time";
 import { useInspector } from "./inspect";
 import { Glyph, Mark } from "./Mark";
 import { age, safeUrl } from "./needs";
-import { actKey, coversOf, newLabels, refOf, rowWhy, statusOf } from "./newIssues";
+import { actKey, coversOf, newLabels, refOf, rowWhy, statusOf, type NewLabels } from "./newIssues";
 import { ThreadLink } from "./NeedsYou";
 import { CoverBadge, RouteAct, STALE_SAID, type RouteShape } from "./NewIssues";
 import type { ReportKind } from "./sense";
@@ -37,6 +37,7 @@ export interface UndoEntry {
 
 export interface TriageFocusProps {
   item: NewIssueView;
+  labels: NewLabels;
   index: number;
   total: number;
   rows: readonly NewIssueView[];
@@ -133,6 +134,7 @@ export function UndoBar({ undo, keyed, onUndo, onClose }: { undo: UndoEntry; key
 
 export function TriageFocus({
   item: i,
+  labels: L,
   index,
   total,
   rows,
@@ -166,7 +168,6 @@ export function TriageFocus({
   const stale = changed || left !== null;
   const atEnd = index >= (left === null ? total - 1 : total);
   const keysOn = useShortcutsOn();
-  const L = newLabels(i);
   const st = statusOf(i);
   const covers = coversOf(i);
   const why = rowWhy(i);

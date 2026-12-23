@@ -1111,14 +1111,19 @@ test("a phone opens a sorted report from anywhere on its row, and nothing runs o
             reason: "pr",
             route: { kind: "pr", label: "PR #123456", url: `https://github.com/${repo}/pull/123456`, thread: null, link: null, id: null },
           }),
+          issue("n7", repo, 12346, {
+            disposition: "routed",
+            reason: "ticket",
+            route: { kind: "ticket", label: `${repo}#12340`, url: null, thread: null, link: null, id: null },
+          }),
         ],
       }),
     ),
   );
-  await page.setViewportSize({ width: 320, height: 700 });
+  await page.setViewportSize({ width: 320, height: 900 });
   await page.goto("#issues");
   const p = pane(page, "newIssues");
-  await expect(p.locator(".st-row")).toHaveCount(3);
+  await expect(p.locator(".st-row")).toHaveCount(4);
   expect(await missedTaps(p)).toEqual([]);
   const wide = await p.locator(".st-row, .st-row *").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > innerWidth).map((el) => el.className));
   expect(wide).toEqual([]);

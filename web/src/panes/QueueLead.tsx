@@ -22,7 +22,7 @@ import { PRESS_ONLY, useSteady } from "./steady";
 import { useRevealRouting, useRoutingShown } from "./routingReveal";
 import "./queue.css";
 import { land } from "./land";
-import { useQueueFold } from "./queueFold";
+import { FOLDED_LINE, useQueueFold } from "./queueFold";
 import { QueueMap } from "./QueueMap";
 
 const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
@@ -117,10 +117,13 @@ export function QueueLead() {
 
   useLayoutEffect(() => {
     const was = held.current;
-    if (!was || was.isConnected) return;
+    const bar = was?.closest(".ql-answer") ? box.current?.closest(".stack")?.querySelector(".fq-pane[data-folded-empty]") : null;
+    if (!was || (was.isConnected && !bar)) return;
     held.current = null;
     const now = document.activeElement;
-    if (!now || now === document.body) box.current?.focus({ preventScroll: true });
+    if (now && now !== document.body && now !== was) return;
+    const same = was.dataset.act === "routing" ? bar?.querySelector<HTMLElement>(".fq-folded-routing") : null;
+    (same ?? box.current)?.focus({ preventScroll: true });
   });
 
   const onFocus = (e: FocusEvent<HTMLElement>) => {
@@ -297,8 +300,9 @@ export function QueueLead() {
       data-kind={lead.kind}
       data-read={read.kind}
       data-refreshing={read.refreshing ? "" : undefined}
-      aria-labelledby="ql-h"
-      aria-describedby="ql-line"
+      aria-label={fold.folded ? "Flow slots" : undefined}
+      aria-labelledby={fold.folded ? undefined : "ql-h"}
+      aria-describedby={fold.folded ? FOLDED_LINE : "ql-line"}
       aria-busy={loading || undefined}
       tabIndex={-1}
       onFocus={onFocus}

@@ -7,7 +7,7 @@ import type { TriageRoute } from "../api/generated/TriageRoute";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { card, newIssue } from "../test/fixtures";
 import { pr, ticket, worker } from "../test/tickets";
-import { sortedReports, sortedRoute, type SortedInput } from "./sortedTriage";
+import { labelsOn, mergedAgain, sortedReports, type SortedInput } from "./sortedTriage";
 import type { Ticket, TreeWorker } from "./tickets";
 
 const github = (over: Partial<ReportGithub> = {}): ReportGithub => ({ ...newIssue("x").github, state: "open", ...over });
@@ -76,9 +76,45 @@ describe("where a report went", () => {
 
   it("leads to live work past a merged pull request, and never repeats the merged one", () => {
     const merged = cover({ kind: "merged", pr: { url: "https://github.com/acme/widgets/pull/88", number: 88, state: "merged" } });
-    expect(sortedRoute(closed({ coveredBy: [merged] }))).toBeNull();
-    expect(sortedRoute(closed({ coveredBy: [merged, cover()] }))).toMatchObject({ kind: "ticket", thread: "th-20" });
-    expect(sortedRoute(routed({ kind: "card", label: "widgets#21", thread: null, id: "c1" }, { coveredBy: [merged] }))).toMatchObject({ kind: "card", id: "c1" });
+    expect(mergedAgain(only(closed({ coveredBy: [merged] })))).toBe(true);
+    const beside = only(closed({ coveredBy: [merged, cover()] }));
+    expect(beside.route).toMatchObject({ kind: "ticket", thread: "th-20" });
+    expect(mergedAgain(beside)).toBe(false);
+    expect(only(routed({ kind: "card", label: "widgets#21", thread: null, id: "c1" }, { coveredBy: [merged] })).route).toMatchObject({ kind: "card", id: "c1" });
+  });
+
+  it("flags a failing pull request behind a healthy one and leads to it", () => {
+    const url = (n: number) => `https://github.com/acme/widgets/pull/${n}`;
+    const change = (n: number) => cover({ kind: "pr", ticket: "", ticketThread: "", worker: "", thread: `t-${n}`, pr: { url: url(n), number: n, state: "open" } });
+    const i = routed({ kind: "pr", label: "PR #90", url: url(90), thread: "t-90" }, { coveredBy: [change(90), change(91)] });
+    const loose = [pr(90, { verdict: "ready" }), pr(91, { verdict: "checksFailing" })] as unknown as JsonValue[];
+    expect(only(i, [], [], loose)).toMatchObject({ place: "look", word: "PR failing CI", route: { href: url(91), word: "View PR #91" } });
+    expect(labelsOn(i, board({ loose }))).toMatchObject({ primary: "route", route: { href: url(91) } });
+    expect(only(i, [], [], [pr(90, { verdict: "ready" }), pr(91, { verdict: "review" })] as unknown as JsonValue[])).toMatchObject({ place: "covered", word: "PR ready", route: { href: url(90) } });
+  });
+
+  it("flags the covering worker that failed, not another worker on the same ticket", () => {
+    const workers = [worker("w-20", { status: "running" }), worker("w-21", { status: "failed" })];
+    const tickets = [ticket(20, { status: "running", workers }) as unknown as Ticket];
+    expect(only(routed({}, { coveredBy: [cover()] }), tickets)).toMatchObject({ place: "covered", word: "Worker running" });
+    expect(only(routed({}, { coveredBy: [cover(), cover({ thread: "w-21" })] }), tickets)).toMatchObject({ place: "look", word: "Worker failed", route: { thread: "th-20", worker: "w-21" } });
+  });
+
+  it("keeps a worker's failure when the ticket's own status is unknown", () => {
+    const parent = routed({ kind: "ticket", label: "widgets#20", thread: "th-20" });
+    expect(only(parent, tree({ status: "failed" }, { status: "unknown" }))).toMatchObject({ place: "look", word: "Ticket failed" });
+    expect(only(parent, tree({ status: "running" }, { status: "unknown" }))).toMatchObject({ place: "covered", word: "Parent ticket" });
+  });
+
+  it("does not date a close with the one before a reopen", () => {
+    const history = [
+      { state: "closed" as const, seenAt: "2026-12-01T09:10:00Z" },
+      { state: "open" as const, seenAt: "2026-12-02T09:00:00Z" },
+      { state: "closed" as const, seenAt: "2026-12-03T09:00:00Z" },
+    ];
+    const again = (closedAt: string) => only(closed({ github: github({ state: "closed", closedAt, history }) }));
+    expect(again("2026-12-01T09:00:00Z")).toMatchObject({ word: "Seen closed", at: "2026-12-03T09:00:00Z", exact: false });
+    expect(again("2026-12-03T08:50:00Z")).toMatchObject({ word: "Closed", at: "2026-12-03T08:50:00Z", exact: true });
   });
 
   it("tells a close GitHub dated from one it only saw, and drops a date it cannot read", () => {
@@ -94,7 +130,9 @@ describe("where a report went", () => {
     expect(only(lost("identity"))).toMatchObject({ place: "look", word: "Issue changed" });
     expect(only(lost("failed"))).toMatchObject({ place: "closed" });
     expect(sortedReports(board({ open: [lost("failed")] })).unread).toBe(1);
-    expect(sortedRoute(routed({}, { github: github({ stale: { since: "2026-12-01T09:00:00Z", last: "2026-12-01T10:00:00Z", reason: "identity" } }) }))).toBeNull();
+    const swapped = routed({}, { github: github({ stale: { since: "2026-12-01T09:00:00Z", last: "2026-12-01T10:00:00Z", reason: "identity" } }) });
+    expect(only(swapped).route).toBeNull();
+    expect(labelsOn(swapped, board({}))).toMatchObject({ route: null, primary: "review" });
   });
 
   it("orders closed and dismissed reports by when that happened, and leaves out reports still to triage", () => {

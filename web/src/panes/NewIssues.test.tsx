@@ -733,6 +733,53 @@ describe("Triage pane", () => {
       expect(within(report("n2")).queryByText("Live")).toBeNull();
     });
 
+    it("counts only the arrivals that Show will bring into view", async () => {
+      const { emit } = await mount(sortedOnly());
+      fireEvent.pointerEnter(paneRoot());
+      const late = routedTo("n30", 30, { label: "PR #91", url: "https://github.com/acme/widgets/pull/91", thread: "w-30" }, "PR #91 is open.");
+      const fresh = newIssue("n31", "acme/widgets", 31, { title: "Fresh report", github: ghOpen("acme/widgets", 31) });
+      await emit(sortedOnly({ newIssues: [...sortedOnly().newIssues, late, fresh] }));
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 live arrival in Triage" }));
+      expect(shown()).toEqual(["n31"]);
+    });
+
+    it("unfolds a long group when the arrival you asked for is behind its fold", async () => {
+      const covered = Array.from({ length: 11 }, (_, k) => routedTo(`p${k}`, 200 + k, { label: `PR #${200 + k}`, url: `https://github.com/acme/widgets/pull/${200 + k}`, thread: `w-${k}` }, "Open."));
+      const { emit } = await mount(handled({ newIssues: covered }));
+      fireEvent.pointerEnter(paneRoot());
+      const queued = { ...routedTo("q1", 300, { kind: "queue", label: "Flow queue", url: null }, "Queued."), reason: "queued" as const };
+      await emit(handled({ newIssues: [...covered, queued] }));
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 live arrival in Triage" }));
+      expect(report("q1").querySelector(".st-title")).toHaveFocus();
+      expect(document.querySelectorAll('.st-place[data-place="covered"] .st-row')).toHaveLength(12);
+    });
+
+    it("dismisses, restores and undoes a sorted report from the keyboard", async () => {
+      const { user, api } = await mount(sortedOnly(), async () => ({ ok: true }));
+      act(() => report("n2").querySelector<HTMLElement>(".st-title")!.focus());
+      await user.keyboard("e");
+      await settle();
+      expect(api.newIssue).toHaveBeenLastCalledWith("n2", "dismiss");
+      await user.keyboard("u");
+      await settle();
+      expect(api.newIssue).toHaveBeenLastCalledWith("n2", "restore");
+      act(() => report("n4").querySelector<HTMLElement>(".st-title")!.focus());
+      await user.keyboard("e");
+      expect(api.newIssue).toHaveBeenLastCalledWith("n4", "restore");
+    });
+
+    it("leads to the same pull request from the row, its menu and the Closed list", async () => {
+      const live = { ...mergedCover, kind: "pr" as const, thread: "t-90", pr: { url: "https://github.com/acme/widgets/pull/90", number: 90, state: "open" } };
+      const { user } = await mount(sortedOnly({ newIssues: sortedOnly().newIssues.map((i) => (i.id === "n11" ? { ...i, coveredBy: [mergedCover, live] } : i)) }));
+      const to = "https://github.com/acme/widgets/pull/90";
+      expect(within(report("n11")).getByRole("link", { name: /^View PR #90 for/ })).toHaveAttribute("href", to);
+      fireEvent.contextMenu(report("n11").querySelector(".st-state")!, { clientX: 40, clientY: 50 });
+      expect(screen.getByRole("menuitem", { name: /^View PR #90 for/ })).toHaveAttribute("href", to);
+      await user.keyboard("{Escape}");
+      await user.click(seg(/^Closed/));
+      expect(within(row("n11")).getByRole("link", { name: /^View PR #90 for/ })).toHaveAttribute("href", to);
+    });
+
     it("opens the row menu on a sorted report", async () => {
       await mount(sortedOnly());
       fireEvent.contextMenu(report("n2").querySelector(".st-state")!, { clientX: 40, clientY: 50 });
@@ -752,6 +799,8 @@ describe("Triage pane", () => {
       const lost = { since: "2026-12-01T10:00:00Z", last: "2026-12-01T10:20:00Z", reason: "identity" as const };
       await emit(sortedOnly({ newIssues: sortedOnly().newIssues.map((i) => (i.id === "n2" ? { ...i, github: { ...i.github, stale: lost } } : i)) }));
       expect(within(report("n2")).getByRole("link", { name: /^View PR #90 for widgets#22 on GitHub\. It changed/ })).not.toHaveAttribute("href");
+      fireEvent.contextMenu(report("n2").querySelector(".st-state")!, { clientX: 40, clientY: 50 });
+      expect(screen.queryByRole("menuitem", { name: /PR #90/ })).toBeNull();
     });
 
     it.each([null, "Newest"])("keeps a held route from sending you somewhere it no longer goes (grouped by %s)", async (by) => {
