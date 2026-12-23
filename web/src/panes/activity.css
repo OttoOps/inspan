@@ -78,7 +78,8 @@
 .hl-wait { stroke: currentColor; stroke-width: 3; opacity: .2; }
 .hl-wait[data-lit] { opacity: .75; }
 .hl-began { fill: currentColor; font: 600 10px/1 var(--sans); }
-.hl-hit { fill: transparent; }
+.hl-track svg { pointer-events: none; }
+.hl-hit { fill: transparent; pointer-events: all; }
 .hl-many { fill: currentColor; font: 700 9px/1 var(--mono); }
 .hl-mark { cursor: pointer; transition: opacity var(--spring-tint); }
 .hl-mark[data-dim] { opacity: .22; }

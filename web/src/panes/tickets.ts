@@ -109,6 +109,8 @@ export interface Ticket extends TreeWorker {
   plan?: PlanBrief | null;
 }
 
+export const prsOf = (t: Ticket): TreePr[] => [t, ...(t.workers ?? [])].flatMap((w) => [w.pr, ...(w.otherPrs ?? [])]).filter((p): p is TreePr => !!p);
+
 export interface PlanBrief {
   id: string;
   at?: string | null;

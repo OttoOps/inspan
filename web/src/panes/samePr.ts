@@ -19,10 +19,12 @@ export function prAtRef(ref: string): PrAt {
   return { host, repo: parts.join("/"), n: ref.slice(cut + 1), gitlab: ref[cut] === "!" ? true : host ? host !== "github.com" : null };
 }
 
+const full = (p: PrAt) => (p.host ? `${p.host}/${p.repo}` : p.repo);
+
 const bare = (long: string, short: string) => !short || (!short.includes("/") && long.endsWith(`/${short}`));
 
 export function samePr(a: PrAt, b: PrAt): boolean {
   if (a.n !== b.n || (a.host && b.host && a.host !== b.host)) return false;
   if (a.gitlab !== null && b.gitlab !== null && a.gitlab !== b.gitlab) return false;
-  return a.repo === b.repo || bare(a.repo, b.repo) || bare(b.repo, a.repo);
+  return a.repo === b.repo || full(a) === full(b) || bare(a.repo, b.repo) || bare(b.repo, a.repo);
 }

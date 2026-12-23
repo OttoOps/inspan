@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { boardState, card } from "../test/fixtures";
@@ -15,7 +16,7 @@ const LABEL: Record<LaneKind, string> = { fail: "Broken", done: "Merged", need: 
 const ask = (n: number, mins = n): LaneItem => {
   const c: PlacedCard = card({ id: `c${n}`, ticket: `th-${n}`, kind: "gate", at: minsAgo(mins) });
   const at = Date.parse(minsAgo(mins));
-  return { id: `card:c${n}`, at, from: at, began: "question", ticket: `th-${n}`, row: null, title: `Ask ${n}`, ref: `widgets#${n}`, href: null, said: `question, ${mins}m ago`, card: c, pr: null };
+  return { id: `card:c${n}`, at, from: at, began: "question", ticket: `th-${n}`, row: null, title: `Ask ${n}`, ref: `widgets#${n}`, href: null, said: `question, ${mins}m ago`, card: c, pr: null, note: null };
 };
 
 function storyOf(lanes: Lanes): ActivityStoryModel {
@@ -64,6 +65,59 @@ describe("hour lanes", () => {
     fireEvent.pointerLeave(document.querySelector(".hl-list")!);
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(names()).toEqual(["Ask 3", "Ask 2"]);
+  });
+
+  const listed = (lane: string) => within(screen.getByRole("list", { name: lane })).getAllByRole("listitem");
+  const merge = (over: Partial<LaneItem>): LaneItem => ({ ...ask(3), id: "note:1", title: "Add retry", ref: "widgets#99", from: null, card: null, ...over });
+
+  it("keeps the link of a held merge when its note starts to mean another forge", async () => {
+    const hub = merge({ href: "https://github.com/acme/widgets/pull/99", pr: { host: "github.com", repo: "acme/widgets", n: "99", gitlab: false } });
+    const lab = merge({ href: "https://gitlab.acme.example/acme/widgets/-/merge_requests/99", pr: { host: "gitlab.acme.example", repo: "acme/widgets", n: "99", gitlab: true } });
+    let show = (_: LaneItem) => {};
+    function Told() {
+      const [it, set] = useState(hub);
+      show = set;
+      return ui({ done: [it] });
+    }
+    await mountPane(<Told />, boardState());
+    fireEvent.click(screen.getByRole("button", { name: "Merged, 1" }));
+    const link = screen.getByRole("link", { name: "Open widgets#99" });
+    act(() => link.focus());
+    act(() => show(lab));
+    expect(link).toHaveFocus();
+    expect(link).toHaveAttribute("href", hub.href);
+    expect(listed("Merged")[0]).not.toHaveAttribute("data-gone");
+    expect(screen.getByText("1 more since you opened this")).toBeInTheDocument();
+  });
+
+  it("keeps Show row under focus and turns it off once the row has left the feed", async () => {
+    const onRow = vi.fn();
+    const pr = { host: "", repo: "acme/widgets", n: "99", gitlab: null };
+    const view = render(ui({ done: [merge({ row: "f1", pr })] }, { onRow }));
+    fireEvent.click(screen.getByRole("button", { name: "Merged, 1" }));
+    await act(async () => {});
+    const show = screen.getByRole("button", { name: "Show the row for widgets#99" });
+    act(() => show.focus());
+    view.rerender(ui({ done: [merge({ id: "merge:1", row: null, pr })] }, { onRow }));
+    expect(show).toHaveFocus();
+    expect(show).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(show);
+    expect(onRow).not.toHaveBeenCalled();
+    view.rerender(ui({ done: [merge({ id: "merge:1", row: "f1", pr })] }, { onRow }));
+    fireEvent.click(show);
+    expect(onRow).toHaveBeenCalledWith("f1");
+  });
+
+  it("does not say a ticket is no longer broken when only its question was answered", async () => {
+    const stuck: LaneItem = { ...ask(1), id: "ticket:th-1", from: null, card: null, said: "failed, last update 1m ago" };
+    const { update } = mount({ fail: [ask(1), ask(2)] });
+    fireEvent.click(screen.getByRole("button", { name: "Broken, 2" }));
+    await act(async () => {});
+    fireEvent.pointerEnter(document.querySelector(".hl-list")!);
+    update({ fail: [stuck] });
+    expect(listed("Broken").map((li) => li.querySelector(".hl-list-m")!.lastElementChild!.textContent)).toEqual(["still broken", "no longer broken"]);
+    expect(screen.getByRole("button", { name: "Answer widgets#1" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByText(/more since you opened this/)).toBeNull();
   });
 
   it("holds which lanes are drawn while the pane is in use and names a late one in words", () => {
@@ -121,6 +175,10 @@ describe("hour lanes", () => {
     const { update } = mount({ need: [ask(1)] });
     update({}, look);
     expect(document.querySelectorAll(".hl-mark")).toHaveLength(3);
+    const line = Number(document.querySelector(".hl-track .hl-visit")!.getAttribute("x1"));
+    const [, before, after] = [...document.querySelectorAll(".hl-mark .hl-shape")].map((s) => Number(s.getAttribute("points")!.split(",")[0]));
+    expect(line - before!).toBeCloseTo(3.5);
+    expect(after! - line).toBeCloseTo(3.5);
     expect(screen.getByRole("button", { name: "Waiting, 3, 1 new" })).toBeInTheDocument();
   });
 

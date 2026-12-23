@@ -363,6 +363,20 @@ test.describe("the last hour in lanes", () => {
     await expect(page.locator('[data-card="merge"]')).toBeFocused();
   });
 
+  test("gives the middle of every mark in a crowd to that mark", async ({ page }) => {
+    await openHour(page, { history: hour(Array.from({ length: 12 }, (_, i) => moved("merge", 100 + i, 20 - i / 2))) });
+    const marks = lane(page, "Merged, 12").locator(".hl-mark");
+    expect(await marks.count()).toBeGreaterThan(2);
+    await marks.first().scrollIntoViewIfNeeded();
+    const own = await marks.evaluateAll((all) =>
+      all.map((mark) => {
+        const b = mark.querySelector(".hl-shape")!.getBoundingClientRect();
+        return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest(".hl-mark") === mark;
+      }),
+    );
+    expect(own).toEqual(own.map(() => true));
+  });
+
   test("names a mark on hover and from the arrow keys without moving the page", async ({ page, isMobile }) => {
     test.skip(isMobile, "a phone opens the lane's list instead");
     await openHour(page);

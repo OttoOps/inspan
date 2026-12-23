@@ -5,6 +5,7 @@ const BRANCH_LAUNCH = /^Launched .+? on branch\b/;
 const POOL_LAUNCH = /^.+? launched on \S+(?: \(|$)/;
 const PUSH = /(\S+ branch \S+) at /;
 const PUSHED = /^(?:GitHub push confirmed|The branch already pointed)\b/;
+const UNSENT = /^GitHub push (?:in progress|stopped before sending)\b/;
 const ROUTINE = [/^GitHub push (?:in progress|confirmed)\b/, BRANCH_LAUNCH, POOL_LAUNCH];
 
 export const isRoutine = (f: FeedEntry): boolean => f.label === "board" && !f.ticket && ROUTINE.some((r) => r.test(f.head ?? ""));
@@ -43,6 +44,6 @@ export function routineText(rows: readonly FeedEntry[]): string {
 
 export const pushOf = (f: FeedEntry): string | null => (f.label === "board" && !f.ticket ? (PUSH.exec(f.head ?? "")?.[1] ?? null) : null);
 
-export const pushGoing = (f: FeedEntry): boolean => !!pushOf(f) && /^GitHub push in progress\b/.test(f.head ?? "");
+export const pushUnsent = (f: FeedEntry): boolean => !!pushOf(f) && UNSENT.test(f.head ?? "");
 
 export const pushLanded = (f: FeedEntry): boolean => !!pushOf(f) && PUSHED.test(f.head ?? "");

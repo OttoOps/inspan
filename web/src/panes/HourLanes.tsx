@@ -32,6 +32,7 @@ const TICKS = [
 ] as const;
 
 const OPEN: Partial<Record<LaneKind, string>> = { fail: "still broken", need: "still waiting" };
+const NEAR_LINE = TOUCHING / 2;
 const GONE: Record<LaneKind, string> = { fail: "no longer broken", need: "no longer waiting", done: "older now", start: "older now" };
 
 interface Spot {
@@ -42,8 +43,10 @@ interface Spot {
 function spotsOf(items: readonly LaneItem[], xOf: (at: number) => number, visit: number | null): Spot[] {
   const out: Spot[] = [];
   const seen = (it: LaneItem) => visit !== null && it.at <= visit;
+  const line = visit === null ? 0 : xOf(visit);
   for (const it of [...items].sort((a, b) => a.at - b.at)) {
-    const x = xOf(it.at);
+    const at = xOf(it.at);
+    const x = visit === null ? at : seen(it) ? Math.min(at, line - NEAR_LINE) : Math.max(at, line + NEAR_LINE);
     const last = out[out.length - 1];
     if (last && x - last.x < TOUCHING && seen(last.items[0]!) === seen(it)) last.items.push(it);
     else out.push({ x, items: [it] });
@@ -112,19 +115,24 @@ function LaneList({ lane, onRow, onAsk }: ListProps) {
   const inUse = useInUse(() => box.current);
   const held = useRef(lane.items);
   if (!inUse) held.current = lane.items;
-  const liveOf = (was: LaneItem) => {
+  const stillIn = (was: LaneItem, it: LaneItem) => lane.kind === "fail" && was.ticket !== null && it.ticket === was.ticket;
+  const liveOf = (was: LaneItem): LaneItem | undefined => {
     const exact = lane.items.find((it) => it.id === was.id);
     const same = exact ? [exact] : lane.items.filter((it) => sameItem(it, was));
-    return same.length === 1 ? same[0] : undefined;
+    if (same.length !== 1) return undefined;
+    return sameItem(same[0]!, was) ? { ...same[0]!, href: was.href ?? same[0]!.href, row: same[0]!.row ?? was.row } : was;
   };
-  const now = held.current.map((was) => ({ was, it: liveOf(was) }));
+  const now = held.current.map((was) => {
+    const it = liveOf(was);
+    return { it: it ?? was, gone: !it, rowless: !!it && !lane.items.some((x) => sameItem(x, was) && x.row), said: it ? it.said : lane.items.some((x) => stillIn(was, x)) ? OPEN.fail : GONE[lane.kind], key: was.id };
+  });
   const shown = now.slice(0, all ? undefined : LISTED);
   const rest = held.current.length - shown.length;
-  const late = lane.items.filter((it) => !now.some((h) => h.it === it)).length;
+  const late = lane.items.filter((it) => !held.current.some((was) => sameItem(it, was) || stillIn(was, it))).length;
   return (
     <div ref={box} className="hl-list" data-kind={lane.kind} {...exit}>
       <ul aria-label={lane.label}>
-        {shown.map(({ was, it: found }) => ({ key: was.id, it: found ?? was, gone: !found })).map(({ key, it, gone }) => (
+        {shown.map(({ key, it, gone, rowless, said }) => (
           <li key={key} data-gone={gone ? "" : undefined}>
             <span className="hl-list-t">
               {!it.title && it.href ? (
@@ -145,14 +153,14 @@ function LaneList({ lane, onRow, onAsk }: ListProps) {
                   <span className="hl-list-r">{it.ref}</span>
                 )
               ) : null}
-              <span>{gone ? GONE[lane.kind] : it.said}</span>
+              <span>{said}</span>
             </span>
             {it.card ? (
               <button type="button" className="hl-go" aria-label={`Answer ${it.ref || it.title}`} aria-disabled={gone || undefined} onClick={(e) => (gone ? undefined : onAsk(it.card!, e.currentTarget))}>
                 Answer
               </button>
             ) : it.row ? (
-              <button type="button" className="hl-go" aria-label={`Show the row for ${it.ref || it.title}`} onClick={() => onRow(it.row!)}>
+              <button type="button" className="hl-go" aria-label={`Show the row for ${it.ref || it.title}`} aria-disabled={rowless || undefined} onClick={() => (rowless ? undefined : onRow(it.row!))}>
                 Show row
               </button>
             ) : null}

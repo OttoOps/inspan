@@ -6,14 +6,14 @@ import { cardThread } from "../api/board";
 import type { FeedEntry, FeedGroup } from "./activity";
 import { activityLabel, eventLine, eventVerb, feedHead, feedKey, movedNote } from "./activity";
 import { askTone } from "./AskLink";
-import { feedTime, isFresh, pushGoing, pushLanded, pushOf, type Since } from "./digest";
+import { feedTime, isFresh, pushLanded, pushOf, pushUnsent, type Since } from "./digest";
 import { lanesOf, type HourLane } from "./lanes";
 import type { MarkState } from "./Mark";
 import type { Links, Movement } from "./movement";
 import { age } from "./needs";
 import { loosePrs, prTrouble } from "./prs";
 import { refIndex, ticketRef } from "./refs";
-import { hasFailed, type Ticket } from "./tickets";
+import { hasFailed, prsOf, type Ticket } from "./tickets";
 import { titlesOf } from "./titles";
 
 export const HOUR_MS = 3_600_000;
@@ -92,7 +92,7 @@ export function redNotes(feed: readonly FeedEntry[], tickets: readonly Ticket[])
   return [...feed]
     .sort((a, b) => feedTime(b) - feedTime(a))
     .filter((f) => {
-      if (pushGoing(f)) return false;
+      if (pushUnsent(f)) return false;
       const alone = !f.ticket && f.label === "board" && !movedNote(f);
       const about = f.ticket ?? ticketForFeed(f, tickets)?.thread ?? (alone ? (pushOf(f) ?? feedKey(f)) : `${f.repo ?? ""} ${f.ticketLabel ?? f.label ?? ""}`);
       if (newer.has(about)) return false;
@@ -256,7 +256,7 @@ export function buildActivityStory(opts: {
     const tone = req && askTone(req) === "fail" ? "fail" : mark ? markToTone(mk) : entryTone(latest);
     const fresh = isFresh(g, since);
     if (fresh && thread) freshTickets.add(thread);
-    else if (fresh) freshLoose.add(g.key);
+    else for (const f of g.rows) if (feedTime(f) > since.from) freshLoose.add(feedKey(f));
 
     const steps: StoryStep[] = g.rows.map((r, idx) => ({
       key: feedKey(r),
@@ -301,14 +301,13 @@ export function buildActivityStory(opts: {
   const edge = since.at ?? windowStart;
   const past = lanes.flatMap((l) => (l.kind === "done" || l.kind === "start" ? l.items : l.items.filter((it) => (it.from ?? it.at) > edge)));
   for (const it of past) if (it.ticket) freshTickets.add(it.ticket);
-    else freshLoose.add(it.row ?? it.id);
+    else freshLoose.add(it.note ?? it.id);
   const changed = freshTickets.size || freshLoose.size;
   const settled = ix?.settled ?? new Set<Ticket>();
-  const open = tickets.filter((t) => !t.done && !settled.has(t));
-  const live = tickets.filter((t) => !settled.has(t)).flatMap((t) => [t.pr, ...(t.otherPrs ?? []), ...(t.workers ?? []).map((w) => w.pr)]);
+  const unsettled = tickets.filter((t) => !settled.has(t));
   const unsure =
-    [...live, ...loosePrs(board?.loosePrs)].some(prTrouble) ||
-    open.some((t) => [t, ...(t.workers ?? []).filter((w) => !w.done)].some((x) => x.statusStale) || entryTone({ head: t.latest?.head } as FeedEntry) === "fail");
+    [...unsettled.flatMap(prsOf), ...loosePrs(board?.loosePrs)].some(prTrouble) ||
+    unsettled.some((t) => [t, ...(t.workers ?? [])].some((x) => !t.done && !x.done && x.statusStale) || entryTone({ head: t.latest?.head } as FeedEntry) === "fail");
 
   const newestFeed = feedTime(groups[0]?.rows[0]);
   const newestEvent = events.reduce((m, e) => Math.max(m, Date.parse(e.observedAt) || 0), 0);

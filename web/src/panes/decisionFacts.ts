@@ -5,7 +5,7 @@ import { changeNum } from "../forge";
 import type { MarkState } from "./Mark";
 import { type FlowIndex, isFail, isMergeGate, refKey, ticketOf, tileKind } from "./needs";
 import { livePr, PR_KIND, prIdentity, prVerdict, type LivePr } from "./prs";
-import { ticketsOf, type Ticket, type TreePr } from "./tickets";
+import { prsOf, ticketsOf, type Ticket } from "./tickets";
 
 export type Sign = "pass" | "fail" | "run" | "unknown" | "plain";
 
@@ -43,8 +43,6 @@ const MERGE_WORD: Readonly<Record<string, string>> = {
 
 const NO_CHECKS: Verdict = { mark: "unknown", word: "No checks reported", ready: false };
 const NOT_KNOWN: Verdict = { mark: "unknown", word: "PR state not known", ready: false };
-
-const prsOf = (t: Ticket): TreePr[] => [t, ...(t.workers ?? [])].flatMap((w) => [w.pr, ...(w.otherPrs ?? [])]).filter((p): p is TreePr => !!p);
 
 export function treePr(url: string | null, tree: readonly JsonValue[]): LivePr | null {
   if (!url) return null;
