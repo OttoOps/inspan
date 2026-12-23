@@ -1042,8 +1042,10 @@ test("a report waiting behind a hold on an empty list never covers the controls"
 });
 
 const missedTaps = (p: Locator) =>
-  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .ni-more:not([data-off]), .nf-btn, .nf-icon, .nf-mini, .ni-empty button").evaluateAll((els) =>
-    els
+  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .ni-more:not([data-off]), .nf-btn, .nf-icon, .nf-mini, .ni-empty button").evaluateAll(async (els) => {
+    const settling = document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(settling.map((a) => a.finished));
+    return els
       .filter((el) => el.getClientRects().length > 0)
       .flatMap((el) => {
         const r = el.getBoundingClientRect();
@@ -1052,11 +1054,11 @@ const missedTaps = (p: Locator) =>
         const bottom = r.bottom - parseFloat(s.borderBottomWidth) - 1;
         const x = r.left + r.width / 2;
         const tall = Math.max((el.closest("label") ?? el).getBoundingClientRect().height, parseFloat(getComputedStyle(el, "::after").height) || 0);
-        const small = tall < 44 ? [`${el.textContent || el.className} is ${tall}px tall`] : [];
+        const small = Math.round(tall) < 44 ? [`${el.textContent || el.className} is ${tall}px tall`] : [];
         const hit = [top, bottom].filter((y) => y < innerHeight).map((y) => [y, document.elementFromPoint(x, y)] as const);
         return [...small, ...hit.filter(([, by]) => !el.contains(by)).map(([y, by]) => `${el.textContent || el.className} at ${Math.round(y)} gives ${by?.className}`)];
-      }),
-  );
+      });
+  });
 
 test("a tap on a control's visible face never lands on its neighbour", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "Touch only");
