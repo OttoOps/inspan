@@ -70,6 +70,9 @@ struct Record {
     sidepull: String,
     commit: String,
     recorded: String,
+    /// Sidepull before 0.10.0 puts this date in Glimmer's prompt, so it can move a score. It isn't in [`Setup`]
+    /// because two releases are rarely recorded with the same one.
+    date: String,
     setup: Setup,
     answers: BTreeMap<String, Vec<Sample>>,
 }
@@ -270,6 +273,7 @@ fn activity_sample(decision: &Decision) -> Sample {
 }
 
 async fn record(wf: &Wf, commit: &str, cases: &Examples, passes: usize) -> Record {
+    let date = local_date();
     let manager = wf.unridden().unwrap();
     let (worker, installed) = (manager.worker(), manager.installed().unwrap());
     let mut answers = BTreeMap::<String, Vec<Sample>>::new();
@@ -294,10 +298,12 @@ async fn record(wf: &Wf, commit: &str, cases: &Examples, passes: usize) -> Recor
             keep("activity-prepared", e, activity_sample(&decision));
         }
     }
+    assert_eq!(date, local_date(), "the date changed during the recording, so record again");
     Record {
         sidepull: installed.version,
         commit: commit.into(),
         recorded: jiff::Timestamp::now().to_string(),
+        date,
         setup: Setup {
             examples: digest_of(cases),
             questions: digest_of(&questions()),
@@ -313,6 +319,18 @@ async fn record(wf: &Wf, commit: &str, cases: &Examples, passes: usize) -> Recor
     }
 }
 
+/// The local date the C library gives a worker started now.
+fn local_date() -> String {
+    let now = libc::time_t::from(jiff::Timestamp::now().as_second());
+    // SAFETY: every field of `tm` is valid when zeroed, and localtime_r writes only to this local variable.
+    let day = unsafe {
+        let mut day: libc::tm = std::mem::zeroed();
+        assert!(!libc::localtime_r(&now, &mut day).is_null());
+        day
+    };
+    format!("{:04}-{:02}-{:02}", day.tm_year + 1900, day.tm_mon + 1, day.tm_mday)
+}
+
 fn read(path: &str) -> Record {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
@@ -326,6 +344,10 @@ fn env(name: &str) -> String {
 #[ignore = "installs and runs a real model: docs/src/unridden-checks.md says how"]
 async fn record_the_pinned_release() {
     let (root, out) = (PathBuf::from(env("INSPAN_DECISIONS_ROOT")), env("INSPAN_DECISIONS_OUT"));
+    assert!(
+        std::env::var_os("TZ").is_none(),
+        "unset TZ: the worker doesn't get it, so the recorded date could be wrong"
+    );
     let ours = root.join("decision-check");
     std::fs::create_dir_all(&root).unwrap();
     let empty = std::fs::read_dir(&root).unwrap().next().is_none();
@@ -336,6 +358,7 @@ async fn record_the_pinned_release() {
         device: env("INSPAN_DECISIONS_DEVICE"),
         launcher: vec!["/bin/sh".into(), "-c".into(), LAUNCHER.into(), env!("CARGO_BIN_EXE_inspan").into()],
         timeout_secs: PATIENCE.as_secs(),
+        threads: std::env::var("INSPAN_DECISIONS_THREADS").ok().map(|n| n.parse().unwrap()),
         ..UnriddenRunConfig::default()
     };
     let keys = tempfile::tempdir().unwrap();
@@ -357,7 +380,7 @@ async fn record_the_pinned_release() {
     let record = record(&h.app.wf, &commit, &examples(), 2).await;
     manager.shutdown_worker().await;
     std::fs::write(&out, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
-    println!("Sidepull {} on {}: {out}", record.sidepull, record.setup.device);
+    println!("Sidepull {} on {}, dated {}: {out}", record.sidepull, record.setup.device, record.date);
 }
 
 #[test]
@@ -365,7 +388,7 @@ async fn record_the_pinned_release() {
 fn compare_two_recorded_releases() {
     let (old, new) = (read(&env("INSPAN_DECISIONS_BASELINE")), read(&env("INSPAN_DECISIONS_CANDIDATE")));
     let report = compare(&examples(), &old, &new).unwrap();
-    println!("Sidepull {} to {}\n{report}", old.sidepull, new.sidepull);
+    println!("Sidepull {} dated {} to {} dated {}\n{report}", old.sidepull, old.date, new.sidepull, new.date);
     assert!(report.failures.is_empty(), "{} examples got worse", report.failures.len());
 }
 
@@ -542,6 +565,7 @@ fn written() -> (Examples, Record) {
         sidepull: "0.6.1".into(),
         commit: "c".into(),
         recorded: "2026-12-23T00:00:00Z".into(),
+        date: "2026-12-23".into(),
         setup: Setup {
             examples: digest_of(&cases),
             questions: digest_of(&questions()),

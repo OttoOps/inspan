@@ -34,10 +34,15 @@ INSPAN_DECISIONS_DEVICE=cpu INSPAN_DECISIONS_OUT=/path/to/0.6.1.json \
 
 The folder must be new or left by an earlier recording. Reuse it for the second
 release to keep the downloaded model. `INSPAN_DECISIONS_DEVICE` takes the same
-values as [`decisions.unridden.device`](config.md#installing-sidepull).
+values as [`decisions.unridden.device`](config.md#installing-sidepull). Set
+`INSPAN_DECISIONS_THREADS` to use another CPU thread count than the default of
+2, and use the same count for both releases.
 
 Each record holds every example's decision, confidence, top probability, margin
-and probabilities from two passes, with the release, model, weights and device.
+and probabilities from two passes, with the release, date, model, weights and
+device. Sidepull before 0.10.0 puts the local date in Glimmer's prompt, so the
+same old release can score an example differently on another day. A recording
+that runs past midnight fails.
 
 ### Compare them
 
@@ -54,8 +59,8 @@ The comparison fails when the candidate does either of these:
   mustn't, and the pinned release did better.
 - It makes a wrong decision that the pinned release didn't.
 
-It also refuses two records with different examples, questions, limits, models
-or devices. The report lists allowed changes, examples within 0.1 of a limit
+It also refuses two records with different examples, questions, limits, models,
+devices or thread counts. The report lists allowed changes, examples within 0.1 of a limit
 and the largest change in any probability. Read those too, since a passing
 release can still have moved closer to a limit.
 
