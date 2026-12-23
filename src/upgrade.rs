@@ -2337,7 +2337,7 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         return Ok(());
     }
     let handoff = if local && want < current && !pair::can_stage(&new).await? {
-        pair::clear_for_downgrade(&o.state_dir)?;
+        pair::clear_for_downgrade(&o.state_dir).await?;
         println!(
             "inspan {want} is too old to prepare Local before the switch. If Local does not start on it, \
              choose Repair runtime in Settings. Your models stay in place."

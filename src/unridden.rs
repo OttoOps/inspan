@@ -1693,12 +1693,10 @@ impl Manager {
     /// worker lease, which no running worker anywhere then holds; a runtime an install replaces under a running
     /// worker is retired when that worker stops instead.
     fn sweep(&self, rec: &Record) {
-        let keep = rec.runtime.as_ref().map(|r| r.dir.clone());
         let current = self.current().map(|j| j.view().id);
         let free = self.worker_lease().ok().flatten();
-        for name in managed(&self.root.join(RUNTIME), runtime_name).unwrap_or_default() {
-            let unused = Some(&name) != keep.as_ref() && !self.retained_for_update(&name);
-            if free.is_some() && unused && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
+        for name in self.unused_runtimes(rec) {
+            if free.is_some() && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
                 let _ = std::fs::remove_dir_all(self.runtime_dir(&name));
             }
         }
@@ -1707,6 +1705,53 @@ impl Manager {
                 let _ = std::fs::remove_dir_all(self.root.join(STAGING).join(name));
             }
         }
+    }
+
+    fn unused_runtimes(&self, rec: &Record) -> Vec<String> {
+        let mut names = managed(&self.root.join(RUNTIME), runtime_name).unwrap_or_default();
+        names.retain(|name| {
+            rec.runtime.as_ref().is_none_or(|rt| rt.dir != *name)
+                && !self.retained_for_update(name)
+                && !self.runtime.runs_in(&self.runtime_dir(name))
+        });
+        names
+    }
+
+    /// Deletes the runtimes an ended update or a killed install left behind. While another service's worker holds
+    /// the lease or an install holds the folder it deletes nothing, and the next worker stop or service start tries
+    /// again.
+    pub(crate) async fn clear_unused_runtimes(&self) {
+        let unused = match self.unused_now().await {
+            Ok(names) => names,
+            Err(e) => return tracing::warn!("could not look for unused Sidepull runtimes: {e:#}"),
+        };
+        for name in unused {
+            match tokio::fs::remove_dir_all(self.runtime_dir(&name)).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::warn!("could not delete the unused Sidepull runtime {name}: {e}");
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The runtimes nothing uses, checked under the folder lock and the worker lease. A record or an update only
+    /// ever names a runtime it already named or one just built, so these stay unused once the locks are released.
+    async fn unused_now(&self) -> Result<Vec<String>> {
+        let _ops = self.runtime.hold().await;
+        let unused = || -> Result<Vec<String>> {
+            let rec = self.load_record()?;
+            Ok(if rec.runtime.is_some() { self.unused_runtimes(&rec) } else { Vec::new() })
+        };
+        if unused()?.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(_folder) = self.try_lock().await? else { return Ok(Vec::new()) };
+        let lease = match self.runtime.lease() {
+            Some(lease) => Some(lease),
+            None => self.take_worker_lease().await?,
+        };
+        if lease.is_some() { unused() } else { Ok(Vec::new()) }
     }
 
     async fn run(&self, job: &Job, mut plan: Plan) -> Result<Option<String>, Stop> {
@@ -2278,8 +2323,8 @@ impl Manager {
     }
 
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
-    /// one on the new runtime. While another service's worker holds the lease, the old runtime stays, and the next
-    /// removal of Unridden deletes it.
+    /// one on the new runtime. While another service's worker holds the lease, the old runtime stays for
+    /// [`Manager::clear_unused_runtimes`].
     async fn retire_runtime(&self, dir: &str) {
         let _ops = self.runtime.hold().await;
         let path = self.runtime_dir(dir);

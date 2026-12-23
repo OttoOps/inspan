@@ -138,7 +138,8 @@ impl Manager {
     pub(super) fn retained_for_update(&self, dir: &str) -> bool {
         Pair::read(&self.root).map_or(true, |pending| {
             pending.is_some_and(|pair| {
-                pair.replacement.dir == dir || pair.original.runtime.as_ref().is_some_and(|old| old.dir == dir)
+                (pair.phase != Phase::Failed && pair.replacement.dir == dir)
+                    || pair.original.runtime.as_ref().is_some_and(|old| old.dir == dir)
             })
         })
     }
@@ -192,26 +193,35 @@ impl Manager {
         }
         ensure!(original == checked && !plan.fetch_model, "the selected model changed during staging");
         let replacement = self.stage_runtime(&plan, &original).await?;
-        if let Some(why) = self.worker_mismatch(&self.runtime_dir(&replacement.dir), &replacement.worker).await? {
-            bail!(why);
+        let staged = async {
+            if let Some(why) = self.worker_mismatch(&self.runtime_dir(&replacement.dir), &replacement.worker).await? {
+                bail!(why);
+            }
+            self.check_install(&plan, &original, &cfg.device, cfg.effective_server())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            ensure!(self.load_record()? == original, "Local changed while preparing the update");
+            let pair = Pair {
+                id: crate::board::random_id(),
+                armed: false,
+                binary: hash(&std::env::current_exe()?).await?,
+                target: env!("CARGO_PKG_VERSION").into(),
+                previous,
+                previous_hash,
+                original: original.clone(),
+                replacement: replacement.clone(),
+                settings: settings(&cfg)?,
+                health_timeout_secs: cfg.startup_timeout_secs + cfg.timeout_secs + HEALTH_MARGIN_SECS,
+                active,
+                phase: Phase::Prepared,
+            };
+            pair.save(&self.root)
         }
-        self.check_install(&plan, &original, &cfg.device, cfg.effective_server()).await.map_err(anyhow::Error::msg)?;
-        ensure!(self.load_record()? == original, "Local changed while preparing the update");
-        let pair = Pair {
-            id: crate::board::random_id(),
-            armed: false,
-            binary: hash(&std::env::current_exe()?).await?,
-            target: env!("CARGO_PKG_VERSION").into(),
-            previous,
-            previous_hash,
-            original,
-            replacement,
-            settings: settings(&cfg)?,
-            health_timeout_secs: cfg.startup_timeout_secs + cfg.timeout_secs + HEALTH_MARGIN_SECS,
-            active,
-            phase: Phase::Prepared,
-        };
-        pair.save(&self.root)
+        .await;
+        if staged.is_err() && self.unused_runtimes(&original).contains(&replacement.dir) {
+            let _ = tokio::fs::remove_dir_all(self.runtime_dir(&replacement.dir)).await;
+        }
+        staged
     }
 
     async fn activate_pair(&self, pair: &mut Pair) -> Result<()> {
@@ -372,6 +382,7 @@ impl Manager {
         if let Err(e) = self.recover_pair().await {
             tracing::error!("could not reconcile the Sidepull update: {e:#}");
         }
+        self.clear_unused_runtimes().await;
     }
 
     async fn finish_pair(self: &Arc<Self>, ok: bool) -> Result<()> {
@@ -408,11 +419,12 @@ pub(crate) fn installed(state: &Path) -> Result<bool> {
     Ok(manager.load_record()?.active.is_some())
 }
 
-pub(crate) fn clear_for_downgrade(state: &Path) -> Result<()> {
+pub(crate) async fn clear_for_downgrade(state: &Path) -> Result<()> {
     let dir = state.join(FOLDER);
     if no_pending_check(&dir)? {
         std::fs::remove_file(dir.join(PAIR)).context("dropping a finished Local update")?;
     }
+    Manager::new(dir).clear_unused_runtimes().await;
     Ok(())
 }
 
@@ -469,6 +481,7 @@ impl crate::wf::Wf {
         use crate::auto_update::MayRestart;
         let updater = self.updater().context("no updater")?;
         ensure!(crate::upgrade::update_lock_held(&updater.state_dir)?, "no running update");
+        self.watch_update();
         if self.automatic_update_called_off() {
             self.drain.release();
             return Ok(MayRestart::Cancel);
@@ -496,7 +509,6 @@ impl crate::wf::Wf {
         if !self.drain.hold_if_quiet() {
             return Ok(MayRestart::Wait);
         }
-        self.watch_update();
         pair.active = m.owns_ready_worker();
         pair.armed = true;
         pair.save(&m.root)?;

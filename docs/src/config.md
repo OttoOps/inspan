@@ -2181,7 +2181,8 @@ than these figures, and inspan doesn't check it on a Mac.
   worker and the version required by Inspan. With a model selected, the
   updater stages the matching runtime, keeps compatible weights and
   checks a local decision before retiring the previous pair. A stopped
-  worker is checked on its next requested start. If an older updater left
+  worker is checked on its next requested start. When the update ends,
+  Inspan deletes the runtime it no longer uses. If an older updater left
   Local unavailable, use **Repair runtime** in Settings.
 - **Downgrades.** To return to an Inspan release that uses Sidepull 0.5.0,
   first select an installed Gemma model. Remove `preparedActivity` and `server`
@@ -2326,8 +2327,9 @@ reply check that arrives while the worker is still starting fails with
   lock until every process in the worker's group has exited; if inspan dies
   first, only the worker's own process holds it. While it is held, a
   second inspan service on the same folder starts no worker, its removals
-  answer `busy`, and no install deletes an old runtime, so nothing deletes
-  files a worker uses.
+  answer `busy`, and no install or update deletes an old runtime, so nothing
+  deletes files a worker uses. Inspan tries again when it next stops its
+  worker or starts.
 - **Memory.** On Linux the worker runs in inspan's service cgroup and shares
   its memory limit. The CPU worker keeps the weights in memory, so inspan
   refuses to start it on the CPU when the model file plus 1 GiB is over the

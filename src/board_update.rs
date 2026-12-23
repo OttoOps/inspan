@@ -696,6 +696,9 @@ impl Wf {
                         tracing::error!("could not settle the Local update: {error:#}");
                     }
                     wf.drain.release();
+                    if let Some(local) = wf.unridden() {
+                        local.clear_unused_runtimes().await;
+                    }
                     wf.update_watch.store(false, Ordering::Release);
                     let again = wf.update_progress();
                     if again != last {

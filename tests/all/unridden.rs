@@ -25,7 +25,7 @@ use tokio::sync::oneshot;
 use crate::common::H;
 
 #[derive(Clone)]
-enum Mode {
+pub(crate) enum Mode {
     Normal,
     CopyOnRequest(PathBuf),
     Corrupt,
@@ -35,7 +35,7 @@ enum Mode {
 }
 
 #[derive(Default)]
-struct Release {
+pub(crate) struct Release {
     files: Mutex<HashMap<String, (Vec<u8>, Mode)>>,
     seen: Mutex<Vec<(String, Option<String>)>>,
 }
@@ -45,7 +45,7 @@ impl Release {
         self.files.lock().unwrap().insert(path.into(), (bytes, Mode::Normal));
     }
 
-    fn mode(&self, path: &str, mode: Mode) {
+    pub(crate) fn mode(&self, path: &str, mode: Mode) {
         self.files.lock().unwrap().get_mut(path).unwrap().1 = mode;
     }
 
@@ -226,7 +226,7 @@ enum Extra {
 
 pub(crate) struct Fixture {
     pub(crate) h: H,
-    release: Arc<Release>,
+    pub(crate) release: Arc<Release>,
     pub(crate) host: Arc<FakeHost>,
     pub(crate) manager: Arc<Manager>,
     pub(crate) manifest: Manifest,
