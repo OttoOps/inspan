@@ -1587,6 +1587,7 @@ impl Manager {
         let Some(folder) = self.try_lock().await? else {
             return Err(Refused::Busy);
         };
+        self.changing_models()?;
         let (plan, rec) = self.checked_plan(&pin, asked, free).await?;
         let job = {
             let mut slot = self.job.lock().unwrap_or_else(|e| e.into_inner());
@@ -2277,6 +2278,7 @@ impl Manager {
             let Some(_folder) = self.try_lock().await? else {
                 return Err(Refused::Busy);
             };
+            self.changing_models()?;
             let mut rec = self.load_record()?;
             let Some(quant) = self.ready_quant(&rec, pin) else {
                 return Err(Refused::NotInstalled(model.into()));
@@ -2329,6 +2331,7 @@ impl Manager {
             let Some(_folder) = self.try_lock().await? else {
                 return Err(Refused::Busy);
             };
+            self.changing_models()?;
             let mut rec = self.load_record()?;
             let Some(m) = rec.models.remove(model) else {
                 return Err(Refused::NotInstalled(model.into()));
@@ -2370,10 +2373,14 @@ impl Manager {
             let Some(_folder) = self.try_lock().await? else {
                 return Err(Refused::Busy);
             };
+            if !self.deferred_pair() {
+                self.changing_models()?;
+            }
             self.runtime.stop_model(None).await;
             let Some(_lease) = self.take_worker_lease().await? else {
                 return Err(Refused::Busy);
             };
+            self.finish_removal()?;
             self.runtime.forget_last_dir();
             clear_far_launch_dirs(&self.root);
             let rec = self.read_record();
