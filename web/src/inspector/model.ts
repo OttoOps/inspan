@@ -4,7 +4,6 @@ import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
-import type { Launch } from "../api/generated/Launch";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -1173,6 +1172,7 @@ function spanText(ms: number): string {
 }
 
 const WORKER_LAUNCHED = /\bPR \d+ worker launched\b/i;
+const FIRST_LAUNCH = /\bPR 1 worker launched\b/i;
 const REVIEW_ACTS: ReadonlySet<string> = new Set(["review", "waiting_for_ci", "addressing_feedback"]);
 
 function eventStage(e: TimelineEntry): number | null {
@@ -1193,7 +1193,7 @@ function stageLog(story: TicketStory, live: number): StageLog {
   const events: TimelineEntry[][] = STAGES.map(() => []);
   const timed = story.entries.filter((e) => e.at > 0).sort((a, b) => a.at - b.at);
   const first = timed.find((e) => eventStage(e) !== null);
-  const buildAt = first && WORKER_LAUNCHED.test(first.text) ? first.at : null;
+  const buildAt = first && FIRST_LAUNCH.test(first.text) ? first.at : null;
   const review = buildAt === null ? undefined : timed.find((e) => eventStage(e) === 2);
   let stage = buildAt !== null ? 0 : ((first && eventStage(first)) ?? live);
   for (const e of timed) {
@@ -1249,10 +1249,10 @@ function prGates(p: LivePr, t: Ticket, alone: boolean): NextGate[] {
   if (r.checks === "pending") add("ci", "run", `${ref} still in CI`);
   if (r.mergeStateStatus === "BEHIND") add("behind", "run", `${ref} is behind base`);
   if (r.reviewDecision === "REVIEW_REQUIRED") add("rev", "run", `${ref} waiting for review approval`);
-  if (!out.length && !MERGEABLE.has(r.mergeStateStatus ?? "")) {
-    if (r.mergeStateStatus === "BLOCKED") add("blocked", "run", `${ref} held by a merge rule`);
-    else add("unread", "idle", `${ref} merge state not known yet`);
-  }
+  if (out.length) return out;
+  if (r.mergeStateStatus === "BLOCKED") add("blocked", "run", `${ref} held by a merge rule`);
+  else if (!MERGEABLE.has(r.mergeStateStatus ?? "")) add("unread", "idle", `${ref} merge state not known yet`);
+  else if (r.mergeStateStatus === "UNSTABLE" && !r.checks) add("unread", "idle", `${ref} checks not read yet`);
   return out;
 }
 
@@ -1309,7 +1309,7 @@ export function gateClears(t: Ticket, settled: boolean): Map<string, string> {
     said(r?.reviewDecision === "APPROVED", "review approved", "rev", "rc");
     said(mergeable, "conflicts resolved", "dirty");
     said(mergeable, "up to date", "behind");
-    said(mergeable, "can merge", "blocked");
+    said(mergeable && !prGates(p, t, true).length, "can merge", "blocked");
   }
   return out;
 }
@@ -1478,6 +1478,8 @@ export function blockerProgressOf(n: GraphNode, ctx: Ctx): BlockerProgress[] {
 
 const readyAhead = (n: number) => (n ? `, ${n} ready ahead` : "");
 
+const fullLine = (name: string, b: SlotBudget, ahead = 0) => `${name} full: ${b.used} of ${b.cap} in use${readyAhead(ahead)}.`;
+
 function spaceLine(room: FlowCapacity, ahead: number): string {
   if (room.free > 0) {
     const space =
@@ -1486,20 +1488,24 @@ function spaceLine(room: FlowCapacity, ahead: number): string {
         : `Room for ${room.free} more ${room.free === 1 ? "ticket" : "tickets"}`;
     return `${space}${readyAhead(ahead)}.`;
   }
-  const full = (name: string, b: SlotBudget) => `${name} full: ${b.used} of ${b.cap} in use${readyAhead(ahead)}.`;
-  if (room.heldBy === "tickets") return full("Ticket cap", room.tickets);
-  if (room.heldBy === "execution") return full("Execution slots", room.execution);
-  return room.flow.free > 0 ? `No slot free${readyAhead(ahead)}.` : full("Flow limit", room.flow);
+  if (room.heldBy === "tickets") return fullLine("Ticket cap", room.tickets, ahead);
+  if (room.heldBy === "execution") return fullLine("Execution slots", room.execution, ahead);
+  return room.flow.free > 0 ? `No slot free${readyAhead(ahead)}.` : fullLine("Flow limit", room.flow, ahead);
+}
+
+function capLine(room: FlowCapacity, wait: WaitReason): string {
+  if (wait.kind !== "capFull") return "";
+  const key = wait.targets.find((t) => t.kind === "setting")?.key;
+  if (key === "maxTicketsTotal" && room.tickets.free <= 0) return `${fullLine("Ticket cap", room.tickets)} `;
+  if (key === "maxActiveWork" && room.execution.free <= 0) return `${fullLine("Execution slots", room.execution)} `;
+  return "";
 }
 
 const FROM_PLAN = "Launch it from Plan work.";
 
 function queuedNext(view: FlowView | null, room: FlowCapacity | null, wait: WaitReason | null, ahead: number): Pick<IssueNextStep, "nextTitle" | "nextDetail"> {
   if (!view?.enabled || !room) return { nextTitle: "Launch by hand", nextDetail: `Flow is off. ${FROM_PLAN}` };
-  if (wait) {
-    const slots = wait.kind === "flowFull" || wait.kind === "capFull" ? `${spaceLine(room, ahead)} ` : "";
-    return { nextTitle: WAIT_WORD[wait.kind], nextDetail: `${slots}${waitSentence(wait)}` };
-  }
+  if (wait) return { nextTitle: WAIT_WORD[wait.kind], nextDetail: `${capLine(room, wait)}${waitSentence(wait)}` };
   if (view.launch === "off") return { nextTitle: WAIT_WORD.manual, nextDetail: `Auto-launch is off. ${FROM_PLAN}` };
   const space = spaceLine(room, ahead);
   if (room.free > ahead) return { nextTitle: WAIT_WORD[view.launch === "auto" ? "starts" : "offerNext"], nextDetail: space };
@@ -1507,23 +1513,26 @@ function queuedNext(view: FlowView | null, room: FlowCapacity | null, wait: Wait
   return { nextTitle: "Waits for a slot", nextDetail: `${space} Waits until ${until}.` };
 }
 
-function optedOutNext(n: GraphNode, launch: Launch | null, blocked: boolean): Pick<IssueNextStep, "nextTitle" | "nextDetail"> {
+function optedOutNext(n: GraphNode, view: FlowView | null, blocked: boolean): Pick<IssueNextStep, "nextTitle" | "nextDetail"> {
   const opt = n.optIn;
   if (opt?.locked) return { nextTitle: "Stays out of the flow", nextDetail: `${opt.locked}.` };
   if (opt?.on) return { nextTitle: "Stays out of the flow", nextDetail: "Labelled for flow, but another flow rule keeps it out." };
   const once = blocked ? " once it is unblocked" : "";
-  if (!opt || launch === "off") return { nextTitle: "Launch by hand", nextDetail: `Launch it from Plan work${once}.` };
+  if (!view?.enabled) return { nextTitle: "Launch by hand", nextDetail: `Flow is off. Launch it from Plan work${once}.` };
+  if (!opt || view.launch === "off") return { nextTitle: "Launch by hand", nextDetail: `Launch it from Plan work${once}.` };
   return {
     nextTitle: "Turn on In flow",
-    nextDetail: `In flow is under Edit settings. The flow then ${launch === "auto" ? "starts it" : "offers you a launch card"}${once}.`,
+    nextDetail: `In flow is under Edit settings. The flow then ${view.launch === "auto" ? "starts it" : "offers you a launch card"}${once}.`,
   };
 }
 
 function wayOut(n: GraphNode, blockers: readonly BlockerProgress[], held: BlockedIssue | null, ctx: Ctx): string {
   if (blockedOpenPrs(n, ctx).length || !blockers.length) return flowSaid(n, ctx);
-  if (blockers.every((x) => x.kind === "fileConflict")) return "Held by a file conflict with a running ticket.";
+  const links = blockers.filter((x) => x.kind === "blocker").length;
+  if (!links) return "Held by a file conflict with a running ticket.";
   const more = n.moreBlockers || held?.moreBlockers;
-  return `${more ? "At least " : ""}${blockers.length === 1 ? "1 open blocker" : `${blockers.length} open blockers`} must finish first.`;
+  const files = blockers.length > links ? " A running ticket also holds the same files." : "";
+  return `${more ? "At least " : ""}${links} open ${links === 1 ? "blocker" : "blockers"} must finish first.${files}`;
 }
 
 export function issueNextStep(n: GraphNode, blockers: readonly BlockerProgress[], ctx: Ctx): IssueNextStep {
@@ -1559,7 +1568,7 @@ export function issueNextStep(n: GraphNode, blockers: readonly BlockerProgress[]
   if (n.flowList === "blocked" || blockers.length > 0) {
     const held = (view?.blocked ?? []).find(mine) ?? null;
     const now = { nowTitle: "Blocked", nowTone: "wait" as const, nowDetail: wayOut(n, blockers, held, ctx) };
-    if (optedOut) return { ...now, ...optedOutNext(n, view?.launch ?? null, true) };
+    if (optedOut) return { ...now, ...optedOutNext(n, view, true) };
     if (!view?.enabled || !room) return { ...now, nextTitle: "Launch by hand", nextDetail: "Flow is off. Launch it from Plan work once it is unblocked." };
     return {
       ...now,
@@ -1578,7 +1587,7 @@ export function issueNextStep(n: GraphNode, blockers: readonly BlockerProgress[]
   }
   const nowDetail = flowSaid(n, ctx) || "Not currently queued.";
   if (n.ticket) return { nowTitle: "Has a ticket", nowTone: "idle", nowDetail, nextTitle: "Follow its ticket", nextDetail: "The board ticket carries this issue from here." };
-  if (optedOut) return { nowTitle: "Out of flow", nowTone: "idle", nowDetail, ...optedOutNext(n, view?.launch ?? null, false) };
+  if (optedOut) return { nowTitle: "Out of flow", nowTone: "idle", nowDetail, ...optedOutNext(n, view, false) };
   return { nowTitle: "Open issue", nowTone: "idle", nowDetail, nextTitle: "Waiting on flow pick", nextDetail: "The flow checks it on its next pass." };
 }
 

@@ -463,6 +463,25 @@ test.describe("phone", () => {
     await expect(opener).toBeFocused();
   });
 
+  test("keeps the stage ribbon on one line inside the drawer with day-long stages", async ({ page }) => {
+    const { state, flow } = fixture();
+    const [review, launch] = state.feed;
+    await pinFonts(page);
+    await open(page, { state: { ...state, feed: [{ ...review, iso: ago(23 * 60 + 45) }, { ...launch, iso: ago(47 * 60 + 30) }] }, flow });
+    await inspectRow(page);
+    const ribbon = drawer(page).locator('.insp-ribbon[role="tablist"]');
+    await expect(ribbon.locator('[data-status="now"] .insp-rib-meta')).toHaveText("23h 45m");
+    for (const width of [320, 376, 390, 411, 440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const at = () => ribbon.evaluate((el) => {
+        const body = el.closest(".insp-body")!;
+        const last = [...el.querySelectorAll(".insp-rib-btn")].at(-1)!.getBoundingClientRect();
+        return { drawer: Math.round(el.closest(".insp")!.getBoundingClientRect().width), room: body.getBoundingClientRect().right - parseFloat(getComputedStyle(body).paddingRight) - last.right >= -1, sideways: body.scrollWidth > body.clientWidth + 1 };
+      });
+      await expect.poll(at, `${width} px`).toEqual({ drawer: width, room: true, sideways: false });
+    }
+  });
+
   for (const [width, words, epic] of [
     [390, "a long epic", LONG_EPIC],
     [320, "a long epic", LONG_EPIC],
@@ -500,7 +519,7 @@ test("keeps drawer text at AA contrast in both themes and layouts on every viewp
     past: d.locator('.insp-rib-btn[data-status="past"] .insp-rib-lbl').first(),
     now: d.locator('.insp-rib-btn[data-status="now"] .insp-rib-lbl'),
     next: d.locator('.insp-rib-btn[data-status="next"] .insp-rib-lbl').first(),
-    ribmeta: d.locator(".insp-rib-meta").first(),
+    ribmeta: d.locator('.insp-rib-btn[data-status="now"] .insp-rib-meta'),
     live: d.locator(".insp-now-k"),
     before: d.locator(".insp-next-k"),
     gate: d.locator(".insp-next-list .insp-cond-in").first(),

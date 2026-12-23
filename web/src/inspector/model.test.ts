@@ -436,7 +436,13 @@ describe("ticketRoute & ticketNextGates", () => {
     const wait = (kind: string, next: string, hold = "enforced") => ({ capacity: cap(null, 3), queue: [q(1), { ...q(2), wait: { kind, actor: "planner", hold, next, targets: [] } }] });
     expect(said(wait("runPaused", "the run resumes"))).toMatchObject({ nextTitle: "Run paused", nextDetail: "Waits until the run resumes." });
     expect(said(wait("offered", "you answer its launch card", "none"))).toMatchObject({ nextTitle: "Offered", nextDetail: "Moves on when you answer its launch card." });
-    expect(said({ ...wait("flowFull", "a flow ticket finishes"), capacity: undefined })).toMatchObject({ nextTitle: "Flow limit full", nextDetail: "Flow limit full: 4 of 4 in use, 1 ready ahead. Waits until a flow ticket finishes." });
+    expect(said({ ...wait("flowFull", "a flow ticket finishes: 4 of 4 flow slots are in use"), capacity: undefined })).toMatchObject({ nextTitle: "Flow limit full", nextDetail: "Waits until a flow ticket finishes: 4 of 4 flow slots are in use." });
+    const capped = (key: string) => {
+      const w = wait("capFull", "one closes");
+      return { ...w, launch: "off", capacity: cap("flow", 0), queue: w.queue.map((x) => ("wait" in x ? { ...x, wait: { ...x.wait, targets: [{ kind: "setting", key }] } } : x)) };
+    };
+    expect(said(capped("maxTicketsTotal")).nextDetail).toBe("Ticket cap full: 12 of 12 in use. Waits until one closes.");
+    expect(said(capped("maxActiveWork")).nextDetail).toBe("Execution slots full: 40 of 40 in use. Waits until one closes.");
   });
 
   it("clears a condition only on positive evidence", () => {
@@ -458,6 +464,12 @@ describe("ticketRoute & ticketNextGates", () => {
       expect(proven(clearsOf({ readiness: { isDraft: true, checks: null, mergeStateStatus, reviewDecision: null } }))).toEqual([]);
     }
     expect(proven(clearsOf({ readiness: { isDraft: false, checks: "passing", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED" } }))).toEqual(kinds);
+    const rule = (readiness: Record<string, unknown>) => clearsOf({ readiness: { isDraft: false, checks: "passing", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED", ...readiness } }).get(`blocked:${url(10)}`);
+    expect(rule({})).toBe("#10 can merge");
+    expect(rule({ mergeStateStatus: "UNSTABLE" })).toBe("#10 can merge");
+    for (const held of [{ mergeStateStatus: "UNSTABLE", checks: "failing" }, { mergeStateStatus: "UNSTABLE", checks: null }, { checks: "pending" }, { isDraft: true }, { reviewDecision: "REVIEW_REQUIRED" }, { reviewDecision: "CHANGES_REQUESTED" }, { mergeStateStatus: "BLOCKED" }]) {
+      expect(rule(held)).toBeUndefined();
+    }
     const merged = clearsOf({ state: "merged", readiness: null });
     expect(new Set(kinds.map((k) => merged.get(`${k}:${url(10)}`)))).toEqual(new Set(["#10 merged"]));
 
@@ -529,14 +541,20 @@ describe("ticketRoute & ticketNextGates", () => {
       note("b", "09:40", "**PR 1 worker launched:** model-v4", null),
       note("a", "09:30", "Reindex queued.", null),
     ];
-    const board = boardState({ tree: [raw], feed: feed as never });
-    const fx = new FlowIndex(null);
-    const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW });
-    const ctx = ctxOf(board, fx, d, NOW);
-    const t = d.tickets[0]!;
-    const stops = ticketRoute(t, [], false, ticketStory(t, [], false, ctx), null, null, null, ctx).stops;
+    const stopsOf = (notes: typeof feed) => {
+      const board = boardState({ tree: [raw], feed: notes as never });
+      const fx = new FlowIndex(null);
+      const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW });
+      const ctx = ctxOf(board, fx, d, NOW);
+      const t = d.tickets[0]!;
+      return ticketRoute(t, [], false, ticketStory(t, [], false, ctx), null, null, null, ctx).stops;
+    };
+    const stops = stopsOf(feed);
     expect(stops.map((x) => x.events.map((e) => e.key))).toEqual([["a"], ["c", "b"], ["d"], []]);
     expect(stops.map((x) => x.duration)).toEqual([null, "40m", "10m", null]);
+    const second = stopsOf([feed[0]!, feed[1]!, note("b2", "09:40", "**PR 2 worker launched:** model-v4", null)]);
+    expect(second.map((x) => x.events.map((e) => e.key))).toEqual([[], ["c", "b2"], ["d"], []]);
+    expect(second.map((x) => x.duration)).toEqual([null, null, null, null]);
   });
 
   it("names every open PR's own condition, across repositories and in the merge queue", () => {
@@ -552,6 +570,8 @@ describe("ticketRoute & ticketNextGates", () => {
     expect(said(at("widgets", 5, { readiness: { ...ok, mergeStateStatus: "UNKNOWN" } }))).toEqual(["#5 merge state not known yet"]);
     expect(said(at("widgets", 5, { readiness: null }))).toEqual(["#5 checks and review not read yet"]);
     expect(said(at("widgets", 5, { readiness: { ...ok, mergeStateStatus: "CLEAN" } }))).toEqual(["Ready for the merge gate"]);
+    expect(said(at("widgets", 5, { readiness: { ...ok, mergeStateStatus: "UNSTABLE" } }))).toEqual(["Ready for the merge gate"]);
+    expect(said(at("widgets", 5, { readiness: { ...ok, checks: null, mergeStateStatus: "UNSTABLE" } }))).toEqual(["#5 checks not read yet"]);
     expect(said(at("widgets", 5, { readiness: { ...ok, isDraft: true } }), at("gizmo", 5, { readiness: { ...ok, checks: "pending" } }))).toEqual(["#5 is still a draft", "acme/gizmo#5 still in CI"]);
   });
 
@@ -592,10 +612,10 @@ describe("blockerProgressOf & issueNextStep", () => {
   });
 
   it("tells an issue outside the flow the way in that is open to it", () => {
-    const next = (over: Record<string, unknown>, launch = "ask") => {
+    const next = (over: Record<string, unknown>, launch = "ask", enabled = true) => {
       const nodes = [free(101), free(910, { blockedBy: [id(101)], flowList: "blocked", ...over } as never)];
       const board = boardState({ flow: true });
-      const fx = new FlowIndex(flowView({ enabled: true, launch, graph: { nodes, edges: [], warnings: [] } } as never));
+      const fx = new FlowIndex(flowView({ enabled, launch, graph: { nodes, edges: [], warnings: [] } } as never));
       const ctx = ctxOf(board, fx, dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW }), NOW);
       const n = fx.nodes.get(id(910))!;
       return issueNextStep(n, blockerProgressOf(n, ctx), ctx).nextDetail;
@@ -604,6 +624,7 @@ describe("blockerProgressOf & issueNextStep", () => {
     expect(next(off)).toBe("In flow is under Edit settings. The flow then offers you a launch card once it is unblocked.");
     expect(next(off, "auto")).toBe("In flow is under Edit settings. The flow then starts it once it is unblocked.");
     expect(next(off, "off")).toBe("Launch it from Plan work once it is unblocked.");
+    expect(next(off, "auto", false)).toBe("Flow is off. Launch it from Plan work once it is unblocked.");
     expect(next({ optIn: { on: false, inFlow: false, locked: "Another board owns this issue" } })).toBe("Another board owns this issue.");
     expect(next({ optIn: { on: true, inFlow: false } })).toBe("Labelled for flow, but another flow rule keeps it out.");
   });
@@ -615,6 +636,19 @@ describe("blockerProgressOf & issueNextStep", () => {
     const fx = new FlowIndex(flowView({ enabled: true, blocked: [row], graph: { nodes: [free(101), free(910, { blockedBy: [id(101)], flowList: "blocked" })], edges: [], warnings: [] } } as never));
     const ctx = ctxOf(board, fx, dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW }), NOW);
     expect(blockerProgressOf(fx.nodes.get(id(910))!, ctx)).toMatchObject([{ id: id(101), kind: "blocker", conflict: true, files: ["src/sync.rs"] }]);
+  });
+
+  it("counts blockers apart from a running ticket that holds the same files", () => {
+    const row = { repo: "acme/widgets", number: 910, label: "widgets#910", url: "", title: "", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [], blockers: [], moreBlockers: false, external: false, fileConflicts: [{ repo: "acme/widgets", number: 102, label: "widgets#102", url: "", files: ["src/sync.rs"] }] };
+    const said = (blockedBy: string[]) => {
+      const board = boardState({ flow: true });
+      const fx = new FlowIndex(flowView({ enabled: true, blocked: [row], graph: { nodes: [free(101), free(102), free(910, { blockedBy, flowList: "blocked" })], edges: [], warnings: [] } } as never));
+      const ctx = ctxOf(board, fx, dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW }), NOW);
+      const n = fx.nodes.get(id(910))!;
+      return issueNextStep(n, blockerProgressOf(n, ctx), ctx).nowDetail;
+    };
+    expect(said([id(101)])).toBe("1 open blocker must finish first. A running ticket also holds the same files.");
+    expect(said([])).toBe("Held by a file conflict with a running ticket.");
   });
 });
 

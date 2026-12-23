@@ -207,6 +207,9 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
   .insp-rib-pill { padding: 3px 0; font-size: 11px; }
   .insp-ribbon-static .insp-rib-step[data-status="now"] .insp-rib-pill { padding: 3px 7px; }
 }
+@container insp (max-width: 410px) {
+  .insp-rib-btn:not([data-status="now"]) .insp-rib-meta { display: none; }
+}
 @container insp (max-width: 375px) {
   .insp-ribbon, .insp-rib-step { gap: 4px; }
   .insp-rib-sep { width: 5px; }
