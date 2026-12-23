@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { changeNum, changeRef, onForge } from "../forge";
+import { changeRef, onForge } from "../forge";
 import { Icon } from "../layout/icons";
 import { still } from "../layout/spring";
 import { Checks as JourneyChecks } from "../panes/Journey";
@@ -239,6 +239,7 @@ export interface RouteViewProps {
   route: TicketRoute;
   story: TicketStory;
   openPrs: readonly LivePr[];
+  refOf(p: LivePr): string;
   now: number;
   hasDecision: boolean;
   latestLabel?: string;
@@ -255,6 +256,7 @@ export function RouteView({
   route,
   story,
   openPrs,
+  refOf,
   now,
   hasDecision,
   latestLabel,
@@ -362,9 +364,9 @@ export function RouteView({
           <span ref={markerRef} className="insp-rib-marker" data-tone={markerTone} aria-hidden="true" />
           {route.stops.map((stop, idx) => {
             const isSel = selected === idx;
-            const meta = stop.status === "past" ? stop.duration || stop.summary : "";
+            const spent = stop.duration ? (stop.status === "now" ? `${stop.duration} so far` : `took ${stop.duration}`) : "";
             return (
-              <span key={stop.label} className="insp-rib-slot">
+              <span key={stop.label} className="insp-rib-slot" role="presentation">
                 {idx > 0 ? <span className="insp-rib-sep" data-status={stop.status} aria-hidden="true" /> : null}
                 <button
                   ref={(el) => {
@@ -382,18 +384,25 @@ export function RouteView({
                   data-proven={stop.proven ? "" : undefined}
                   data-selected={isSel ? "" : undefined}
                   aria-current={stop.status === "now" ? "step" : undefined}
+                  title={`${stop.label}: ${[stop.said, spent].filter(Boolean).join(", ")}`}
                   onClick={() => setSelected(idx)}
                   onKeyDown={(e) => onTabKey(e, idx)}
                 >
                   <RibbonGlyph status={stop.status} proven={stop.proven} tone={stop.tone} />
-                  <span className="insp-rib-lbl">{stop.label}</span>
-                  {meta ? <span className="insp-rib-meta num">{meta}</span> : null}
+                  <span className="insp-rib-lbl" data-label={stop.label}>
+                    {stop.label}
+                  </span>
+                  <span className="sr">{`, ${[stop.said, spent].filter(Boolean).join(", ")}`}</span>
+                  {stop.duration ? (
+                    <span className="insp-rib-meta num" aria-hidden="true">
+                      {stop.duration}
+                    </span>
+                  ) : null}
                 </button>
               </span>
             );
           })}
         </div>
-        {route.elapsed ? <span className="insp-route-span num">{`${route.elapsed} total`}</span> : null}
       </div>
 
       <div
@@ -404,69 +413,67 @@ export function RouteView({
         data-tone={viewingLive ? (hasDecision ? "quiet" : currentStop.tone) : "quiet"}
       >
         {viewingLive ? (
-          <>
-            <div className="insp-now-body">
-              {showLiveHead ? (
-                <div className="insp-now-head">
-                  <span className="insp-now-k">{liveHeading}</span>
-                  {stageEarlier.length ? (
-                    <button
-                      type="button"
-                      className="insp-hist-btn num"
-                      aria-expanded={showStageEarlier}
-                      aria-controls={histId}
-                      onClick={() => setShowStageEarlier((v) => !v)}
-                    >
-                      <span className="insp-hist-pill">
-                        {showStageEarlier ? "Hide earlier" : `+${stageEarlier.length} earlier in ${currentStop.label}`}
-                        <span className="insp-stop-chev" aria-hidden="true">
-                          <Icon name="chevron" small />
-                        </span>
+          <div className="insp-now-body">
+            {showLiveHead ? (
+              <div className="insp-now-head">
+                <span className="insp-now-k">{liveHeading}</span>
+                {stageEarlier.length ? (
+                  <button
+                    type="button"
+                    className="insp-hist-btn num"
+                    aria-expanded={showStageEarlier}
+                    aria-controls={histId}
+                    onClick={() => setShowStageEarlier((v) => !v)}
+                  >
+                    <span className="insp-hist-pill">
+                      {showStageEarlier ? "Hide earlier" : `+${stageEarlier.length} earlier in ${currentStop.label}`}
+                      <span className="insp-stop-chev" aria-hidden="true">
+                        <Icon name="chevron" small />
                       </span>
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {latestBody || latestMeta ? (
-                <div className="insp-stop-note" role={latestLabel ? "region" : undefined} aria-label={latestLabel}>
-                  {latestBody}
-                  {latestMeta}
-                </div>
-              ) : null}
-
-              {sparseHint ? <p className="insp-sparse-hint">{sparseHint}</p> : null}
-
-              {stageEarlier.length ? (
-                <div id={histId} className="insp-fold" data-open={showStageEarlier ? "" : undefined}>
-                  <div className="insp-fold-in">
-                    <EventList events={stageEarlier} now={now} label={`Earlier ${currentStop.label} events`} />
-                  </div>
-                </div>
-              ) : null}
-
-              {extraPrSlot || extraChecks.length ? (
-                <div className="insp-stop-pr">
-                  {extraPrSlot}
-                  {extraChecks.length ? (
-                    <span className="insp-stop-checks">
-                      <JourneyChecks list={extraChecks} />
                     </span>
-                  ) : null}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {latestBody || latestMeta ? (
+              <div className="insp-stop-note" role={latestLabel ? "region" : undefined} aria-label={latestLabel}>
+                {latestBody}
+                {latestMeta}
+              </div>
+            ) : null}
+
+            {sparseHint ? <p className="insp-sparse-hint">{sparseHint}</p> : null}
+
+            {stageEarlier.length ? (
+              <div id={histId} className="insp-fold" data-open={showStageEarlier ? "" : undefined} inert={!showStageEarlier}>
+                <div className="insp-fold-in">
+                  <EventList events={stageEarlier} now={now} label={`Earlier ${currentStop.label} events`} />
                 </div>
-              ) : null}
+              </div>
+            ) : null}
 
-              {crewSlot}
-            </div>
+            {extraPrSlot || extraChecks.length ? (
+              <div className="insp-stop-pr">
+                {extraPrSlot}
+                {extraChecks.length ? (
+                  <span className="insp-stop-checks">
+                    <JourneyChecks list={extraChecks} />
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
 
-            <LiveConditions gates={route.waitingOn} clears={route.clears} heading={condHeading} unlockLine={unlockLine} actionSlot={actionSlot} />
-          </>
+            {crewSlot}
+          </div>
         ) : (
           <div className="insp-now-body insp-stage-view">
             <div className="insp-now-head">
               <span className="insp-stage-h">
                 <span className="insp-now-k">{pickedStop.label}</span>
-                {pickedStop.duration ? <span className="insp-stage-dur num">{`took ${pickedStop.duration}`}</span> : null}
+                {pickedStop.duration ? (
+                  <span className="insp-stage-dur num" title="From the first worker's launch to the first review report">{`took ${pickedStop.duration}`}</span>
+                ) : null}
                 {pickedStop.status === "next" ? <span className="insp-stage-dur">not started yet</span> : null}
               </span>
               <button type="button" className="insp-hist-btn" onClick={() => setSelected(liveIdx)}>
@@ -481,7 +488,7 @@ export function RouteView({
                     <span className="insp-meta">{`${openPrs.length === 1 ? "Pull request" : "Pull requests"} opened:`}</span>
                     {openPrs.map((p) => (
                       <ExtLink key={p.url} className="insp-chip insp-stage-prl" href={p.url} label={`Open ${changeRef(p)} ${onForge(p.url)}`}>
-                        {changeNum(p)}
+                        {refOf(p)}
                       </ExtLink>
                     ))}
                   </div>
@@ -499,8 +506,10 @@ export function RouteView({
                   <ul className="insp-next-list">
                     {route.waitingOn.map((g) => (
                       <li key={g.key} data-tone={g.tone}>
-                        <span className="insp-next-dot" aria-hidden="true" />
-                        <span>{g.text}</span>
+                        <div className="insp-cond-in">
+                          <span className="insp-next-dot" aria-hidden="true" />
+                          <span>{g.text}</span>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -509,6 +518,9 @@ export function RouteView({
             )}
           </div>
         )}
+        {viewingLive || actionSlot ? (
+          <LiveConditions gates={route.waitingOn} clears={route.clears} heading={condHeading} unlockLine={unlockLine} actionSlot={actionSlot} />
+        ) : null}
       </div>
     </section>
   );

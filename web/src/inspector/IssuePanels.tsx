@@ -12,7 +12,7 @@ import { Journey } from "../panes/Journey";
 import { Glyph, Mark } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
-import { age, safeUrl, shortRef } from "../panes/needs";
+import { age, refKey, safeUrl, shortRef } from "../panes/needs";
 import { actKey, coverOf, coverPr, coversOf, newLabels } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
@@ -214,12 +214,13 @@ const WHY_TITLE: Readonly<Record<NewIssueView["disposition"], string>> = {
   dismissed: "Dismissed",
 };
 
+const NONE: ReadonlySet<string> = new Set();
+
 export function LinksAndSettings({
   n,
   env,
   showOptIn = true,
-  skipBlockedBy = false,
-  skipFileConflict = false,
+  shownAbove = NONE,
   hideTrace = false,
   editing: extEditing,
   onEditingChange,
@@ -227,8 +228,7 @@ export function LinksAndSettings({
   n: GraphNode;
   env: PanelEnv;
   showOptIn?: boolean;
-  skipBlockedBy?: boolean;
-  skipFileConflict?: boolean;
+  shownAbove?: ReadonlySet<string>;
   hideTrace?: boolean;
   editing?: boolean;
   onEditingChange?: (v: boolean) => void;
@@ -243,12 +243,11 @@ export function LinksAndSettings({
 
   const unlocksRow = deps.rows.find((r) => r.key === "unlocks") ?? null;
   const unlockEntryById = new Map((unlocksRow?.list ?? []).map((e) => [e.id.toLowerCase(), e]));
-  const rows = deps.rows.filter((r) => {
-    if (r.key === "unlocks" && down.length > 0) return false;
-    if (skipBlockedBy && r.key === "blockedBy") return false;
-    if (skipFileConflict && r.key === "fileConflict") return false;
-    return true;
-  });
+  const above = (key: string, id: string) => (key === "blockedBy" || key === "fileConflict") && shownAbove.has(refKey(id));
+  const rows = deps.rows
+    .filter((r) => r.key !== "unlocks" || !down.length)
+    .map((r) => ({ ...r, list: r.list.filter((e) => !above(r.key, e.id)) }))
+    .filter((r) => r.list.length || r.more);
 
   const hasLinks = down.length > 0 || rows.length > 0 || deps.warnings.length > 0 || deps.suggested.total > 0;
   const directCount = down.filter((d) => d.direct).length;
@@ -264,8 +263,11 @@ export function LinksAndSettings({
   const optWarning = opt?.locked ? `${opt.locked}.` : opt?.on && !opt.inFlow ? "Labelled for flow, but another flow rule keeps it out." : "";
   const settingsBits = [
     opt ? (opt.on ? (opt.inFlow ? "In flow" : "Out of flow") : "Not in flow") : "",
-    n.track ? `Track: ${n.track}` : "",
+    deps.lane.replace(/\.$/, ""),
+    !deps.rows.length && !down.length && !shownAbove.size ? "No dependencies" : "",
   ].filter(Boolean);
+  const settingsSaid = settingsBits.join(" · ") || "Flow & links";
+  const editable = canEdit || !!opt;
 
   return (
     <div className="insp-links-wrap">
@@ -366,30 +368,32 @@ export function LinksAndSettings({
         </section>
       ) : null}
 
-      {canEdit || opt ? (
+      {editable || settingsBits.length ? (
         <div className="insp-settings-bar" data-open={editing ? "" : undefined}>
           <div className="insp-settings-head">
-            <span className="insp-settings-sum">
-              {settingsBits.length ? settingsBits.join(" · ") : "Flow & links"}
+            <span className="insp-settings-sum" title={settingsSaid}>
+              {settingsSaid}
             </span>
             <span className="insp-settings-acts">
               {!hasLinks && inGraph ? <TraceBtn id={n.id} quiet /> : null}
-              <Btn
-                className="insp-btn insp-quiet insp-settings-tog"
-                expanded={editing}
-                controls={`${uid}-settings`}
-                label="Edit flow, links, track and priority"
-                onClick={() => setEditing(!editing)}
-              >
-                <span>{editing ? "Done" : "Edit settings"}</span>
-                <span className="insp-stop-chev" aria-hidden="true">
-                  <Icon name="chevron" small />
-                </span>
-              </Btn>
+              {editable ? (
+                <Btn
+                  className="insp-btn insp-quiet insp-settings-tog"
+                  expanded={editing}
+                  controls={`${uid}-settings`}
+                  label="Edit flow, links, track and priority"
+                  onClick={() => setEditing(!editing)}
+                >
+                  <span>{editing ? "Done" : "Edit settings"}</span>
+                  <span className="insp-stop-chev" aria-hidden="true">
+                    <Icon name="chevron" small />
+                  </span>
+                </Btn>
+              ) : null}
             </span>
           </div>
           {optWarning && !editing ? <p className="insp-settings-warn">{optWarning}</p> : null}
-          <div id={`${uid}-settings`} className="insp-fold" data-open={editing ? "" : undefined}>
+          <div id={`${uid}-settings`} className="insp-fold" data-open={editing ? "" : undefined} inert={!editing}>
             <div className="insp-fold-in">
               <div className="insp-settings-body">
                 {showOptIn ? <OptInSwitch n={n} say={env.say} /> : null}
@@ -434,7 +438,7 @@ export function TraceBtn({ id, quiet = false }: { id: string; quiet?: boolean })
   );
 }
 
-function BlockerCard({ b, n, src, env, editing }: { b: BlockerProgress; n: GraphNode; src: string; env: PanelEnv; editing: boolean }) {
+function BlockerCard({ b, n, srcOf, env, editing }: { b: BlockerProgress; n: GraphNode; srcOf(act: string): string; env: PanelEnv; editing: boolean }) {
   const [showFiles, setShowFiles] = useState(false);
   const filesId = useId();
   const live = b.live;
@@ -453,7 +457,7 @@ function BlockerCard({ b, n, src, env, editing }: { b: BlockerProgress; n: Graph
           <span className="insp-chip insp-gone-dep">{b.label}</span>
         )}
         <Mark state={b.state[0]} word={b.state[1]} pill />
-        {b.kind === "fileConflict" ? (
+        {b.conflict ? (
           <span className="insp-hold" data-hold="holds" title={HOLD_TITLE.holds}>
             Holds this issue
           </span>
@@ -494,9 +498,10 @@ function BlockerCard({ b, n, src, env, editing }: { b: BlockerProgress; n: Graph
           </span>
         </div>
       ) : null}
-      {editing || b.kind === "fileConflict" ? (
+      {editing || b.conflict ? (
         <div className="insp-blk-acts">
-          <EdgeActs n={n} rowKey={b.kind === "fileConflict" ? "fileConflict" : "blockedBy"} otherId={b.id} src={src} label={b.label} say={env.say} />
+          {editing && b.kind === "blocker" ? <EdgeActs n={n} rowKey="blockedBy" otherId={b.id} src={srcOf("blockedBy")} label={b.label} say={env.say} /> : null}
+          {b.conflict ? <EdgeActs n={n} rowKey="fileConflict" otherId={b.id} src={srcOf("fileConflict")} label={b.label} say={env.say} /> : null}
         </div>
       ) : null}
     </li>
@@ -588,7 +593,7 @@ export function IssueDetailBody({
                     key={b.id}
                     b={b}
                     n={n}
-                    src={depSrc.get(`${b.kind === "fileConflict" ? "fileConflict" : "blockedBy"}|${b.id.toLowerCase()}`) ?? "github"}
+                    srcOf={(act) => depSrc.get(`${act}|${b.id.toLowerCase()}`) ?? "github"}
                     env={env}
                     editing={editing}
                   />
@@ -621,7 +626,7 @@ export function IssueDetailBody({
           <div className="insp-then-deck">
             <div className="insp-then-head">
               <span className="insp-next-k">What happens next</span>
-              <span className="insp-then-trail">{`› ${nextStep.nextTitle}`}</span>
+              <span className="insp-then-trail">{nextStep.nextTitle}</span>
             </div>
             <p className="insp-then-foot">{nextStep.nextDetail}</p>
           </div>
@@ -633,8 +638,7 @@ export function IssueDetailBody({
         env={env}
         showOptIn
         hideTrace
-        skipBlockedBy={blockers.some((b) => b.kind === "blocker")}
-        skipFileConflict={blockers.some((b) => b.kind === "fileConflict")}
+        shownAbove={new Set(blockers.map((b) => refKey(b.id)))}
         editing={editing}
         onEditingChange={setEditing}
       />
@@ -730,19 +734,35 @@ export function NewReportBody({ i, env, issueLink }: { i: NewIssueView; env: Pan
 
   const g = i.github;
   const ghTone = g?.stale ? "warn" : g?.state === "open" ? "ok" : "muted";
-  const ghText = g?.stale
-    ? `${STALE_WORD[g.stale.reason]} (${g.stale.reason})`
+  const checked =
+    g?.checkedAt || i.checkedAtLocal ? (
+      <>
+        checked <Age iso={g?.checkedAt} local={i.checkedAtLocal} now={env.ctx.now} />
+      </>
+    ) : null;
+  const ghParts: ReactNode[] = g?.stale
+    ? [
+        `${STALE_WORD[g.stale.reason]} (${g.stale.reason})`,
+        g.state === "unknown" ? null : `last known ${g.state}`,
+        <>
+          stale since <Age iso={g.stale.since} now={env.ctx.now} />
+        </>,
+        checked,
+      ]
     : g?.state === "open"
-      ? g.checkedAt
-        ? `Verified open · checked ${age(g.checkedAt, env.ctx.now)}`
-        : "Verified open on GitHub"
+      ? [checked ? "Verified open" : "Verified open on GitHub", checked]
       : g?.state === "closed"
-        ? g.closedAt
-          ? `Closed on GitHub · ${age(g.closedAt, env.ctx.now)} ago`
-          : "Closed on GitHub"
-        : "Not yet checked on GitHub";
+        ? [
+            "Closed on GitHub",
+            g.closedAt ? (
+              <>
+                closed <Age iso={g.closedAt} now={env.ctx.now} />
+              </>
+            ) : null,
+            checked,
+          ]
+        : ["Not yet checked on GitHub"];
 
-  const showWhy = Boolean(i.why && (disposition !== "triage" || i.reason !== "open" || covers.length > 0));
   const sharedTerms = [...new Set(overlaps.flatMap((r) => (r.sharedWords.length ? r.sharedWords : r.shared).map((w) => w.toLowerCase())))].slice(0, 3);
   const sharedQuote = sharedTerms.map((w) => `"${w}"`).join(", ");
 
@@ -761,9 +781,9 @@ export function NewReportBody({ i, env, issueLink }: { i: NewIssueView; env: Pan
               </span>
             ) : null}
           </div>
-          {showWhy || L.relaunchBlocked || (L.canRelaunch && L.relaunchTarget) ? (
+          {i.why || L.relaunchBlocked || (L.canRelaunch && L.relaunchTarget) ? (
             <div className="insp-rv-meta">
-              {showWhy ? <span className="insp-rv-why">{i.why}</span> : null}
+              {i.why ? <span className="insp-rv-why">{i.why}</span> : null}
               {L.canRelaunch && L.relaunchTarget ? (
                 <span className="insp-rv-why">
                   Verified open as <span className="insp-chip">{L.relaunchTarget}</span>. Relaunch starts a new ticket after confirmation.
@@ -776,7 +796,14 @@ export function NewReportBody({ i, env, issueLink }: { i: NewIssueView; env: Pan
         </div>
         <p className="insp-rv-check" data-tone={ghTone}>
           {ghTone === "ok" ? <Glyph state="done" /> : ghTone === "warn" ? <Glyph state="alert" /> : null}
-          <span>{ghText}</span>
+          <span>
+            {ghParts.filter(Boolean).map((part, k) => (
+              <Fragment key={k}>
+                {k ? " · " : ""}
+                {part}
+              </Fragment>
+            ))}
+          </span>
         </p>
       </section>
 
@@ -786,7 +813,7 @@ export function NewReportBody({ i, env, issueLink }: { i: NewIssueView; env: Pan
           <p className="insp-room-note">
             {room.free > 0
               ? "This launch would use the highlighted free slot."
-              : "Ticket cap full - a launch waits until an open ticket closes."}
+              : "Close or finish a ticket to make room."}
           </p>
         </div>
       ) : null}

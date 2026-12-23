@@ -4079,13 +4079,17 @@ inspector stays where it was.
   Pause or Resume; large crews show the first five with a toggle for the rest),
   and a `Before it can merge` section listing each unmet condition (with owner
   waits in amber) plus what merging unlocks. Pressing any stop on the ribbon
-  (or using `ArrowLeft`/`ArrowRight`, `Home`/`End`) opens that stage's history
-  and duration where known; pressing the current stop returns to live work.
-  Past stages show a neutral filled dot unless the data proves review approval
-  or merge, which earns a green tick. When a condition clears while the drawer
-  is open, it turns to a green tick in place and folds away once pointer and
-  focus leave; when the ticket advances, the ribbon marker travels to the new
-  stop.
+  (or using `ArrowLeft`/`ArrowRight`, `Home`/`End`) opens that stage's
+  history; pressing the current stop returns to live work. Build and Review
+  show how long they took, or have run so far, only while the board's feed
+  still reaches back to the ticket's first `PR N worker launched` note. Build
+  runs from that note to the first review or CI report. Past stages show a
+  neutral filled dot. A green tick means every open pull request is approved
+  with passing checks, or every pull request merged. When a condition clears
+  while the drawer is open and GitHub's answer proves it, it turns to a green
+  tick in place and folds away once pointer and focus leave; without that proof
+  it leaves with no tick. When the ticket advances, the ribbon marker travels
+  to the new stop.
 - **Split plan.** The ticket's latest plan from
   [`wf.split`](globals.md#wfsplit), laid out as in
   [the full message](#the-full-message), with each launched worker under its
@@ -4103,7 +4107,8 @@ inspector stays where it was.
 - **Flow standing, links and settings.** A graph issue with no ticket shows a
   flow ribbon (`Blocked`, `Ready queue`, `Launch`), live progress cards for
   each open blocker (stage, pull requests and latest note), and what happens
-  next with flow-slot capacity. For any issue or ticket in the graph, **Links &
+  next. For a ready issue that is the same wait reason Queue shows, with the
+  slots in use and how many ready issues are ahead. For any issue or ticket in the graph, **Links &
   impact** unifies `Unlocks` (direct and further downstream counts) with
   `Blocked by`, `Parent`, `Sub-issues`, `PR stack`, `Stacked`, `File conflict`,
   `Trace on Graph` and collapsed **Suggested links (N)**. Destructive link
