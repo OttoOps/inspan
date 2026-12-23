@@ -63,7 +63,7 @@ export function showCounts(list: readonly NewIssueView[]): Record<NewShow, numbe
 export const DISPOSITION_MARK: Readonly<Record<Disposition, readonly [MarkState, string]>> = {
   triage: ["wait", "to triage"],
   routed: ["run", "routed"],
-  closed: ["done", "closed"],
+  closed: ["closed", "closed"],
   dismissed: ["idle", "dismissed"],
 };
 
@@ -74,7 +74,7 @@ export interface IssueStatus {
 
 export function statusOf(i: NewIssueView): IssueStatus {
   if (i.dismissed || i.disposition === "dismissed") return { mark: "idle", word: "dismissed" };
-  if (i.disposition === "closed") return { mark: "done", word: "closed" };
+  if (i.disposition === "closed") return { mark: "closed", word: "closed" };
   if (i.disposition === "routed") {
     switch (i.reason) {
       case "pr":
@@ -168,7 +168,7 @@ export function routeOf(i: NewIssueView): RouteView | null {
     case "card":
       return {
         ...base,
-        word: "Follow work",
+        word: "Answer",
         said: `Answer the card about ${i.label} in Needs you${r.id ? `, card ${r.id}` : ""}`,
       };
     case "run":
@@ -178,7 +178,7 @@ export function routeOf(i: NewIssueView): RouteView | null {
         said: `Follow ${i.label} in ${r.id ? `flow run ${r.id}` : "the flow run"} for ${r.label}`,
       };
     case "queue":
-      return { ...base, word: "Follow work", said: `Follow ${i.label} in the flow queue` };
+      return { ...base, word: "View queue", said: `View queue: follow ${i.label} in the flow queue` };
   }
 }
 
@@ -278,7 +278,7 @@ export function coverOf(c: IssueCover): Cover | null {
   const pr = coverPr(c);
   const n = pr?.number;
   const ref = n ? changeRef({ url: pr?.url, number: n }) : "";
-  if (c.kind === "merged" && n) return { mark: "pr-merged", word: `Fixed by ${ref}`, said: `Fixed by ${ref}${from}` };
+  if (c.kind === "merged" && n) return { mark: "pr-merged", word: `${ref} merged`, said: `${ref} merged${from}` };
   if (c.kind === "pr" && n) {
     if (pr?.state === "closed") return { mark: "pr-closed", word: `${ref} closed`, said: `${ref} closed unmerged${from}` };
     if (pr?.state === "ended") return { mark: "pr-closed", word: `${ref} ended`, said: `${ref} is no longer tracked as open${from}` };

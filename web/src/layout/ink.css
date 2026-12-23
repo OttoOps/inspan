@@ -10,7 +10,7 @@
 :root [data-state="blocked"] > .iname,
 :root [aria-selected="true"] > :is(.vtab-t, .vtab-long) { font-weight: var(--w-mark); }
 
-:root :is(.ni-seg-btn, .pr-b, .af-age, .af-who, .fin-btn, .af-more, .ni-wide, .af-then, .ix-hd-w, .ni-small, .fq-cap-line, .pr-p, .pr-age, .ix-l, .af-verb, .fin-l, .fin-age, .ini-decide, .nc-meaning, .ini-inv-detail, .ini-inv-sub, .ni-seg-n, .ini-meta) { font-size: var(--fs-meta); }
+:root :is(.ni-seg-btn, .ni-flip, .pr-b, .af-age, .af-who, .fin-btn, .af-more, .ni-wide, .af-then, .ix-hd-w, .ni-small, .fq-cap-line, .pr-p, .pr-age, .ix-l, .af-verb, .fin-l, .fin-age, .ini-decide, .nc-meaning, .ini-inv-detail, .ini-inv-sub, .ni-seg-n, .ini-meta) { font-size: var(--fs-meta); }
 :root :is(.nc-jump-about, .ql-plan-btn, .fq-share, .af-msg) { font-size: var(--fs-text); }
 :root :is(.iname, .fq-t, .ql-line) { font-size: var(--fs-title); }
 :root .brand h1 { font-size: var(--fs-head); }

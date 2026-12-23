@@ -307,6 +307,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Pins beside `merged` on a calm board | Merges (green, tall) and launches (blue, short) across the last hour in true time |
 | Part tag (`PR 1/2`) and indented `└` row in PRs in progress | Pull requests belonging to the same ticket, distinguished by part and keeping the ticket reference instead of repeating the title |
 | Bar with a vertical tick beside a launch model or a pool member | Remaining usage on that instance (green ready, amber at reserve, red over limit), with the tick at its reserve threshold |
+| Neutral circle with a horizontal bar beside a Triage report | Closed on GitHub; who closed it and whether it was fixed is unknown |
 
 ### Opening and closing
 

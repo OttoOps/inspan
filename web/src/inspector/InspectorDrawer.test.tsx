@@ -1367,7 +1367,7 @@ describe("Inspector drawer on a new issue", () => {
     const d = drawer();
     expect(within(d).getByText("review status")).toBeInTheDocument();
     const cov = within(d).getByRole("region", { name: /Previous coverage/ });
-    expect(cov).toHaveTextContent("Fixed by PR #88 from widgets#12 PR 1/1");
+    expect(cov).toHaveTextContent("PR #88 merged from widgets#12 PR 1/1");
     const acts = [...within(d).getByRole("group", { name: "Actions" }).children].map((el) => el.textContent);
     expect(acts).toEqual(["View PR #88", "Relaunch…", "Dismiss", "Issue", "Filing thread"]);
     expect(within(d).queryByRole("button", { name: /^Launch/ })).toBeNull();
@@ -1443,7 +1443,7 @@ describe("Inspector drawer on a new issue", () => {
     expect(within(drawer()).getByText("Relaunch requires a current open check on GitHub.")).toBeInTheDocument();
   });
 
-  it("offers Follow work on routed work, View PR on closed-with-PR, and never Launch on routed or closed issues", async () => {
+  it("offers the card on work it asks about, View PR on closed-with-PR, and never Launch on routed or closed issues", async () => {
     const routed = newIssue("n5", "acme/widgets", 23, {
       title: "Port sync",
       disposition: "routed",
@@ -1487,7 +1487,7 @@ describe("Inspector drawer on a new issue", () => {
     await user.click(screen.getByRole("button", { name: "open n5" }));
     expect(within(drawer()).getByText("needs you")).toBeInTheDocument();
     expect(within(drawer()).getByRole("region", { name: "Where its work is" })).toHaveTextContent("Card b7 in Needs you asks about it.");
-    expect(acts()).toEqual(["Follow work", "Dismiss", "Issue", "Filing thread"]);
+    expect(acts()).toEqual(["Answer", "Dismiss", "Issue", "Filing thread"]);
     await user.click(within(drawer()).getByRole("button", { name: "Answer the card about widgets#23 in Needs you, card b7" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
