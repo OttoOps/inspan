@@ -9,6 +9,9 @@ the limits under [Secret references](#secret-references): tracked values of 4
 or more bytes, in raw or JSON-escaped form. T3 itself stays built in as
 the namespace `t3`, with its own OAuth client.
 
+An upstream can also read Jira for Inspan itself:
+[bind a Jira site to it](config.md#reading-through-an-mcp-upstream).
+
 A change under `upstreams` needs a
 [restart](config.md#restart-only-keys), since a config reload keeps the
 connections the service started with.

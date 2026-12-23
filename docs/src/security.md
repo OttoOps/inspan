@@ -300,8 +300,9 @@ they approved.
 
 ## Jira
 
-The service reads a Jira ticket only by running the
-[Jira CLI](config.md#trackers) named for its site in `trackers.sites`, as the
+`trackers.sites` gives each Jira site one reader: a Jira CLI or an MCP
+upstream. For a CLI site, the service reads a ticket only by running the
+[Jira CLI](config.md#trackers) named for it, as the
 user it runs under, with that CLI's own sign-in. It passes the issue key, the
 `--raw` flag and a private copy of the site's config file, and never sends,
 logs or keeps the Jira token. It reads the CLI's config file only for its
@@ -309,7 +310,7 @@ logs or keeps the Jira token. It reads the CLI's config file only for its
 it checked, in a new directory only the user can open, and the service
 removes it when the CLI exits, so a file replaced after the check can't send
 the request elsewhere.
-It refuses a site whose config file signs in with the same login as another
+It refuses a site whose config file signs in with the same login as another CLI
 site in `trackers.sites`, because jira-cli could send either site's token to
 the other. It also refuses one whose login it can't compare because another
 site's config file can't be read.
@@ -324,7 +325,23 @@ is refused, or sees the config reload during its call. The CLI's error text neve
 reaches a read: a failure names a fixed cause or says to run the CLI by
 hand.
 
-For a site the service has no access to, it can instead ask an agent to read
+For a site bound to an [MCP upstream](config.md#reading-through-an-mcp-upstream),
+the service reads only through that upstream, with the credential in its
+`upstreams` entry. Write that credential as a
+[secret reference](upstreams.md#secret-references). The service calls only
+`jira_get_issue` and `jira_search`, and the upstream's `allow` and `deny` lists
+apply to it as they do to a script. It passes `update_history: false`, so a
+read never changes the account's recent issues. It sends the ticket's key, or
+a JQL query built from a checked key, project or numeric id. It accepts an
+answer only when the issue's REST URL is on the site, context path included,
+and an answer through Atlassian's API gateway only for the site's own cloud id.
+It never falls back to a CLI or an agent. The upstream's error text never
+reaches a read, which names a fixed cause. A ticket's last good answer is kept
+in memory only, for that upstream and adapter. The service trusts the
+upstream's program with the account it holds: `allow` limits what Inspan calls,
+not what that program can do, so give it an account that can only read.
+
+For a site with no entry, or a CLI entry that gives no access, it can instead ask an agent to read
 the ticket through the agent's approved Jira connector
 ([config](config.md#reading-through-an-agents-jira-connector)). The
 connector's sign-in stays with the agent's harness. The service stores the
@@ -354,6 +371,8 @@ Through a connector the request names the same JQL, and the service refuses
 an answer that holds an issue from another project, or a `self` URL on another
 site or for another issue, and keeps only the search it makes of an accepted
 answer, for up to 256 maps.
+Through an upstream it reads at most 5 pages of 50 issues, checks the REST URL
+of each, and keeps nothing.
 
 `wf.flow.discover` makes these requests for a Jira map before it has a run.
 Only the open board ticket whose own issue is that map on that site can call

@@ -1308,11 +1308,17 @@ isn't the scheme's default, and its context path, such as
 `https://jira.acme.example/jira/browse/PROJ-123`. A URL with no port uses its
 scheme's default, so `https://jira.acme.example:80/jira` is the site
 `jira.acme.example:80/jira`, and HTTP and HTTPS on one host and port are two
-sites. The service reads a site's
-tickets through the Jira CLI that `trackers.sites` names for it
-([ADR 0067](https://github.com/OttoOps/inspan/blob/main/docs/adr/0067-read-jira-through-the-users-jira-cli.md)),
-or, when it has no access to the site, through an agent's approved Jira
-connector, described below.
+sites. Each site has one reader:
+
+- **A Jira CLI**, when the site's `trackers.sites` entry has `cli`, `config` or
+  neither key
+  ([ADR 0067](https://github.com/OttoOps/inspan/blob/main/docs/adr/0067-read-jira-through-the-users-jira-cli.md)).
+- **An MCP upstream**, when its entry has `upstream` and `adapter`. The service
+  then [reads through that upstream only](#reading-through-an-mcp-upstream).
+- **An agent's approved Jira connector**, when the site has no entry, or its
+  CLI entry gives no access. The service then
+  [asks an agent](#reading-through-an-agents-jira-connector).
+
 A browse URL names its own site. A bare key such as `PROJ-123` gets its site
 only from `trackers.jira`: a key with no `site` there doesn't read, and never
 falls back to `trackers.hosts` or to another site. A Jira launch that sees the
@@ -1347,8 +1353,10 @@ while it launched; launch it again".
 | `jira.<KEY>.terminal` | Jira's done category | The statuses that end a ticket of the key, for [Jira map runs](#terminal-statuses): `delivered`, a list of at least one status name, and `dropped`, an optional list. Names match ignoring case and surrounding spaces, and no name may be in both lists or in one twice. On an entry with a `site`, it covers that site's tickets only. |
 | `hosts` | `{}` | Maps a tracker hostname without scheme, port or path, matched ignoring case, to a T3 project id or title. |
 | `sites` | `{}` | Names each Jira site the service reads, as `[http://]<host>[:port][/context path]`. With no scheme the site is HTTPS, on 443 unless it names a port. Start it with `http://` for a Jira served over plain HTTP, on 80 unless it names a port; the same goes for a `trackers.jira` entry's `site`, which also sets the scheme of a bare key's browse URL. HTTP and HTTPS on one host and port are two sites. Host case and trailing slashes are ignored. Context path case counts. |
+| `sites.<site>.upstream` | none | The `name` of the entry in [`upstreams`](upstreams.md) that reads this site, in place of `cli` and `config`. It needs `adapter`. An entry with either key next to `cli` or `config`, or an `upstream` that `upstreams` doesn't list, is a config error. |
+| `sites.<site>.adapter` | none | How to read that upstream's answers. `"mcp-atlassian"` is the only one. |
 | `sites.<site>.cli` | `jira` | The [jira-cli](https://github.com/ankitpokhrel/jira-cli) command the service runs as `<cli> issue view <KEY> --raw`, and as `<cli> issue list ... --raw` to [search for a map's children](#searching-for-a-maps-children). Its sign-in decides what the service can read. Inspan holds no Jira token. |
-| `sites.<site>.config` | jira-cli's default | The jira-cli config file for this site, passed as `--config`. A leading `~` means your home directory. Left out, the service passes `.jira/.config.yml` under `$XDG_CONFIG_HOME` or `~/.config`, the file `jira init` writes. A config in another place needs this key. It must be a YAML file of at most 256 KiB with one `server` key that is this site, at most one `login` key and no merge key at its root, or the read stops before the CLI runs. The service gives the CLI a private copy of the file it checked and removes the copy when the CLI exits. It runs with no `JIRA_*` environment variables, so the server and login come from this file. jira-cli then needs a token in `.netrc` or the system keychain to start, even when this file sets `api_token`, which it sends instead when present. It finds that token by host and login, or by login alone, never by context path, so the read stops when another site in `trackers.sites` signs in with the same `login`: give each site its own. It also stops when another site's config file can't be read for its `login`, because the service can't then rule out a shared one. |
+| `sites.<site>.config` | jira-cli's default | The jira-cli config file for this site, passed as `--config`. A leading `~` means your home directory. Left out, the service passes `.jira/.config.yml` under `$XDG_CONFIG_HOME` or `~/.config`, the file `jira init` writes. A config in another place needs this key. It must be a YAML file of at most 256 KiB with one `server` key that is this site, at most one `login` key and no merge key at its root, or the read stops before the CLI runs. The service gives the CLI a private copy of the file it checked and removes the copy when the CLI exits. It runs with no `JIRA_*` environment variables, so the server and login come from this file. jira-cli then needs a token in `.netrc` or the system keychain to start, even when this file sets `api_token`, which it sends instead when present. It finds that token by host and login, or by login alone, never by context path, so the read stops when another CLI site in `trackers.sites` signs in with the same `login`: give each site its own. It also stops when another CLI site's config file can't be read for its `login`, because the service can't then rule out a shared one. |
 
 A read comes back with one of four verdicts:
 
@@ -1360,16 +1368,18 @@ A read comes back with one of four verdicts:
   with no `site` in `trackers.jira`), `noAccess` (no `trackers.sites` entry,
   its config file can't be read or names no server, it signs in with the same
   login as another site's, another site's config file can't be read to
-  compare logins, or the CLI finds no API token for its login),
+  compare logins, the CLI finds no API token for its login, or the site's
+  upstream can't be used, as
+  [the upstream section](#when-an-upstream-read-is-held) lists),
   `denied` (HTTP 401 or 403), `missing` (HTTP 404, which Jira also answers for
   a ticket the account can't see), `moved` (Jira answered with another key),
   `wrongSite` (the site's config file names another server, so nothing was
-  sent, or the answer came from another site), `unreachable` (the CLI or the
-  agent's connector failed and there is no earlier read), or `requested` (an
+  sent, or the answer came from another site), `unreachable` (the CLI, the
+  upstream or the agent's connector failed and there is no earlier read), or `requested` (an
   agent was asked
   to read it through its Jira connector and hasn't answered yet; `request`
   names the request).
-- `stale`: the CLI or the connector failed, or an agent was asked to read the
+- `stale`: the CLI, the upstream or the connector failed, or an agent was asked to read the
   ticket again, so the read is the last good answer, with `fetchedAt` and
   `ageSecs`. `reason` is `unreachable` or `requested`. The service keeps a
   connector answer as the next section says. It keeps a CLI answer in memory
@@ -1377,6 +1387,8 @@ A read comes back with one of four verdicts:
   the ones that took it. A read of that ticket on that site drops it when it
   finds any of them changed, when it ends `inaccessible`, or when the config
   reloads during its call, and changing them back doesn't bring it back. An
+  upstream answer is kept the same way, for the `upstream` and `adapter` that
+  took it. An
   `unmapped` read names no site, so it leaves the answer in place.
 
 Only a `complete` read with no gaps can count as done, and then only when its
@@ -1408,10 +1420,98 @@ launch. A dropped child never frees them. How a run treats each case, and how
 a person settles a child it holds, is in
 [the run's docs](globals.md#resolving-a-map-runs-children).
 
+#### Reading through an MCP upstream
+
+A site can read through an MCP server you already run as an
+[upstream](upstreams.md), with no Jira CLI
+([ADR 0116](https://github.com/OttoOps/inspan/blob/main/docs/adr/0116-read-jira-through-a-bound-mcp-upstream.md)).
+The `mcp-atlassian` adapter reads Jira Cloud, Server and Data Center through
+[mcp-atlassian](https://github.com/sooperset/mcp-atlassian):
+
+```json
+{
+  "upstreams": [
+    {
+      "name": "atlassian",
+      "transport": "stdio",
+      "stdio": {
+        "command": "uvx",
+        "args": ["mcp-atlassian==0.24.11"],
+        "env": {
+          "JIRA_URL": "https://jira.acme.example/jira",
+          "JIRA_PERSONAL_TOKEN": "${file:~/.config/inspan/jira.token}"
+        }
+      },
+      "allow": ["jira_get_issue", "jira_search"]
+    }
+  ],
+  "trackers": {
+    "jira": { "PROJ": { "project": "my-service", "site": "jira.acme.example/jira" } },
+    "sites": {
+      "jira.acme.example/jira": { "upstream": "atlassian", "adapter": "mcp-atlassian" }
+    }
+  }
+}
+```
+
+- **Version.** The adapter supports mcp-atlassian 0.24.8 to 0.24.11. Pin the
+  version, as above. The server doesn't report it, so Inspan can only check
+  each tool's arguments and the shape of its answers.
+- **`JIRA_PROJECTS_FILTER`.** Leave it unset, because it hides references to
+  other projects. With a supported version, a read is never `complete` while it
+  is set. Older versions hide the references with no sign of it.
+- **Account.** Its Jira account needs to browse the map, its children and their
+  blockers. Keep the account's language English, or a status whose category
+  has a translated name can leave the read `partial`.
+- **Restart.** A change under `upstreams` needs a
+  [restart](#restart-only-keys). A change to `trackers` doesn't.
+
+The service calls two tools, under the upstream's `allow` and `deny` lists,
+and no others:
+
+| Tool | Arguments it sends | What it needs back |
+|---|---|---|
+| `jira_get_issue` | `issue_key`, `fields`, `expand: "renderedFields"`, `comment_limit: 0`, `update_history: false` | A JSON object with `id`, `key`, `url` (the issue's REST URL), `updated`, `summary`, `status`, and any `parent`, `subtasks`, `issuelinks`, `description` and `rendered_fields.description` |
+| `jira_search` | `jql`, `fields`, `limit: 50` | A JSON object with `issues`, `total`, `start_at` and `max_results`, and on Cloud `next_page_token` when more remain |
+
+Each answer is a JSON object as text, or that text under `result` in the
+tool's structured content. A tool whose input schema lacks one of these
+arguments, or requires another, isn't called.
+
+A read makes both calls. mcp-atlassian leaves out an empty field and a field it
+couldn't read alike, so the `jira_search` call checks that a missing
+description, link list or subtask list is empty in Jira. On Server and Data
+Center the description is the wiki markup from that search. On Cloud it is the
+HTML Jira renders, turned into the same text a CLI read gives.
+
+##### When an upstream read is held
+
+The upstream is the site's only reader. When it can't answer, the service runs
+no CLI and asks no agent. The read or search says why in `detail`:
+
+| Cause | Verdict and `reason` |
+|---|---|
+| `allow` or `deny` leaves out a tool, the upstream lacks it, or its arguments are not a supported version's | `inaccessible`, `noAccess` |
+| The upstream is disabled, was added since the last restart, needs a login or can't start from its config | `inaccessible`, `noAccess` |
+| `JIRA_PROJECTS_FILTER` is set | `inaccessible`, `noAccess`, or `partial` when only the check fails |
+| Jira answers 401 or 403 | `inaccessible`, `denied` |
+| Jira has no such ticket, or the account can't see it | `inaccessible`, `missing` |
+| The answer's REST URL is on another site or context path, or carries another Cloud site's cloud id | `inaccessible`, `wrongSite` |
+| The upstream is down or slow, reports another error, or answers in a format the adapter doesn't know | `stale` with an earlier read, else `inaccessible`, `unreachable` |
+| The answer breaks off | `partial`, with a `response` gap |
+| The upstream left out a field that Jira holds, or the check couldn't run | `partial`, with a gap for each field |
+| The ticket changed between the two calls, twice | `partial` |
+| A Cloud description has HTML the service can't read in full, or lost an issue key or a dependency word on the way | `partial`, with a `description` gap |
+| A search didn't return the map itself, or stopped at a limit | `partial`, with a `candidates` gap |
+
+On Cloud, a code block whose language Jira doesn't know looks like one with no
+language, so a Flow block inside it counts as a real one. A CLI read treats it
+as code.
+
 #### Reading through an agent's Jira connector
 
 The service has no access to a site when `trackers.sites` has no entry for
-it, or when the entry's config file can't be used for a reason that reads as
+it, or when a CLI entry's config file can't be used for a reason that reads as
 `noAccess` above. A read made on behalf of a ticket or watcher thread then
 asks that thread's agent to read the ticket through its approved Jira
 connector, such as Atlassian's remote MCP server
@@ -1471,11 +1571,14 @@ kept CLI answer.
 To find the issues that belong to a Jira map, the service searches the map's
 project for issues whose description names the map
 ([ADR 0069](https://github.com/OttoOps/inspan/blob/main/docs/adr/0069-search-jira-for-a-maps-backlinks.md)).
-It uses the same access as a read. With a `trackers.sites` entry it runs
+It uses the same access as a read. With a CLI entry in `trackers.sites` it runs
 `<cli> issue list --project <PROJECT> --jql '<JQL>' --order-by key --reverse
 --paginate 0:100 --raw` with the same private config copy, a page at a time,
 for at most 5 pages and 200 candidates; each page after the first asks for
-the keys after the last one it read. Without one, a search made on
+the keys after the last one it read. With an
+[upstream entry](#reading-through-an-mcp-upstream) it calls `jira_search` with
+that JQL, for up to 5 pages of 50, and the JQL also asks for the map itself.
+Without an entry, a search made on
 behalf of a thread asks that thread's agent, as a read does, with a
 `Jira search request js-3` reply answered through
 [`wf.jira.answer`](globals.md#answering-a-search-request); search requests have
@@ -1486,9 +1589,11 @@ cut, capped or left out; anything less is `partial` with a `candidates` gap,
 and a denied search is `inaccessible`. Through the CLI, only an empty page is
 the last, since Jira may send a short page while more remain, and a config
 reload or a change to the CLI's own config file during any page stops the
-search there as `partial`. A search through the CLI
-keeps nothing, so a Jira it can't reach makes it `inaccessible`, never
-`stale`.
+search there as `partial`. A search through the CLI or an
+upstream keeps nothing, so a Jira it can't reach makes it `inaccessible`, never
+`stale`. Through an upstream, the last page is the one whose `total` is met or,
+on Cloud, that names no next page, and a search that didn't return the map is
+`partial`.
 
 A search answered through a connector for a Jira Cloud site that keeps no
 candidate is `complete` only when the answer shows which tenant ran it: a
