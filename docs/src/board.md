@@ -255,8 +255,9 @@ room for what is moving, what went silent and what comes next.
   while GitHub has not confirmed that the issue is free. Beside a single
   decision on desktop, and on a phone, it lists up to three queued issues.
   Press an issue to open its details, or **Next in queue** to open Queue.
-  While you use the pane the line keeps its issues in place, and one that
-  started or was removed reads `Left the queue`.
+  While you use the pane the line keeps its issues in place. One that started
+  or was removed reads `Left the queue`, and all read `Not confirmed` while
+  the queue cannot be read.
 - **Initiatives** names each silent ticket of a stalled initiative with how
   long it has been silent, then the latest note of the first that has one,
   instead of `Cause unknown`. With no note it says `no worker` when none is on
@@ -273,9 +274,9 @@ room for what is moving, what went silent and what comes next.
   it. The ticket's row shows its first two broken pull requests and a `+1`
   that opens the ticket for the rest.
 - **PRs in progress** keeps the pull requests of one ticket together. Those
-  with the same title are told apart by part (`PR 1/2`, `└ PR 2/2`), and by
-  number when two share a part. `Merged` counts merged pull requests on open
-  tickets and shows no number at zero.
+  with the same title are told apart by part (`PR 1/2`, `└ PR 2/2`) beside
+  their number. `Merged` counts merged pull requests on open tickets and shows
+  no number at zero.
 
 An initiative has one status, one name and one reason wherever the board
 shows them: [Glance](#glance), the Initiatives table, the Issues in progress

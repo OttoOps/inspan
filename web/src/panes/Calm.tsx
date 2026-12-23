@@ -5,7 +5,7 @@ import { Icon, type IconName } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import { Glyph, type MarkState } from "./Mark";
 import { useInspector } from "./inspect";
-import { offlineStamp, slotCellCount, type AwayMark, type CalmKind, type CalmSummary, type NextAction, type QueuePreview } from "./calm";
+import { LEFT_QUEUE, offlineStamp, slotCellCount, type AwayMark, type CalmKind, type CalmSummary, type NextAction, type QueuePreview } from "./calm";
 import "./calm.css";
 
 export function SlotCells({ used, cap, label }: { used: number; cap: number; label?: string }) {
@@ -254,9 +254,10 @@ function StatusChip({ state, text, tone, onClick }: { state: MarkState; text: st
 function QueueNextBand({ queue, multi, onOpen }: { queue: QueuePreview; multi: boolean; onOpen: () => void }) {
   const { inspect } = useInspector();
   const items = multi ? [queue.next, ...queue.following] : [queue.next];
-  const shared = multi ? queue.sharedStatus : null;
+  const own = !multi || queue.split;
+  const shared = own ? null : queue.sharedStatus;
   return (
-    <div className="cm-queue">
+    <div className="cm-queue" data-split={own ? "" : undefined}>
       <button type="button" className="cm-queue-lead" title="Open Queue" onClick={onOpen}>
         Next in queue <Icon name="chevron" small />
       </button>
@@ -271,12 +272,19 @@ function QueueNextBand({ queue, multi, onOpen }: { queue: QueuePreview; multi: b
           type="button"
           className={i ? "cm-queue-row cm-queue-more" : "cm-queue-row"}
           title={item.status.detail}
-          aria-label={[`Inspect ${item.ref}: ${item.title}`, item.status.text].filter(Boolean).join(", ")}
+          aria-label={[`Inspect ${item.ref}: ${item.title}`, item.gone ? LEFT_QUEUE : item.status.text].filter(Boolean).join(", ")}
           onClick={(e) => inspect({ kind: "issue", key: item.id }, e.currentTarget)}
         >
           <span className="cm-queue-ref num">{item.ref}</span>
-          <span className="cm-queue-title">{item.title}</span>
-          {!shared && item.status.text ? (
+          {item.gone && !(own && item.status.text) ? (
+            <span className="cm-queue-title cm-queue-left">
+              <span>{item.title}</span>
+              <span>{LEFT_QUEUE}</span>
+            </span>
+          ) : (
+            <span className="cm-queue-title">{item.title}</span>
+          )}
+          {own && item.status.text ? (
             <span className="cm-queue-why" data-tone={item.status.tone}>
               {item.status.text}
             </span>

@@ -1159,6 +1159,27 @@ describe("Issues in progress pane", () => {
     expect([...row("th-12").querySelectorAll(".ix-state .ix-pr")].map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/widgets/pull/81", "https://github.com/acme/widgets/pull/82"]);
   });
 
+  it("keeps what the fold button does while focus rests on it, then offers what fits the board", async () => {
+    const tree = [ticket(12, { status: "running" })];
+    const { emit } = await mount({ tree });
+    fireEvent.click(head("repo:acme/widgets"));
+    const button = screen.getByRole("button", { name: "Fold healthy groups in Issues in progress" });
+    act(() => button.focus());
+    await emit(boardState({ rev: 2, tree: [...tree, ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo" })] }));
+    expect(head("repo:acme/gizmo")).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveAccessibleName("Fold healthy groups in Issues in progress");
+    act(() => button.blur());
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(button).toHaveAccessibleName("Expand every group in Issues in progress");
+  });
+
+  it("does not count a pull request in the merge queue as broken when its own checks fail", async () => {
+    const readiness = { isDraft: false, checks: "failing", mergeStateStatus: "BLOCKED", reviewDecision: "APPROVED" };
+    await mount({ tree: [ticket(12, { status: "running", pr: pr(81, { state: "queued", verdict: "queued", readiness }) })] });
+    expect(head("repo:acme/widgets").querySelector(".ix-counts")).toHaveTextContent(/^1 running$/);
+    expect(row("th-12")).not.toHaveTextContent("CI failing");
+  });
+
   it("counts idle Standalone tickets you unfolded toward the room a group takes", () => {
     const tree = [ticket(1), ticket(2), ticket(3), ticket(12, { issue: "acme/gamma#12", label: "gamma#12", repo: "acme/gamma", status: "running" })];
     const flow = new FlowIndex(null);

@@ -826,7 +826,7 @@ describe("PRs in progress pane", () => {
       expect(mergedBtn).toHaveTextContent(/^Merged$/);
     });
 
-    it("adds the number when two pull requests of one ticket share a part", async () => {
+    it("says the shared part and the number once each when two pull requests of one ticket share a step", async () => {
       const step = { n: 1, of: 2 };
       const split = ticket(101, {
         title: "Split the write path",
@@ -835,7 +835,10 @@ describe("PRs in progress pane", () => {
       });
       await mount({ tree: [split] });
       const parts = [150, 151, 153].map((n) => document.querySelector(`[data-key="${url(n)}"] .pr-part`)?.textContent?.replace("\u2514", "").trim());
-      expect(parts).toEqual(["Step 1/2 \u00b7 #150", "Step 1/2 \u00b7 #151", "Step 2/2"]);
+      expect(parts).toEqual(["Step 1/2", "Step 1/2", "Step 2/2"]);
+      const second = document.querySelector<HTMLElement>(`[data-key="${url(151)}"]`)!;
+      expect(second.querySelector(".pr-b")).toHaveTextContent("#151");
+      expect(second.querySelector(".pr-p")).toHaveTextContent(/^widgets#101$/);
     });
 
     it("never joins two standalone pull requests that share a number and a title", async () => {

@@ -58,13 +58,18 @@ export interface QueuedItem {
   title: string;
   url: string;
   status: QueueWaitStatus;
+  gone?: boolean;
 }
 
 export interface QueuePreview {
   next: QueuedItem;
   following: readonly QueuedItem[];
   sharedStatus: QueueWaitStatus | null;
+  split: boolean;
 }
+
+export const LEFT_QUEUE = "Left the queue";
+const UNREAD: QueueWaitStatus = { text: "Not confirmed", tone: "hold" };
 
 const READY_KINDS: ReadonlySet<string> = new Set(["starts", "offerNext", "runStarts"]);
 
@@ -79,12 +84,17 @@ const readable = (flow: FlowView | null): flow is FlowView => !!flow && flow.ena
 
 const queuedItem = (i: FlowIssue): QueuedItem => ({ id: issueId(i), ref: i.label, title: taskTitle(i.title), url: i.url, status: queueItemStatus(i) });
 
+function commonStatus(items: readonly QueuedItem[]): QueueWaitStatus | null {
+  const first = items[0]?.status;
+  return first && items.every((x) => x.status.text === first.text && x.status.detail === first.detail) ? first : null;
+}
+
 function previewOf(items: readonly QueuedItem[]): QueuePreview | null {
   const named = items.map((x) => (items.some((y) => y !== x && y.ref === x.ref) ? { ...x, ref: x.id } : x));
   const [next, ...following] = named;
   if (!next) return null;
-  const same = following.length > 0 && named.every((x) => x.status.text === next.status.text && x.status.detail === next.status.detail);
-  return { next, following, sharedStatus: same ? next.status : null };
+  const sharedStatus = following.length > 0 ? commonStatus(named) : null;
+  return { next, following, sharedStatus, split: !sharedStatus };
 }
 
 function queuePreviewOf(flow: FlowView | null): QueuePreview | null {
@@ -96,12 +106,26 @@ function queuePreviewOf(flow: FlowView | null): QueuePreview | null {
 }
 
 export function heldQueue(was: QueuePreview, flow: FlowView | null): QueuePreview {
-  const gone: QueueWaitStatus = { text: readable(flow) ? "Left the queue" : "", tone: "hold" };
-  const items = [was.next, ...was.following].map((x) => {
-    const live = readable(flow) ? flow.queue.find((i) => issueId(i) === x.id) : undefined;
-    return { ...x, status: live ? queueItemStatus(live) : gone };
-  });
-  return previewOf(items) ?? was;
+  const read = readable(flow);
+  const hold = (x: QueuedItem): QueuedItem => {
+    const live = read ? flow.queue.find((i) => issueId(i) === x.id) : undefined;
+    const gone = read && !live;
+    if (!x.status.text) return { ...x, gone };
+    const now = live ? queueItemStatus(live) : gone ? { ...UNREAD, text: LEFT_QUEUE } : UNREAD;
+    return { ...x, gone, status: now.text ? now : UNREAD };
+  };
+  const next = hold(was.next);
+  const following = was.following.map(hold);
+  return { next, following, sharedStatus: was.split ? null : commonStatus([next, ...following].filter((x) => !x.gone)), split: was.split };
+}
+
+export function heldSummary(was: CalmSummary, live: CalmSummary, flow: FlowView | null): CalmSummary {
+  return {
+    ...live,
+    virgin: was.virgin,
+    flowReady: was.flowReady && heldQueue(was.flowReady, flow),
+    nextAction: was.nextAction && live.nextAction?.kind === was.nextAction.kind ? live.nextAction : was.nextAction,
+  };
 }
 
 export interface SlotSummary {

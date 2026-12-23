@@ -417,6 +417,19 @@
   overflow-wrap: anywhere;
 }
 
+.cm-queue-left {
+  display: grid;
+  color: var(--fg-2);
+}
+
+.cm-queue-left > span {
+  grid-area: 1 / 1;
+}
+
+.cm-queue-left > :first-child {
+  visibility: hidden;
+}
+
 .cm-queue-why {
   color: var(--fg-2);
   font: 500 12.5px/18px var(--sans);
@@ -780,7 +793,7 @@
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
   }
-  .cm-aside .cm-queue:has(> .cm-queue-why) .cm-queue-title {
+  .cm-aside .cm-queue:not([data-split]) .cm-queue-title {
     grid-column: 2 / -1;
   }
   .cm-aside .cm-queue-title {

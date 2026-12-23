@@ -491,4 +491,21 @@ test("opens groups by itself only while every group header stays in view, failin
     };
   });
   expect(seen).toEqual({ below: 0, cut: [], change: '"alpha#1 → Review"', room: true });
+  const sizes = isMobile ? [[390, 720], [360, 780], [412, 915]] : [[1440, 800], [1440, 1000], [1180, 820], [1180, 900], [1024, 900], [1024, 1100]];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await expect
+      .poll(
+        () =>
+          page.locator(".ix-list").evaluate((list) => {
+            const own = list.scrollHeight > list.clientHeight ? list : list.closest(".pane-body")!;
+            const bottom = own.getBoundingClientRect().bottom;
+            const heads = [...list.querySelectorAll(".ix-hd")];
+            const opened = heads.some((h) => h.getAttribute("aria-expanded") === "true");
+            return opened ? heads.filter((h) => h.getBoundingClientRect().bottom > bottom + 1).length : 0;
+          }),
+        { message: `every header in view at ${width}x${height}` },
+      )
+      .toBe(0);
+  }
 });

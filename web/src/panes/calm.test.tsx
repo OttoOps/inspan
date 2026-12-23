@@ -74,13 +74,18 @@ describe("calm board model", () => {
       ["api#2", "Flow limit full"],
       ["api#3", "Starts next"],
     ]);
-    expect(now.sharedStatus).toBeNull();
-    const unread = heldQueue(was, null);
-    expect([unread.next, ...unread.following].map((x) => [x.ref, x.status.text])).toEqual([
-      ["api#1", ""],
-      ["api#2", ""],
-      ["api#3", ""],
-    ]);
+    expect([now.split, now.sharedStatus]).toEqual([false, null]);
+    expect(heldQueue(was, null).sharedStatus?.text).toBe("Not confirmed");
+    expect(heldQueue(was, queueOf()).sharedStatus).toBeNull();
+  });
+
+  it("gives no row a line of its own when issues that shared a reason stop sharing it during a hold", () => {
+    const was = lineOf(queueOf(queuedIssue("acme/api", 1), queuedIssue("acme/api", 2), queuedIssue("acme/api", 3)));
+    const summary = { ...calmSummary(boardState({ flow: true }), queueOf(queuedIssue("acme/api", 2)), attentionOf([], NOW), NOW), flowReady: heldQueue(was, queueOf(queuedIssue("acme/api", 2, "flowFull"), queuedIssue("acme/api", 3))) };
+    const { container } = render(<NeedsCalm mode="clear" summary={summary} hiddenCount={0} filterOn={false} offline={false} lastLiveAt={NOW} phone trail={null} freeMark={{}} />);
+    expect(container.querySelector(".cm-queue-row .cm-queue-why")).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Inspect api#/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Inspect api#1: Issue 1, Left the queue", "Inspect api#2: Issue 2, Flow limit full", "Inspect api#3: Issue 3, Starts next"]);
+    expect(container.querySelector(".cm-queue-left")).toHaveTextContent("Left the queue");
   });
 
   it("recognizes a truly empty first-time board even with a partial flow object", () => {
