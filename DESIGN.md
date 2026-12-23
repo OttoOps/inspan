@@ -257,12 +257,12 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Sheet rises from the phone bar | The board stays in place underneath. Pull the handle down to return to it |
 | Phone bar totals | Decisions due, initiatives blocked or stalled, and workers running across the whole board |
 | Dot on the phone section or Menu | New items in that section or an answer waiting in Ask |
-| Drawer grows out of a row | The drawer belongs to that row |
+| Inspector slides in from the right, with the selected row or card shaded | The inspector shows details for that selection |
 | Drawer, sheet, dialog, menu, notice or section goes back the way it came, as the board behind it brightens | You closed it |
-| The same ticket lights up in every pane | These rows are one piece of work |
+| Hover or focus highlights the same ticket across panes | These rows are one piece of work |
 | Cells beside the Flow slots count | One per slot: a used slot takes its ticket's state color, in the order of the list; a faint cell is free |
 | Branch before a pull request | Open or draft with no check or review running; a clock means one is running |
-| A line joins rows in the margin or points from a ticket to its crew | Follow one live change from source to result. A filled stop marks the destination. A folded ticket names its old and new states. |
+| A line joins rows in the margin or points from a ticket to its crew | Follow one live change from source to result. The margin line needs at least two stops aligned at the left. A filled stop marks the destination. A folded ticket names its old and new states. |
 | Tile in the Flow slots row | One ticket holding a flow slot, in its state color, with its age. Tickets that need you or are blocked come first. The blue outline marks the one the line below describes |
 | Violet `Idle <age>` tile in the Flow slots row | A ticket holding a flow slot with no work past the stall threshold; the longest idle comes first |
 | Red dashed frame on the Flow slots row (`N over`) | Flow tickets hold more slots than the flow limit; nothing new launches until the count drops below it |
@@ -320,7 +320,7 @@ Every interaction on the board that opens and closes, or shows and hides, is in 
 
 | Surface | Opens | Closes | Status |
 | --- | --- | --- | --- |
-| Inspector, Launch and Ask, with their backdrops | Slides in from the right edge, or grows out of the row it was opened from | Slides to the right edge as the backdrop fades. It never shrinks into a row, which may have moved or gone | Paired |
+| Inspector, Launch and Ask, with their backdrops | Slide in from the right edge | Slide back to the right edge as the backdrop fades | Paired |
 | The same drawers on a phone | Rise from the phone bar | Slide back down, from where the finger let go if they were pulled | Paired |
 | Work story in the inspector | Unfolds | Folds | Paired |
 | Second line of a row (`peek`), and the filter pickers at rest | Fade in under the pointer or focus | Fade out | Paired |
@@ -421,7 +421,7 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
 The Inspan board relies on tonal layering and light. A pane has no outline: it sits on `canvas` with a `1px` top highlight and a soft contact shadow (`--lift`), and its title bar is parted from its body by a faint hairline (`--hairline`) with no fill of its own, so a tile inside a pane is one box and not three.
 
 - **Grounded Surfaces (Elevation 0):** The `canvas`, telemetry `strip`, panels on `surface`, group headers and inset bars on `surface-raised`, and decision cards on `interrupt-surface`, `blocker-surface` and `done-surface` sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
-- **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, the top-right `.done-dock` confirmations (`z-index: 35`, below the top bar and beneath the drawer scrims; top-center at phone width), and the bottom-center `.tp-toast-dock` theme notices (`z-index: 50`). Floating surfaces carry `--shadow-pop`, a `0 12px 32px` shadow in dark mode and `0 12px 28px` in light mode, in the theme's `shadow-pop` color.
+- **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), right-edge `.insp` and `.cmp` drawers (`z-index: 60`), native `<dialog>` shortcuts modal, the top-right `.done-dock` confirmations (`z-index: 35`, below the top bar and beneath the drawer scrims; top-center at phone width), and the bottom-center `.tp-toast-dock` theme notices (`z-index: 50`). Floating surfaces carry `--shadow-pop`, a `0 12px 32px` shadow in dark mode and `0 12px 28px` in light mode, in the theme's `shadow-pop` color.
 - **Light mode:** White surfaces stand on a blue-gray `canvas`, so depth comes from the ground and a soft shadow instead of outlines. Glyphs, bars and cells use the `--need-mark`, `--fail-mark`, `--done-mark`, `--run-mark` and `--pause-mark` colors. Light mode brightens them from the same text roles and keeps them at 3:1 or better, while words keep the darker role at 4.5:1. They derive from the roles, so a custom theme gets them too.
 - **Modal Scrims:** Drawers dim the underlying workspace with `rgba(6, 9, 14, 0.45)` (`.backdrop`, `z-index: 55`), while native modal dialogs use `rgba(6, 9, 14, 0.55)`.
 
@@ -472,7 +472,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 - `.main-nav` implements WAI-ARIA `role="tablist"` with roving `tabindex` (`ArrowLeft`, `ArrowRight`, `Home`, `End`, plus `1`-`4` shortcuts). Selected tabs lock a `3px` bottom `go` bar and a full-brightness `header-text` label; `.nav-count` badges switch to solid ochre with dark ink when waiting decisions exceed zero.
 
 ### Slide-Over Drawers, Popovers & Dialogs
-- **Detail Inspector & Launch/Ask Drawers (`.drawer`):** `460px` (`max-width: 100vw`) right-aligned surfaces sliding in over `200ms` (`cubic-bezier(0.16, 1, 0.3, 1)`), with `surface-raised` headers, scrolling sections, external GitHub/T3 links, and automatic focus return on `Esc` or close. A closing drawer slides back to the edge it came from while its backdrop fades.
+- **Desktop drawers** slide in from the right. The inspector (`.insp`, `540px`) uses the slow spring. Launch and Ask (`.cmp`, `560px`) use the move spring. Both fit within the viewport and slide back on the move spring as the backdrop fades. Closing returns focus to the opener.
 - **Routing Popover (`.popover`):** `360px` floating telemetry panel showing pool member share bars (`done-fill` ready, `interrupt-fill` reserve) and a 24-hour picks bar chart (`active-fill` active buckets).
 - **Shortcuts Dialog (`<dialog>`):** Centered `440px` modal documenting all single-key dispatch bindings (`1-4`, `/`, `l`, `a`, `t`, `d`, `j/k`, `g i/s/r`, `Enter`/`Space`, `Esc`, `?`).
 
