@@ -306,9 +306,10 @@ function PlanSec({ brief, cards, label, env }: { brief: PlanBrief | null; cards:
 function MsgBody({ head, handle, at, env }: { head: string; handle: string | null; at: string | null | undefined; env: Env }) {
   const m = handle ? env.msg(handle) : undefined;
   const full = m?.state === "ok";
+  const preview = !!handle && !full;
   return (
     <RefTime at={at}>
-      <Markdown blocks={mdBlocks(full ? m.body : head, !!handle && !full)} className="md insp-text" />
+      <Markdown blocks={mdBlocks(full ? m.body : head, preview)} className="md insp-text" copyCode={!preview} />
     </RefTime>
   );
 }

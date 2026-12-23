@@ -52,7 +52,7 @@ export function escapeCloses(close: () => void) {
   };
 }
 
-export function CopyButton({ text, label, source }: { text: string; label: string; source: RefObject<HTMLElement | null> }) {
+export function CopyButton({ text, label, source, name }: { text: string; label: string; source: RefObject<HTMLElement | null>; name?: string }) {
   const [said, setSaid] = useState(label);
   useEffect(() => {
     if (said === label) return;
@@ -76,7 +76,7 @@ export function CopyButton({ text, label, source }: { text: string; label: strin
     }
   };
   return (
-    <button type="button" className="pbtn" aria-label={said === label ? `${label}: ${text}` : said} onClick={() => void copy()}>
+    <button type="button" className="pbtn" aria-label={said === label ? name ?? `${label}: ${text}` : said} onClick={() => void copy()}>
       {said}
     </button>
   );
