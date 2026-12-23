@@ -1,0 +1,80 @@
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import type { IssueStep } from "../api/board";
+import { insideScreen, Swipe } from "../layout/swipe";
+
+const SNAP = 84;
+const LIMIT = 128;
+
+interface Drag {
+  id: number;
+  swipe: Swipe;
+  row: HTMLElement;
+  step?: IssueStep;
+}
+
+export function useIssueSwipe(enabled: boolean, canLaunch: boolean, flip: IssueStep, commit: (step: IssueStep) => void) {
+  const drag = useRef<Drag | null>(null);
+  const swallow = useRef(false);
+  const [preview, setPreview] = useState<IssueStep | null>(null);
+
+  const blockFling = useCallback((e: TouchEvent) => {
+    if (drag.current?.step && e.touches.length === 1 && e.cancelable) e.preventDefault();
+  }, []);
+  const reset = useCallback(() => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    window.removeEventListener("pointerdown", reset, true);
+    window.removeEventListener("blur", reset);
+    d.row.removeEventListener("touchmove", blockFling);
+    d.row.style.removeProperty("--swipe-x");
+    d.row.style.removeProperty("--swipe-fade");
+    d.row.removeAttribute("data-ready");
+    setPreview(null);
+  }, [blockFling]);
+  useEffect(() => reset, [reset, enabled, canLaunch, flip]);
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    swallow.current = false;
+    if (!enabled || !e.isPrimary || e.pointerType !== "touch" || !insideScreen(e.clientX)) return;
+    if ((e.target as Element).closest("a, button:not(.ni-t), input, label, .nf-deck, .ni-pane[data-picking]")) return;
+    drag.current = { id: e.pointerId, row: e.currentTarget, swipe: new Swipe(e.clientX, e.clientY, e.timeStamp) };
+    window.addEventListener("pointerdown", reset, true);
+    window.addEventListener("blur", reset);
+    e.currentTarget.addEventListener("touchmove", blockFling, { passive: false });
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const result = d.swipe.move(e.clientX, e.clientY, e.timeStamp);
+    if (result === "wait") return;
+    if (result === "cancel") return reset();
+    if (!d.step && (document.querySelector(".rmenu") || String(window.getSelection() ?? ""))) return reset();
+    swallow.current = true;
+    const dx = d.swipe.dx;
+    if (dx > 0 && !canLaunch) return reset();
+    const step = dx > 0 ? "launch" : flip;
+    if (step !== d.step) {
+      d.step = step;
+      setPreview(step);
+    }
+    const offset = Math.max(-LIMIT, Math.min(LIMIT, dx));
+    d.row.style.setProperty("--swipe-x", offset + "px");
+    d.row.style.setProperty("--swipe-fade", String(step === "dismiss" ? 1 - .72 * Math.abs(offset) / LIMIT : 1));
+    d.row.toggleAttribute("data-ready", Math.abs(dx) >= SNAP);
+  };
+  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    reset();
+    if (!enabled || !d.step || !d.swipe.commit(SNAP, e.timeStamp)) return;
+    if (d.step === "launch" ? canLaunch : d.step === flip) commit(d.step);
+  };
+  const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
+    if (!swallow.current || !e.detail) return;
+    swallow.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return { preview, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: reset, onClickCapture } };
+}

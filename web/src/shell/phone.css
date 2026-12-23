@@ -153,3 +153,25 @@ body:has(.phone-bar) .hmenu-item { min-height: 44px; }
 }
 @media (max-height: 360px) { .phone-sheet .phone-tab { min-height: 44px; } }
 @starting-style { .app:has(.phone-bar) :is(.phone-sheet, .cmp, .insp) { translate: 0 100%; } }
+
+.swipe-dock {
+  position: fixed; z-index: 35; left: 50%; translate: -50%;
+  bottom: calc(var(--phone-bar-height, env(safe-area-inset-bottom, 0px)) + var(--phone-bottom, 0px) + 10px);
+  display: flex; flex-direction: column; gap: 6px; width: min(420px, 94vw);
+  max-height: min(44dvh, 360px); overflow-y: auto; overscroll-behavior: contain;
+  border-radius: var(--r-lg); box-shadow: var(--lift);
+  & > div {
+    flex: none; display: grid; align-items: center; gap: 0 10px; padding: 5px 6px 5px 14px;
+    background: var(--surface-2); color: var(--fg); border: 1px solid var(--blue-bd); border-radius: var(--r-lg);
+    font: 600 14px/19px var(--sans); overflow-wrap: anywhere;
+  }
+  & button {
+    grid-area: action; display: inline-flex; justify-content: center; align-items: center; gap: 5px;
+    padding: 0 13px; min-width: 44px; min-height: 44px; color: var(--accent);
+    background: var(--blue-bg); border-radius: var(--r-pill); font-weight: 650;
+  }
+  & button:focus-visible { outline-offset: -2px; }
+  & .swipe-undo { grid-template: "label secs action" auto "track track action" 10px / minmax(0, 1fr) auto auto; }
+  & .swipe-undo > [role=status] { grid-area: label; }
+  & .swipe-error { grid-template: "label action" auto / minmax(0, 1fr) auto; border-color: var(--red-bd); }
+}

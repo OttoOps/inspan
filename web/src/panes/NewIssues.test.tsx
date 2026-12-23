@@ -1636,7 +1636,9 @@ describe("Triage pane", () => {
       await settle();
       expect(api.newIssue).not.toHaveBeenCalled();
       swipe(120);
-      await settle();
+      await act(() => vi.advanceTimersByTimeAsync(4999));
+      expect(api.newIssue).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
       expect(api.newIssue).toHaveBeenCalledTimes(1);
     });
 

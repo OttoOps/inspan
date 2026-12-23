@@ -11,7 +11,6 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
-  type PointerEvent,
 } from "react";
 import type { IssueStep } from "../api/board";
 import type { IssueCover } from "../api/generated/IssueCover";
@@ -23,6 +22,7 @@ import { onForge } from "../forge";
 import { Cue } from "../layout/Cue";
 import { useGlide } from "../layout/glide";
 import { still } from "../layout/spring";
+import { useIssueSwipe } from "./useIssueSwipe";
 import { Icon } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import type { PaneSummary } from "../layout/registry";
@@ -155,9 +155,6 @@ export function useNewShow(): [NewShow, (next: NewShow) => void] {
 const SEEK_FRAMES = 20;
 const DAY = 24 * 60;
 const SPLIT_MIN = 1040;
-const EDGE_PX = 28;
-const SWIPE_TRIGGER = 84;
-const SWIPE_MAX = 128;
 
 function landOn(selector: string): void {
   let left = SEEK_FRAMES;
@@ -409,7 +406,7 @@ export function CoverBadge({ c, label }: { c: IssueCover; label: string }) {
   );
 }
 
-type Act = (i: NewIssueView, step: IssueStep, said: string) => void;
+type Act = (i: NewIssueView, step: IssueStep, said: string, swipe?: boolean) => void;
 
 export function flashMs(): number {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 1500 : 4100;
@@ -527,53 +524,11 @@ function Row({
   const tip = [i.title, i.note].filter(Boolean).join("\n\n") || undefined;
   const topRelated = related[0] ?? null;
 
-  const rowRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; x0: number; y0: number; active: boolean; dx: number } | null>(null);
-  const [swipeDir, setSwipeDir] = useState<"launch" | "dismiss" | null>(null);
-
-  const abandon = useCallback(() => {
-    window.removeEventListener("pointerdown", abandon, true);
-    drag.current = null;
-    setSwipeDir(null);
-    rowRef.current?.style.removeProperty("--swipe-x");
-  }, []);
-  useEffect(() => () => window.removeEventListener("pointerdown", abandon, true), [abandon]);
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "touch" || e.clientX < EDGE_PX || e.clientX > innerWidth - EDGE_PX || (e.target as HTMLElement).closest("a, button, input, label, .nf-deck")) return;
-    if (!e.isPrimary) return;
-    window.addEventListener("pointerdown", abandon, true);
-    drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false, dx: 0 };
-  };
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const dx = e.clientX - d.x0;
-    const dy = e.clientY - d.y0;
-    if (!d.active) {
-      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
-        abandon();
-        return;
-      }
-      if (Math.abs(dx) < 16) return;
-      d.active = true;
-    }
-    const allowRight = L.canLaunch && !stale && !launching;
-    const clamped = Math.max(-SWIPE_MAX, Math.min(allowRight ? SWIPE_MAX : 0, dx));
-    d.dx = clamped;
-    rowRef.current?.style.setProperty("--swipe-x", `${clamped}px`);
-    setSwipeDir(clamped > 24 ? "launch" : clamped < -24 ? "dismiss" : null);
-  };
-  const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const moved = d.active ? d.dx : 0;
-    abandon();
-    if (moved >= SWIPE_TRIGGER && L.canLaunch && !stale && !launching) {
-      act(i, "launch", L.launchSaid);
-    } else if (moved <= -SWIPE_TRIGGER && !flipping) {
-      act(i, L.flipStep, L.flipSaid);
-    }
-  };
+  const pending = useBoard(s => s.swipes.some(entry => entry.key === i.id && "sending" in entry));
+  const online = useBoard(s => s.connection === "live");
+  const { preview, handlers } = useIssueSwipe(online && !stale && !launching && !flipping && !pending, L.canLaunch, L.flipStep, step => {
+    act(i, step, step === "launch" ? L.launchSaid : L.flipSaid, true);
+  });
 
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement;
@@ -591,7 +546,8 @@ function Row({
 
   return (
     <div
-      ref={rowRef}
+      inert={pending}
+      aria-busy={pending || undefined}
       role="listitem"
       className="ni-row peeks"
       data-key={i.id}
@@ -600,7 +556,7 @@ function Row({
       data-kind={severity.kind}
       data-age-band={ageShape.band}
       data-clustered={inCluster ? "" : undefined}
-      data-swipe={swipeDir ?? undefined}
+      data-swipe={preview ?? undefined}
       data-covered={covers.length ? "" : undefined}
       data-disposition={i.disposition}
       data-reason={i.reason}
@@ -613,11 +569,14 @@ function Row({
       data-failed={failed ? "" : undefined}
       data-inspected={isInspected(current, target) ? "true" : undefined}
       onClick={click}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerEnd}
-      onPointerCancel={abandon}
+      {...handlers}
     >
+      {preview ? (
+        <span className="ni-swipe" aria-hidden="true">
+          <Icon name={preview === "launch" ? "resume" : preview === "restore" ? "replyArrow" : "dismiss"} />
+          <span>{preview === "launch" ? L.launch : L.flip}</span>
+        </span>
+      ) : null}
       <label className="ni-pick" onClick={(e) => e.stopPropagation()}>
         <input type="checkbox" className="ni-chk" checked={checked} aria-label={`Select ${i.label}`} onChange={() => onToggle(i.id)} />
       </label>
@@ -1229,13 +1188,15 @@ export function NewIssues() {
   );
 
   const act = useCallback<Act>(
-    (i, step, aria) => {
+    (i, step, aria, swipe) => {
       setErr(null);
       errFrom.current = activeEl();
       const idx = visibleIndexById.get(i.id);
       const after = idx === undefined ? [] : [...visibleRows.slice(idx + 1), ...visibleRows.slice(0, idx).reverse()].map((r) => r.id);
-      store.issueAction({ kind: step, id: i.id }).then(
-        () => {
+      const request = swipe ? store.swipeIssue(i, step) : store.issueAction({ kind: step, id: i.id });
+      request?.then(
+        outcome => {
+          if (outcome && outcome.status !== "sent") return;
           doneWord.current.set(i.id, DONE_WORD[step].toLowerCase());
           doneStep.current.set(i.id, step);
           const next = after.find((id) => lately.current.visible.has(id));
@@ -1663,7 +1624,11 @@ export function NewIssues() {
       return;
     }
     if (key === "u") {
-      if (singleUndo) {
+      const swipe = store.getState().swipes.findLast(s => "sending" in s && !s.sending);
+      if (swipe) {
+        e.preventDefault();
+        store.cancelSwipe(swipe.key);
+      } else if (singleUndo) {
         e.preventDefault();
         undoSingle(singleUndo);
       } else if (batchDone && !batchBusy) {
@@ -2006,7 +1971,7 @@ export function NewIssues() {
           {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
         </div>
       ) : null}
-      {singleUndo && (!activeItem || (narrow && resolvedActive?.gone && singleUndo.id === activeItem.id)) ? <UndoBar undo={singleUndo} keyed={keysOn} onUndo={undoSingle} onClose={() => setSingleUndo(null)} /> : null}
+      {singleUndo && (!activeItem || narrow) ? <UndoBar undo={singleUndo} keyed={keysOn} onUndo={undoSingle} onClose={() => setSingleUndo(null)} /> : null}
       {shown.some((g) => g.rows.length) ? (
         <div className="ni-work">
           <div className="ni-list-col">
@@ -2078,7 +2043,7 @@ export function NewIssues() {
                     kinds={J.kinds}
                     senseBy={J.by}
                     room={room}
-                    undo={singleUndo}
+                    undo={narrow ? null : singleUndo}
                     goneWords={goneWords}
                     onToggle={toggleSelect}
                     onActivate={setActiveId}

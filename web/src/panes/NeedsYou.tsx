@@ -7,6 +7,7 @@ import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { RunCard } from "../api/generated/RunCard";
 import type { RunTarget } from "../api/generated/RunTarget";
+import { UndoCountdown } from "../layout/UndoCountdown";
 import { DEFAULT_UNDO_SECS } from "../api/undo";
 import { dockSpan, offDock, watchClips } from "../layout/dock";
 import { Icon, type IconName } from "../layout/icons";
@@ -57,7 +58,6 @@ import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, us
 export const REPLY_SLOT = "reply:";
 const GONE = "gone";
 
-const UNDO_TICK_MS = 100;
 const STRIP_ROOM = 240;
 export const TILE_LIMIT = 4;
 
@@ -164,43 +164,6 @@ export function ThreadLink({
     <a ref={ref} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title} role={role} tabIndex={tabIndex} className={className} data-opt={opt} {...detail} onFocus={focus} onBlur={blur} onClick={click}>
       {children}
     </a>
-  );
-}
-
-const DRAIN: Keyframe[] = [{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }];
-
-function UndoBar({ until, ms, counting }: { until: number; ms: number; counting: boolean }) {
-  const fill = useRef<HTMLSpanElement>(null);
-  const secs = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const bar = fill.current;
-    if (!bar) return;
-    if (!counting || ms <= 0) {
-      bar.style.transform = "scaleX(0)";
-      return;
-    }
-    const left = () => Math.max(0, until - performance.now());
-    const drain = typeof bar.animate === "function" ? bar.animate(DRAIN, { duration: ms, easing: "linear", fill: "both" }) : null;
-    if (drain) drain.startTime = until - ms;
-    const paint = () => {
-      const l = left();
-      if (!drain) bar.style.transform = `scaleX(${(l / ms).toFixed(3)})`;
-      if (secs.current) secs.current.textContent = `${Math.ceil(l / 1000)}s`;
-    };
-    paint();
-    const timer = setInterval(paint, UNDO_TICK_MS);
-    return () => {
-      clearInterval(timer);
-      drain?.cancel();
-    };
-  }, [until, ms, counting]);
-  return (
-    <span className="nc-undo-bar" aria-hidden="true">
-      <span className="nc-undo-track" aria-hidden="true">
-        <span className="nc-undo-fill" ref={fill} />
-      </span>
-      {counting ? <span className="nc-undo-secs num" aria-hidden="true" ref={secs} /> : null}
-    </span>
   );
 }
 
@@ -1407,7 +1370,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               Undo
             </button>
           ) : null}
-          <UndoBar until={send.until} ms={send.ms} counting={send.phase === "waiting"} />
+          <UndoCountdown until={send.until} ms={send.ms} counting={send.phase === "waiting"} />
         </div>
       ) : (
         <div className="nc-act" data-compare={reviewPrompt ? "" : undefined} data-fit-keep="" ref={actBox}>

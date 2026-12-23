@@ -48,6 +48,7 @@ import type { ContextBody } from "../api/generated/ContextBody";
 import type { ContextDeleted } from "../api/generated/ContextDeleted";
 import type { ContextSaved } from "../api/generated/ContextSaved";
 import type { FlowView } from "../api/generated/FlowView";
+import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { RestartView } from "../api/generated/RestartView";
 import type { RunView } from "../api/generated/RunView";
 import type { Saved } from "../api/generated/Saved";
@@ -141,6 +142,7 @@ export interface BoardStoreState {
   readonly clarify: readonly CardClarify[];
   readonly notices: readonly Notice[];
   readonly issueBusy: readonly string[];
+  readonly swipes: readonly (UndoEntry | { key: string; error: string })[];
   readonly liveNewIssues: readonly string[];
   readonly snoozeBusy: readonly string[];
   readonly flowBusy: boolean;
@@ -187,6 +189,7 @@ export function initialState(): BoardStoreState {
     clarify: [],
     notices: [],
     issueBusy: [],
+    swipes: [],
     liveNewIssues: [],
     snoozeBusy: [],
     flowBusy: false,
@@ -343,6 +346,8 @@ export interface BoardStore {
   readPlan(id: string): Promise<SplitPlan>;
   ticketAction(action: TicketAction): Promise<LaunchReply | null>;
   issueAction(action: IssueAction): Promise<void>;
+  swipeIssue(issue: NewIssueView, kind: IssueStep): Promise<UndoOutcome> | null;
+  cancelSwipe(id: string): boolean;
   archiveAction(action: ArchiveAction): Promise<unknown>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
@@ -398,6 +403,15 @@ export interface VoiceApi {
   ticket(): Promise<VoiceTicket>;
   transcribe(body: Uint8Array): Promise<VoiceText>;
   postProcess(body: unknown, signal?: AbortSignal): Promise<VoiceText>;
+}
+
+const SWIPE_LABEL = { launch: "Launching", dismiss: "Dismissing", restore: "Restoring" };
+
+function swipeTarget(i: NewIssueView): string {
+  return JSON.stringify([
+    i.repo, i.number, i.url, i.thread, i.at, i.title, i.dismissed, i.dismissedAt, i.restoredAt,
+    i.disposition, i.reason, i.route, i.coveredBy, i.github?.nodeId, i.github?.state, i.github?.stale,
+  ]);
 }
 
 function issueLanded(a: IssueAction, before: BoardState | null): (b: BoardState) => boolean {
@@ -460,6 +474,17 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const undo = new UndoQueue({
     windowMs: () => (state.board?.service.undoSecs || DEFAULT_UNDO_SECS) * 1000,
   });
+
+  const swipes = new UndoQueue({ windowMs: () => Math.max(5, state.board?.service.undoSecs || DEFAULT_UNDO_SECS) * 1000 });
+  const swipeErrors = new Map<string, string>();
+  const showSwipes = () => set({ swipes: [...swipes.entries(), ...Array.from(swipeErrors, ([key, error]) => ({ key, error }))] });
+  swipes.subscribe(showSwipes);
+
+  function clearSwipes() {
+    swipeErrors.clear();
+    swipes.clear();
+    showSwipes();
+  }
 
   const landing = new Map<string, { timer: ReturnType<typeof setTimeout>; landed: (b: BoardState) => boolean }>();
   let knownNewIssues: Set<string> | null = null;
@@ -615,6 +640,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     seq.flow += 1;
     settled.clear();
     undo.clear();
+    clearSwipes();
     for (const id of [...fading.keys()]) stopFade(id);
     holding.clear();
     set({ connection: "auth", flow: { ...state.flow, loading: false }, auth: error, retryAt: null, notices: [] });
@@ -695,6 +721,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
 
   function goOffline(): void {
     set({ connection: "offline", offlineSince: state.offlineSince ?? now() });
+    for (const entry of swipes.entries()) swipes.drop(entry.key, "Disconnected before sending.");
   }
 
   async function probe(mine: number): Promise<void> {
@@ -1096,6 +1123,24 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
   }
 
+  async function sendIssue(a: IssueAction): Promise<void> {
+    const key = `${a.kind}:${a.id}`;
+    if (state.issueBusy.includes(key)) return;
+    set({ issueBusy: [...state.issueBusy, key] });
+    const landed = issueLanded(a, state.board);
+    try {
+      await read(async () => {
+        const r = a.confirm ? await options.api.newIssue(a.id, a.kind, a.confirm) : await options.api.newIssue(a.id, a.kind);
+        if (a.kind === "launch" && r?.ok === false) throw new Error(`${r.error || "The launch failed"}${r.card ? ` (card ${r.card})` : ""}`);
+      });
+    } catch (error) {
+      set(unbusy([key]));
+      throw error;
+    }
+    if (!running || (state.board && landed(state.board))) return set(unbusy([key]));
+    landing.set(key, { timer: setTimeout(() => set(unbusy([key])), ISSUE_LAND_MS), landed });
+  }
+
   const signalOf = (signal?: AbortSignal) => (signal ? { signal } : undefined);
 
   return {
@@ -1131,6 +1176,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       if (landing.size) set(unbusy([...landing.keys()]));
       settled.clear();
       undo.clear();
+      clearSwipes();
     },
     reconnect() {
       if (!running) return;
@@ -1336,21 +1382,35 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     archiveAction: (a) =>
       read(() => (a.kind === "settleDone" ? options.api.settleDone() : options.api.settleAsk(a.id, a.kind === "settleAsk"))),
     async issueAction(a) {
-      const key = `${a.kind}:${a.id}`;
-      if (state.issueBusy.includes(key)) return;
-      set({ issueBusy: [...state.issueBusy, key] });
-      const landed = issueLanded(a, state.board);
-      try {
-        await read(async () => {
-          const r = a.confirm ? await options.api.newIssue(a.id, a.kind, a.confirm) : await options.api.newIssue(a.id, a.kind);
-          if (a.kind === "launch" && r?.ok === false) throw new Error(`${r.error || "The launch failed"}${r.card ? ` (card ${r.card})` : ""}`);
-        });
-      } catch (error) {
-        set(unbusy([key]));
-        throw error;
-      }
-      if (!running || (state.board && landed(state.board))) return set(unbusy([key]));
-      landing.set(key, { timer: setTimeout(() => set(unbusy([key])), ISSUE_LAND_MS), landed });
+      if (swipes.has(a.id)) throw new Error("A swipe is pending for this report. Use Undo or wait for it to finish.");
+      return sendIssue(a);
+    },
+    swipeIssue(issue, kind) {
+      const { id, label } = issue;
+      if (swipes.has(id) || ["launch", "dismiss", "restore"].some(k => state.issueBusy.includes(k + ":" + id))) return null;
+      const target = swipeTarget(issue);
+      const guard = () => {
+        if (state.connection !== "live" || !visible()) return "The board is no longer live and visible.";
+        const rows = kind === "restore" ? state.board?.dismissedIssues : state.board?.newIssues;
+        const row = rows?.find(i => i.id === id);
+        if (!row || swipeTarget(row) !== target) return "The report changed. Check it again.";
+        return null;
+      };
+      swipeErrors.delete(id);
+      const result = swipes.schedule({ key: id, label: SWIPE_LABEL[kind] + " " + label, guard, run: () => sendIssue({ kind, id }) });
+      return result?.then(outcome => {
+        if (running && (outcome.status === "failed" || outcome.status === "skipped")) {
+          const reason = outcome.status === "skipped" ? outcome.reason : outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
+          swipeErrors.set(id, label + " · " + reason);
+          showSwipes();
+        }
+        return outcome;
+      }) ?? null;
+    },
+    cancelSwipe(id) {
+      if (!swipeErrors.delete(id)) return swipes.cancel(id);
+      showSwipes();
+      return true;
     },
     readCardContext: (id) => (options.loopback ? read(() => options.api.cardContext(id)) : Promise.resolve(null)),
     launch: (issues, modelOverrides) => read(() => (modelOverrides ? options.api.launch(issues, modelOverrides) : options.api.launch(issues))),
