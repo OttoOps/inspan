@@ -138,16 +138,17 @@ function judge(i: NewIssueView, route: RouteView, board: SortedBoard): SortedRep
     const pr = prOf(route, i, work?.ticket, board);
     const verdict = pr ? prVerdict(pr) : "open";
     const [station, mark] = PR_KIND[verdict] ?? PR_KIND.open!;
-    if (station === "blocked") return as("look", "fail", PR_WORD[verdict] ?? "PR blocked", work?.ticket.label ?? null);
-    if (work && stuck(work.state)) return as("look", WORK_WORD[work.state][0], `${work.noun} ${WORK_WORD[work.state][1]}`, work.ticket.label);
+    if (station === "blocked") return as("look", "fail", PR_WORD[verdict] ?? "PR blocked", work ? `under ${work.ticket.label}` : null);
+    if (work && stuck(work.state)) return as("look", WORK_WORD[work.state][0], `${work.noun} ${WORK_WORD[work.state][1]}`, `under ${work.ticket.label}`);
     return as("covered", PR_WORD[verdict] ? mark : "pr-review", PR_WORD[verdict] ?? "Open PR");
   }
-  if (!work) return as("covered", "wait", route.kind === "ticket" ? "Parent ticket" : "With a worker", route.label);
-  if (stuck(work.state)) return as("look", WORK_WORD[work.state][0], `${work.noun} ${WORK_WORD[work.state][1]}`, route.label);
-  if (route.kind === "ticket") return as("covered", "wait", "Parent ticket", route.label);
-  if (work.noun === "Ticket") return as("covered", "launch", "Worker starting", route.label);
+  const by = `${route.kind === "ticket" ? "under" : "in"} ${route.label}`;
+  if (!work) return as("covered", "wait", route.kind === "ticket" ? "Parent ticket" : "With a worker", by);
+  if (stuck(work.state)) return as("look", WORK_WORD[work.state][0], `${work.noun} ${WORK_WORD[work.state][1]}`, by);
+  if (route.kind === "ticket") return as("covered", "wait", "Parent ticket", by);
+  if (work.noun === "Ticket") return as("covered", "launch", "Worker starting", by);
   const [mark, word] = WORK_WORD[work.state];
-  return as("covered", mark, `Worker ${word}`, route.label);
+  return as("covered", mark, `Worker ${word}`, by);
 }
 
 function placeOf(i: NewIssueView, board: SortedBoard): SortedReport {
