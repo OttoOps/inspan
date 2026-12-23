@@ -77,7 +77,9 @@ the runtime there if Local doesn't start.
   so does another worker that still holds the installation.
 - **Local was stopped.** It stays stopped. The first requested start checks
   the new worker. Keep `inspan.old` until that succeeds. Finish the check
-  before changing models or installing another Inspan release. Removing
+  before changing models or installing another Inspan release. If you changed
+  `decisions.unridden.server` first and the staged worker can't serve the new
+  server, Inspan names the value to restore before you start Local. Removing
   all Local files explicitly discards the pending worker check.
 - **The update has ended.** Both runtimes stay on disk until the check is
   decided. After a successful, cancelled or failed update, Inspan deletes the

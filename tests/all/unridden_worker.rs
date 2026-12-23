@@ -2260,8 +2260,12 @@ mod linked {
         assert_eq!(pair(f)["phase"], "deferred");
         assert_eq!(next.worker().state, WorkerState::Unavailable);
         assert_eq!(f.record(), original);
+        let refused = next.install("small", None).await.unwrap_err().to_string();
+        assert!(refused.starts_with("Set decisions.unridden.server to \"python\" and start Local"), "{refused}");
 
         crate::unridden::set_server(f, UnriddenServer::Python).await;
+        let refused = next.install("small", None).await.unwrap_err().to_string();
+        assert!(refused.starts_with("Start Local"), "{refused}");
         next.start_worker(&f.h.app.wf.unridden_run_config()).await;
         pair_phase(f, "healthy").await;
         assert_eq!(f.record(), original);
@@ -2503,17 +2507,14 @@ async fn components_report_the_worker_the_selected_server_needs_and_the_one_that
 async fn components_ask_for_a_repair_when_the_runtime_cannot_serve_the_selected_server() {
     let f = Fixture::new().await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
-    let check =
-        json!({ "success": { "latest": "0.4.0", "checkedAt": jiff::Timestamp::now().to_string() }, "failed": false });
-    f.h.app.store.meta_set("component.sidepull", &check.to_string()).unwrap();
     let b = Board::on(f).await;
-    for (server, says) in
-        [(UnriddenServer::Linked, "The worker version is selected"), (UnriddenServer::Python, "Local needs repair.")]
-    {
+    for (server, repair) in [(UnriddenServer::Linked, false), (UnriddenServer::Python, true)] {
         crate::unridden::set_server(&b.f, server).await;
         let worker = b.send("GET", "/api/settings/components", None).await.1["components"][1].clone();
         assert_eq!([&worker["installed"], &worker["required"]], ["0.4.0", "0.4.0"]);
-        assert!(worker["reason"].as_str().is_some_and(|r| r.starts_with(says)), "{server:?}: {worker}");
+        assert_eq!(worker["action"], "unavailable", "no release check has run");
+        let reason = worker["reason"].as_str().unwrap();
+        assert_eq!(reason.starts_with("Local needs repair."), repair, "{server:?}: {worker}");
     }
 }
 

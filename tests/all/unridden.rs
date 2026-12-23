@@ -3131,6 +3131,16 @@ async fn each_server_matches_a_gpu_against_its_own_workers() {
         assert_eq!(f.install("small").await.stage, JobStage::Done);
         assert_eq!(f.manager.installed().unwrap().flavor, flavor, "{server:?}");
     }
+
+    set_device(&f, "0").await;
+    assert!(f.manager.status().await.supported);
+    set_server(&f, UnriddenServer::Python).await;
+    let advice =
+        "The linked server runs here on Sidepull 0.10.3. Set decisions.unridden.server to \"linked\" to use it.";
+    let why = f.manager.status().await.refused.unwrap();
+    assert!(why.contains("decisions.unridden.device") && why.ends_with(advice), "{why}");
+    let refused = f.manager.install("small", None).await.unwrap_err().to_string();
+    assert!(refused.ends_with(advice), "{refused}");
 }
 
 #[cfg(not(feature = "unridden"))]

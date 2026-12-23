@@ -316,9 +316,10 @@ impl Manager {
     pub(super) fn changing_models(&self) -> Result<(), Refused> {
         let Some(pair) = Pair::read(&self.root)? else { return Ok(()) };
         match pair.phase {
-            Phase::Deferred => Err(Refused::Unsupported(
-                "Start Local to finish checking the update before changing installed models.".into(),
-            )),
+            Phase::Deferred => Err(Refused::Unsupported(format!(
+                "{} to finish checking the update before changing installed models.",
+                self.deferred_step()
+            ))),
             Phase::Testing | Phase::Failed => Err(Refused::Unsupported(
                 "Local is checking or restoring the previous installation. Try again when it finishes.".into(),
             )),
@@ -337,6 +338,17 @@ impl Manager {
     pub(crate) fn deferred_pair(&self) -> bool {
         Pair::read(&self.root)
             .is_ok_and(|pair| pair.is_some_and(|p| p.target == env!("CARGO_PKG_VERSION") && p.phase == Phase::Deferred))
+    }
+
+    /// The step that finishes a deferred check. Only the server its runtime was built for can start it.
+    pub(crate) fn deferred_step(&self) -> String {
+        match Pair::read(&self.root) {
+            Ok(Some(pair)) if !self.pinned_for(&pair.replacement, self.effective_server()) => format!(
+                "Set decisions.unridden.server to \"{}\" and start Local",
+                pair.replacement.server.effective().as_str()
+            ),
+            _ => "Start Local".into(),
+        }
     }
 
     pub(crate) async fn begin_deferred_check(&self) -> Result<bool> {

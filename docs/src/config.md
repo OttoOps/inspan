@@ -2196,9 +2196,11 @@ than these figures, and inspan doesn't check it on a Mac.
   Inspan deletes the runtime it no longer uses. If an older updater left
   Local unavailable, use **Repair runtime** in Settings. An update that only
   moves the linked server's release downloads nothing for the `python`
-  server, which keeps its runtime. If you installed with `python` and now use
-  `linked`, the first update to a newer linked release stages that release's
-  worker, without Python.
+  server, which keeps its runtime. The exception is a machine that now picks
+  another worker, for example CUDA 13 after a driver upgrade. The update then
+  rebuilds the Python runtime with that worker. If you installed with
+  `python` and now use `linked`, the first update to a newer linked release
+  stages that release's worker, without Python.
 - **Downgrades.** To return to an Inspan release that uses Sidepull 0.5.0,
   first select an installed Gemma model. Remove `preparedActivity` and `server`
   from `decisions.unridden` even if they hold their defaults. Older versions
