@@ -124,7 +124,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories, part, threade
   const stage = prStage(r);
   const checks = prChecks(r.pr);
   const note = noteOf(r.t);
-  const said = r.s.word === "ready" && !r.s.card ? "CI passed" : r.pr || r.s.mark !== "need" ? cap(r.s.word) : stageWord(stage);
+  const said = r.s.word === "ready" && !r.s.card && r.pr?.readiness?.checks === "passing" ? "CI passed" : r.pr || r.s.mark !== "need" ? cap(r.s.word) : stageWord(stage);
   const open = (from: HTMLElement) => {
     if (target) inspect(target, from);
   };
@@ -335,7 +335,7 @@ function GoneLine({ k, s }: { k: string; s: Stand }) {
 
 function Group({ g, name, open, onToggle, now, jump, pin, stories, parts }: { parts: ReadonlyMap<string, string>; g: HeldGroup; name: string | undefined; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"]; stories: Stories }) {
   const id = useId();
-  const besides = (tally: string) => (g.above ? tally.replace(/^(\d+) PR/, "$1 more PR") : tally);
+  const besides = (tally: string) => (g.above ? tally.replace(/^0 PRs · /, "").replace(/^(\d+) PR/, "$1 more PR") : tally);
   const tally = besides(prTally(g.rows));
   const team = buildingTogether(g.rows);
   const summary = team ?? (!open && g.rows.length === 1 ? g.rows[0] : null);

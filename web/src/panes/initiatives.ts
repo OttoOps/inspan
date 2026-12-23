@@ -786,7 +786,7 @@ function failureOf(t: Ticket): Failure | null {
   return { kind: w.status === "stuck" ? "stuck" : "failed", reason: w.status === "stuck" ? "Worker stuck" : "Worker failed", w };
 }
 
-function expectedWait(t: Ticket): boolean {
+export function expectedWait(t: Ticket): boolean {
   const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || prWaits(x).length > 0;
   return parked(t) || (!!t.launch && t.launch !== "stuck") || (t.workers ?? []).some((w) => !w.done && parked(w));
 }

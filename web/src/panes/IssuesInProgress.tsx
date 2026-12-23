@@ -55,6 +55,7 @@ import {
   type IssueItem,
   type IssueLayout,
   type IssueRow,
+  type Stalls,
   type PrChip,
   type RowDeco,
   type TixBy,
@@ -223,7 +224,7 @@ export function ticketMenu(row: HTMLElement): MenuSpec | null {
 }
 
 function useLayoutView(view: ShownDispatch | null, by: TixBy): IssueLayout | null {
-  return useMemo(() => (view ? issueLayout(view.shown, by, { fx: view.fx, cards: view.shown.attention.due, tree: view.board.tree }) : null), [view, by]);
+  return useMemo(() => (view ? issueLayout(view.shown, by, { fx: view.fx, cards: view.shown.attention.due, tree: view.board.tree, stalls: (r) => stalledIn(r, view.now, view.board.stallThresholdMins ?? 240) }) : null), [view, by]);
 }
 
 function actionKey(a: TicketAction): string {
@@ -641,7 +642,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
 
 const LOUD: ReadonlySet<MarkState> = new Set(["fail", "alert", "pause"]);
 
-function GroupCounts({ g, by, now, stalls }: { g: IssueGroup; by: TixBy; now: number; stalls: (r: IssueRow) => boolean }) {
+function GroupCounts({ g, by, now, stalls }: { g: IssueGroup; by: TixBy; now: number; stalls: Stalls }) {
   const items = groupCounts(g, by, stalls);
   if (!items.length) return null;
   const runMins = minsSince(
@@ -726,7 +727,7 @@ function Group({
   onQuiet: () => void;
 }) {
   const id = useId();
-  const stalls = (r: IssueRow) => stalledIn(r, ctx.now, ctx.stallMins);
+  const stalls: Stalls = (r) => stalledIn(r, ctx.now, ctx.stallMins);
   const tally = tixTally(g, by, false, stalls);
   const shown = tixTally(g, by, open, stalls);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
@@ -1251,7 +1252,7 @@ export function IssuesInProgress() {
     if (r.quiet) setQuiet(new Map(quiet).set(g.id, true));
     bump();
   };
-  if (!still) runs.current = tabbed && by !== "state" ? L.groups.flatMap((g) => g.rows.flatMap((r) => (r.st === "run" && !r.watcher ? [{ g, r }] : []))) : [];
+  if (!still) runs.current = tabbed && by !== "state" ? L.groups.flatMap((g) => g.rows.flatMap((r) => (r.st === "run" && !r.watcher && !stalledIn(r, ctx.now, ctx.stallMins) ? [{ g, r }] : []))) : [];
   const running = runs.current;
 
   const news = held.length ? (
@@ -1415,10 +1416,10 @@ export function useIssuesSummary(): PaneSummary {
     const count = view.filter.count(n, total);
     if (!n) return { count, text: total ? "None match" : "None open", urgency: null };
     const on = (st: RowState) => rows.filter((r) => r.st === st).length;
-    const needing = on("need");
+    const [needing, blocked, failed] = [on("need"), on("blocked"), on("fail")];
+    const both = blocked > 0 && failed > 0;
     return tallied(count, [
-      { tone: "blocker", n: on("blocked"), word: "blocked" },
-      { tone: "blocker", n: on("fail"), word: "failed" },
+      { tone: "blocker", n: blocked + failed, word: both ? "to fix" : blocked ? "blocked" : "failed", parts: both ? `${blocked} blocked, ${failed} failed` : undefined },
       { tone: "gate", n: needing, word: needing === 1 ? "needs you" : "need you" },
       { tone: "stalled", n: rows.filter((r) => stalledIn(r, now, view.board.stallThresholdMins ?? 240)).length, word: "stalled" },
     ]);

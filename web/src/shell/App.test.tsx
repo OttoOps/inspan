@@ -60,7 +60,7 @@ describe("App shell", () => {
 
   it("renders the all-clear strip from an empty snapshot", async () => {
     const { sources } = renderApp();
-    await act(async () => sources.last().emit("state", boardState()));
+    await act(async () => sources.last().emit("state", boardState({ tree: [ticket(1)] })));
     expect(screen.getByText("No decisions due.")).toBeInTheDocument();
     expect(screen.getByText("Live")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Capacity:/ })).toHaveTextContent("1 worker running · 1 issue in progress · room for 1");
@@ -248,6 +248,11 @@ describe("App shell", () => {
       expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent(/1 worker running$/);
       await act(async () => sources.last().emit("state", boardState({ cards: [card(), card({ id: "w-broke", kind: "blocker" })] })));
       expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent(/^1 blocker1 decision/);
+      const broken = [ticket(12, { status: "failed" }), ticket(13)];
+      await act(async () => sources.last().emit("state", boardState({ tree: broken, cards: [card({ ticket: "th-13" })] })));
+      expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent(/^1 due1 initiative blocked/);
+      await act(async () => sources.last().emit("state", boardState({ tree: broken, cards: [card({ ticket: "th-12", kind: "blocker" })] })));
+      expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent(/^1 blocker\d* ?worker/);
       await user.click(views.getByRole("tab", { name: /^Queue/ }));
       await waitFor(() => expect(document.querySelector(".stack")?.scrollTop).toBe(172));
       await user.click(views.getByRole("tab", { name: /^Dispatch/ }));

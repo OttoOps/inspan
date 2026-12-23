@@ -42,6 +42,7 @@ export interface MovingSummary {
   openTickets: number;
   ciRunning: number;
   prsReady: number;
+  prsPassed: boolean;
   prsFailing: number;
   broken: string;
   nextWake: NextWake | null;
@@ -187,6 +188,7 @@ const BROKEN: Readonly<Record<string, string>> = { failing: "failing", checksFai
 function collectOpenPrs(open: readonly Ticket[]) {
   const seen = new Map<string, string>();
   const names = new Map<string, string>();
+  const passing = new Set<string>();
   const rank = (v: string) =>
     v === "failing" || v === "checksFailing" || v === "conflict" || v === "changes"
       ? 3
@@ -207,6 +209,7 @@ function collectOpenPrs(open: readonly Ticket[]) {
       const st = (pr.state || "open").toLowerCase();
       if (st === "merged" || st === "closed") continue;
       const verdict = prVerdict(pr);
+      if (pr.readiness?.checks === "passing") passing.add(pr.url);
       record(pr.url, !BROKEN[verdict] && brokenWord(pr) ? "checksFailing" : verdict);
       const repo = /([^/]+)\/(?:-\/)?(?:pull|merge_requests|pull-requests)\/\d/.exec(pr.url)?.[1] ?? (t.repo ?? "").split("/").at(-1) ?? "";
       names.set(pr.url, `${repo}${changeNum(pr)}`);
@@ -224,7 +227,8 @@ function collectOpenPrs(open: readonly Ticket[]) {
     else if (v === "checksPending") ciRunning += 1;
     else if (v === "ready" || v === "queued") prsReady += 1;
   }
-  return { ciRunning, prsReady, prsFailing, broken };
+  const prsPassed = [...seen].every(([url, v]) => (v !== "ready" && v !== "queued") || passing.has(url));
+  return { ciRunning, prsReady, prsPassed, prsFailing, broken };
 }
 
 export function isBoardVirgin(board: BoardState | null, flow: FlowView | null = null): boolean {

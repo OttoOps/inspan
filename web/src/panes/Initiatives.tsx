@@ -36,7 +36,7 @@ import { age, shortRef } from "./needs";
 import { usePaneMemory } from "./memory";
 import { groupSignature, ISSUE_PROGRESS, oldestIdle, projectRows, projectsOf, readProjects, slotsText, type ProjectReading } from "./projects";
 import { ProjectStatus } from "./ProjectStatus";
-import { minsText, type Ticket } from "./tickets";
+import { AD_HOC, minsText, type Ticket } from "./tickets";
 import { useDispatch, type DispatchView } from "./useDispatch";
 import { ProgressMeter } from "./ProgressMeter";
 import { CalmPlate, useClearFilterAction } from "./Calm";
@@ -176,6 +176,8 @@ function InvCells({ x, on, inspect, trace, project }: {
   );
 }
 
+const ROWS = `:is(.ini-tab tbody tr, .ini-inv-row)[data-init]:not([data-init="${AD_HOC}"])`;
+
 function MoreRows({ list, rows, keys, noun, seen = .99, show }: {
   list: RefObject<HTMLElement | null>;
   rows: string;
@@ -189,21 +191,24 @@ function MoreRows({ list, rows, keys, noun, seen = .99, show }: {
   useLayoutEffect(() => {
     const root = list.current?.closest(".pane-body");
     if (!root || !list.current || typeof IntersectionObserver === "undefined") return;
-    const hidden = unseen.current;
+    const all = list.current.querySelectorAll<HTMLElement>(rows);
+    const places = new Map<HTMLElement, "in" | "out" | null>();
+    const nameOf = (row: HTMLElement) => (noun === "initiative" ? row.dataset.init : row.dataset.inv);
     const watch = new IntersectionObserver((entries) => {
-      for (const e of entries) {
-        const row = e.target as HTMLElement;
-        if (e.intersectionRatio < seen && e.boundingClientRect.height) hidden.add(row);
-        else hidden.delete(row);
-      }
-      setMore(hidden.size);
+      for (const e of entries) places.set(e.target as HTMLElement, !e.boundingClientRect.height ? null : e.intersectionRatio < seen ? "out" : "in");
+      const named = (place: "in" | "out") => [...places].filter(([, at]) => at === place).map(([row]) => row);
+      const inView = new Set(named("in").map(nameOf));
+      const out = named("out").filter((row) => !inView.has(nameOf(row)));
+      unseen.current = new Set(out);
+      setMore(new Set(out.map(nameOf)).size);
     }, { root, threshold: seen });
-    for (const row of list.current.querySelectorAll(rows)) watch.observe(row);
+    for (const row of all) watch.observe(row);
+    if (!all.length) setMore(0);
     return () => {
       watch.disconnect();
-      hidden.clear();
+      unseen.current = new Set();
     };
-  }, [keys, list, rows, seen]);
+  }, [keys, list, noun, rows, seen]);
   if (!more) return null;
   const reveal = () => {
     const next = [...(list.current?.querySelectorAll<HTMLElement>(rows) ?? [])].find(el => unseen.current.has(el));
@@ -1101,7 +1106,7 @@ export function Initiatives() {
       )}
       {news && newsAt.current ? createPortal(news, newsAt.current) : news}
       {!glance && !tabbed && slot
-        ? createPortal(<MoreRows list={pane} rows=":is(.ini-tab tr, .ini-inv-row)[data-init]" noun="initiative" seen={0.5} show={showRow} keys={JSON.stringify([pattern, restOpen, ...[...invSlots, ...bodySlots, ...footSlots].map((x) => x.key)])} />, slot)
+        ? createPortal(<MoreRows list={pane} rows={ROWS} noun="initiative" seen={0.5} show={showRow} keys={JSON.stringify([pattern, restOpen, [...rest], [...invSlots, ...bodySlots].map((x) => [x.key, x.gone, !!links.get(x.key)?.combined])])} />, slot)
         : null}
       <Glide
         root={pane}
@@ -1123,12 +1128,15 @@ export function useInitiativesSummary(): PaneSummary {
   const shown = useInitRows(now, portfolio);
   return useMemo(() => {
     if (!shown) return { count: null, text: "Loading", urgency: null };
-    const counted = (x: InitRow) => (glance ? true : portfolio ? x.current : !x.foot);
+    const folds = portfolio && !glance && !shown.filter.on && shown.rows.some((x) => x.current);
+    const counted = (x: InitRow) => (portfolio ? !folds || x.current : !x.foot);
     const listed = shown.rows.filter(counted);
     const total = shown.all.filter(counted).length;
     const count = shown.filter.count(listed.length, total);
-    const marks = (mark: string) => listed.filter((x) => x.mark === mark).length;
-    const told = new Set(listed.filter((x) => x.mark === "fail" || x.mark === "pause").map((x) => x.id));
+    const projects = projectsOf(shown.source);
+    const markOf = (x: InitRow) => projects.get(x.id)?.mark ?? x.mark;
+    const marks = (mark: string) => listed.filter((x) => markOf(x) === mark).length;
+    const told = new Set(listed.filter((x) => markOf(x) === "fail" || markOf(x) === "pause").map((x) => x.id));
     const untold = shown.inv.filter((x) => !told.has(x.init)).length;
     const folded = untold ? `${untold} to investigate` : undefined;
     if (!listed.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };

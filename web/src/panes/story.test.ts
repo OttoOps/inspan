@@ -163,6 +163,12 @@ describe("story model", () => {
     expect(story.lanes.every((l) => !l.atLeast)).toBe(true);
   });
 
+  it("keeps two repositories' merges apart whichever way a bare number arrives", () => {
+    const bare = (mins: number) => ({ ...ev("f1", "loose", null, "Merged #81 by squash.", mins), repo: undefined });
+    const named = [ev("f2", "widgets#9", "th-9", "Merged acme/widgets#81 after review.", 20), ev("f3", "ledger#4", "th-4", "Merged acme/ledger#81 after review.", 10)];
+    for (const mins of [30, 15, 5]) expect(refs(build({ entries: [bare(mins), ...named] }), "done").map((i) => i.ref)).toEqual(["ledger#81", "widgets#81"]);
+  });
+
   it("does not count a merge again when its note arrives after the last look", () => {
     const entries = [ev("f1", "widgets#12", "th-12", "Merged [[pr:acme/widgets#99]] at [[commit:f1023ce]] (rebase)", 5)];
     const story = build({ entries, movement: moved([{ id: "m", kind: "merge", mins: 30, thread: "th-12", pr: 99 }]), lookMinsAgo: 10 });
@@ -393,8 +399,9 @@ describe("merge notes", () => {
 describe("transitionText", () => {
   const step = (label: string, mins: number): StoryStep => ({ key: label, at: Date.parse(minsAgo(mins)), iso: minsAgo(mins), label, tone: "move", source: "feed" });
   it("gives the time between two milestones, not the age of the first", () => {
-    expect(transitionText(step("Queued", 187), step("Refused", 2))).toBe("Queued → Refused in 3h 5m");
-    expect(transitionText(step("In review", 33), step("In review", 6))).toBe("In review for 27m");
-    expect(transitionText(step("Launched", 5), step("Testing", 5))).toBe("Launched → Testing in <1m");
+    expect(transitionText([step("Queued", 187), step("Refused", 2)])).toBe("Queued → Refused in 3h 5m");
+    expect(transitionText([step("In review", 33), step("In review", 6)])).toBe("In review for 27m");
+    expect(transitionText([step("Launched", 5), step("Testing", 5)])).toBe("Launched → Testing in <1m");
+    expect(transitionText([step("Review", 20), step("Testing", 12), step("Review", 6)])).toBe("Review again after 14m");
   });
 });

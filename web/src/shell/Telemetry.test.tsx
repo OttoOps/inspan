@@ -57,9 +57,9 @@ const details = () => screen.queryByRole("group", { name: "Capacity details" });
 const row = (term: string) => within(details() as HTMLElement).getByText(term, { selector: "dt" }).closest(".cap-row") as HTMLElement;
 
 describe("Telemetry strip", () => {
-  it("names the running workers and how many issues are open under the cap", async () => {
+  it("names the running workers, the issues in progress and the room left", async () => {
     const { emit } = renderStrip();
-    await emit({ flowMaxTickets: 3 });
+    await emit({ flowMaxTickets: 3, tree: [ticket(1)] });
     expect(slots()).toHaveTextContent(/^Capacity: 1 worker running · 1 issue in progress · room for 1$/);
     expect(slots()).toHaveAccessibleName("Capacity: 1 worker running · 1 issue in progress · room for 1");
     expect(slots()).toHaveAccessibleDescription("Capacity: 1 of 4 execution slots used, 1 worker running");
@@ -69,9 +69,15 @@ describe("Telemetry strip", () => {
     expect(details()).toBeNull();
   });
 
+  it("counts the issues the pane lists, an epic's watcher included, and leaves the room to the server", async () => {
+    const { emit } = renderStrip();
+    await emit({ capacity: { ...capacity, slotsUsed: 1, slotsFree: 1 }, tree: [ticket(1, { isEpicWatcher: true }), ticket(2), ticket(3, { done: true })] });
+    expect(slots()).toHaveTextContent("2 issues in progress · room for 1");
+  });
+
   it("surfaces a full execution budget while collapsed", async () => {
     const { emit } = renderStrip();
-    await emit({ capacity: { ...capacity, activeWorkUsed: 4, activeWorkFree: 0, activeRunningWorkers: 3 } });
+    await emit({ capacity: { ...capacity, activeWorkUsed: 4, activeWorkFree: 0, activeRunningWorkers: 3 }, tree: [ticket(1)] });
     expect(slots()).toHaveAccessibleName("Capacity: 3 workers running · 1 issue in progress · slots full");
     expect(slots()).toHaveAccessibleDescription("Capacity: 4 of 4 execution slots used, full, 3 workers running");
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "warn");
@@ -79,7 +85,7 @@ describe("Telemetry strip", () => {
 
   it("surfaces a full ticket cap with execution slots to spare", async () => {
     const { emit } = renderStrip();
-    await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 } });
+    await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 }, tree: [ticket(1), ticket(2)] });
     expect(slots()).toHaveAccessibleName("Capacity: 1 worker running · 2 issues in progress · cap full");
     expect(slots()).toHaveAccessibleDescription("Capacity: 1 of 4 execution slots used, 1 worker running, ticket cap full at 2 of 2 open tickets");
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "warn");

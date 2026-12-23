@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
 import { PhoneTabsContext } from "../layout/context";
+import { TallyMarks } from "../layout/PaneFrame";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
@@ -128,6 +129,20 @@ describe("Issues in progress pane", () => {
     expect(row("th-12")).toContainElement(document.activeElement as HTMLElement);
   });
 
+  it("never calls one issue both moving and stalled, nor folds a stalled one with the idle", async () => {
+    const quiet = (n: number, status: string) => ticket(n, { repo: null, project: null, issue: null, status, upAt: minsAgo(500), lastProgressAt: minsAgo(500), workers: status === "running" ? [worker(`w-${n}`, { status, upAt: minsAgo(500) })] : [] });
+    await mountPane(
+      <PhoneTabsContext.Provider value={true}>
+        <Summary />
+        <IssuesInProgress />
+      </PhoneTabsContext.Provider>,
+      boardState({ tree: [quiet(1, "running"), quiet(2, "idle")] }),
+    );
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 2 stalled/);
+    expect(screen.queryByRole("group", { name: "Moving now" })).toBeNull();
+    expect(document.querySelectorAll(".ix-row .ix-silent[data-stalled]")).toHaveLength(2);
+  });
+
   it("leaves the moving line off the desktop panes", async () => {
     await mount({ tree: [ticket(3, { repo: null, status: "running" })] });
     expect(screen.queryByRole("group", { name: "Moving now" })).not.toBeInTheDocument();
@@ -170,7 +185,8 @@ describe("Issues in progress pane", () => {
   });
 
   it("folds idle standalone tickets into one line and expands or folds every group", async () => {
-    const { user } = await mount({ tree: epicTree(), cards: [blocker] });
+    const tree = [...epicTree().slice(0, 5), ticket(1, { repo: null, upAt: minsAgo(40), lastProgressAt: minsAgo(40) }), ...epicTree().slice(6)];
+    const { user } = await mount({ tree, cards: [blocker] });
     await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));
     expect(screen.getByRole("status")).toHaveTextContent("Every group expanded in Issues in progress.");
     for (const id of groupIds()) expect(head(id!)).toHaveAttribute("aria-expanded", "true");
@@ -690,6 +706,13 @@ describe("Issues in progress pane", () => {
   it("says how many tickets failed when no card asks about them", async () => {
     await mount({ tree: [ticket(12, { status: "stuck" }), ticket(13, { status: "running" })] });
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 failed blocker$/);
+  });
+
+  it("adds blocked and failed work into one red count that says what it holds", async () => {
+    await mount({ tree: [ticket(12, { status: "stuck" }), ticket(13, { status: "running" })], cards: [card({ ticket: "th-13", kind: "blocker" })] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 2 to fix blocker$/);
+    render(<TallyMarks tallies={[{ tone: "blocker", n: 2, word: "to fix", parts: "1 blocked, 1 failed" }]} />);
+    expect(screen.getByRole("img", { name: "2 to fix: 1 blocked, 1 failed" })).toHaveTextContent("2to fix");
   });
 
   it("keeps the asks in a watcher's run line", async () => {

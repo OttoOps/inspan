@@ -22,6 +22,7 @@ export interface LaneItem {
   ticket: string | null;
   row: string | null;
   note: string | null;
+  told: readonly string[];
   title: string;
   ref: string;
   href: string | null;
@@ -65,7 +66,7 @@ export interface Merge {
   at: number;
   pr: PrAt | null;
   e: HistoryEvent | null;
-  f: FeedEntry | null;
+  notes: FeedEntry[];
   said: string;
   href: string | null;
 }
@@ -82,21 +83,27 @@ export function mergesSince({ events, feed, tickets, from, now }: MergeSources):
   const all = events.flatMap((e): Merge[] => {
     if (e.kind !== "merge") return [];
     const pr = e.pr ? (prAtUrl(e.pr.url) ?? prAtRef(e.pr.reference)) : null;
-    return [{ at: when(e.observedAt) ?? 0, pr, e, f: null, said: "", href: null }];
+    return [{ at: when(e.observedAt) ?? 0, pr, e, notes: [], said: "", href: null }];
   });
-  for (const f of [...feed].sort((a, b) => feedTime(a) - feedTime(b))) {
+  const noted = feed.flatMap((f): (Merge & { pr: PrAt })[] => {
     const t = ticketForFeed(f, tickets);
     const note = mergeNote(f.repo ? f : { ...f, repo: t?.repo });
-    if (!note) continue;
+    if (!note || !feedTime(f)) return [];
     const said = prAtRef(note.pr);
     const own = t && prsOf(t).find((p) => {
       const known = prAtUrl(p.url);
       return !!known && samePr(known, said);
     });
-    const pr = prAtUrl(own?.url) ?? said;
-    const told = all.filter((m) => m.pr && samePr(m.pr, pr));
-    if (!told.length) all.push({ at: Math.min(now, feedTime(f)), pr, e: null, f, said: note.pr, href: own?.url ?? null });
-    else if (told.length === 1 && told[0]!.e) told[0]!.f ??= f;
+    return [{ at: Math.min(now, feedTime(f)), pr: prAtUrl(own?.url) ?? said, e: null, notes: [f], said: note.pr, href: own?.url ?? null }];
+  });
+  const named = (m: { pr: PrAt }) => m.pr.repo.includes("/");
+  for (const m of noted.sort((a, b) => Number(named(b)) - Number(named(a)) || a.at - b.at)) {
+    const told = all.filter((x) => x.pr && samePr(x.pr, m.pr));
+    if (!told.length) all.push(m);
+    if (told.length !== 1) continue;
+    const known = told[0]!;
+    known.notes.push(...m.notes);
+    if (!known.e) known.at = Math.min(known.at, m.at);
   }
   return all.filter((m) => m.at > from);
 }
@@ -125,6 +132,7 @@ export function lanesOf({ groups, rows, feed, red, tickets, failing, due, moveme
       ticket: thread,
       row: thread ? (rowOf.get(thread) ?? null) : null,
       note: null,
+      told: [],
       title: t ? titleOf(t) || t.label : "",
       ref: t?.label ?? "",
       href: null,
@@ -197,18 +205,20 @@ export function lanesOf({ groups, rows, feed, red, tickets, failing, due, moveme
     const at = when(e.observedAt);
     return e.kind === "start" && at !== null && at > from ? [pastItem(e, at)] : [];
   });
-  const merged = mergesSince({ events: known?.events ?? [], feed, tickets, from, now }).map(({ at, pr, e, f, said, href }): LaneItem => {
+  const merged = mergesSince({ events: known?.events ?? [], feed, tickets, from, now }).map(({ at, pr, e, notes, said, href }): LaneItem => {
+    const f = notes[0];
     const note = f ? feedKey(f) : null;
-    const row = (note && rowWith.get(note)) || null;
+    const keys = notes.map(feedKey);
+    const row = keys.map((k) => rowWith.get(k)).find(Boolean) ?? null;
     if (e) {
       const it = pastItem(e, at);
-      return { ...it, pr, note, row: it.row ?? row };
+      return { ...it, pr, note, told: [`hist:${e.id}`, ...keys], row: it.row ?? row };
     }
     const t = f && ticketForFeed(f, tickets);
     const thread = f?.ticket ?? t?.thread ?? null;
     const name = f?.ticketLabel ?? f?.label ?? "";
     const ref = tail(said);
-    return item(`note:${note}`, at, thread, { row, note, title: titles({ thread, repo: f?.repo, ref: name }) || name || ref, ref, href, said: `reported ${ago(at)}`, pr });
+    return item(`note:${note}`, at, thread, { row, note, told: keys, title: titles({ thread, repo: f?.repo, ref: name }) || name || ref, ref, href, said: `reported ${ago(at)}`, pr });
   });
 
   const newest = (list: LaneItem[]) => list.sort((a, b) => b.at - a.at);

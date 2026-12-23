@@ -98,7 +98,7 @@ describe("PRs in progress pane", () => {
     const ready = group("repo:acme/widgets").querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
     expect(within(ready).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
     expect(within(ready).getByText("Port the pane")).toBeInTheDocument();
-    expect(within(ready).getByText("CI passed", { selector: ".pr-stage" })).toBeInTheDocument();
+    expect(within(ready).getByText("Ready", { selector: ".pr-stage" })).toBeInTheDocument();
     expect(ready.querySelector(".pr-p")).toHaveTextContent("widgets#12 · Step 2/3");
     expect(ready).toHaveAccessibleDescription("Ticket 12");
     expect(ready.querySelector(".pr-p")).toHaveAttribute("title", "acme/widgets#12 · Ticket 12");
@@ -359,10 +359,18 @@ describe("PRs in progress pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent(/^1 Merged$/);
   });
 
+  it("says CI passed only when the board saw the checks pass", async () => {
+    const [seen, unseen] = [pr(81, { verdict: "ready", readiness: { checks: "passing" } }), pr(82, { verdict: "ready" })];
+    await mount({ tree: [ticket(12, { pr: seen }), ticket(13, { pr: unseen })] });
+    const stage = (n: number) => document.querySelector(`[data-key="${url(n)}"] .pr-stage`);
+    expect(stage(81)).toHaveTextContent("CI passed");
+    expect(stage(82)).toHaveTextContent("Ready");
+  });
+
   it("keeps a www. host apart from its bare GitLab host", async () => {
     const lab = pr(81, { url: "https://gitlab.example/acme/widgets/-/merge_requests/81", verdict: "ready" });
     await mount({ tree: [ticket(12, { pr: lab })], cards: [card({ ticket: "th-12", text: "Merge https://www.gitlab.example/acme/widgets/-/merge_requests/81 at d4db97c?" })] });
-    expect(within(group("repo:acme/widgets")).getByText("CI passed", { selector: ".pr-stage" })).toBeInTheDocument();
+    expect(within(group("repo:acme/widgets")).getByText("Ready", { selector: ".pr-stage" })).toBeInTheDocument();
   });
 
   it("treats www.github.com and github.com as one forge", async () => {
@@ -667,7 +675,7 @@ describe("PRs in progress pane", () => {
     const rows = group("repo:acme/widgets");
     expect(within(rows.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /View the decision/ })).toBeInTheDocument();
     const other = rows.querySelector<HTMLElement>('[data-key="pr:https://gitlab.example/acme/widgets/-/merge_requests/81"]')!;
-    expect(within(other).getByText("CI passed", { selector: ".pr-stage" })).toBeInTheDocument();
+    expect(within(other).getByText("Ready", { selector: ".pr-stage" })).toBeInTheDocument();
     expect(within(other).queryByRole("button", { name: /View the decision/ })).toBeNull();
   });
 

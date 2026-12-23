@@ -670,6 +670,13 @@ describe("Needs investigation", () => {
     expect(items()).toEqual([["silent:repo:acme/widgets", "Silent 42h", "acme/widgets", "widgets#12"]]);
   });
 
+  it("counts in the header every initiative its rows call stalled", async () => {
+    const tree = [ticket(12, { lastProgressAt: minsAgo(300) }), ticket(13, { status: "paused", paused: true, lastProgressAt: minsAgo(2) })];
+    await mount({ tree })();
+    expect(document.querySelector('[data-init="repo:acme/widgets"]')).toHaveTextContent("Stalled");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1 1 stalled$/);
+  });
+
   it("does not take a stale status read, on a ticket or its open worker, for silence", async () => {
     const stale = { since: minsAgo(30), error: "unavailable" };
     await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(600), statusAt: minsAgo(600), statusStale: stale })] })();
@@ -1419,6 +1426,21 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(row("track:billing")).toBeVisible();
     await user.click(fold);
     expect(row("later")).toBeVisible();
+  });
+
+  it("counts on the phone the rows it lists when none of them is active", async () => {
+    const later = rollup("later", { name: "Later", progress: { ...noProgress, waiting: 1, graphWaiting: ["acme/widgets#80"] } });
+    await mountPane(
+      <PhoneTabsContext.Provider value={true}>
+        <Summary />
+        <Initiatives />
+      </PhoneTabsContext.Provider>,
+      boardState({ flow: true, tree: [] }),
+      { flow: queuedFlow([later]) },
+    );
+    expect(row("later")).toBeVisible();
+    expect(screen.getByTestId("summary")).toHaveTextContent(new RegExp(`^${document.querySelectorAll("tr[data-init]").length}\\b`));
+    expect(screen.getByTestId("summary")).not.toHaveTextContent("None active");
   });
 
   it("counts an epic's queued root as ready and a run's stalled members as blocked, each with the flow's wait", async () => {

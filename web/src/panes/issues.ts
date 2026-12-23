@@ -64,7 +64,7 @@ const COUNT_WORDS: readonly (readonly [key: string, mark: MarkState, one: string
   ["idle", "idle", "idle"],
 ];
 
-type Stalls = (r: IssueRow) => boolean;
+export type Stalls = (r: TicketRow) => boolean;
 
 function sortedRows(g: IssueGroup, by: TixBy, stalls?: Stalls): { rows: Map<string, IssueRow[]>; fix: string } {
   const rows = new Map<string, IssueRow[]>();
@@ -272,6 +272,7 @@ export interface LayoutContext {
   fx: FlowIndex;
   cards: readonly PlacedCard[];
   tree: readonly JsonValue[];
+  stalls?: Stalls;
 }
 
 const holdsOf = (r: TicketRow) => r.n?.transitiveUnlocksCount ?? 0;
@@ -299,7 +300,7 @@ const parentOf = (r: TicketRow, fx: FlowIndex): string | null | undefined => {
   return r.n?.liveParent || r.n?.parent || placed || known[0] || parentRef(r.t);
 };
 
-function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string): IssueItem[] {
+function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string, stalls?: Stalls): IssueItem[] {
   const cmp = (a: IssueRow, b: IssueRow) =>
     rankOf(a.st) - rankOf(b.st) || (a.st === "blocked" ? holdsOf(b) - holdsOf(a) : 0) || a.cr - b.cr || a.i - b.i;
   const sorted = [...g.rows].sort(cmp);
@@ -345,7 +346,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
     }
     direct.push(r);
   }
-  if (g.kind === AD_HOC) for (const r of direct) r.quiet = r.st === "idle" && !r.cards.length && !troubleOf(r);
+  if (g.kind === AD_HOC) for (const r of direct) r.quiet = r.st === "idle" && !r.cards.length && !troubleOf(r) && !stalls?.(r);
   const out: IssueItem[] = lead.map((r) => ({ r }));
   const placed = new Set<string>();
   for (const r of sorted) {
@@ -409,7 +410,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   const deco = new Map<string, RowDeco>();
   for (const g of groups) {
     const p = g.progress;
-    g.items = arrange(g, by, fx, up, chainRoot);
+    g.items = arrange(g, by, fx, up, chainRoot, ctx.stalls);
     g.quiet = g.items.flatMap((x) => (x.r?.quiet ? [x.r] : []));
     const lead = g.items.find((x) => x.r?.watcher)?.r;
     for (const x of g.items) {

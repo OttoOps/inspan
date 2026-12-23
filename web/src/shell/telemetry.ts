@@ -3,6 +3,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
 import { FLOW_FORGE } from "../forge";
 import { age } from "../panes/needs";
+import { ticketsOf } from "../panes/tickets";
 import type { Connection } from "../store/store";
 import { hmAt, stamp, viewerZone } from "./time";
 
@@ -75,6 +76,7 @@ export interface SlotsView {
   active: { used: number; cap: number; free: number };
   open: { used: number; cap: number; free: number };
   running: number;
+  issues: number;
   full: Budget[];
   maxTickets: number | null;
   label: string;
@@ -93,7 +95,8 @@ export function slotsOf(board: BoardState): SlotsView {
   const exec = `${active.used} of ${active.cap} execution slots used${full.includes("execution") ? ", full" : ""}`;
   const cap = full.includes("ticket") ? `, ticket cap full at ${open.used} of ${open.cap} open tickets` : "";
   const label = `Capacity: ${exec}, ${plural(running, "worker")} running${cap}`;
-  return { active, open, running, full, maxTickets: board.flowMaxTickets ?? null, label };
+  const issues = ticketsOf(board.tree).filter((t) => !t.done).length;
+  return { active, open, running, issues, full, maxTickets: board.flowMaxTickets ?? null, label };
 }
 
 export interface WaitingView {

@@ -196,7 +196,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
       </section>
 
       <div className="cap-limits">
-        <Limit term="Open issues" {...s.open} />
+        <Limit term="Ticket cap" {...s.open} />
         {cap ? <Limit term="Flow" {...cap.flow} tag={FLOW_TAG[fv.launch ?? "ask"]} /> : null}
       </div>
 
@@ -335,7 +335,7 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
             <span className="t-verb">running</span>
             {" ·"}
           </span>{" "}
-          {s.open.used} {s.open.used === 1 ? "issue" : "issues"} <span className="t-verb">in progress</span>{" "}
+          {s.issues} {s.issues === 1 ? "issue" : "issues"} <span className="t-verb">in progress</span>{" "}
           <span className={s.full.length ? "t-room t-full" : "t-room"}>
             {s.full.includes("ticket") ? "· cap full" : s.full.length ? "· slots full" : `· room for ${s.open.free}`}
           </span>

@@ -1,10 +1,12 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { FakeLayouts, holdStream, pane, phoneSection, pinFonts, sectionSheet, serveBoard } from "./board";
+import { FakeLayouts, holdStream, pane, phoneSection, pinFonts, sectionSheet, serveBoard, showEveryDecision } from "./board";
 import { asksFor, loadBoard, loadFlow, URGENT } from "./load";
 
 type Counts = Record<string, number>;
 
-const BOARD = loadBoard(asksFor(6, [URGENT]));
+const ASKS = asksFor(6, [URGENT]) as { id: string; kind: string }[];
+const BOARD = loadBoard(ASKS);
+const BLOCKERS = ASKS.filter((c) => ["blocker", "error", "escalate"].includes(c.kind)).map((c) => c.id);
 
 async function open(page: Page) {
   await page.clock.setFixedTime(new Date());
@@ -16,30 +18,59 @@ async function open(page: Page) {
   await expect(page.locator("main")).toBeVisible();
 }
 
-const tallies = (root: Locator): Promise<Counts> =>
-  root.locator("[data-tally]").evaluateAll((els) =>
-    els.reduce<Record<string, number>>((all, el) => {
-      const tone = (el as HTMLElement).dataset.tally!;
-      return { ...all, [tone]: (all[tone] ?? 0) + Number(el.querySelector(".num")!.textContent) };
-    }, {}),
-  );
+interface Head {
+  n: number;
+  tallies: Counts;
+}
+
+const PANES = { needs: "Needs you", initiatives: "Initiatives", issues: "Issues", prs: "PRs" } as const;
+type PaneId = keyof typeof PANES;
+
+async function headOf(count: Locator, root: Locator): Promise<Head> {
+  const said = await root.locator("[data-tally]").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")!));
+  const tallies = Object.fromEntries(said.map((text) => [text.replace(/^\d+ |:.*/g, "").replace(/^needs? you$/, "need you").replace(/s$/, ""), Number.parseInt(text, 10)]));
+  return { n: Number((await count.innerText()).trim()), tallies };
+}
+
+async function desktopHeads(page: Page): Promise<Record<PaneId, Head>> {
+  const out = {} as Record<PaneId, Head>;
+  for (const id of Object.keys(PANES) as PaneId[]) {
+    const bar = pane(page, id).locator(".pane-bar");
+    out[id] = await headOf(bar.locator(".pane-count"), bar);
+  }
+  return out;
+}
+
+async function phoneHeads(page: Page): Promise<Record<PaneId, Head>> {
+  const sheet = await sectionSheet(page);
+  const out = {} as Record<PaneId, Head>;
+  for (const [id, name] of Object.entries(PANES)) {
+    const tab = sheet.getByRole("tab", { name: new RegExp(`^${name}`) });
+    out[id as PaneId] = await headOf(tab.locator(":scope > .num"), tab);
+  }
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(sheet).toBeHidden();
+  return out;
+}
 
 const nonZero = (counts: Counts) => Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
 
 async function marked(rows: Locator, by: Record<string, string>): Promise<Counts> {
   const out: Counts = {};
-  for (const [tone, selector] of Object.entries(by)) out[tone] = await rows.filter({ has: rows.page().locator(selector) }).count();
+  for (const [word, selector] of Object.entries(by)) out[word] = await rows.filter({ has: rows.page().locator(selector) }).count();
   return nonZero(out);
 }
 
-async function below(page: Page) {
-  const initiatives = await pane(page, "initiatives")
+const states = (page: Page) =>
+  pane(page, "initiatives")
     .locator("[data-init]")
     .evaluateAll((els) =>
-      Object.fromEntries(els.map((el) => [(el as HTMLElement).dataset.init!, el.querySelector(".ini-c-health .mark-line, .ini-inv-why .mark-line")?.textContent?.trim() ?? ""])),
+      Object.fromEntries(
+        els
+          .filter((el) => (el as HTMLElement).getClientRects().length)
+          .map((el) => [(el as HTMLElement).dataset.init!, el.querySelector(".ini-c-health .mark-line, .ini-inv-why .mark-line")?.textContent?.trim() ?? ""]),
+      ),
     );
-  return initiatives;
-}
 
 async function unfold(root: Locator, head: string) {
   const folded = root.locator(`${head}[aria-expanded="false"]`);
@@ -47,64 +78,105 @@ async function unfold(root: Locator, head: string) {
   await expect(folded).toHaveCount(0);
 }
 
-const inState = (said: Record<string, string>): Counts => {
-  const words = Object.values(said);
-  const starts = (word: string) => words.filter((w) => w.startsWith(word)).length;
-  return nonZero({ blocker: starts("Blocked"), gate: starts("Needs you"), stalled: starts("Stalled") });
-};
-
 test("counts each kind of work once, the same in every header and in the rows below it", async ({ page, isMobile }) => {
   if (!isMobile) await page.setViewportSize({ width: 1440, height: 3000 });
   await open(page);
-  const heads: Record<string, { n: string; tallies: Counts }> = {};
-  const ids = { needs: "Needs you", initiatives: "Initiatives", issues: "Issues", prs: "PRs" } as const;
-  if (isMobile) {
-    const readings = page.getByRole("group", { name: "Whole board" });
-    for (const width of [320, 360, 390]) {
-      await page.setViewportSize({ width, height: 844 });
-      expect(await readings.evaluate((el) => new Set([...el.children].map((c) => c.getBoundingClientRect().top)).size), `${width}`).toBe(1);
-    }
-    const sheet = await sectionSheet(page);
-    for (const [id, name] of Object.entries(ids)) {
-      const tab = sheet.getByRole("tab", { name: new RegExp(`^${name}`) });
-      heads[id] = { n: (await tab.locator(":scope > .num").innerText()).trim(), tallies: await tallies(tab) };
-    }
-    await sheet.getByRole("button", { name: "Done" }).click();
-    await expect(sheet).toBeHidden();
-    const { blocker = 0, gate = 0 } = heads.needs!.tallies;
-    expect(blocker + gate).toBe(Number(heads.needs!.n));
-    await expect(readings).toContainText(new RegExp(`^${blocker} blockers? ?${gate} decisions?`));
-  } else {
-    for (const id of Object.keys(ids)) {
-      const bar = pane(page, id).locator(".pane-bar");
-      heads[id] = { n: (await bar.locator(".pane-count").innerText()).trim(), tallies: await tallies(bar) };
-    }
-  }
-  const show = async (name: string) => (isMobile ? phoneSection(page, new RegExp(`^${name}`)) : undefined);
+  const heads = await (isMobile ? phoneHeads(page) : desktopHeads(page));
+  const show = async (id: PaneId) => (isMobile ? phoneSection(page, new RegExp(`^${PANES[id]}`)) : undefined);
 
-  const due = page.locator("#vtab-dispatch .vtab-n, #vtab-dispatch .num").first();
-  if (await due.count()) await expect(due).toHaveText(heads.needs!.n);
-  expect(heads.needs!.n).toBe("7");
+  await show("needs");
+  await showEveryDecision(page);
+  const cards = pane(page, "needs").locator("[data-card]:not(.nc-snz)");
+  await expect(cards).toHaveCount(heads.needs.n);
+  const urgent = await cards.evaluateAll((els, ids) => els.filter((el) => ids.includes((el as HTMLElement).dataset.card!)).length, BLOCKERS);
+  expect(heads.needs.tallies).toEqual({ blocker: urgent, decision: heads.needs.n - urgent });
+  expect(urgent).toBeGreaterThan(0);
 
-  await show("Initiatives");
+  await show("initiatives");
   await expect(pane(page, "initiatives").locator("[data-init]").first()).toBeVisible();
-  expect(inState(await below(page))).toEqual(heads.initiatives!.tallies);
+  const words = Object.values(await states(page));
+  const starts = (word: string) => words.filter((w) => w.startsWith(word)).length;
+  expect(heads.initiatives).toEqual({ n: words.length, tallies: nonZero({ blocked: starts("Blocked"), "need you": starts("Needs you"), stalled: starts("Stalled") }) });
 
-  await show("Issues");
+  await show("issues");
   await unfold(pane(page, "issues"), ".ix-hd");
   const issues = pane(page, "issues").locator(".ix-row[data-key]");
-  await expect(issues).toHaveCount(Number(heads.issues!.n));
-  expect(await marked(issues, { blocker: '.ix-mk:not([data-lent]) [data-mark="fail"]', gate: '.ix-mk:not([data-lent]) [data-mark="need"]', stalled: '.ix-silent[data-stalled]' })).toEqual(heads.issues!.tallies);
-  const asked = (heads.issues!.tallies.blocker ?? 0) + (heads.issues!.tallies.gate ?? 0);
-  expect(asked).toBeLessThanOrEqual(Number(heads.needs!.n));
+  await expect(issues).toHaveCount(heads.issues.n);
+  const mark = (state: string) => `.ix-mk:not([data-lent]) [data-mark="${state}"]`;
+  const { blocked = 0, failed = 0, "to fix": both = 0, ...rest } = heads.issues.tallies;
+  expect({ red: blocked + failed + both, ...rest }).toEqual({ red: await issues.filter({ has: page.locator(mark("fail")) }).count(), ...(await marked(issues, { "need you": mark("need"), stalled: ".ix-silent[data-stalled]" })) });
 
-  await show("PRs");
+  await show("prs");
   const prs = pane(page, "prs");
   await unfold(prs, ".pr-hd");
   const rows = prs.locator('.pr-row[data-key^="pr:"]');
-  await expect(rows).toHaveCount(Number(heads.prs!.n));
-  expect(await rows.filter({ has: page.getByRole("button", { name: /View the decision for/ }) }).count()).toBe(heads.prs!.tallies.gate ?? 0);
+  await expect(rows).toHaveCount(heads.prs.n);
+  expect(heads.prs.tallies).toEqual(await marked(rows, { failing: '.pr-stage.s-alert, .pr-stage.s-fail', "need you": ".pr-ask" }));
   await expect(prs.getByRole("button", { name: /^All,/ }).locator(".pr-seg-n")).toHaveCount(0);
+});
+
+test("links to as many more initiatives as the pane hides, Standalone left out", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone shows the pane whole");
+  await open(page);
+  const initiatives = pane(page, "initiatives");
+  const seen: number[] = [];
+  for (const height of [640, 800, 1000]) {
+    await page.setViewportSize({ width: 1440, height });
+    await expect
+      .poll(async () => {
+        const hidden = await initiatives.locator(".pane-body").evaluate((body) => {
+          const view = body.getBoundingClientRect();
+          const by = new Map<string, boolean>();
+          for (const row of body.querySelectorAll<HTMLElement>(".ini-tab tbody tr[data-init], .ini-inv-row[data-init]")) {
+            const at = row.getBoundingClientRect();
+            if (!at.height || row.dataset.init === "ad_hoc") continue;
+            const shown = Math.min(at.bottom, view.bottom) - Math.max(at.top, view.top) >= at.height / 2;
+            by.set(row.dataset.init!, shown || by.get(row.dataset.init!) === true);
+          }
+          return [...by.values()].filter((shown) => !shown).length;
+        });
+        const link = initiatives.getByRole("button", { name: /^Show \d+ more initiatives?$/ });
+        const said = (await link.count()) ? Number.parseInt(await link.innerText(), 10) : 0;
+        if (said === hidden) seen.push(hidden);
+        return said - hidden;
+      })
+      .toBe(0);
+  }
+  expect(Math.max(...seen)).toBeGreaterThan(0);
+});
+
+test("keeps the filters in the title bar beside the counts at common desktop widths", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop headers");
+  await open(page);
+  for (const width of [1280, 1366, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const [id, filters] of [["issues", ".ix-ctl"], ["prs", ".pr-ctl"]] as const) {
+      const bar = pane(page, id).locator(".pane-bar");
+      await expect(bar.locator(filters), `${id} at ${width}`).toBeVisible();
+      expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${id} at ${width}`).toBe(true);
+    }
+  }
+});
+
+test("gives the phone the numbers the desktop headers give", async ({ page, isMobile }) => {
+  test.skip(isMobile, "one page shows both layouts");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open(page);
+  const { initiatives, ...desktop } = await desktopHeads(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".phone-bar")).toBeVisible();
+  const { initiatives: active, ...phone } = await phoneHeads(page);
+  expect(phone).toEqual(desktop);
+  expect(active.tallies).toEqual(initiatives.tallies);
+
+  const readings = page.getByRole("group", { name: "Whole board" });
+  const { blocker = 0, decision = 0 } = phone.needs.tallies;
+  expect(blocker + decision).toBe(phone.needs.n);
+  await expect(readings).toContainText(new RegExp(`^${blocker} blockers? ?${decision} decisions?`));
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await readings.evaluate((el) => new Set([...el.children].map((c) => c.getBoundingClientRect().top)).size), `${width}`).toBe(1);
+  }
 });
 
 test("says how many workers run and how many issues are in progress and how many more fit", async ({ page, isMobile }) => {
