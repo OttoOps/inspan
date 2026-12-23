@@ -1688,6 +1688,14 @@ directly. Tap the handle at the top of a sheet or pull it down to close
 it. A short pull springs back. For a reminder, open **Menu** and choose
 **Keyboard shortcuts**. **Touch gestures** comes first on a phone.
 
+If your browser offers **Haptic feedback** there, turn it on to try a
+short vibration. The board remembers your choice in this browser. It
+starts off. A tap marks when releasing a row or sheet will act. Pull
+back for a shorter tap. A flick gets one tap on release if it skipped
+the threshold. You can also feel a change of view, a tap on a sheet
+handle or a successful tap on **Undo**. The first gesture after loading
+may stay quiet until you lift your finger. The visual cues work either way.
+
 The top of the screen keeps only the telemetry
 line, in one row: a dot for a live board, or the connection problem in
 words, without the time of the last data while offline but with the T3 and
