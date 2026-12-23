@@ -160,9 +160,9 @@ impl Component {
         }
     }
 
-    fn pair(&mut self, required: &str, server: UnriddenServer, rejected: bool) {
+    fn pair(&mut self, required: &str, server: UnriddenServer, needs_repair: bool) {
         let newer = self.latest.as_deref().and_then(Version::parse) > Version::parse(required);
-        self.reason = Some(if rejected || self.installed.as_deref().is_some_and(|v| v != required) {
+        self.reason = Some(if needs_repair || self.installed.as_deref().is_some_and(|v| v != required) {
             "Local needs repair. Open Decisions & provider to restore the worker required by Inspan.".into()
         } else if self.action != ComponentAction::Paired {
             return;
@@ -326,13 +326,13 @@ impl Wf {
         let server = config.decisions.unridden.effective_server();
         let required = local.as_ref().map_or_else(
             || crate::unridden_pins::Manifest::pinned().runtime(server).version.clone(),
-            |m| m.required_version().to_owned(),
+            |m| m.required_version(server).to_owned(),
         );
         let installed = local.as_ref().and_then(|m| m.recorded_version());
         let mut worker = make(ComponentId::Sidepull, installed);
         worker.required = Some(required.clone());
         worker.running = local.as_ref().and_then(|m| m.running_version());
-        worker.pair(&required, server, local.as_ref().is_some_and(|m| m.rejection().is_some()));
+        worker.pair(&required, server, local.as_ref().is_some_and(|m| m.needs_repair(server)));
         if let Some(manager) = &local
             && manager.checking_pair()
         {
@@ -411,9 +411,9 @@ mod tests {
             Component::from_check(ComponentId::Sidepull, check, enabled, Version::parse("0.6.1"))
         };
         for case in 0..4 {
-            for (required, rejected) in [("0.6.1", true), ("0.7.0", false)] {
+            for (required, needs_repair) in [("0.6.1", true), ("0.7.0", false)] {
                 let mut broken = worker(case);
-                broken.pair(required, UnriddenServer::Linked, rejected);
+                broken.pair(required, UnriddenServer::Linked, needs_repair);
                 assert!(broken.reason.is_some_and(|r| r.starts_with("Local needs repair.")));
                 assert_eq!(broken.error, worker(case).error);
             }
@@ -429,17 +429,17 @@ mod tests {
 
     #[test]
     fn a_newer_worker_waits_for_inspan_only_on_the_linked_server() {
-        let reason = |installed: &str, required: &str, server| {
+        let reason = |required: &str, server, needs_repair| {
             let mut check = Discovery::default();
             check.record(Version::parse("0.10.3").as_ref());
-            let mut worker = Component::from_check(ComponentId::Sidepull, check, true, Version::parse(installed));
-            worker.pair(required, server, false);
+            let mut worker = Component::from_check(ComponentId::Sidepull, check, true, Version::parse(required));
+            worker.pair(required, server, needs_repair);
             worker.reason.unwrap()
         };
         let (linked, python) = (UnriddenServer::Linked, UnriddenServer::Python);
-        assert!(reason("0.6.1", "0.6.1", linked).starts_with("Waiting for a compatible Inspan release."));
-        assert!(reason("0.6.1", "0.6.1", python).starts_with("The Python server stays on Sidepull 0.6.1."));
-        assert!(reason("0.10.3", "0.10.3", linked).starts_with("The worker version is selected by Inspan."));
-        assert!(reason("0.6.1", "0.10.3", linked).starts_with("Local needs repair."));
+        assert!(reason("0.6.1", linked, false).starts_with("Waiting for a compatible Inspan release."));
+        assert!(reason("0.6.1", python, false).starts_with("The Python server stays on Sidepull 0.6.1."));
+        assert!(reason("0.10.3", linked, false).starts_with("The worker version is selected by Inspan."));
+        assert!(reason("0.6.1", python, true).starts_with("Local needs repair."));
     }
 }

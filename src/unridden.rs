@@ -823,8 +823,13 @@ impl Manager {
         &self.manifest.runtime(server).cuda_archs
     }
 
-    pub(crate) fn required_version(&self) -> &str {
-        &self.manifest.runtime(self.effective_server()).version
+    pub(crate) fn required_version(&self, server: UnriddenServer) -> &str {
+        &self.manifest.runtime(server).version
+    }
+
+    pub(crate) fn needs_repair(&self, server: UnriddenServer) -> bool {
+        let record = self.read_record();
+        record.runtime.is_some() && !record.models.is_empty() && self.runtime_ready_for(&record, server).is_none()
     }
 
     fn current(&self) -> Option<Arc<Job>> {
@@ -922,6 +927,10 @@ impl Manager {
         }
     }
 
+    fn pinned_worker(&self, probe: &Probe, server: UnriddenServer) -> Option<&Artifact> {
+        self.manifest.runtime(server).worker(&probe.platform, self.flavor(probe, server))
+    }
+
     async fn install_capabilities(
         &self,
         probe: &mut Probe,
@@ -947,6 +956,9 @@ impl Manager {
             };
             probe.compute = caps.cuda_compute;
             return Ok(caps);
+        }
+        if device == "cpu" && installed.is_none() && self.pinned_worker(probe, server).is_none() {
+            probe.compute = None;
         }
         self.capabilities(self.flavor(probe, server), device, server).await
     }
@@ -1184,43 +1196,50 @@ impl Manager {
         Ok(probe)
     }
 
-    fn refusal(&self, probe: &Probe, server: UnriddenServer) -> Option<String> {
+    async fn refusal(&self, probe: &Probe, device: &str, server: UnriddenServer) -> Option<String> {
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == probe.platform) {
             return Some(why.clone());
         }
-        self.unsupported(probe, server).map(|why| self.or_other_server(why, probe, server))
+        let why = self.unsupported(probe, server)?;
+        Some(self.or_other_server(why, probe, device, server).await)
     }
 
     /// Why no install can build a runtime for `server`: none is `installed`, and its release has no worker of the
     /// flavor the selected device needs.
-    fn no_worker(&self, installed: Option<Flavor>, probe: &Probe, server: UnriddenServer) -> Option<String> {
-        let pins = self.manifest.runtime(server);
-        let flavor = self.flavor(probe, server);
-        (installed.is_none() && pins.worker(&probe.platform, flavor).is_none()).then(|| {
-            let why = format!(
-                "Sidepull {} publishes no {} worker for {}. Nothing was downloaded.",
-                pins.version,
-                flavor.as_str(),
-                probe.platform
-            );
-            self.or_other_server(why, probe, server)
-        })
+    async fn no_worker(
+        &self,
+        installed: Option<Flavor>,
+        probe: &Probe,
+        device: &str,
+        server: UnriddenServer,
+    ) -> Option<String> {
+        if installed.is_some() || self.pinned_worker(probe, server).is_some() {
+            return None;
+        }
+        let why = format!(
+            "Sidepull {} publishes no {} worker for {}. Nothing was downloaded.",
+            self.manifest.runtime(server).version,
+            self.flavor(probe, server).as_str(),
+            probe.platform
+        );
+        Some(self.or_other_server(why, probe, device, server).await)
     }
 
-    /// Adds the next step to `why` when the other server of this build runs on this machine.
-    fn or_other_server(&self, why: String, probe: &Probe, server: UnriddenServer) -> String {
+    /// Adds the next step to `why` when the other server of this build runs on this machine's selected device.
+    async fn or_other_server(&self, why: String, probe: &Probe, device: &str, server: UnriddenServer) -> String {
         let other = server.other();
-        let pins = self.manifest.runtime(other);
+        let mut probe = probe.clone();
         let runs = other.effective() == other
-            && self.unsupported(probe, other).is_none()
-            && pins.worker(&probe.platform, self.flavor(probe, other)).is_some();
+            && self.unsupported(&probe, other).is_none()
+            && self.install_capabilities(&mut probe, device, None, other).await.is_ok()
+            && self.pinned_worker(&probe, other).is_some();
         if !runs {
             return why;
         }
         format!(
             "{why} The {} server runs here on Sidepull {}. Set decisions.unridden.server to \"{}\" to use it.",
             other.name(),
-            pins.version,
+            self.manifest.runtime(other).version,
             other.as_str()
         )
     }
@@ -1436,10 +1455,10 @@ impl Manager {
         let installed = runtime.as_ref().map(|rt| rt.flavor);
         let selected = self.install_capabilities(&mut probe, &device, installed, server).await;
         let flavor = self.flavor(&probe, server);
-        let refused = self
-            .refusal(&probe, server)
-            .or_else(|| selected.as_ref().err().cloned())
-            .or_else(|| self.no_worker(installed, &probe, server));
+        let mut refused = self.refusal(&probe, &device, server).await.or_else(|| selected.as_ref().err().cloned());
+        if refused.is_none() {
+            refused = self.no_worker(installed, &probe, &device, server).await;
+        }
         let caps = selected.ok();
         let live = match (caps, installed) {
             (Some(c), Some(Flavor::Cuda12 | Flavor::Cuda13)) if c.cuda_compute.is_some() => Some(c),
@@ -1566,7 +1585,7 @@ impl Manager {
         let cfg = self.worker_config();
         let server = cfg.effective_server();
         let mut probe = self.host.probe(&self.root).await;
-        if let Some(why) = self.refusal(&probe, server) {
+        if let Some(why) = self.refusal(&probe, &cfg.device, server).await {
             return Err(Refused::Unsupported(why));
         }
         let Some(free) = probe.free.map(|now| now.min(free)) else {
@@ -1582,7 +1601,7 @@ impl Manager {
             .install_capabilities(&mut probe, &cfg.device, installed, server)
             .await
             .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
-        if let Some(why) = self.no_worker(installed, &probe, server) {
+        if let Some(why) = self.no_worker(installed, &probe, &cfg.device, server).await {
             return Err(Refused::Unsupported(why));
         }
         let quant = match asked {
@@ -1646,9 +1665,9 @@ impl Manager {
         if self.busy() {
             return Err(Refused::Busy);
         }
-        let server = self.effective_server();
+        let cfg = self.worker_config();
         let probe = self.host.probe(&self.root).await;
-        if let Some(why) = self.refusal(&probe, server) {
+        if let Some(why) = self.refusal(&probe, &cfg.device, cfg.effective_server()).await {
             return Err(Refused::Unsupported(why));
         }
         let Some(free) = probe.free else {

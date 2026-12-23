@@ -355,6 +355,9 @@ describe("Sidepull settings", () => {
     expect(screen.queryByText(/Pick Hosted or Off/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Repair the runtime for Gemma 4 E4B" })).toBeNull();
     expect(screen.getByRole("button", { name: "Download and install Gemma 4 26B-A4B" })).toBeDisabled();
+    expect(document.getElementById("unridden-runtime")?.textContent).toBe("Runtime: Not ready for the linked server.");
+    expect(await screen.findByRole("button", { name: "Start" })).toBeDisabled();
+    expect(screen.queryByText(/Start the worker and wait/)).toBeNull();
   });
 
   it.each([

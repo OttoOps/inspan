@@ -2498,6 +2498,25 @@ async fn components_report_the_worker_the_selected_server_needs_and_the_one_that
     b.f.manager.shutdown_worker().await;
 }
 
+#[cfg(feature = "unridden")]
+#[tokio::test]
+async fn components_ask_for_a_repair_when_the_runtime_cannot_serve_the_selected_server() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let check =
+        json!({ "success": { "latest": "0.4.0", "checkedAt": jiff::Timestamp::now().to_string() }, "failed": false });
+    f.h.app.store.meta_set("component.sidepull", &check.to_string()).unwrap();
+    let b = Board::on(f).await;
+    for (server, says) in
+        [(UnriddenServer::Linked, "The worker version is selected"), (UnriddenServer::Python, "Local needs repair.")]
+    {
+        crate::unridden::set_server(&b.f, server).await;
+        let worker = b.send("GET", "/api/settings/components", None).await.1["components"][1].clone();
+        assert_eq!([&worker["installed"], &worker["required"]], ["0.4.0", "0.4.0"]);
+        assert!(worker["reason"].as_str().is_some_and(|r| r.starts_with(says)), "{server:?}: {worker}");
+    }
+}
+
 #[tokio::test]
 async fn a_changed_worker_is_refused_against_its_own_servers_release() {
     let mut servers = vec![(UnriddenServer::Python, "0.4.0")];
