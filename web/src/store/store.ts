@@ -3,6 +3,7 @@ import {
   cardKey,
   cardMovedNote,
   heldThread,
+  issueLaunchIdentity,
   type AskReply,
   type BoardApi,
   type CardContext,
@@ -410,7 +411,7 @@ const SWIPE_LABEL = { launch: "Launching", dismiss: "Dismissing", restore: "Rest
 function swipeTarget(i: NewIssueView): string {
   return JSON.stringify([
     i.repo, i.number, i.url, i.thread, i.at, i.title, i.dismissed, i.dismissedAt, i.restoredAt,
-    i.disposition, i.reason, i.route, i.coveredBy, i.github?.nodeId, i.github?.state, i.github?.stale,
+    i.disposition, i.reason, i.route, i.coveredBy, issueLaunchIdentity(i), i.github?.state, i.github?.stale,
   ]);
 }
 
@@ -1386,9 +1387,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return sendIssue(a);
     },
     swipeIssue(issue, kind) {
-      const { id, label } = issue;
+      const { id } = issue;
       if (swipes.has(id) || ["launch", "dismiss", "restore"].some(k => state.issueBusy.includes(k + ":" + id))) return null;
       const target = swipeTarget(issue);
+      const confirm = kind === "launch" ? issueLaunchIdentity(issue) : undefined;
+      const label = confirm && confirm.target.toLowerCase() !== `${issue.repo}#${issue.number}`.toLowerCase() ? confirm.target : issue.label;
       const guard = () => {
         if (state.connection !== "live" || !visible()) return "The board is no longer live and visible.";
         const rows = kind === "restore" ? state.board?.dismissedIssues : state.board?.newIssues;
@@ -1397,7 +1400,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         return null;
       };
       swipeErrors.delete(id);
-      const result = swipes.schedule({ key: id, label: SWIPE_LABEL[kind] + " " + label, guard, run: () => sendIssue({ kind, id }) });
+      const result = swipes.schedule({ key: id, label: SWIPE_LABEL[kind] + " " + label, guard, run: () => sendIssue({ kind, id, confirm }) });
       return result?.then(outcome => {
         if (running && (outcome.status === "failed" || outcome.status === "skipped")) {
           const reason = outcome.status === "skipped" ? outcome.reason : outcome.error instanceof Error ? outcome.error.message : String(outcome.error);

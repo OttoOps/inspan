@@ -1637,6 +1637,23 @@ describe("Triage pane", () => {
       expect(target).not.toHaveAttribute("aria-busy");
     });
 
+    it("disarms a swipe if a transfer changes the launch target under the finger", async () => {
+      const board = issues();
+      const { api, emit } = await mount(board, async () => ({ ok: true }));
+      const touch = { pointerId: 1, isPrimary: true, pointerType: "touch", clientY: 100 };
+      const target = row("n1");
+      fireEvent.pointerDown(target, { ...touch, clientX: 120 });
+      fireEvent.pointerMove(target, { ...touch, clientX: 233 });
+      expect(target).toHaveAttribute("data-ready");
+      const moved = board.newIssues.map(i => i.id === "n1" ? { ...i, github: ghOpen("acme/gadgets", 17) } : i);
+      await emit(issues({ rev: board.rev + 1, newIssues: moved }));
+      expect(target).toHaveAttribute("data-stale");
+      expect(target).not.toHaveAttribute("data-ready");
+      fireEvent.pointerUp(target, { ...touch, clientX: 233 });
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(api.newIssue).not.toHaveBeenCalled();
+    });
+
     it("launches on a swipe from inside the row, never on one that starts at the screen's edge", async () => {
       const { api } = await mount(issues(), async () => ({ ok: true }));
       const target = document.querySelector<HTMLElement>(".ni-row[data-key]")!;

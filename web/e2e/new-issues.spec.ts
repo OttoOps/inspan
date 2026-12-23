@@ -530,6 +530,7 @@ test("a failed swipe announces the report and reason after leaving Triage", asyn
   const dock = page.getByRole("region", { name: "Triage actions" });
   await expect(dock.getByRole("alert")).toHaveText(/widgets#21.*No worker available/, { timeout: 10000 });
   expect(actions.map(r => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n1/launch"]);
+  expect(actions[0]!.postDataJSON()).toEqual({ target: "acme/widgets#21", nodeId: null });
   await dock.getByRole("button", { name: "Close swipe message" }).tap();
   await expect(dock).toHaveCount(0);
 });

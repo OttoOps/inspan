@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
-import type { IssueStep } from "../api/board";
+import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { issueLaunchIdentity, type IssueStep } from "../api/board";
+import type { NewIssueView } from "../api/generated/NewIssueView";
 import { insideScreen, Swipe } from "../layout/swipe";
 
 const SNAP = 84;
@@ -12,7 +13,8 @@ interface Drag {
   step?: IssueStep;
 }
 
-export function useIssueSwipe(enabled: boolean, canLaunch: boolean, flip: IssueStep, commit: (step: IssueStep) => void) {
+export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: boolean, flip: IssueStep, commit: (step: IssueStep) => void) {
+  const { target, nodeId } = issueLaunchIdentity(issue);
   const drag = useRef<Drag | null>(null);
   const swallow = useRef(false);
   const [preview, setPreview] = useState<IssueStep | null>(null);
@@ -31,7 +33,7 @@ export function useIssueSwipe(enabled: boolean, canLaunch: boolean, flip: IssueS
     d.row.removeAttribute("data-ready");
     setPreview(null);
   }, [blockFling]);
-  useEffect(() => reset, [reset, enabled, canLaunch, flip]);
+  useLayoutEffect(() => reset, [reset, issue.id, target, nodeId, enabled, canLaunch, flip]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     swallow.current = false;

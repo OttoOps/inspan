@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
-import type { IssueStep } from "../api/board";
+import { issueLaunchIdentity, type IssueStep } from "../api/board";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -526,7 +526,7 @@ function Row({
 
   const pending = useBoard(s => s.swipes.some(entry => entry.key === i.id && "sending" in entry));
   const online = useBoard(s => s.connection === "live");
-  const { preview, handlers } = useIssueSwipe(online && !stale && !launching && !flipping && !pending, L.canLaunch, L.flipStep, step => {
+  const { preview, handlers } = useIssueSwipe(i, online && !stale && !launching && !flipping && !pending, L.canLaunch, L.flipStep, step => {
     act(i, step, step === "launch" ? L.launchSaid : L.flipSaid, true);
   });
 
@@ -1033,6 +1033,8 @@ export function NewIssues() {
         !left &&
         (cur.disposition !== old.disposition ||
           cur.reason !== old.reason ||
+          cur.github?.nodeId !== old.github?.nodeId ||
+          issueLaunchIdentity(cur).target !== issueLaunchIdentity(old).target ||
           Boolean(cur.github?.stale) !== Boolean(old.github?.stale) ||
           JSON.stringify(cur.route) !== JSON.stringify(old.route) ||
           labelsFor(cur).primary !== frozen.labels.primary ||
