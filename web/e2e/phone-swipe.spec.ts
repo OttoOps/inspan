@@ -107,3 +107,30 @@ for (const [name, button] of [["Dispatch", "#vtab-dispatch"], ["Search and filte
     await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
   });
 }
+
+test("a vertical drag scrolls and the Dispatch preview restores that position", async ({ page }) => {
+  await open(page, boardState(gateCards(12)));
+  const body = page.locator("#phone-panel-needs .pane-body");
+  await body.getByRole("button", { name: "Show all 12" }).tap();
+  await expect.poll(() => body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(300);
+  const touch = await finger(page);
+  const scroll = () => body.evaluate(el => el.scrollTop);
+  await touch.down(192, 525);
+  await touch.move(185, 445);
+  await touch.move(176, 330);
+  await expect.poll(scroll).toBeGreaterThan(60);
+  await page.waitForTimeout(180);
+  await touch.up();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  const before = await scroll();
+  await page.locator("#vtab-issues").click();
+  await expect(body).toHaveCount(0);
+  await touch.down(101, 500);
+  await touch.move(145, 501);
+  await touch.move(234, 501);
+  await expect.poll(scroll).toBe(before);
+  await touch.up();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".phone-view")).toHaveCount(1);
+  expect(await scroll()).toBe(before);
+});
