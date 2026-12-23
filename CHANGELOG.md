@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0](https://github.com/OttoOps/inspan/compare/v1.15.0...v1.16.0) - 2026-12-23
+
+### Added
+
+- *(dispatch)* tally every state in pane headers
+- *(activity)* name what each lane counts
+- *(triage)* make report counts add up
+- *(queue)* name the waiting list one way
+- *(board)* say workers, issues and room in one line
+- *(upstream)* sign in to HTTP servers by OAuth
+
+### Fixed
+
+- keep the phone status line on one line
+- count what a rail and the phone show
+
+### Other
+
+- describe the board's shared counts
+- *(board)* check headers against their rows
+
 ## [1.15.0](https://github.com/OttoOps/inspan/compare/v1.14.1...v1.15.0) - 2026-12-23
 
 ### Added
