@@ -40,6 +40,7 @@ pub const SECRET_NAME_HINTS: &[&str] =
     &["TOKEN", "SECRET", "KEY", "PASSWORD", "PASSWD", "AUTH", "COOKIE", "CREDENTIAL"];
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const SERVER_INFO_CHARS: usize = 100;
+pub const SIGN_IN_FORBIDS: &str = "HTTP 403: the sign-in does not allow this";
 pub const MAX_ABOUT_CHARS: usize = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

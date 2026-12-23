@@ -89,9 +89,10 @@ Chosen option 1.
 - **Site.** Each answer's REST URL must be on the site, context path included.
   An answer through Atlassian's API gateway counts only for the cloud id bound
   to the site under [ADR 0085](0085-bind-a-jira-cloud-site-to-its-cloud-id.md).
-- **Verdicts.** The verdicts of ADR 0067 stay. A tool the filters leave out, an
-  upstream that isn't running or needs a login, an unsupported schema and
-  `JIRA_PROJECTS_FILTER` read as `noAccess`. HTTP 401 and 403 read as `denied`.
+- **Verdicts.** The verdicts of ADR 0067 stay. A tool the filters or the
+  upstream's OAuth sign-in leave out, an upstream that isn't running or needs a
+  login, an unsupported schema and `JIRA_PROJECTS_FILTER` read as `noAccess`.
+  HTTP 401 and 403 from Jira read as `denied`.
   An outage, a timeout or an answer in an unknown format reads as
   `unreachable`, or `stale` when memory holds an earlier read. The detail names
   the cause in fixed words and never quotes the upstream.

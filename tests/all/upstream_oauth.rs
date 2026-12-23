@@ -10,8 +10,8 @@ use inspan::upstream::grants::GrantStore;
 use inspan::upstream::manager::SignedIn;
 use inspan::upstream::oauth::Prompt;
 use inspan::upstream::{
-    BoxFut, Connector, McpConnector, ResolvedUpstream, ToolDef, Upstream, UpstreamConfig, UpstreamError,
-    UpstreamManager, UpstreamState, UpstreamStatus,
+    BoxFut, Connector, McpConnector, ResolvedUpstream, SIGN_IN_FORBIDS, ToolDef, Upstream, UpstreamConfig,
+    UpstreamError, UpstreamManager, UpstreamState, UpstreamStatus,
 };
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -675,7 +675,7 @@ async fn a_forbidden_call_keeps_the_connection_and_a_forbidden_connect_does_not(
     let rig = Rig::signed_in().await;
     let e = rig.up.call("acme", "limited", json!({})).await.unwrap_err();
     assert!(
-        matches!(&e, UpstreamError::Tool(m) if m.contains("HTTP 403") && m.contains("\"admin\"") && m.contains("http.oauth.scopes")),
+        matches!(&e, UpstreamError::Tool(m) if m.contains(SIGN_IN_FORBIDS) && m.contains("\"admin\"") && m.contains("http.oauth.scopes")),
         "{e:?}"
     );
     assert_eq!(rig.up.status()[0].state, UpstreamState::Ready);

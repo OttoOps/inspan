@@ -13,8 +13,9 @@ use super::client_stdio::{
 use super::config::is_scope;
 use super::grants::{login_command, needs_login};
 use super::{
-    Access, BoxFut, ERROR_CHARS, MAX_MESSAGE_BYTES, ResolvedTransport, ResolvedUpstream, Secret, ToolDef, Transport,
-    Upstream, UpstreamError, UpstreamState, UpstreamStatus, is_loopback_host, qualified, redact_secrets,
+    Access, BoxFut, ERROR_CHARS, MAX_MESSAGE_BYTES, ResolvedTransport, ResolvedUpstream, SIGN_IN_FORBIDS, Secret,
+    ToolDef, Transport, Upstream, UpstreamError, UpstreamState, UpstreamStatus, is_loopback_host, qualified,
+    redact_secrets,
 };
 use crate::t3::truncate_chars;
 
@@ -174,7 +175,7 @@ impl Inner {
         let wants = scope.map(|s| format!(" (it asks for the scope {s:?})")).unwrap_or_default();
         match tool {
             Some(tool) => UpstreamError::Tool(format!(
-                "{}: HTTP 403: the sign-in does not allow this{wants}; to change what it covers, set http.oauth.scopes, restart inspan and run `{}`",
+                "{}: {SIGN_IN_FORBIDS}{wants}; to change what it covers, set http.oauth.scopes, restart inspan and run `{}`",
                 qualified(ns, tool),
                 login_command(ns)
             )),

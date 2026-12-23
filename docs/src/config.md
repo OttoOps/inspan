@@ -1494,6 +1494,7 @@ no CLI and asks no agent. The read or search says why in `detail`:
 |---|---|
 | `allow` or `deny` leaves out a tool, the upstream lacks it, or its arguments are not a supported version's | `inaccessible`, `noAccess` |
 | The upstream is disabled, was added since the last restart, needs a login or can't start from its config | `inaccessible`, `noAccess` |
+| The upstream's OAuth sign-in doesn't cover a tool | `inaccessible`, `noAccess` |
 | `JIRA_PROJECTS_FILTER` is set | `inaccessible`, `noAccess` |
 | Jira answers 401 or 403 | `inaccessible`, `denied` |
 | Jira has no such ticket, or the account can't see it | `inaccessible`, `missing` |
