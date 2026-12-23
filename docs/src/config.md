@@ -2655,7 +2655,8 @@ check found and when, and `auto-update.json` holds the releases
 
 `upstream-oauth/` (mode `0700`) holds one `grant-<name>.json` (mode `0600`) for
 each upstream you [signed in to](upstreams.md#browser-sign-in), with its tokens.
-`inspan upstream logout <name>` deletes it.
+`inspan upstream logout <name>` deletes it. The `.lock` files beside it hold no data.
+They keep two Inspan processes from renewing or changing a sign-in at once.
 
 `github-app-tokens.json`, mode `0600`, holds the
 [GitHub App](github-app.md) installation tokens and lookups that

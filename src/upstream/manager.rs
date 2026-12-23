@@ -10,12 +10,13 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use super::client_http::REFUSED;
 use super::config::{configured_secrets, resolve, resolve_reference, sole_reference, validate_name};
 use super::grants::{Grant, GrantStore, needs_login, secret_forms};
-use super::oauth::{Prompt, SignIn};
+use super::oauth::{NotRenewed, Prompt, SignIn};
 use super::{
-    BACKOFF_MAX, BACKOFF_MIN, BoxFut, CONNECT_TIMEOUT, Connector, ERROR_CHARS, McpConnector, ResolvedTransport, Secret,
-    T3_NAMESPACE, ToolDef, ToolFilter, Upstream, UpstreamConfig, UpstreamError, UpstreamState, UpstreamStatus,
+    Access, BACKOFF_MAX, BACKOFF_MIN, BoxFut, CONNECT_TIMEOUT, Connector, ERROR_CHARS, McpConnector, ResolvedTransport,
+    Secret, T3_NAMESPACE, ToolDef, ToolFilter, Upstream, UpstreamConfig, UpstreamError, UpstreamState, UpstreamStatus,
     describe, qualified, redact_json, redact_secrets, server_info,
 };
 use crate::t3::truncate_chars;
@@ -25,6 +26,8 @@ type ConnectFut = Shared<BoxFut<'static, Result<Conn, UpstreamError>>>;
 
 pub const MAX_TIMEOUTS: u32 = 3;
 const BACKSTOP_GRACE: Duration = Duration::from_millis(250);
+/// How many issued values one upstream keeps in the redactor. Each refresh adds up to six.
+const MAX_ISSUED: usize = 64;
 
 pub fn connect_budget(config: &UpstreamConfig) -> Duration {
     CONNECT_TIMEOUT.max(Duration::from_millis(config.timeout_ms))
@@ -76,6 +79,9 @@ struct Slot {
     state: Mutex<SlotState>,
     /// Held while the saved grant changes, so a sign-in that a logout stopped can't save its grant after it.
     grant_change: Mutex<()>,
+    /// Held from a token request until its answer is saved. A shutdown waits for it, so it can't lose a rotated
+    /// refresh token.
+    refreshing: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -91,6 +97,8 @@ struct SlotState {
     last_error: Option<String>,
     retry_at: Option<(Instant, String)>,
     secrets: Vec<Secret>,
+    /// Values that a sign-in or a refresh issued, oldest first.
+    issued: Vec<Secret>,
     server: Option<Value>,
     described: Option<String>,
     login: Option<String>,
@@ -99,6 +107,39 @@ struct SlotState {
     /// The grant the last connect used.
     tried: Option<String>,
     signing_in: Option<(u64, oneshot::Sender<()>)>,
+    renewal: Renewal,
+}
+
+/// Where one sign-in's access stands. A login or a logout resets it.
+#[derive(Default)]
+struct Renewal {
+    /// What the live connection sends.
+    access: Option<Access>,
+    /// The last access token the server refused, until it accepts one.
+    refused: Option<Secret>,
+    /// The token that took the place of a refused one. If the server refuses this one too, the sign-in is over, so a
+    /// server that refuses every token can't cause a loop of refreshes.
+    trial: Option<Secret>,
+    /// A refreshed grant that could not be saved, with the one it replaces. Its refresh token may be the only good one.
+    unsaved: Option<(Grant, Grant)>,
+}
+
+impl SlotState {
+    fn known_secrets(&self) -> Vec<Secret> {
+        let mut secrets: Vec<Secret> = self.secrets.iter().chain(&self.issued).cloned().collect();
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.expose().len()));
+        secrets
+    }
+
+    /// Whether the live connection needs new access before its next request.
+    fn stale(&self) -> bool {
+        self.renewal.access.as_ref().is_some_and(|a| a.expired() || self.renewal.refused.as_ref() == Some(&a.token))
+    }
+
+    fn accepted(&mut self) {
+        self.renewal.refused = None;
+        self.renewal.trial = None;
+    }
 }
 
 /// What failed: a live connection, or a connect started in an epoch.
@@ -197,7 +238,7 @@ impl Inner {
         let mut conns: Vec<Conn> = Vec::new();
         for slot in &self.slots {
             let st = slot.lock();
-            secrets.extend(st.secrets.iter().cloned());
+            secrets.extend(st.known_secrets());
             conns.extend(st.conn.iter().cloned());
         }
         secrets.sort_by_key(|s| std::cmp::Reverse(s.expose().len()));
@@ -232,6 +273,16 @@ impl Inner {
         }
     }
 
+    fn remember_issued(&self, idx: usize, secrets: Vec<Secret>) {
+        let mut st = self.slots[idx].lock();
+        for s in secrets {
+            st.issued.retain(|known| *known != s);
+            st.issued.push(s);
+        }
+        let extra = st.issued.len().saturating_sub(MAX_ISSUED);
+        st.issued.drain(..extra);
+    }
+
     fn shown_tools(&self, idx: usize, tools: Vec<ToolDef>) -> Vec<ToolDef> {
         let r = self.redactor();
         filtered(&self.slots[idx].filter, tools).into_iter().map(|t| Inner::redact_tool(&r, t)).collect()
@@ -246,7 +297,7 @@ impl Inner {
         count
     }
 
-    fn install(&self, idx: usize, epoch: u64, conn: Conn, tools: Vec<ToolDef>) -> bool {
+    fn install(&self, idx: usize, epoch: u64, conn: Conn, tools: Vec<ToolDef>, access: Option<Access>) -> bool {
         let tools = self.shown_tools(idx, tools);
         let r = self.redactor();
         let raw = conn.status().server;
@@ -263,6 +314,8 @@ impl Inner {
         let count = self.set_tools(&mut st, tools);
         tracing::info!(upstream = %self.slots[idx].name(), tools = count, "upstream connected");
         st.conn = Some(conn);
+        st.renewal.access = access;
+        st.accepted();
         st.connecting = None;
         st.connect_started = None;
         st.state = UpstreamState::Ready;
@@ -279,18 +332,26 @@ impl Inner {
     }
 
     fn fail(&self, idx: usize, source: Source<'_>, err: UpstreamError) -> (UpstreamError, Option<Conn>) {
-        let err = self.redact_error(err);
+        let (err, refused) = match self.redact_error(err) {
+            UpstreamError::Refused { token, message } => (UpstreamError::NeedsAuth(message), Some(token)),
+            err => (err, None),
+        };
         let mut st = self.slots[idx].lock();
         let current = match source {
-            Source::Conn(conn) => st.conn.as_ref().is_some_and(|c| same(c, conn)),
+            Source::Conn(conn) => {
+                st.conn.as_ref().is_some_and(|c| same(c, conn))
+                    && (refused.is_none() || st.renewal.access.as_ref().map(|a| &a.token) == refused.as_ref())
+            }
             Source::Connect(epoch) => st.epoch == epoch,
         };
         if !current {
             return (err, None);
         }
         let dropped = st.conn.take();
-        st.connecting = None;
-        st.connect_started = None;
+        if matches!(source, Source::Connect(_)) {
+            st.connecting = None;
+            st.connect_started = None;
+        }
         st.timeouts = 0;
         st.restarts = st.restarts.saturating_add(1);
         st.last_error = Some(err.message().to_string());
@@ -328,13 +389,114 @@ impl Inner {
         err
     }
 
-    /// The saved grant for an OAuth upstream. Without one, the connect ends here and sends nothing.
-    fn grant(&self, idx: usize) -> Result<Grant, UpstreamError> {
+    /// The saved grant for an OAuth upstream and whether its access can be sent now. When it can't be, the grant has
+    /// a refresh token to try. Every other case ends here, and sends nothing.
+    fn saved_grant(&self, idx: usize, epoch: u64) -> Result<(Grant, bool), UpstreamError> {
         let config = &self.slots[idx].config;
-        self.remember_secrets(idx, &self.grants.secrets(&config.name));
         let found = self.grants.usable(config);
-        self.slots[idx].lock().tried = found.as_ref().ok().map(|g| g.id.clone());
-        found.map_err(|missing| needs_login(&config.name, &missing.to_string()))
+        self.remember_issued(idx, found.as_ref().map_or_else(|_| self.grants.secrets(&config.name), Grant::secrets));
+        let mut st = self.slots[idx].lock();
+        if st.epoch != epoch {
+            drop(st);
+            return Err(self.not_installed(idx));
+        }
+        st.tried = found.as_ref().ok().map(|g| g.id.clone());
+        let need = |why: &str| needs_login(&config.name, why);
+        let grant = found.map_err(|missing| need(&missing.to_string()))?;
+        let access = grant.access().map_err(|why| need(&why))?;
+        let refused = st.renewal.refused.as_ref() == Some(&access.token);
+        if refused && (grant.refresh_token.is_none() || st.renewal.trial == st.renewal.refused) {
+            return Err(need(REFUSED));
+        }
+        if !refused && !access.expired() {
+            self.on_trial(&mut st, &grant);
+            return Ok((grant, true));
+        }
+        Ok((grant, false))
+    }
+
+    fn on_trial(&self, st: &mut SlotState, grant: &Grant) {
+        if st.renewal.refused.is_some() {
+            st.renewal.trial = Some(grant.access_token.clone());
+        }
+    }
+
+    /// The grant to connect with, renewed first when its access expired or the server refused it. A renewed grant is
+    /// on disk before this returns it, unless a login or a logout changed the saved one meanwhile.
+    async fn grant(&self, idx: usize, epoch: u64) -> Result<Grant, UpstreamError> {
+        if let (grant, true) = self.saved_grant(idx, epoch)? {
+            return Ok(grant);
+        }
+        let slot = &self.slots[idx];
+        let name = slot.name();
+        let failed = |why: String| UpstreamError::Unavailable(format!("{name}: cannot renew the sign-in: {why}"));
+        let _turn = self.grants.turn(name).await.map_err(failed)?;
+        let _refreshing = slot.refreshing.lock().await;
+        loop {
+            let (old, fresh) = self.saved_grant(idx, epoch)?;
+            if fresh {
+                return Ok(old);
+            }
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(self.shutting_down(idx));
+            }
+            let unsaved = slot.lock().renewal.unsaved.take().filter(|(from, _)| *from == old);
+            let renewed = match unsaved {
+                Some((_, new)) => Ok(new),
+                None => self.refresh_grant(idx, &old).await,
+            };
+            let (new, ended) = match renewed {
+                Ok(new) => (new, None),
+                Err(NotRenewed::Failed(why)) => return Err(failed(why)),
+                Err(NotRenewed::Refused(why)) => return Err(needs_login(name, &why)),
+                Err(NotRenewed::Ended(why)) => (Grant { refresh_token: None, ..old.clone() }, Some(why)),
+            };
+            match (self.grants.replace(&old, &new), ended) {
+                (Ok(false), _) => {}
+                (saved, Some(why)) => {
+                    if let Err(e) = saved {
+                        tracing::warn!(upstream = %name, "{e}");
+                    }
+                    return Err(needs_login(name, &why));
+                }
+                (Ok(true), None) => {
+                    tracing::info!(upstream = %name, "renewed the sign-in");
+                    self.on_trial(&mut slot.lock(), &new);
+                    return Ok(new);
+                }
+                (Err(why), None) => {
+                    let mut st = slot.lock();
+                    if st.epoch == epoch {
+                        st.renewal.unsaved = Some((old, new));
+                    }
+                    return Err(failed(why));
+                }
+            }
+        }
+    }
+
+    async fn refresh_grant(&self, idx: usize, grant: &Grant) -> Result<Grant, NotRenewed> {
+        let hide = |secret: Secret| self.remember_issued(idx, vec![secret]);
+        self.oauth_side(idx, &hide).map_err(NotRenewed::Failed)?.refresh(grant).await
+    }
+
+    /// Gives the live connection new access without ending its session. `false` means the connection can't take it,
+    /// because it is gone or belongs to another sign-in.
+    async fn renew_access(&self, idx: usize, epoch: u64, conn: &Conn) -> Result<bool, UpstreamError> {
+        let slot = &self.slots[idx];
+        let opened_with = slot.lock().tried.clone();
+        let grant = self.grant(idx, epoch).await?;
+        let access = grant.access().map_err(|why| needs_login(slot.name(), &why))?;
+        let mut st = slot.lock();
+        let live = st.epoch == epoch && st.conn.as_ref().is_some_and(|c| same(c, conn) && c.is_alive());
+        if !live || opened_with != Some(grant.id) {
+            return Ok(false);
+        }
+        conn.renew(access.clone(), st.known_secrets());
+        st.renewal.access = Some(access);
+        st.connecting = None;
+        st.connect_started = None;
+        Ok(true)
     }
 
     /// Whether an OAuth upstream that waits for a sign-in has a grant it has not used yet, such as one that another
@@ -354,29 +516,53 @@ impl Inner {
         self.grants.usable(&slot.config).is_ok_and(|g| Some(g.id) != tried)
     }
 
-    async fn attempt(&self, idx: usize) -> Result<(Conn, Vec<ToolDef>), UpstreamError> {
+    /// Connects with the access there is. When the server refuses it, `grant` renews it, at most once in a row.
+    async fn attempt(&self, idx: usize, epoch: u64) -> Result<(Conn, Vec<ToolDef>, Option<Access>), UpstreamError> {
+        let config = &self.slots[idx].config;
+        self.remember_secrets(idx, &configured_secrets(config));
+        loop {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(self.shutting_down(idx));
+            }
+            let grant = match config.oauth() {
+                Some(_) => Some(self.grant(idx, epoch).await?),
+                None => None,
+            };
+            let token = match self.open(idx, grant).await {
+                Err(UpstreamError::Refused { token, .. }) => token,
+                done => return done,
+            };
+            let mut st = self.slots[idx].lock();
+            if st.epoch == epoch {
+                st.renewal.refused = Some(token);
+            }
+        }
+    }
+
+    async fn open(
+        &self,
+        idx: usize,
+        grant: Option<Grant>,
+    ) -> Result<(Conn, Vec<ToolDef>, Option<Access>), UpstreamError> {
         let config = &self.slots[idx].config;
         let budget = connect_budget(config);
         let deadline = Instant::now() + budget;
         let timed_out =
             || UpstreamError::Unavailable(format!("{}: connect timed out after {} s", config.name, budget.as_secs()));
-        self.remember_secrets(idx, &configured_secrets(config));
-        let grant = match config.oauth() {
-            Some(_) => Some(self.grant(idx)?),
-            None => None,
-        };
         let mut spec = resolve(config)?;
+        self.remember_secrets(idx, &spec.secrets);
+        let mut sent = None;
         if let Some(grant) = grant
             && let ResolvedTransport::Http { access, .. } = &mut spec.transport
         {
             *access = Some(grant.access().map_err(|why| needs_login(&config.name, &why))?);
+            sent = access.clone();
             spec.secrets.extend(grant.secrets());
         }
-        self.remember_secrets(idx, &spec.secrets);
         let conn =
             tokio::time::timeout_at(deadline, self.connector.connect(&spec)).await.map_err(|_| timed_out())??;
         match tokio::time::timeout_at(deadline, conn.list_tools()).await {
-            Ok(Ok(tools)) => Ok((conn, tools)),
+            Ok(Ok(tools)) => Ok((conn, tools, sent)),
             Ok(Err(e)) => {
                 conn.shutdown().await;
                 Err(e)
@@ -388,10 +574,31 @@ impl Inner {
         }
     }
 
-    async fn connect_task(self: Arc<Inner>, idx: usize, epoch: u64) -> Result<Conn, UpstreamError> {
-        match self.attempt(idx).await {
-            Ok((conn, tools)) => {
-                if self.install(idx, epoch, conn.clone(), tools) {
+    /// Connects, or first tries to give a `live` connection new access.
+    async fn connect_task(self: Arc<Inner>, idx: usize, epoch: u64, live: Option<Conn>) -> Result<Conn, UpstreamError> {
+        if let Some(conn) = live {
+            match self.renew_access(idx, epoch, &conn).await {
+                Ok(true) => return Ok(conn),
+                Ok(false) => {
+                    let old = {
+                        let mut st = self.slots[idx].lock();
+                        let own = st.epoch == epoch && !self.closed.load(Ordering::SeqCst);
+                        own.then(|| {
+                            st.state = UpstreamState::Connecting;
+                            st.conn.take()
+                        })
+                        .flatten()
+                    };
+                    if let Some(old) = old {
+                        old.shutdown().await;
+                    }
+                }
+                Err(e) => return Err(self.fail_and_close(idx, Source::Connect(epoch), e).await),
+            }
+        }
+        match self.attempt(idx, epoch).await {
+            Ok((conn, tools, access)) => {
+                if self.install(idx, epoch, conn.clone(), tools, access) {
                     Ok(conn)
                 } else {
                     conn.shutdown().await;
@@ -443,7 +650,9 @@ impl Inner {
         }
         let untried = self.untried_grant(idx);
         let mut st = self.slots[idx].lock();
-        if let Some(conn) = &st.conn {
+        if let Some(conn) = &st.conn
+            && !(conn.is_alive() && st.stale())
+        {
             if conn.is_alive() {
                 return Ok(Ok(conn.clone()));
             }
@@ -460,26 +669,29 @@ impl Inner {
             return Err(e);
         }
         let name = self.slots[idx].name().to_string();
-        let handle = tokio::spawn(self.clone().connect_task(idx, st.epoch));
+        let live = st.conn.clone();
+        if live.is_none() {
+            st.state = UpstreamState::Connecting;
+        }
+        let handle = tokio::spawn(self.clone().connect_task(idx, st.epoch, live));
         let task: BoxFut<'static, Result<Conn, UpstreamError>> = Box::pin(async move {
             handle.await.unwrap_or_else(|e| Err(UpstreamError::Unavailable(format!("{name}: connect failed: {e}"))))
         });
         let fut = task.shared();
-        st.state = UpstreamState::Connecting;
         st.connecting = Some(fut.clone());
         st.connect_started = Some(Instant::now());
         Ok(Err(fut))
     }
 
     fn redact_unlocked(&self, st: &SlotState, text: String) -> String {
-        redact_secrets(text, &st.secrets)
+        redact_secrets(text, &st.known_secrets())
     }
 
     fn run_deadline(&self, idx: usize, budget: Duration) -> Option<Instant> {
         let untried = self.untried_grant(idx);
         let st = self.slots[idx].lock();
         let now = Instant::now();
-        if st.conn.as_ref().is_some_and(|c| c.is_alive()) {
+        if st.conn.as_ref().is_some_and(|c| c.is_alive()) && !st.stale() {
             return Some(now + budget);
         }
         if st.tools.is_some() {
@@ -498,6 +710,7 @@ impl Inner {
         let mut st = self.slots[idx].lock();
         if st.conn.as_ref().is_some_and(|c| same(c, conn)) {
             st.timeouts = 0;
+            st.accepted();
         }
     }
 
@@ -524,15 +737,50 @@ impl Inner {
         }
     }
 
-    async fn relist(&self, idx: usize, conn: &Conn) -> Result<usize, UpstreamError> {
-        let listed = match tokio::time::timeout(CONNECT_TIMEOUT, conn.list_tools()).await {
-            Ok(r) => r,
-            Err(_) => Err(UpstreamError::Timeout(format!(
-                "{}: tools/list timed out after {} s",
-                self.slots[idx].name(),
-                CONNECT_TIMEOUT.as_secs()
-            ))),
+    /// Sends one request, and sends it once more when the server refused its access token and the access could be
+    /// renewed. Returns the connection that gave the result.
+    async fn with_access<T, F>(
+        self: &Arc<Inner>,
+        idx: usize,
+        conn: Conn,
+        send: impl Fn(Conn) -> F,
+    ) -> (Conn, Result<T, UpstreamError>)
+    where
+        F: Future<Output = Result<T, UpstreamError>>,
+    {
+        let refused = match send(conn.clone()).await {
+            Err(UpstreamError::Refused { token, .. }) => token,
+            done => return (conn, done),
         };
+        {
+            let mut st = self.slots[idx].lock();
+            let current = st.conn.as_ref().is_some_and(|c| same(c, &conn))
+                && st.renewal.access.as_ref().is_some_and(|a| a.token == refused);
+            if current {
+                st.renewal.refused = Some(refused);
+            }
+        }
+        match self.ensure(idx, true).await {
+            Ok(conn) => {
+                let again = send(conn.clone()).await;
+                (conn, again)
+            }
+            Err(e) => (conn, Err(e)),
+        }
+    }
+
+    async fn relist(self: &Arc<Inner>, idx: usize, conn: &Conn) -> Result<usize, UpstreamError> {
+        let list = |conn: Conn| async move {
+            tokio::time::timeout(CONNECT_TIMEOUT, conn.list_tools()).await.unwrap_or_else(|_| {
+                Err(UpstreamError::Timeout(format!(
+                    "{}: tools/list timed out after {} s",
+                    self.slots[idx].name(),
+                    CONNECT_TIMEOUT.as_secs()
+                )))
+            })
+        };
+        let (conn, listed) = self.with_access(idx, conn.clone(), list).await;
+        let conn = &conn;
         match listed {
             Ok(tools) => {
                 self.note_success(idx, conn);
@@ -550,7 +798,7 @@ impl Inner {
         }
     }
 
-    async fn relist_if_changed(&self, idx: usize, conn: &Conn) {
+    async fn relist_if_changed(self: &Arc<Inner>, idx: usize, conn: &Conn) {
         if conn.tools_changed() {
             let _ = self.relist(idx, conn).await;
         }
@@ -611,10 +859,15 @@ impl Inner {
         let (idx, conn) = self.ready(ns, tool).await?;
         let (slot, name) = (&self.slots[idx], qualified(ns, tool));
         let limit = Duration::from_millis(slot.config.timeout_ms) + BACKSTOP_GRACE;
-        let result = match tokio::time::timeout(limit, conn.call(tool, args)).await {
-            Ok(r) => r,
-            Err(_) => Err(UpstreamError::Timeout(format!("{name}: timed out after {} ms", slot.config.timeout_ms))),
+        let send = |conn: Conn| {
+            let (args, name) = (args.clone(), &name);
+            async move {
+                tokio::time::timeout(limit, conn.call(tool, args)).await.unwrap_or_else(|_| {
+                    Err(UpstreamError::Timeout(format!("{name}: timed out after {} ms", slot.config.timeout_ms)))
+                })
+            }
         };
+        let (conn, result) = self.with_access(idx, conn, send).await;
         match result {
             Ok(v) => {
                 self.note_success(idx, &conn);
@@ -700,7 +953,7 @@ impl Inner {
     }
 
     /// Drops the connection and every failure that belongs to the old grant.
-    fn renew(&self, idx: usize) -> Option<Conn> {
+    fn start_over(&self, idx: usize) -> Option<Conn> {
         let mut st = self.slots[idx].lock();
         st.epoch += 1;
         st.connecting = None;
@@ -710,13 +963,15 @@ impl Inner {
         st.retry_at = None;
         st.last_error = None;
         st.tried = None;
+        st.renewal = Renewal::default();
         st.login = None;
         st.state = UpstreamState::Idle;
         self.generation.fetch_add(1, Ordering::SeqCst);
         st.conn.take()
     }
 
-    async fn sign_in(&self, idx: usize, announce: impl FnOnce(Prompt) + Send) -> Result<Grant, String> {
+    /// What a sign-in or a refresh takes from the config. `hide` adds what the provider issues to the redactor.
+    fn oauth_side<'a>(&'a self, idx: usize, hide: &'a (dyn Fn(Secret) + Send + Sync)) -> Result<SignIn<'a>, String> {
         let config = &self.slots[idx].config;
         let oauth = config.oauth().ok_or("not an OAuth upstream")?;
         let client_secret = match oauth.client_secret.as_deref().and_then(sole_reference) {
@@ -732,8 +987,12 @@ impl Inner {
             return Err("not an http upstream".into());
         };
         let server = reqwest::Url::parse(url.expose()).map_err(|_| "http.url is not a valid URL".to_string())?;
-        let hide = |secret: Secret| self.remember_secrets(idx, &[secret]);
-        SignIn { name: &config.name, server, headers, config: oauth, client_secret, hide: &hide }.run(announce).await
+        Ok(SignIn { name: &config.name, server, headers, config: oauth, client_secret, hide })
+    }
+
+    async fn sign_in(&self, idx: usize, announce: impl FnOnce(Prompt) + Send) -> Result<Grant, String> {
+        let hide = |secret: Secret| self.remember_issued(idx, vec![secret]);
+        self.oauth_side(idx, &hide)?.run(announce).await
     }
 
     async fn login(self: &Arc<Inner>, name: &str, announce: impl FnOnce(Prompt) + Send) -> Result<SignedIn, String> {
@@ -752,7 +1011,7 @@ impl Inner {
             self.grants.save(&grant)?;
             turn.done = true;
             self.end_sign_in(idx, turn.id, None);
-            Ok(self.renew(idx))
+            Ok(self.start_over(idx))
         });
         match saved {
             Ok(old) => {
@@ -790,7 +1049,7 @@ impl Inner {
                 let _ = stop.send(());
             }
             let old = idx.and_then(|idx| {
-                let old = self.renew(idx);
+                let old = self.start_over(idx);
                 self.park(idx, &mut slot.lock(), "signed out");
                 old
             });
@@ -865,13 +1124,10 @@ impl UpstreamManager {
         let slots = configs
             .into_iter()
             .map(|config| {
-                let mut secrets = if config.enabled { configured_secrets(&config) } else { Vec::new() };
-                if config.oauth().is_some() {
-                    secrets.extend(grants.secrets(&config.name));
-                }
                 let state = SlotState {
                     state: if config.enabled { UpstreamState::Idle } else { UpstreamState::Disabled },
-                    secrets,
+                    secrets: if config.enabled { configured_secrets(&config) } else { Vec::new() },
+                    issued: if config.oauth().is_some() { grants.secrets(&config.name) } else { Vec::new() },
                     ..SlotState::default()
                 };
                 Slot {
@@ -879,6 +1135,7 @@ impl UpstreamManager {
                     config,
                     state: Mutex::new(state),
                     grant_change: Mutex::new(()),
+                    refreshing: tokio::sync::Mutex::new(()),
                 }
             })
             .collect();
@@ -1006,8 +1263,14 @@ impl UpstreamManager {
         live
     }
 
+    /// Waits until no token request is running, so its answer is saved. After `closed`, no other one starts.
+    async fn refreshed(&self) {
+        join_all(self.inner.slots.iter().map(|s| s.refreshing.lock())).await;
+    }
+
     pub async fn shutdown(&self) {
-        join_all(self.take_live().iter().map(|c| c.shutdown())).await;
+        let live = self.take_live();
+        tokio::join!(join_all(live.iter().map(|c| c.shutdown())), self.refreshed());
     }
 
     pub async fn shutdown_by(&self, deadline: Instant) -> Vec<String> {
@@ -1023,12 +1286,32 @@ impl UpstreamManager {
                 tracing::info!(upstream = c.name(), ms, "shutdown: upstream shutdown finished");
             }
         });
-        if tokio::time::timeout_at(deadline, join_all(each)).await.is_ok() {
+        let all = async { tokio::join!(join_all(each), self.refreshed()) };
+        if tokio::time::timeout_at(deadline, all).await.is_ok() {
             tracing::info!(upstreams = live.len(), "shutdown: upstreams finished");
             return Vec::new();
         }
         let left: Vec<String> = closing.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
         tracing::warn!(upstreams = ?left, "shutdown: upstreams still closing at the deadline; leaving them");
         left
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_redactor_keeps_the_newest_issued_values_only() {
+        let config = serde_json::json!({"name": "acme", "transport": "http", "http": {"url": "https://a.example/mcp"}});
+        let up = UpstreamManager::new(vec![serde_json::from_value(config).unwrap()]);
+        let issued = |n: usize| Secret::new(format!("issued-value-{n:04}"));
+        for n in 0..MAX_ISSUED * 3 {
+            up.inner.remember_issued(0, vec![issued(0), issued(n)]);
+        }
+        let last = MAX_ISSUED * 3 - 1;
+        assert_eq!(up.inner.slots[0].lock().issued.len(), MAX_ISSUED);
+        let shown = up.redact([issued(0), issued(last), issued(1)].map(|s| s.expose().to_string()).join(" "));
+        assert_eq!(shown, "[redacted] [redacted] issued-value-0001");
     }
 }

@@ -79,7 +79,9 @@ token from that state directory, or signs in again on its own. See
   command its `lastError` names, and the next call after `retryAt` reconnects.
   With no `retryAt`, the upstream uses a
   [browser sign-in](upstreams.md#browser-sign-in) and reconnects as soon as
-  `inspan upstream login <name>` finishes.
+  `inspan upstream login <name>` finishes. `cannot renew the sign-in` in
+  `lastError` means the provider can't be reached or has a problem of its own.
+  Inspan keeps the sign-in and tries again.
   `disabled` means `enabled: false` in the config. A tool
   that `allow` leaves out, or `deny` names, has no catalog entry at all.
 - **The client's tool list.** Claude Code and Antigravity load MCP servers at

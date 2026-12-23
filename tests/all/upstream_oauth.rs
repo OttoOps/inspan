@@ -72,6 +72,73 @@ impl Rig {
         self.up.call("acme", "echo", json!({"a": 1})).await
     }
 
+    /// Signed in, with a refresh token and access that has just expired. Later tokens last an hour.
+    async fn expired() -> Rig {
+        let rig = Rig::new().await;
+        rig.expire().await;
+        rig
+    }
+
+    async fn expire(&self) {
+        self.server.change(|s| s.token = json!({"expires_in": 1}));
+        assert_eq!(self.login().await.unwrap().state, UpstreamState::Ready);
+        self.server.change(|s| s.token = json!({}));
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+
+    /// Changes fields of the saved grant, as another version or a person could.
+    fn edit_grant(&self, patch: Value) {
+        let mut grant = self.grant();
+        for (key, value) in patch.as_object().unwrap() {
+            grant[key] = value.clone();
+        }
+        std::fs::write(self.grant_path(), grant.to_string()).unwrap();
+    }
+
+    fn state(&self) -> UpstreamState {
+        self.up.status().remove(0).state
+    }
+
+    async fn echoes(&self, n: usize) -> Vec<Result<Value, UpstreamError>> {
+        futures_util::future::join_all((0..n).map(|_| self.echo())).await
+    }
+
+    fn start_echo(&self) -> tokio::task::JoinHandle<Result<Value, UpstreamError>> {
+        let up = self.up.clone();
+        tokio::spawn(async move { up.call("acme", "echo", json!({"a": 1})).await })
+    }
+
+    /// Starts a call that has to refresh, and returns once the refresh reached the server and takes `delay` more.
+    async fn start_refresh(&self, delay: Duration) -> tokio::task::JoinHandle<Result<Value, UpstreamError>> {
+        let before = self.server.refreshes();
+        self.server.change(|s| s.token_delay = delay);
+        let call = self.start_echo();
+        while self.server.refreshes() == before {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        self.server.change(|s| s.token_delay = Duration::ZERO);
+        call
+    }
+
+    /// Nothing more reaches either server until a login.
+    async fn assert_parked(&self, up: &UpstreamManager, why: &str) {
+        let hits = self.server.hits().len();
+        for _ in 0..3 {
+            let e = up.call("acme", "echo", json!({})).await.unwrap_err();
+            assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains(why) && m.contains(COMMAND)), "{e:?}");
+            up.refresh().await;
+            up.tools().await;
+            up.tools_for_run(Duration::from_secs(1)).await;
+        }
+        assert_eq!(self.server.hits().len(), hits);
+        let status = up.status().remove(0);
+        assert_eq!((status.state, status.retry_at), (UpstreamState::NeedsAuth, None));
+        let last = status.last_error.unwrap();
+        assert_eq!((last.contains(why), last.matches(COMMAND).count()), (true, 1), "{last}");
+        self.assert_clean(&last);
+    }
+
     fn assert_clean(&self, text: &str) {
         for secret in self.server.secrets().iter().filter(|s| !s.is_empty()) {
             assert!(!text.contains(secret.as_str()), "{secret} in {text}");
@@ -177,9 +244,18 @@ async fn a_grant_is_readable_by_its_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let rig = Rig::signed_in().await;
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&rig.grant_path()), 0o600);
-    assert_eq!(mode(rig.grant_path().parent().unwrap()), 0o700);
-    assert_eq!(std::fs::read_dir(rig.grant_path().parent().unwrap()).unwrap().count(), 1);
+    rig.server.revoke();
+    rig.echo().await.unwrap();
+    let dir = rig.grant_path().parent().unwrap().to_path_buf();
+    assert_eq!(mode(&dir), 0o700);
+    let mut names = Vec::new();
+    for file in std::fs::read_dir(&dir).unwrap() {
+        let file = file.unwrap();
+        assert_eq!(mode(&file.path()), 0o600);
+        names.push(file.file_name().into_string().unwrap());
+    }
+    names.sort();
+    assert_eq!(names, ["changes.lock", "grant-acme.json", "grant-acme.lock"]);
 }
 
 #[tokio::test]
@@ -310,42 +386,472 @@ async fn a_logout_stops_a_waiting_sign_in_and_a_running_connect() {
 }
 
 #[tokio::test]
-async fn revoked_access_waits_for_a_login_without_retries() {
-    let rig = Rig::signed_in().await;
+async fn refused_access_without_a_refresh_token_waits_for_a_login() {
+    let rig = Rig::new().await;
+    rig.server.change(|s| s.token = json!({"refresh_token": null}));
+    rig.login().await.unwrap();
     rig.server.revoke();
     let e = rig.echo().await.unwrap_err();
     assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains("HTTP 401") && m.contains(COMMAND)), "{e:?}");
-    let hits = rig.server.hits().len();
-    for _ in 0..3 {
-        rig.echo().await.unwrap_err();
-        rig.up.refresh().await;
-    }
-    assert_eq!(rig.server.hits().len(), hits);
-    let status = rig.up.status().remove(0);
-    assert_eq!((status.state, status.retry_at), (UpstreamState::NeedsAuth, None));
+    rig.assert_parked(&rig.up, "HTTP 401").await;
 
+    let hits = rig.server.hits().len();
     let up = rig.restarted();
     up.call("acme", "echo", json!({})).await.unwrap_err();
-    let tried = rig.server.hits().len();
-    assert_eq!(tried, hits + 1, "a restart tries the saved grant once");
-    up.call("acme", "echo", json!({})).await.unwrap_err();
-    assert_eq!(rig.server.hits().len(), tried);
+    assert_eq!(rig.server.hits().len(), hits + 1, "a restart tries the saved grant once");
+    rig.assert_parked(&up, "HTTP 401").await;
+    assert_eq!(rig.server.refreshes(), 0);
 
     assert_eq!(rig.login().await.unwrap().state, UpstreamState::Ready);
     rig.echo().await.unwrap();
 }
 
 #[tokio::test]
-async fn expired_access_is_never_sent() {
+async fn expired_access_without_a_refresh_token_is_never_sent() {
     let rig = Rig::new().await;
-    rig.server.change(|s| s.token = json!({"expires_in": 1}));
+    rig.server.change(|s| s.token = json!({"expires_in": 1, "refresh_token": null}));
     rig.login().await.unwrap();
     tokio::time::sleep(Duration::from_millis(1100)).await;
+    let hits = rig.server.hits().len();
     for up in [rig.up.clone(), rig.restarted()] {
-        let hits = rig.server.hits().len();
-        let e = up.call("acme", "echo", json!({})).await.unwrap_err();
-        assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains("expired") && m.contains(COMMAND)), "{e:?}");
-        assert_eq!(rig.server.hits().len(), hits);
+        rig.assert_parked(&up, "expired").await;
+    }
+    assert_eq!(rig.server.hits().len(), hits);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_calls_on_expired_access_share_one_refresh() {
+    let rig = Rig::expired().await;
+    let old = rig.grant();
+    rig.server.change(|s| s.token_delay = Duration::from_millis(200));
+    for result in rig.echoes(20).await {
+        assert_eq!(result.unwrap(), json!({"echo": {"a": 1}}));
+    }
+    assert_eq!(rig.server.refreshes(), 1);
+    assert_eq!(rig.server.accepted("tools/call"), 20);
+    assert_eq!(rig.server.accepted("initialize"), 1, "a refresh started a new session");
+    let status = rig.up.status().remove(0);
+    assert_eq!((status.state, status.restarts, status.last_error), (UpstreamState::Ready, 0, None));
+
+    let sent = rig.server.last("POST /token");
+    let form: std::collections::HashMap<String, String> =
+        reqwest::Url::parse(&format!("http://localhost/?{}", sent.body)).unwrap().query_pairs().into_owned().collect();
+    assert_eq!(form["refresh_token"], old["refreshToken"]);
+    assert_eq!(form["resource"], rig.server.url());
+    assert_eq!(form["client_id"], old["client"]["id"]);
+
+    let new = rig.grant();
+    for key in ["id", "upstream", "server", "resource", "issuer", "tokenEndpoint", "client"] {
+        assert_eq!(new[key], old[key], "{key}");
+    }
+    for key in ["accessToken", "refreshToken", "expiresAt", "obtainedAt"] {
+        assert_ne!(new[key], old[key], "{key}");
+    }
+    let shown = rig.up.redact(rig.up.call("acme", "whoami", json!({})).await.unwrap().to_string());
+    assert!(shown.contains("Bearer [redacted]"), "{shown}");
+    rig.assert_clean(&rig.up.redact(new.to_string()));
+}
+
+#[tokio::test]
+async fn a_rotated_refresh_token_works_after_each_restart() {
+    let rig = Rig::expired().await;
+    rig.server.change(|s| s.token = json!({"expires_in": 1}));
+    rig.echo().await.unwrap();
+    for refreshes in 2..4 {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        rig.restarted().call("acme", "echo", json!({})).await.unwrap();
+        assert_eq!(rig.server.refreshes(), refreshes);
+    }
+}
+
+#[tokio::test]
+async fn the_background_catalog_refresh_renews_access() {
+    let rig = Rig::expired().await;
+    assert_eq!(rig.up.refresh().await, [("acme".to_string(), Ok(3))]);
+    assert_eq!((rig.server.refreshes(), rig.server.accepted("initialize")), (1, 1));
+}
+
+#[tokio::test]
+async fn a_refresh_never_holds_up_a_run_that_knows_the_tools() {
+    let rig = Rig::expired().await;
+    rig.server.change(|s| s.token_delay = Duration::from_secs(2));
+    let started = std::time::Instant::now();
+    let tools = rig.up.tools_for_run(Duration::from_secs(10)).await;
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    assert_eq!(tools[0].1.len(), 3);
+    rig.echo().await.unwrap();
+    assert_eq!(rig.server.refreshes(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revoked_grant_waits_for_a_login_without_more_requests() {
+    let rig = Rig::expired().await;
+    rig.server.revoke_grants();
+    for result in rig.echoes(10).await {
+        let e = result.unwrap_err();
+        assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains("invalid_grant")), "{e:?}");
+    }
+    assert_eq!(rig.server.refreshes(), 1);
+    assert_eq!(rig.up.status()[0].restarts, 1);
+    rig.assert_parked(&rig.up, "invalid_grant").await;
+
+    let hits = rig.server.hits().len();
+    rig.assert_parked(&rig.restarted(), "expired").await;
+    assert_eq!(rig.server.hits().len(), hits, "a restart used a refresh token the provider had ended");
+
+    assert_eq!(rig.login().await.unwrap().state, UpstreamState::Ready);
+    rig.echo().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_refusal_waits_for_a_login_and_shows_no_token() {
+    let cases = [
+        (400, r#"{"error":"invalid_grant","error_description":"token {refresh} is gone\u0007","hint":"extra"}"#),
+        (401, r#"{"error":"invalid_client","error_description":"{refresh}"}"#),
+        (200, r#"{"error":"bad_refresh_token","error_description":"{refresh}"}"#),
+        (200, r#"{"access_token":"short","token_type":"Bearer"}"#),
+    ];
+    let runs = cases.map(|(status, body)| async move {
+        let rig = Rig::expired().await;
+        rig.server.canned("POST /token", status, vec![], body);
+        let e = rig.echo().await.unwrap_err();
+        assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains(COMMAND)), "{body}: {e:?}");
+        rig.assert_clean(e.message());
+        assert!(!e.message().contains("extra") && !e.message().contains('\u{7}'), "{e:?}");
+        assert!(body.contains("short") || e.message().contains("[redacted]"), "{e:?}");
+        rig.assert_parked(&rig.up, if body.contains("short") { "keep out of output" } else { "HTTP" }).await;
+        assert_eq!(rig.server.refreshes(), 1, "{body}");
+    });
+    futures_util::future::join_all(runs).await;
+}
+
+#[tokio::test]
+async fn a_temporary_failure_backs_off_and_keeps_the_grant() {
+    let cases = [
+        (503, "down for {refresh}"),
+        (500, r#"{"error":"invalid_grant"}"#),
+        (429, r#"{"error":"invalid_grant"}"#),
+        (400, "<html>proxy</html>"),
+        (400, r#"{"error":"temporarily_unavailable"}"#),
+        (302, ""),
+        (200, "not json"),
+    ];
+    let runs = cases.map(|(status, body)| async move {
+        let rig = Rig::expired().await;
+        let grant = rig.grant();
+        rig.server.canned("POST /token", status, vec![], body);
+        for result in rig.echoes(5).await {
+            let e = result.unwrap_err();
+            assert!(
+                matches!(&e, UpstreamError::Unavailable(m) if m.contains("cannot renew the sign-in")),
+                "{status} {body}: {e:?}"
+            );
+            rig.assert_clean(e.message());
+        }
+        assert_eq!(rig.server.refreshes(), 1, "{status} {body}");
+        let now = rig.up.status().remove(0);
+        assert_eq!(now.state, UpstreamState::Backoff, "{status} {body}");
+        assert!(now.retry_at.is_some());
+        rig.echo().await.unwrap_err();
+        let asked = rig.server.refreshes();
+        for _ in 0..3 {
+            let e = rig.echo().await.unwrap_err();
+            assert!(e.message().contains("retry at"), "{e:?}");
+        }
+        assert_eq!(rig.server.refreshes(), asked, "a call in backoff asked again");
+        assert_eq!(rig.grant(), grant, "{status} {body}");
+
+        rig.server.change(|s| s.canned.clear());
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        rig.echo().await.unwrap();
+        assert_eq!((rig.state(), rig.server.refreshes()), (UpstreamState::Ready, asked + 1), "{status} {body}");
+    });
+    futures_util::future::join_all(runs).await;
+}
+
+#[tokio::test]
+async fn an_unreachable_token_endpoint_keeps_the_grant() {
+    let rig = Rig::expired().await;
+    let endpoint = rig.grant()["tokenEndpoint"].clone();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    rig.edit_grant(json!({"tokenEndpoint": format!("http://{closed}/token")}));
+    let e = rig.echo().await.unwrap_err();
+    assert!(matches!(&e, UpstreamError::Unavailable(m) if m.contains("cannot reach the token endpoint")), "{e:?}");
+    assert_eq!(rig.state(), UpstreamState::Backoff);
+    rig.edit_grant(json!({"tokenEndpoint": endpoint}));
+    rig.echo().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refused_access_is_renewed_and_each_call_runs_once() {
+    for expires_in in [json!(3600), json!(null)] {
+        let rig = Rig::new().await;
+        rig.server.change(|s| s.token = json!({"expires_in": expires_in}));
+        rig.login().await.unwrap();
+        for round in 1..3 {
+            rig.server.revoke();
+            for result in rig.echoes(10).await {
+                result.unwrap();
+            }
+            assert_eq!(rig.server.refreshes(), round);
+            assert_eq!(rig.server.accepted("tools/call"), 10 * round);
+        }
+        assert_eq!(rig.server.accepted("initialize"), 1);
+        assert_eq!(rig.up.status()[0].restarts, 0);
+
+        rig.server.revoke();
+        rig.restarted().call("acme", "echo", json!({})).await.unwrap();
+        assert_eq!(rig.server.refreshes(), 3, "a connect that was refused did not renew the access");
+        rig.echo().await.unwrap();
+        assert_eq!(rig.server.refreshes(), 3, "the first process did not take the token the second one saved");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_that_refuses_every_token_gets_no_refresh_loop() {
+    let rig = Rig::signed_in().await;
+    rig.server.change(|s| s.dead_tokens = true);
+    rig.server.revoke();
+    for result in rig.echoes(10).await {
+        let e = result.unwrap_err();
+        assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains("HTTP 401")), "{e:?}");
+    }
+    assert_eq!(rig.server.refreshes(), 1);
+    rig.assert_parked(&rig.up, "HTTP 401").await;
+
+    let up = rig.restarted();
+    up.call("acme", "echo", json!({})).await.unwrap_err();
+    assert_eq!(rig.server.refreshes(), 2, "a restart tries once more");
+    rig.assert_parked(&up, "HTTP 401").await;
+
+    let done = rig.login().await.unwrap();
+    assert_eq!((done.state, done.tools), (UpstreamState::NeedsAuth, 3));
+    assert_eq!(rig.server.refreshes(), 3);
+    rig.assert_parked(&rig.up, "HTTP 401").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_that_refuses_only_calls_gets_no_refresh_loop() {
+    let rig = Rig::signed_in().await;
+    rig.server.change(|s| s.refuse_method = Some("tools/call"));
+    let staggered = (0..30).map(|i| {
+        let rig = &rig;
+        async move {
+            tokio::time::sleep(Duration::from_millis(i * 3)).await;
+            rig.echo().await.unwrap_err()
+        }
+    });
+    for e in futures_util::future::join_all(staggered).await {
+        assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains("HTTP 401")), "{e:?}");
+    }
+    assert_eq!(rig.server.refreshes(), 1);
+    rig.assert_parked(&rig.up, "HTTP 401").await;
+}
+
+#[tokio::test]
+async fn tokens_that_are_born_expired_get_no_refresh_loop() {
+    let rig = Rig::expired().await;
+    rig.server.change(|s| s.token = json!({"expires_in": 0}));
+    let calls = rig.server.count("POST /mcp");
+    rig.echo().await.unwrap_err();
+    assert!(rig.server.refreshes() <= 2, "{}", rig.server.refreshes());
+    assert_eq!(rig.server.count("POST /mcp"), calls, "expired access was sent");
+    rig.assert_parked(&rig.up, "expired").await;
+}
+
+#[tokio::test]
+async fn a_logout_during_a_refresh_stays_a_logout() {
+    for elsewhere in [false, true] {
+        let rig = Rig::expired().await;
+        let call = rig.start_refresh(Duration::from_millis(400)).await;
+        let started = std::time::Instant::now();
+        let up = if elsewhere { rig.restarted() } else { rig.up.clone() };
+        assert_eq!(up.logout("acme").await, Ok(true));
+        assert!(started.elapsed() < Duration::from_millis(200), "the logout waited for the refresh");
+        assert!(!rig.grant_path().exists());
+        let e = call.await.unwrap().unwrap_err();
+        let why = if elsewhere { "not signed in" } else { "sign-in changed" };
+        assert!(e.message().contains(why), "{e:?}");
+        assert!(!rig.grant_path().exists(), "the refresh undid the logout");
+        rig.assert_parked(&up, "signed out").await;
+        rig.assert_parked(&rig.up, if elsewhere { "not signed in" } else { "signed out" }).await;
+        assert_eq!(rig.server.refreshes(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_login_during_a_refresh_wins() {
+    for elsewhere in [false, true] {
+        let rig = Rig::expired().await;
+        let call = rig.start_refresh(Duration::from_millis(600)).await;
+        let up = if elsewhere { rig.restarted() } else { rig.up.clone() };
+        assert_eq!(login(&up, "acme", &rig.server).await.unwrap().state, UpstreamState::Ready);
+        let grant = rig.grant();
+        assert!(!call.is_finished(), "the refresh finished before the login");
+        let result = call.await.unwrap();
+        if elsewhere {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().message().contains("sign-in changed"));
+        }
+        assert_eq!(rig.grant(), grant, "the refresh undid the login");
+        rig.echo().await.unwrap();
+        assert_eq!((rig.state(), rig.server.refreshes()), (UpstreamState::Ready, 1));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_processes_share_one_refresh() {
+    let rig = Rig::expired().await;
+    rig.server.change(|s| s.token_delay = Duration::from_millis(200));
+    let other = rig.restarted();
+    let calls = [rig.up.clone(), other.clone(), rig.restarted()]
+        .map(|up| tokio::spawn(async move { up.call("acme", "echo", json!({})).await }));
+    for call in calls {
+        call.await.unwrap().unwrap();
+    }
+    assert_eq!(rig.server.refreshes(), 1);
+    rig.server.change(|s| s.token_delay = Duration::ZERO);
+    rig.server.revoke_grants();
+    for up in [&rig.up, &other] {
+        up.call("acme", "echo", json!({})).await.unwrap_err();
+    }
+    assert_eq!(rig.server.refreshes(), 2, "the second process used a refresh token the first one saw refused");
+}
+
+#[tokio::test]
+async fn a_call_in_flight_outlives_a_refresh() {
+    let rig = Rig::signed_in().await;
+    rig.server.change(|s| s.mcp_delay = Duration::from_millis(700));
+    let calls = rig.server.accepted("tools/call");
+    let slow = rig.start_echo();
+    while rig.server.accepted("tools/call") == calls {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    rig.server.change(|s| s.mcp_delay = Duration::ZERO);
+    rig.server.revoke();
+    rig.echo().await.unwrap();
+    assert_eq!(rig.server.refreshes(), 1);
+    assert!(!slow.is_finished());
+    assert_eq!(slow.await.unwrap().unwrap(), json!({"echo": {"a": 1}}));
+    assert_eq!((rig.server.accepted("initialize"), rig.server.count("DELETE /mcp")), (1, 0));
+}
+
+#[tokio::test]
+async fn a_session_that_ends_with_the_access_is_opened_again() {
+    let rig = Rig::new().await;
+    rig.server.change(|s| s.session = Some("one"));
+    rig.login().await.unwrap();
+    rig.server.change(|s| s.session = Some("two"));
+    rig.server.revoke();
+    rig.echo().await.unwrap();
+    assert_eq!((rig.server.refreshes(), rig.server.accepted("tools/call")), (1, 1));
+
+    rig.server.change(|s| (s.session, s.refuse_method) = (Some("three"), Some("initialize")));
+    let e = rig.echo().await.unwrap_err();
+    assert!(matches!(&e, UpstreamError::NeedsAuth(m) if m.contains("HTTP 401")), "{e:?}");
+    assert_eq!(rig.server.refreshes(), 2);
+    rig.assert_parked(&rig.up, "HTTP 401").await;
+}
+
+#[tokio::test]
+async fn a_refresh_keeps_what_its_answer_omits() {
+    let rig = Rig::expired().await;
+    let old = rig.grant();
+    rig.server.change(|s| (s.no_rotation, s.token) = (true, json!({"scope": null, "expires_in": 1})));
+    rig.echo().await.unwrap();
+    let new = rig.grant();
+    assert_ne!(new["accessToken"], old["accessToken"]);
+    assert_eq!((&new["refreshToken"], &new["scope"]), (&old["refreshToken"], &old["scope"]));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    rig.echo().await.unwrap();
+    assert_eq!(rig.server.refreshes(), 2);
+}
+
+#[tokio::test]
+async fn a_refresh_goes_only_where_the_sign_in_may() {
+    let rig = Rig::expired().await;
+    let trap = oauth_server::start().await;
+    let endpoint = rig.grant()["tokenEndpoint"].clone();
+    let hits = rig.server.hits().len();
+    for (raw, why) in [
+        ("http://login.example.com/token".to_string(), "must use https://"),
+        (format!("{}/token", trap.auth).replace("http://", "http://me:pw@"), "holds a user name"),
+        ("nowhere".to_string(), "is not a URL"),
+    ] {
+        rig.edit_grant(json!({"tokenEndpoint": raw}));
+        rig.assert_parked(&rig.restarted(), why).await;
+    }
+    rig.edit_grant(json!({"tokenEndpoint": endpoint}));
+    rig.server.canned("POST /token", 307, vec![("location", format!("{}/token", trap.auth))], "");
+    rig.restarted().call("acme", "echo", json!({})).await.unwrap_err();
+    assert!(trap.hits().is_empty(), "{:?}", trap.hits());
+    assert_eq!(rig.server.hits().len(), hits + 1);
+}
+
+#[tokio::test]
+async fn a_client_authenticates_its_refreshes() {
+    const SECRET: &str = "configured/secret+77aa";
+    unsafe { std::env::set_var("UPOAUTH_REFRESH_SECRET", SECRET) };
+    let past = json!({"expiresAt": "2020-01-01T00:00:00Z"});
+    for method in ["client_secret_basic", "client_secret_post"] {
+        let methods = json!({"token_endpoint_auth_methods_supported": [method]});
+        let oauth = json!({"client_id": "acme-inspan", "client_secret": "${env:UPOAUTH_REFRESH_SECRET}"});
+        let rig = Rig::with(oauth.clone()).await;
+        rig.server.client("acme-inspan", method, SECRET);
+        rig.server.change(|s| s.issuer = methods.clone());
+        rig.login().await.unwrap();
+        rig.edit_grant(past.clone());
+        let with = |oauth: Value| manager(rig.dir.path(), vec![entry("acme", &rig.server.url(), oauth)]);
+        rig.assert_parked(&with(json!({"client_id": "another"})), "http.oauth.client_id changed").await;
+        rig.assert_parked(&with(json!({"client_id": "acme-inspan"})), "client secret this sign-in used is gone").await;
+        assert_eq!(rig.server.refreshes(), 0);
+        with(oauth).call("acme", "echo", json!({})).await.unwrap();
+        assert!(!rig.grant().to_string().contains(SECRET));
+
+        let rig = Rig::new().await;
+        rig.server.change(|s| s.issuer = methods);
+        rig.login().await.unwrap();
+        rig.edit_grant(past.clone());
+        rig.restarted().call("acme", "echo", json!({})).await.unwrap();
+        assert_eq!(rig.server.refreshes(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_refreshed_grant_that_could_not_be_saved_is_saved_later() {
+    let rig = Rig::expired().await;
+    let old = rig.grant();
+    let lock = rig.grant_path().with_file_name("changes.lock");
+    let call = rig.start_refresh(Duration::from_millis(300)).await;
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    let calls = rig.server.count("POST /mcp");
+    let e = call.await.unwrap().unwrap_err();
+    assert!(matches!(&e, UpstreamError::Unavailable(m) if m.contains("cannot save the sign-in")), "{e:?}");
+    assert_eq!(rig.server.count("POST /mcp"), calls, "a token was used before it was saved");
+    assert_eq!(rig.grant(), old);
+    std::fs::remove_dir(&lock).unwrap();
+    rig.echo().await.unwrap();
+    assert_ne!(rig.grant()["refreshToken"], old["refreshToken"]);
+    assert_eq!(rig.server.refreshes(), 1, "the spent refresh token was used again");
+}
+
+#[tokio::test]
+async fn a_shutdown_waits_for_a_running_refresh() {
+    for by_deadline in [false, true] {
+        let rig = Rig::expired().await;
+        let old = rig.grant();
+        let call = rig.start_refresh(Duration::from_millis(400)).await;
+        if by_deadline {
+            rig.up.shutdown_by(tokio::time::Instant::now() + Duration::from_secs(5)).await;
+        } else {
+            rig.up.shutdown().await;
+        }
+        assert_ne!(rig.grant()["refreshToken"], old["refreshToken"]);
+        call.await.unwrap().unwrap_err();
+        rig.restarted().call("acme", "echo", json!({})).await.unwrap();
+        assert_eq!(rig.server.refreshes(), 1);
     }
 }
 

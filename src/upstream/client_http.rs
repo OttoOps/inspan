@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -26,6 +26,8 @@ const SESSION_HEADER: &str = "mcp-session-id";
 const VERSION_HEADER: &str = "mcp-protocol-version";
 const ERROR_BODY_BYTES: usize = 16 * 1024;
 const SERVER_REPLIES: usize = 8;
+pub(super) const REFUSED: &str = "the server refused the sign-in (HTTP 401)";
+pub(super) const EXPIRED: &str = "the sign-in expired";
 
 enum PostError {
     SessionGone,
@@ -132,14 +134,21 @@ fn error_chain(e: &dyn std::error::Error) -> String {
     msg
 }
 
+struct Held {
+    access: Option<Access>,
+    /// The server answered 401 to this access token.
+    refused: bool,
+    secrets: Vec<Secret>,
+}
+
 struct Inner {
     ns: String,
     url: reqwest::Url,
     headers: HeaderMap,
-    access: Option<Access>,
-    refused: AtomicBool,
+    held: Mutex<Held>,
+    /// The session ended and a new one was refused, so this connection can't be used even with new access.
+    lost: AtomicBool,
     closed: AtomicBool,
-    secrets: Vec<Secret>,
     timeout: Duration,
     http: reqwest::Client,
     session: Mutex<Option<String>>,
@@ -154,20 +163,45 @@ struct Inner {
 }
 
 impl Inner {
-    fn unavailable(&self, msg: String) -> UpstreamError {
-        UpstreamError::Unavailable(truncate_chars(&redact_secrets(msg, &self.secrets), ERROR_CHARS))
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Why no request may carry the access token any more.
-    fn no_access(&self) -> Option<UpstreamError> {
-        let access = self.access.as_ref()?;
+    fn redact(&self, text: String) -> String {
+        redact_secrets(text, &self.held().secrets)
+    }
+
+    fn unavailable(&self, msg: String) -> UpstreamError {
+        UpstreamError::Unavailable(truncate_chars(&self.redact(msg), ERROR_CHARS))
+    }
+
+    fn refusal(&self, token: Secret, why: &str) -> UpstreamError {
+        UpstreamError::Refused { token, message: needs_login(&self.ns, why).message().to_string() }
+    }
+
+    /// The access token a request may carry now, if this upstream uses one.
+    fn access(&self) -> Result<Option<Secret>, UpstreamError> {
+        let held = self.held();
+        let Some(access) = &held.access else { return Ok(None) };
+        let token = access.token.clone();
         if self.closed.load(Ordering::SeqCst) {
-            return Some(UpstreamError::Unavailable(format!("{}: this connection was closed; try again", self.ns)));
+            return Err(UpstreamError::Unavailable(format!("{}: this connection was closed; try again", self.ns)));
         }
-        if self.refused.load(Ordering::SeqCst) {
-            return Some(needs_login(&self.ns, "the server refused the sign-in (HTTP 401)"));
+        if held.refused {
+            return Err(self.refusal(token, REFUSED));
         }
-        access.expired().then(|| needs_login(&self.ns, "the sign-in expired"))
+        if access.expired() {
+            return Err(self.refusal(token, EXPIRED));
+        }
+        Ok(Some(token))
+    }
+
+    fn refuse(&self, token: Secret) -> UpstreamError {
+        let mut held = self.held();
+        if held.access.as_ref().is_some_and(|a| a.token == token) {
+            held.refused = true;
+        }
+        self.refusal(token, REFUSED)
     }
 
     fn forbidden(&self, tool: Option<&str>, scope: Option<String>) -> UpstreamError {
@@ -183,8 +217,13 @@ impl Inner {
         }
     }
 
-    fn request(&self, method: reqwest::Method) -> reqwest::RequestBuilder {
-        let mut req = self.http.request(method, self.url.clone()).headers(self.headers.clone());
+    fn request(&self, method: reqwest::Method, token: Option<&Secret>) -> reqwest::RequestBuilder {
+        let mut headers = self.headers.clone();
+        if let Some(mut value) = token.and_then(|t| HeaderValue::from_str(&format!("Bearer {}", t.expose())).ok()) {
+            value.set_sensitive(true);
+            headers.insert(AUTHORIZATION, value);
+        }
+        let mut req = self.http.request(method, self.url.clone()).headers(headers);
         if let Some(v) = self.version.lock().unwrap().clone() {
             req = req.header(VERSION_HEADER, v);
         }
@@ -196,12 +235,10 @@ impl Inner {
 
     async fn post(self: &Arc<Self>, body: &Value, id: Option<u64>) -> Result<Option<Value>, PostError> {
         let ns = &self.ns;
-        if let Some(e) = self.no_access() {
-            return Err(PostError::Failed(e));
-        }
+        let token = self.access().map_err(PostError::Failed)?;
         let had_session = self.session.lock().unwrap().is_some();
         let resp = self
-            .request(reqwest::Method::POST)
+            .request(reqwest::Method::POST, token.as_ref())
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .body(body.to_string())
@@ -209,19 +246,16 @@ impl Inner {
             .await
             .map_err(|e| PostError::Failed(self.unavailable(format!("{ns}: request failed: {}", reqwest_error(e)))))?;
         let status = resp.status();
-        match status.as_u16() {
-            401 if self.access.is_some() => {
-                self.refused.store(true, Ordering::SeqCst);
-                return Err(PostError::Failed(needs_login(ns, "the server refused the sign-in (HTTP 401)")));
-            }
-            403 if self.access.is_some() => {
+        match (status.as_u16(), token) {
+            (401, Some(token)) => return Err(PostError::Failed(self.refuse(token))),
+            (403, Some(_)) => {
                 let scope = bearer_param(resp.headers(), "scope")
                     .filter(|s| s.len() <= BODY_CHARS && s.split(' ').all(is_scope));
                 return Err(PostError::Forbidden(scope));
             }
-            401 => return Err(PostError::Failed(self.unavailable(format!("{ns}: HTTP 401 unauthorized")))),
-            403 => return Err(PostError::Failed(self.unavailable(format!("{ns}: HTTP 403 forbidden")))),
-            404 if had_session => return Err(PostError::SessionGone),
+            (401, None) => return Err(PostError::Failed(self.unavailable(format!("{ns}: HTTP 401 unauthorized")))),
+            (403, None) => return Err(PostError::Failed(self.unavailable(format!("{ns}: HTTP 403 forbidden")))),
+            (404, _) if had_session => return Err(PostError::SessionGone),
             _ => {}
         }
         if !status.is_success() {
@@ -230,7 +264,7 @@ impl Inner {
             return Err(PostError::Failed(self.unavailable(format!(
                 "{ns}: HTTP {}: {}",
                 status.as_u16(),
-                truncate_chars(&redact_secrets(text, &self.secrets), BODY_CHARS)
+                truncate_chars(&self.redact(text), BODY_CHARS)
             ))));
         }
         if let Some(sid) = resp.headers().get(SESSION_HEADER).and_then(|v| v.to_str().ok()).filter(|s| !s.is_empty()) {
@@ -345,7 +379,10 @@ impl Inner {
                 }
                 Err(PostError::SessionGone) if !resent => {
                     resent = true;
-                    self.reinitialize(used).await.map_err(RpcError::Failed)?;
+                    self.reinitialize(used).await.map_err(|e| {
+                        self.lost.fetch_or(matches!(e, UpstreamError::Refused { .. }), Ordering::SeqCst);
+                        RpcError::Failed(e)
+                    })?;
                 }
                 Err(PostError::SessionGone) => {
                     return Err(RpcError::Failed(
@@ -407,7 +444,7 @@ impl Inner {
 
     fn finish<T>(&self, r: Result<T, UpstreamError>) -> Result<T, UpstreamError> {
         r.map_err(|e| {
-            let e = redact_error(e, &self.secrets);
+            let e = redact_error(e, &self.held().secrets);
             *self.last_error.lock().unwrap() = Some(e.message().to_string());
             e
         })
@@ -454,12 +491,6 @@ impl HttpClient {
             value.set_sensitive(true);
             map.append(name, value);
         }
-        if let Some(access) = access {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", access.token.expose()))
-                .map_err(|_| needs_login(ns, "the saved access token cannot go in a header"))?;
-            value.set_sensitive(true);
-            map.insert(AUTHORIZATION, value);
-        }
         let mut builder =
             reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).redirect(reqwest::redirect::Policy::none());
         if is_loopback(&url) {
@@ -472,10 +503,9 @@ impl HttpClient {
             ns: ns.clone(),
             url,
             headers: map,
-            access: access.clone(),
-            refused: AtomicBool::new(false),
+            held: Mutex::new(Held { access: access.clone(), refused: false, secrets: spec.secrets.clone() }),
+            lost: AtomicBool::new(false),
             closed: AtomicBool::new(false),
-            secrets: spec.secrets.clone(),
             timeout: spec.timeout,
             http,
             session: Mutex::new(None),
@@ -546,18 +576,27 @@ impl Upstream for HttpClient {
         self.inner.changed.swap(false, Ordering::SeqCst)
     }
 
+    fn is_alive(&self) -> bool {
+        !self.inner.lost.load(Ordering::SeqCst)
+    }
+
     fn redact(&self, text: String) -> String {
-        redact_secrets(text, &self.inner.secrets)
+        self.inner.redact(text)
+    }
+
+    fn renew(&self, access: Access, secrets: Vec<Secret>) {
+        *self.inner.held() = Held { access: Some(access), refused: false, secrets };
     }
 
     fn shutdown(&self) -> BoxFut<'_, ()> {
         Box::pin(async move {
-            let unusable = self.inner.no_access().is_some();
+            let access = self.inner.access();
             self.inner.closed.store(true, Ordering::SeqCst);
-            if unusable || self.inner.session.lock().unwrap().is_none() {
+            let Ok(token) = access else { return };
+            if self.inner.session.lock().unwrap().is_none() {
                 return;
             }
-            let delete = self.inner.request(reqwest::Method::DELETE).send();
+            let delete = self.inner.request(reqwest::Method::DELETE, token.as_ref()).send();
             let _ = tokio::time::timeout(DELETE_TIMEOUT, delete).await;
             *self.inner.session.lock().unwrap() = None;
         })

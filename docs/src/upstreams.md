@@ -194,12 +194,26 @@ so if a token may have leaked, revoke Inspan's access in the provider's settings
 too. The command also deletes the saved sign-in of an upstream you have already
 removed from the config.
 
-A saved sign-in survives a restart. Inspan can't renew one yet, so when the
-provider's access token expires, the upstream goes to `needs_auth` and you sign
-in again. The same happens when the server answers 401, or answers 403 while
-Inspan connects. A 403 to one tool call fails only that call, because the
-sign-in doesn't cover that tool. To ask for more access, set
-`http.oauth.scopes`, restart the service and sign in again.
+A saved sign-in survives a restart. When the access token expires, or the server
+answers 401, Inspan gets a new one with the refresh token from the sign-in. Calls
+that are waiting share that one refresh, and the connection and its session stay
+open. A provider can replace the refresh token each time, and Inspan saves the new
+one before it uses the access.
+
+You have to sign in again, and the upstream goes to `needs_auth`, when:
+
+- the provider issued no refresh token, or refuses it because it expired or you
+  revoked Inspan's access,
+- the server answers 401 to the new access token too,
+- the server answers 403 while Inspan connects,
+- `http.oauth.client_id` or `http.url` changed since the sign-in.
+
+If the provider can't be reached or answers with a server error, Inspan keeps the
+sign-in, and the upstream is in `backoff` until a later try works.
+
+A 403 to one tool call fails only that call, because the sign-in doesn't cover
+that tool. To ask for more access, set `http.oauth.scopes`, restart the service
+and sign in again.
 
 While an upstream waits for a sign-in, calls to it fail at once with the login
 command and send nothing. `search` shows the command too. Before the first
@@ -240,10 +254,15 @@ least 60 s after the last attempt starts it again, so logging in is enough to
 bring it back. Its last tool list stays in the catalog. An upstream with
 `http.oauth` goes to `needs_auth` when it has no usable
 [sign-in](#browser-sign-in), and only a new sign-in brings it back: no later
-call contacts the server. A
-failed call is never retried, with one exception: when an HTTP upstream answers
+call contacts the server or the provider. A token refresh that fails for a
+temporary reason is a failure like any other, so it leads to backoff. The time a
+refresh takes, at most 30 s, comes on top of the connect or call time above. A
+failed call is never retried, with two exceptions. When an HTTP upstream answers
 404 to an established session, the client starts a new session and sends the
-call once more, so a server that acted before answering 404 acts twice. A stdio server that exits between calls is
+call once more, so a server that acted before answering 404 acts twice. When an
+upstream with `http.oauth` answers 401 to the access token, Inspan refreshes it
+and sends the call once more. The server refused the first one, so the call runs
+once. A stdio server that exits between calls is
 restarted on the next use without failing that call, and three timeouts in a
 row restart a connection. A re-list is capped at 15 s, and the watcher
 refreshes upstreams on their own task, so a hung upstream never delays the
@@ -293,10 +312,14 @@ logs an upstream's stderr at `debug` only, redacted.
   the config. The file holds the access token, any refresh token, and a client
   secret if the provider issued one at registration. A secret you configured
   stays in its reference. The service sends the access token only to the exact
-  `http.url` it was issued for, so a changed URL needs a new sign-in. It redacts
-  every token, authorization code, `state` value, PKCE verifier and client secret
-  of a sign-in like any other tracked value. From a provider's error it shows
-  only `error` and `error_description`, cut to 300 characters after redaction.
+  `http.url` it was issued for, so a changed URL needs a new sign-in. It sends the
+  refresh token only to the token endpoint that issued it, and asks for the same
+  resource. It redacts every token, authorization code, `state` value, PKCE
+  verifier and client secret of a sign-in like any other tracked value, and each
+  token from a refresh before it uses it. It keeps the last 64 of these values for
+  each upstream. From a provider's error it shows only `error` and
+  `error_description`, cut to 300 characters after redaction. Two lock files,
+  `grant-<name>.lock` and `changes.lock`, sit beside the grants and hold no data.
 - Only the `inspan` command can start a sign-in or a logout. The service refuses
   the request when it carries a header that browsers add (`Origin` or any
   `Sec-Fetch-*`) or lacks Inspan's own header. The provider's answer goes to a
@@ -304,7 +327,7 @@ logs an upstream's stderr at `debug` only, redacted.
   any request without that sign-in's random `state`, so a web page can't finish
   or cancel it. Any program running as you can still ask for a sign-in, but it
   needs your approval in the browser.
-- A sign-in follows no redirect and reads at most 64 KiB per answer. It stops
+- A sign-in or a refresh follows no redirect and reads at most 64 KiB per answer. It stops
   when the metadata or the browser's answer names a resource or issuer other than
   the expected one, or when an endpoint doesn't use `https://`. Only an upstream
   on loopback may name `http://` or loopback endpoints.
