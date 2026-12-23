@@ -208,9 +208,11 @@ function Row({ r, now, jump, pin, usual, member, project, stories, part, threade
               )}
             </span>
           )}
-          {part && !threaded ? <span className="pr-part num">{part}</span> : null}
-          <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={threaded || (!project && badge.endsWith(parent)) ? "" : undefined}>
-            {parent}
+          <span className="pr-meta">
+            {part && !threaded ? <span className="pr-part num">{part}</span> : null}
+            <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
+              {parent}
+            </span>
           </span>
         </span>
         {r.pr || !r.s.card ? (
@@ -599,11 +601,12 @@ export function PrsInProgress() {
           className="pr-seg-btn"
           aria-pressed={mode === f}
           aria-label={`${FILTER_WORD[f]}, ${breakdown(f)}`}
-          title={workers && f !== "merged" ? breakdown(f) : undefined}
+          data-zero={f === "merged" && counts.merged === 0 ? "" : undefined}
+          title={f === "merged" ? "Merged pull requests on open tickets" : workers ? breakdown(f) : undefined}
           onClick={() => setMode(f)}
         >
           {FILTER_WORD[f]}
-          {f === mode ? null : <span className="pr-seg-n num">{counts[f]}</span>}
+          {f === mode || (f === "merged" && counts.merged === 0) ? null : <span className="pr-seg-n num">{counts[f]}</span>}
         </button>
       ))}
     </div>
@@ -693,7 +696,7 @@ export function PrsInProgress() {
         />
       ) : mode === "active" && isBoardVirgin(view.board, flowData) ? (
         <p className="pr-virgin" data-fit-row="">
-          Branches, checks and merge readiness appear here.
+          Open PRs, checks and merge readiness.
         </p>
       ) : (
         <CalmPlate

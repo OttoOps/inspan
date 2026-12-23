@@ -287,8 +287,8 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Card rises from Up next | The next decision takes the place of the one you answered |
 | Four dots on a line in an issue or pull request row | The stages Launch, Build, Review and Merge. Filled dots are behind it, the large dot is where it is, in its state's color, and the stage's word follows. The dot travels the distance the ticket advanced |
 | Interactive stage ribbon and Now/Next deck in the inspector | Four clickable/keyboard stage tabs (`Launch`, `Build`, `Review`, `Merge`, or `Blocked`, `Ready queue`, `Launch` on a graph issue): neutral filled dot for a passed stage, green tick only when approval or merge is proven, sliding marker that travels when the ticket advances, over the stage card and a dashed `Before it can merge` deck whose conditions turn to a green tick in place when cleared and fold away once pointer and focus leave |
-| `silent` before a row's age | No progress for more than 10 minutes while launching, or an hour while building, in review or merging. Never said of work that waits on you or has failed |
-| Small glyphs and a number before a row's state | One glyph per live worker on the ticket, each in its own state |
+| `silent` before a row's age | No progress for more than 10 minutes while launching, or an hour while building, in review or merging. Violet with the stall bars once it passes the stall threshold. Never said of work that waits on you or has failed |
+| Glyph and worker count (`9 workers`) before a row's state | Live workers on the ticket, in the lead worker's state |
 | Row grows a story under itself | The story belongs to that row: stage, crew, checks, latest message and actions |
 | Marks above, on and below the Activity hour rail | Events across the last hour in true time: green merges and blue progress rise above, amber decisions sit on the rail, red failures drop below |
 | Horizontal thread across an Activity row | One ticket's milestones across the last hour (and before the `>1h` break), aligned under the same clock. The words below say how long it took from its first milestone to where the row says it is now |
@@ -305,7 +305,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Amber note on a typed line in Launch | It will start, but check this first: it may overlap a running ticket, is blocked, is closed or finished once |
 | `At once` on an Ask tile | The board answers this itself, with no thread |
 | Pins beside `merged` on a calm board | Merges (green, tall) and launches (blue, short) across the last hour in true time |
-| Part tag (`PR 1/2`) and indented `└` row in PRs in progress | Pull requests belonging to the same ticket, distinguished by part instead of repeating the title |
+| Part tag (`PR 1/2`) and indented `└` row in PRs in progress | Pull requests belonging to the same ticket, distinguished by part and keeping the ticket reference instead of repeating the title |
 | Bar with a vertical tick beside a launch model or a pool member | Remaining usage on that instance (green ready, amber at reserve, red over limit), with the tick at its reserve threshold |
 
 ### Opening and closing

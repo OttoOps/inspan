@@ -246,6 +246,28 @@ below, quiet. The
 [verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
 records these layouts at each reference size.
 
+On a calm board, when zero decisions wait or only one decision waits, Dispatch
+uses the spare space to answer what is moving, what went silent and why, and
+what is next in the queue. Needs you shows the calm summary band with worker
+counts, recent merges and the **Next in queue** line naming the next issue and
+whether it can start now or why it waits (such as `Flow limit full`); beside a
+single decision card on desktop it shows up to three queued issues and the
+last-hour summary without crowding the card. Initiatives names every silent
+ticket with its own silence duration and what is known (its latest note or
+`no worker`), without duplicating that text in Issues in progress while
+Initiatives is open. Issues in progress opens groups automatically while each
+group fits whole with every remaining group header in view (troubled PRs,
+stalled groups holding downstream work, other stalled groups and moving work in
+that order), keeps folded group headers readable with ticket state counts (and
+stalled status on open and shut stalled groups), gives each group header the
+worst mark inside it, never changes which groups are open while the pointer or
+focus rests inside it, and keeps any fold the owner chose. In
+PRs in progress, sibling pull requests of one ticket stay grouped with a part
+tag (`PR 1/2`, `└ PR 2/2`) and keep their ticket reference so each row reads on
+its own; the `Merged` filter counts only merged pull requests on still-open
+tickets and omits `0` when none exist. On a brand-new empty board, Needs you
+carries the launch prompt while the lower panes stay to one short line each.
+
 An initiative has one status, one name and one reason wherever the board
 shows them: [Glance](#glance), the Initiatives table, the Issues in progress
 headers, the grouped graph on Queue and the inspector. PRs in progress uses

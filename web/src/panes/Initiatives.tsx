@@ -115,7 +115,12 @@ function InvCells({ x, on, inspect, trace, project }: {
   const refRedundant = !glance && !!hint && (hint.startsWith(work) || (x.kind === "silent" && !!project?.stallNote));
   const dur = x.mins !== null ? minsText(x.mins) : "";
   const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
-  const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
+  const since =
+    dur && x.kind === "silent" && x.work.includes("/")
+      ? `Latest sign of life ${dur} ago across ${x.work.split("/").length} silent tickets`
+      : dur
+        ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}`
+        : undefined;
   return (
     <>
       <span className={`ini-inv-why num ${INV_SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
@@ -912,7 +917,6 @@ export function Initiatives() {
   }
   const advancing = rows.filter(x => x.mark === "adv").length;
   const idleCount = rows.filter(x => x.word === "Idle").length;
-  const readyTotal = rows.reduce((sum, x) => sum + x.ready, 0);
   const virgin = isBoardVirgin(shown.source.board, flowData);
   const healthyVisible = bodySlots.filter((k) => !rest.has(k.key) && !links.get(k.key)?.combined).length;
   const heavyInv = pattern === "split" && invSlots.length > healthyVisible;
@@ -980,7 +984,7 @@ export function Initiatives() {
           />
         ) : virgin && !tabbed ? (
           <p className="ini-empty ini-virgin" data-fit-row="">
-            Epics, tracks and flow runs group here as tickets launch.
+            Epics, tracks and flow runs group here.
           </p>
         ) : (
           <CalmPlate
@@ -1009,12 +1013,6 @@ export function Initiatives() {
               </button>
             );
           })}
-          {readyTotal > 0 ? (
-            <button type="button" className="ini-recap-ready" onClick={() => revealPane("flow")}>
-              <Mark state="pr-green" word={`${readyTotal} ready to start`} />
-              <Icon name="chevron" small />
-            </button>
-          ) : null}
           <button type="button" className="ini-show" aria-label={`Show all ${rows.length} initiatives`} onClick={() => {
             controller.maximize("initiatives");
             requestAnimationFrame(() => pane.current?.querySelector<HTMLButtonElement>(".ini-go")?.focus());

@@ -1091,27 +1091,35 @@ export function stallDetail(
   feed: readonly { ticket?: string | null; head?: string | null }[],
   now: number,
 ): string {
-  const silent = group.rows.filter(
-    (r) => !r.watcher && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t),
-  );
+  const silent = group.rows
+    .filter(
+      (r) => !r.watcher && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t),
+    )
+    .map((r) => ({ r, mins: sinceMins(r.t, now) }))
+    .sort((a, b) => (a.mins ?? Infinity) - (b.mins ?? Infinity));
   if (!silent.length) return "";
-  for (const r of silent) {
+  const noteFor = (r: TicketRow, maxChars: number) => {
     const raw = r.t.latest?.head || r.t.last?.head || feed.find((f) => f.ticket && f.ticket === r.t.thread && f.head)?.head || "";
-    const note = untok(tidy(raw));
-    if (note) return `${r.t.label}: ${note}`;
-  }
+    const text = untok(tidy(raw));
+    if (text.length <= maxChars) return text;
+    const head = text.slice(0, maxChars);
+    const stop = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+    if (stop >= 20) return head.slice(0, stop + 1).trim();
+    const sp = head.lastIndexOf(" ");
+    return `${(sp >= 20 ? head.slice(0, sp) : head).trim()}…`;
+  };
   const hasWorker = (r: TicketRow) => (r.t.workers ?? []).some((w) => !w.done) || !!r.t.pr;
   if (silent.length === 1) {
-    const r = silent[0]!;
+    const { r } = silent[0]!;
+    const note = noteFor(r, 110);
+    if (note) return `${r.t.label}: ${note}`;
     const title = taskTitle(titleOf(r.t) || r.n?.title || "");
     const parts = [r.t.label, title && title.toLowerCase() !== group.name.toLowerCase() ? title : "", hasWorker(r) ? "" : "no worker"].filter(Boolean);
     return parts.join(" · ");
   }
-  const items = silent.slice(0, 2).map((r) => {
-    const m = sinceMins(r.t, now);
-    return m !== null ? `${r.t.label} (${minsText(m)})` : r.t.label;
-  });
-  const extra = silent.length > 2 ? ` +${silent.length - 2}` : "";
-  const noneActive = silent.every((r) => !hasWorker(r));
-  return `${items.join(", ")}${extra}${noneActive ? " · no workers" : ""}`;
+  const refs = silent.map(({ r, mins }) => (mins !== null ? `${r.t.label} (${minsText(mins)})` : r.t.label));
+  const noted = silent.map(({ r }) => ({ label: r.t.label, note: noteFor(r, 56) })).find((x) => x.note);
+  if (noted) return `${refs.join(", ")} · ${noted.label}: ${noted.note}`;
+  const noneActive = silent.every(({ r }) => !hasWorker(r));
+  return `${refs.join(", ")}${noneActive ? " · no workers" : ""}`;
 }

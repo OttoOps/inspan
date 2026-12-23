@@ -803,7 +803,7 @@ describe("PRs in progress pane", () => {
       expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(605)]);
     });
 
-    it("distinguishes sibling pull requests of one ticket by part and threads the second row", async () => {
+    it("distinguishes sibling pull requests of one ticket by part, keeps the ticket ref on both rows, and omits 0 on Merged", async () => {
       const multi = ticket(101, {
         title: "Split the sync engine's write path",
         workers: [
@@ -815,9 +815,15 @@ describe("PRs in progress pane", () => {
       const r1 = document.querySelector<HTMLElement>(`[data-key="${url(150)}"]`)!;
       const r2 = document.querySelector<HTMLElement>(`[data-key="${url(153)}"]`)!;
       expect(r1.querySelector(".pr-part")).toHaveTextContent("PR 1/2");
+      expect(r1.querySelector(".pr-p")).toHaveTextContent("widgets#101");
+      expect(r1.querySelector(".pr-p")).not.toHaveAttribute("data-said");
       expect(r1).not.toHaveAttribute("data-sibling");
       expect(r2).toHaveAttribute("data-sibling");
       expect(r2.querySelector(".pr-part")).toHaveTextContent("PR 2/2");
+      expect(r2.querySelector(".pr-p")).toHaveTextContent("widgets#101");
+      expect(r2.querySelector(".pr-p")).not.toHaveAttribute("data-said");
+      const mergedBtn = screen.getByRole("button", { name: "Merged, 0 pull requests" });
+      expect(mergedBtn).toHaveTextContent(/^Merged$/);
     });
   });
 });

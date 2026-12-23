@@ -29,6 +29,7 @@ import {
   canClose,
   canPause,
   groupCounts,
+  groupHeaderMark,
   groupKeys,
   inheritedStatus,
   issueLayout,
@@ -46,6 +47,7 @@ import {
   TIX_BY,
   TIX_BY_WORD,
   tixTally,
+  trimWords,
   workerName,
   workersOf,
   WORDS,
@@ -180,6 +182,7 @@ function GoneLine({ s }: { s: Stand }) {
 
 interface RowCtx {
   now: number;
+  stallMins: number;
   busy: ReadonlySet<string>;
   act: Act;
   jump: (card: PlacedCard, from: HTMLElement | null) => void;
@@ -390,6 +393,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const stage = ticketStage(t);
   const quietFor = sinceMins(t, ctx.now);
   const silent = silentAt(stage, st, quietFor, cards);
+  const stalledSilent = silent && st !== "wait" && quietFor !== null && quietFor >= ctx.stallMins;
   const trouble = !!chip && PR_TROUBLE.has(chip.word);
   const live = wv.all.filter((w) => !w.done);
   const failing = live.flatMap((w) => {
@@ -465,11 +469,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
         <span className="ix-state">
           {live.length > 1 || live.some((w) => w.paused) ? (
             <span className="ix-crew" title={live.map((w) => `${workerName(w, t)} ${WORDS[workerState(w, cards)]}`).join(", ")}>
-              {live.slice(0, CREW_ROOM).map((w) => (
-                <Glyph key={w.thread ?? w.label} state={workerState(w, cards)} />
-              ))}
-              {live.length > 1 ? <span className="num">{live.length}</span> : null}
-              <span className="sr">{live.length > 1 ? " workers" : "Worker paused"}</span>
+              <Glyph state={live.length > 1 ? workerState(live[0]!, cards) : "pause"} />
+              <span className="num">{live.length > 1 ? `${live.length} workers` : "Worker paused"}</span>
             </span>
           ) : null}
           {route ? (
@@ -530,15 +531,23 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
       <Journey at={stage} tone={markOf(st, cards)} />
       <span className="ix-when" title={silent && quietFor !== null ? `No progress for ${minsText(quietFor)} in ${stageWord(stage)}` : undefined}>
         <span className="ix-stage">{stageWord(stage)}</span>
-        {silent ? <b className="ix-silent">silent</b> : null}
+        {silent ? (
+          stalledSilent ? (
+            <span className="ix-silent" data-stalled="">
+              <Mark state="pause" word="silent" />
+            </span>
+          ) : (
+            <b className="ix-silent">silent</b>
+          )
+        ) : null}
         <span className="ix-age num" title={at.iso ?? at.local ?? undefined}>
-          {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
+          {silent && quietFor !== null ? minsText(quietFor) : at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
         </span>
       </span>
       <StoryToggle className="ix-open" open={sopen} id={sid} name={label} onToggle={flip} />
       {note && (STOPPED.has(st) || (silent && st === "idle")) && !sopen ? (
         <span className={`ix-cause s-${st}`} title={by ? `${by}: ${note}` : note}>
-          {note}
+          {trimWords(note, 110)}
         </span>
       ) : null}
       <Story id={sid} open={sopen}>
@@ -608,8 +617,6 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   );
 }
 
-const CREW_ROOM = 4;
-
 function GroupCounts({ g, by, now }: { g: IssueGroup; by: TixBy; now: number }) {
   const items = groupCounts(g, by);
   if (!items.length) return null;
@@ -623,7 +630,7 @@ function GroupCounts({ g, by, now }: { g: IssueGroup; by: TixBy; now: number }) 
   return (
     <span className="ix-counts num" aria-hidden="true">
       {items.map((c, i) => (
-        <span key={`${c.state}-${c.label}`} className={`ix-cnt s-${c.state}`} data-count={c.state}>
+        <span key={`${c.state}-${c.label}`} className={`ix-cnt${c.thread ? " pip" : ""} s-${c.state}`} data-count={c.state} data-pip-thread={c.thread}>
           {i > 0 ? <span className="ix-cnt-sep">·</span> : null}
           {c.state === "idle" ? (
             <span className="ix-cnt-idle">{c.label}</span>
@@ -698,6 +705,7 @@ function Group({
   const tally = tixTally(g, by);
   const shown = tixTally(g, by, open);
   const project = by === "initiative" ? ctx.projects?.get(g.id) : undefined;
+  const headerStatus = project ? groupHeaderMark(g, project) : undefined;
   const progress = measured ? project : undefined;
   const slots = progress ? slotsText(progress) : "";
   const keys = open ? "" : groupKeys(g, project && project.silent !== null ? ctx.read : null);
@@ -731,18 +739,18 @@ function Group({
         <span className="ix-chev" aria-hidden="true">
           <Icon name="chevron" small />
         </span>
-        {project ? (
-          <span className="ix-hd-s" title={project.why || undefined}>
-            <ProjectStatus x={project} />
+        {headerStatus ? (
+          <span className="ix-hd-s" title={project?.why || undefined}>
+            <ProjectStatus x={headerStatus} />
           </span>
         ) : null}
         <span className="ix-hd-l">
           <span className="ix-hd-t">
             <ShortName full={g.name} short={project?.short ?? g.name} />
           </span>
-          {project && (project.mark === "fail" || (project.mark === "pause" && !open)) ? (
-            <span className="ix-hd-w" data-stall={project.mark === "pause" ? "" : undefined} aria-hidden="true">
-              {statusText(project)}
+          {headerStatus && project && (headerStatus.mark === "fail" || headerStatus.mark === "pause" || (headerStatus.mark === "alert" && open)) ? (
+            <span className="ix-hd-w" data-stall={headerStatus.mark === "pause" ? "" : undefined} aria-hidden="true">
+              {headerStatus.mark === "alert" ? headerStatus.word : statusText(project)}
             </span>
           ) : null}
           {g.sub ? <span className="ix-hd-sub">{g.sub}</span> : null}
@@ -836,18 +844,17 @@ function EmptyTickets({ virgin, phone, doneCount, triageCount }: { virgin: boole
   if (virgin && !phone) {
     return (
       <div className="ix-virgin" data-fit-row="">
-        <span className="ix-virgin-track" aria-hidden="true">
+        <span className="ix-virgin-track" aria-label="Ticket stages: Launch, Build, Review, Merge">
           {STAGES.map((s, i) => (
             <Fragment key={s}>
-              {i > 0 ? <span className="ix-virgin-line" /> : null}
+              {i > 0 ? <span className="ix-virgin-line" aria-hidden="true" /> : null}
               <span className="ix-virgin-stop">
-                <i />
+                <i aria-hidden="true" />
                 <span>{s}</span>
               </span>
             </Fragment>
           ))}
         </span>
-        <p className="ix-virgin-note">Tickets track across four stages once launched.</p>
       </div>
     );
   }
@@ -1068,9 +1075,11 @@ export function IssuesInProgress() {
     const measure = () => {
       if (!body.isConnected) return;
       setShort(body.clientHeight < SHORT_DOCK);
+      const cs = getComputedStyle(body);
+      const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
       const ctl = pane.current?.querySelector<HTMLElement>(":scope > .ix-ctl");
       const runsEl = pane.current?.querySelector<HTMLElement>(":scope > .ix-runs");
-      const used = (ctl?.offsetHeight ?? 0) + (runsEl?.offsetHeight ?? 0) + 16;
+      const used = pad + (ctl?.offsetHeight ?? 0) + (runsEl?.offsetHeight ?? 0) + (ctl ? 8 : 0) + (runsEl ? 8 : 0);
       setRoomPx(Math.max(0, body.clientHeight - used));
     };
     measure();
@@ -1104,10 +1113,11 @@ export function IssuesInProgress() {
     const o = folds.get(`${by}:${g.id}`);
     return o && o.cards.every((k) => L.live.has(k)) ? o : null;
   };
+  const heldOpen = still || !edge.live;
   const isOpen = (g: IssueGroup) => {
     const o = holdOf(g);
     if (o && o.att === g.attention) return o.open;
-    return (still ? wasOpen.current.get(g.id) : undefined) ?? (by !== "initiative" || g.attention || !!autoOpen?.has(g.id));
+    return (heldOpen ? wasOpen.current.get(g.id) : undefined) ?? (by !== "initiative" || g.attention || !!autoOpen?.has(g.id));
   };
   wasOpen.current = new Map(L.groups.map((g) => [g.id, isOpen(g)]));
   const quietOpen = (g: IssueGroup) => quiet.get(g.id) === true;
@@ -1162,7 +1172,7 @@ export function IssuesInProgress() {
   };
 
   const feed = view ? feedOf(view.board) : [];
-  const ctx: RowCtx = { now, busy, act, jump, sopen, flipStory, external, projects, feed, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
+  const ctx: RowCtx = { now, stallMins: view?.board.stallThresholdMins ?? 240, busy, act, jump, sopen, flipStory, external, projects, feed, read: view?.read ?? now, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
   const frame = shownL.current?.groups ?? L.groups;
   const comparable = by === "initiative" && frame.length >= 3 && frame.every((g) => !g.attention);

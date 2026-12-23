@@ -96,14 +96,13 @@
   .ix-hd > .ix-counts { justify-self: end; }
   .ix-hd:hover > .ix-counts, .ix-hd:focus-visible > .ix-counts { opacity: 1; }
 }
-.bench-dock:has(.pane[data-pane="initiatives"]:not([data-folded]) .ini-inv) .ix-hd-w[data-stall] { display: none; }
+.bench-dock:has(.pane[data-pane="initiatives"]:not([data-folded]) .ini-inv) .ix-cause.s-idle { display: none; }
 .ix-cause.s-idle { color: var(--fg-2); }
-.ix-virgin { display: flex; flex-direction: column; gap: 8px; padding: 10px 4px; color: var(--fg-2); }
-.ix-virgin-track { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--fg-3); font: 500 12px/16px var(--sans); }
+.ix-virgin { display: flex; align-items: center; padding: 6px 4px; color: var(--fg-2); }
+.ix-virgin-track { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; color: var(--fg-2); font: 550 12.5px/18px var(--sans); }
 .ix-virgin-stop { display: inline-flex; align-items: center; gap: 5px; }
-.ix-virgin-stop > i { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: inline-block; }
-.ix-virgin-line { width: 18px; height: 1px; background: var(--border); }
-.ix-virgin-note { margin: 0; color: var(--fg-2); font: 400 13px/18px var(--sans); }
+.ix-virgin-stop > i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--fg-2); display: inline-block; }
+.ix-virgin-line { width: 20px; height: 1.5px; background: var(--border-strong); }
 .ix-hd-m { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--fg-2); font-size: 12.5px; line-height: 16px; white-space: nowrap; }
 .ix-hd-w { flex: none; color: var(--fail); font-size: 12.5px; line-height: 16px; font-weight: 600; white-space: nowrap; }
 .ix-hd-s .s-pause .mark-w, .ix-hd-s:has(.s-pause) ~ .ix-hd-l .ix-hd-w { color: color-mix(in srgb, var(--pause) 85%, var(--fg)); }
@@ -128,9 +127,11 @@
 .ix-when { grid-area: 1 / 4; display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
 .ix-when > .ix-age { margin-inline-start: auto; }
 .ix-stage { color: var(--fg-2); font: 500 12px/16px var(--sans); }
-.ix-silent { color: var(--fg); font: 700 11px/16px var(--sans); }
+.ix-silent { display: inline-flex; align-items: center; color: var(--fg-2); font: 600 11.5px/16px var(--sans); }
+.ix-silent[data-stalled] .mark { gap: 3px; font: 650 11.5px/16px var(--sans); }
+.ix-silent[data-stalled] + .ix-age { color: var(--pause); }
 .ix-open { grid-area: 1 / 5; }
-.ix-cause { grid-area: 2 / 2 / 3 / -1; margin-top: -4px; padding-bottom: 4px; font-size: 12.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ix-cause { grid-area: 2 / 2 / 3 / -1; margin-top: -2px; padding-bottom: 4px; font-size: 12.5px; line-height: 17px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .ix-row > .story { grid-area: 3 / 2 / 4 / -1; }
 .ix-row[data-open] { background: var(--surface-2); }
 .ix-crew { display: inline-flex; align-items: center; gap: 3px; color: var(--fg-2); font: 600 12px/16px var(--sans); }
@@ -171,7 +172,7 @@
 .ix-mk { grid-area: 1 / 1; display: inline-flex; align-items: center; height: 20px; }
 .ix-mk .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ix-1 { grid-area: 1 / 2; display: flex; align-items: center; gap: 10px; min-width: 0; }
-.ix-tr { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-width: 0; height: 20px; overflow: hidden; }
+.ix-tr { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; height: 20px; overflow: hidden; }
 .ix-tr > .ix-t { max-width: 100%; }
 .ix-state, .ix-asks { flex: none; display: inline-flex; align-items: center; gap: 4px 10px; min-width: 0; margin-block: -3px; margin-inline-start: auto; }
 .ix-state + .ix-asks { margin-inline-start: 0; }
@@ -272,6 +273,9 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 @container pane (max-width: 560px) {
   .ix-hd { grid-template-columns: 14px minmax(0, 1fr) auto; }
+  .ix-hd > .ix-hd-m { display: none; }
+  .ix-hd > .ix-counts { justify-self: end; }
+  .ix-hd:hover > .ix-counts, .ix-hd:focus-visible > .ix-counts { opacity: 1; }
 }
 
 @container pane (min-width: 361px) {

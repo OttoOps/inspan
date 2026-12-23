@@ -2085,6 +2085,7 @@ export function NeedsYou() {
   const landed = useRef(new Set<string>());
   const flights = useRef<Flights>(new Map()).current;
   const flow = useBoard((s) => s.flow.data);
+  const flowError = useBoard((s) => s.flow.error);
   const sends = useBoard((s) => s.sends);
   const offline = useBoard((s) => s.connection !== "live");
   const lastLiveAt = useBoard((s) => s.boardAt ?? s.offlineSince);
@@ -2716,7 +2717,10 @@ export function NeedsYou() {
   useEffect(() => {
     if (!showLead) setKeepLead((k) => (k.pointer || k.focus ? { pointer: false, focus: false } : k));
   }, [showLead]);
-  const calmData = useMemo(() => (board ? calmSummary(board, flowOn ? flow : null, attention ?? null, now) : null), [board, flowOn, flow, attention, now]);
+  const calmData = useMemo(
+    () => (board ? calmSummary(board, flowOn && !flowError ? flow : null, attention ?? null, now) : null),
+    [board, flowOn, flowError, flow, attention, now],
+  );
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(listed.flatMap((x) => ("card" in x ? [x.card.id] : [])));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
@@ -2810,7 +2814,7 @@ export function NeedsYou() {
         {said}
       </p>
       {strip && stripSlot ? createPortal(strip, stripSlot) : null}
-      <div ref={hold.body.ref} className="nc-hold" data-motion-held={held ? "" : undefined} onPointerEnter={hold.body.onPointerEnter} onPointerLeave={inFrame(hold.body.onPointerLeave)} onPointerDown={hold.body.onPointerDown} onPointerOver={hold.body.onPointerOver}>
+      <div ref={hold.body.ref} className="nc-hold" data-motion-held={held ? "" : undefined} data-single-aside={singleAside && calmData ? "" : undefined} onPointerEnter={hold.body.onPointerEnter} onPointerLeave={inFrame(hold.body.onPointerLeave)} onPointerDown={hold.body.onPointerDown} onPointerOver={hold.body.onPointerOver}>
         {fails.map((n) => {
           const shownFull = full.includes(n);
           return (
@@ -2841,7 +2845,7 @@ export function NeedsYou() {
           </div>
         ) : null}
         {slots.length ? (
-          <div className={singleAside ? "nc-single-wrap" : undefined}>
+          <>
             <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick} onPointerMove={glance ? undefined : nudged}>
               {rows.map((x) => {
                 if (x === "fold") {
@@ -2914,7 +2918,7 @@ export function NeedsYou() {
               })}
             </ul>
             {singleAside && calmData ? <NeedsSingleAside summary={calmData} /> : null}
-          </div>
+          </>
         ) : glance ? null : calmData ? (
           <NeedsCalm
             mode={calmMode}

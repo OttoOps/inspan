@@ -101,8 +101,7 @@
 }
 .pr-b a { color: var(--accent); font-weight: 600; }
 .pr-tt { grid-area: 1 / 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; height: 20px; overflow: hidden; }
-.pr-tt:has(.pr-part) { flex-wrap: nowrap; }
-.pr-tt:has(.pr-part) > .pr-p { display: none; }
+.pr-row:has(.pr-part) .pr-tt { flex-wrap: nowrap; }
 .pr-tt > .pr-t { max-width: 100%; }
 .pr-t {
   flex: 0 1 auto; min-width: 0; padding: 0;
@@ -111,6 +110,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pr-t:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pr-meta { display: inline-flex; align-items: baseline; gap: 6px; flex: none; min-width: 0; }
 .pr-p { flex: none; color: var(--fg-2); font-size: 12px; line-height: 20px; white-space: nowrap; }
 .pr-part {
   flex: none; padding: 0 5px; border-radius: var(--r-sm);
@@ -142,7 +142,8 @@
   .pr-v .mark-ico { align-self: start; margin-block: 4px; }
   .pr-tt { display: contents; }
   .pr-row .pr-t { grid-area: 1 / 2 / 2 / 5; place-self: start; }
-  .pr-p { grid-area: 2 / 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .pr-meta { grid-area: 2 / 2; min-width: 0; overflow: hidden; }
+  .pr-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .pr-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .pr-row[data-pinned] .pr-t { -webkit-line-clamp: var(--pin-lines); line-clamp: var(--pin-lines); }
   .pr-row > .pr-2 > .jr { grid-area: 2 / 3; }

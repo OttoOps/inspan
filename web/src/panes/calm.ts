@@ -1,4 +1,5 @@
 import type { BoardState } from "../api/generated/BoardState";
+import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import { changeNum } from "../forge";
@@ -6,6 +7,8 @@ import { hmAt } from "../shell/time";
 import { doneTickets, feedOf, settledItems } from "./activity";
 import type { Attention } from "./attention";
 import { livePr, prVerdict } from "./prs";
+import { WAIT_WORD } from "./queue";
+import { nextUp, runHeld, startOrder } from "./queueLead";
 import { wakeTime } from "./snooze";
 import { taskTitle } from "./glanceBrief";
 import { ticketLive, ticketsOf, titleOf, workerState, type Ticket } from "./tickets";
@@ -49,10 +52,59 @@ export interface MovingSummary {
   crew: CrewHighlight | null;
 }
 
-export interface ReadyPreview {
+export interface QueueWaitStatus {
+  text: string;
+  tone: "ready" | "hold";
+  detail?: string;
+}
+
+export interface QueuedItem {
   ref: string;
   title: string;
+  url: string;
+  status: QueueWaitStatus;
+}
+
+export interface QueuePreview {
+  next: QueuedItem;
+  following: readonly QueuedItem[];
+  sharedStatus: QueueWaitStatus | null;
   count: number;
+}
+
+const CAN_START_KINDS: ReadonlySet<string> = new Set(["starts", "offerNext", "runStarts"]);
+
+export function queueItemStatus(issue: FlowIssue, freeFlow: number | null): QueueWaitStatus {
+  const w = issue.wait;
+  if (w && CAN_START_KINDS.has(w.kind)) return { text: "Can start now", tone: "ready", detail: w.next };
+  if (!w && freeFlow !== null && freeFlow > 0) return { text: "Can start now", tone: "ready" };
+  if (w) return { text: WAIT_WORD[w.kind], tone: "hold", detail: w.next };
+  return { text: "Waiting", tone: "hold" };
+}
+
+export function queuePreviewOf(flow: FlowView | null, flowError = false): QueuePreview | null {
+  if (!flow || !flow.enabled || flow.stale || flowError) return null;
+  const first = nextUp(flow);
+  if (!first) return null;
+  const free = flow.capacity?.free ?? null;
+  const toItem = (i: FlowIssue): QueuedItem => ({
+    ref: i.label,
+    title: taskTitle(i.title),
+    url: i.url,
+    status: queueItemStatus(i, free),
+  });
+  const next = toItem(first);
+  const following = startOrder(flow.queue)
+    .filter((i) => i !== first && !runHeld(i))
+    .slice(0, 2)
+    .map(toItem);
+  const all = [next, ...following];
+  const sharedStatus =
+    following.length > 0 &&
+    all.every((x) => x.status.text === next.status.text && x.status.detail === next.status.detail)
+      ? next.status
+      : null;
+  return { next, following, sharedStatus, count: flow.queue.length };
 }
 
 export interface SlotSummary {
@@ -73,7 +125,7 @@ export interface CalmSummary {
   away: AwaySummary;
   moving: MovingSummary;
   slots: SlotSummary;
-  flowReady: ReadyPreview | null;
+  flowReady: QueuePreview | null;
   triageCount: number;
   settledCount: number;
   nextAction: NextAction | null;
@@ -223,13 +275,8 @@ export function calmSummary(
   const free = board.capacity?.activeWorkFree ?? Math.max(0, cap - used);
   const slots: SlotSummary = { used, cap, free };
 
-  const flowQueue = board.flow && flow?.enabled ? flow.queue : [];
-  const flowReadyCount = flowQueue.length;
-  const firstReady = flowQueue[0];
-  const flowReady: ReadyPreview | null =
-    flowReadyCount > 0 && firstReady
-      ? { ref: firstReady.label, title: taskTitle(firstReady.title), count: flowReadyCount }
-      : null;
+  const flowReadyCount = board.flow && flow?.enabled ? flow.queue.length : 0;
+  const flowReady = board.flow ? queuePreviewOf(flow) : null;
 
   let nextAction: NextAction | null = null;
   if (virgin) {
