@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
@@ -10,6 +10,7 @@ import { ThemeImport } from "../theme/ThemeImport";
 import { ThemeList, type ThemeSearch } from "../theme/ThemeList";
 import { BrowserPrefs } from "./BrowserPrefs";
 import { Icon } from "../layout/icons";
+import { LEAVING, useLeaving } from "../layout/leaving";
 import { SettingsHome } from "./SettingsHome";
 import { SettingsNav, SettingsSectionMenu } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
@@ -167,17 +168,7 @@ export function SettingsDialog() {
     m.showSection(d.sec);
   };
 
-  useLayoutEffect(() => {
-    const d = dialog.current;
-    if (!d) return;
-    if (settings.open && !d.open) {
-      if (typeof d.showModal === "function") d.showModal();
-      else d.setAttribute("open", "");
-    } else if (!settings.open && d.open) {
-      if (typeof d.close === "function") d.close();
-      else d.removeAttribute("open");
-    }
-  }, [settings.open]);
+  const leaving = useLeaving(settings.open, dialog);
 
   const picker = settings.picker;
   useLayoutEffect(() => {
@@ -616,6 +607,11 @@ export function SettingsDialog() {
     );
   }
 
+  const lastBody = useRef<ReactNode>(null);
+  useLayoutEffect(() => {
+    if (open) lastBody.current = body;
+  });
+
   return (
     <dialog
       ref={dialog}
@@ -627,12 +623,13 @@ export function SettingsDialog() {
         e.preventDefault();
         closeReq();
       }}
-      onClose={() => {
-        if (settings.open) settings.close();
+      onClose={(e) => {
+        if (settings.open && !e.currentTarget.open) settings.close();
       }}
+      {...(leaving ? LEAVING : null)}
     >
       <SettingsJump.Provider value={full ? goTo : null}>
-        {body}
+        <Fragment key={opens}>{open ? body : leaving ? lastBody.current : null}</Fragment>
         <div className="conf-theme-feedback" ref={setThemeFeedback} />
         {opens
           ? createPortal(

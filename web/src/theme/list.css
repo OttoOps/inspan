@@ -85,7 +85,7 @@
 .tl-find { display: grid; gap: 4px; justify-items: start; margin: 0; }
 .tl .pop.tp-pop.te {
   position: static; width: auto; max-width: none; max-height: none;
-  padding: var(--sp-md); border-radius: var(--r-md); border-bottom: 1px solid var(--border-strong); box-shadow: none;
+  padding: var(--sp-md); border-radius: var(--r-md); border-bottom: 1px solid var(--border-strong); box-shadow: none; transition: none;
 }
 
 @container (max-width: 604px) {

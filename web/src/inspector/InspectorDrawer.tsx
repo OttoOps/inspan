@@ -1640,7 +1640,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const shownHit = shown?.hit ?? null;
   const shownCtx = shown?.ctx ?? null;
   const opened = shownHit && shownCtx && sub ? openedSaid(shownHit, sub, shownCtx) : "";
-  const leaving = useLeaving(!docked && !!current && !!sub && !!shownHit && !!shownCtx, dialog, !docked);
+  const leaving = useLeaving(!docked && !!current && !!sub && !!shownHit && !!shownCtx, dialog, { plays: !docked });
 
   useLayoutEffect(() => {
     if (leaving) exits.current += 1;

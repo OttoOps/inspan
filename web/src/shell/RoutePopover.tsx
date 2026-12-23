@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
+import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useRevealRouting } from "../panes/routingReveal";
 import { useOutside, useStripExclusive } from "./popover";
@@ -18,13 +19,15 @@ export function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
     const fit = () => {
       el.style.setProperty("--shift", "0px");
       el.style.setProperty("--raise", "0px");
+      el.style.setProperty("--from-x", "0px");
       const box = el.getBoundingClientRect();
       const over = Math.max(box.right, box.left + el.offsetWidth) - (document.documentElement.clientWidth - EDGE);
       if (over > 0) el.style.setProperty("--shift", `${Math.ceil(over)}px`);
       const below = window.innerHeight - box.top - EDGE;
       const want = Math.min(el.scrollHeight, MIN_ROOM, window.innerHeight - 2 * EDGE);
-      const anchor = el.parentElement?.querySelector("button")?.getBoundingClientRect().bottom ?? 0;
-      const lift = Math.max(0, Math.min(want - below, box.top - Math.max(EDGE, anchor + 4)));
+      const anchor = el.parentElement?.querySelector("button")?.getBoundingClientRect();
+      const lift = Math.max(0, Math.min(want - below, box.top - Math.max(EDGE, (anchor?.bottom ?? 0) + 4)));
+      if (anchor) el.style.setProperty("--from-x", `${Math.round(anchor.left + anchor.width / 2 - box.left + Math.max(0, over))}px`);
       if (lift > 0) el.style.setProperty("--raise", `${Math.ceil(lift)}px`);
       el.style.setProperty("--room", `${Math.max(0, Math.floor(below + lift))}px`);
     };
@@ -46,10 +49,11 @@ export function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
 
 export function RoutePopover({ routing, id, onGo }: { routing: Routing; id: string; onGo?: () => void }) {
   const pop = useRef<HTMLDivElement>(null);
+  const exit = useExit(pop);
   const revealRouting = useRevealRouting();
   useKeepInView(pop);
   return (
-    <div className="pop route-pop" id={id} ref={pop} role="group" aria-label="Launch routing">
+    <div className="pop route-pop" id={id} ref={pop} role="group" aria-label="Launch routing" {...exit}>
       <p>{routeHead(routing)}</p>
       {routing.members.map((m) => {
         const { line, why } = memberFacts(routing, m);
@@ -170,7 +174,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
         )}
         <Icon name="chevron" small />
       </button>
-      {open ? <RoutePopover routing={routing} id={id} onGo={() => close(false)} /> : null}
+      <Exits>{open ? <RoutePopover key="route" routing={routing} id={id} onGo={() => close(false)} /> : null}</Exits>
     </span>
   );
 }

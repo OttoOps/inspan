@@ -278,7 +278,8 @@ Movement always carries a fact:
 | a row slides | its place in the list changed, or a group opened or closed |
 | a row fades in | it is new |
 | the inspector grows out of a row | it shows that row |
-| a drawer slides back to the right edge, or down on a phone | you closed it, and the board behind it is live again |
+| a drawer, sheet, dialog, menu or notice goes back the way it came | you closed it, and the board behind it is live again |
+| an opened section slides or fades back out | you folded it |
 
 A refresh with the same content moves nothing, and a row under the pointer or
 focus stays put. When more than three rows of a list change at once, the tint

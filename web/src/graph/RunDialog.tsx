@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isMapPreview, type FlowRunPreview, type RunAsk } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { MapEntry } from "../api/generated/MapEntry";
@@ -14,6 +14,7 @@ import { Mark, type MarkState } from "../panes/Mark";
 import { usePaneMemory } from "../panes/memory";
 import { safeUrl } from "../panes/needs";
 import { nodeById, runName, RUNS_OPEN_KEY } from "../panes/queue";
+import { Exits, useExit } from "../layout/Exits";
 import { useBoard, useBoardStore } from "../store/react";
 import { outcomeOf, partial, type Outcome } from "./runOutcome";
 import "../panes/newIssues.css";
@@ -233,6 +234,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const board = useBoard((s) => s.board);
   const v = useBoard((s) => s.flow.data);
   const dialog = useRef<HTMLDialogElement>(null);
+  const exit = useExit(dialog);
   const input = useRef<HTMLInputElement>(null);
   const head = useId();
   const sub = useId();
@@ -288,11 +290,6 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   );
 
   useEffect(() => {
-    const d = dialog.current;
-    if (d && !d.open) {
-      if (typeof d.showModal === "function") d.showModal();
-      else d.setAttribute("open", "");
-    }
     live.current = true;
     input.current?.focus();
     input.current?.select();
@@ -302,6 +299,12 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
       if (timer.current) clearTimeout(timer.current);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!exit) return;
+    live.current = false;
+    if (timer.current) clearTimeout(timer.current);
+  }, [exit]);
 
   const capWas = useRef(cap);
   useEffect(() => {
@@ -441,6 +444,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
           onClose();
         }
       }}
+      {...exit}
     >
       <div className="rd-head">
         <h2 id={head}>{lane ? `Launch lane ${t.lane}` : isMap ? `Launch Jira map ${t.key}` : `Launch epic ${node ? node.label : t.epic}`}</h2>
@@ -690,7 +694,7 @@ export function RunProvider({ children }: { children: ReactNode }) {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {ask && !auth ? <RunDialog key={ask.gen} ask={ask} stuck={stuck} onClose={shut} onSaid={setSaid} onLand={land} /> : null}
+      <Exits>{ask && !auth ? <RunDialog key={ask.gen} ask={ask} stuck={stuck} onClose={shut} onSaid={setSaid} onLand={land} /> : null}</Exits>
     </RunContext.Provider>
   );
 }

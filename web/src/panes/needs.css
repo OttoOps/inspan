@@ -453,7 +453,7 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
   box-shadow: var(--shadow-pop);
 }
 .nc-dlg[data-fallback] { position: fixed; inset: 0; z-index: 70; margin: auto; }
-.nc-dlg[open] { display: flex; flex-direction: column; }
+.nc-dlg:is([open], [popover]) { display: flex; flex-direction: column; }
 .nc-dlg::backdrop { background: rgb(0 0 0 / 0.5); }
 .nc-dlg-top {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-sm);

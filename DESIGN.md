@@ -230,7 +230,7 @@ Each skin defaults to its namesake theme.
 - **The Quiet Health Rule.** Inside a pane body, draw a border only where it separates rows, frames a control, or frames something that needs attention: a tile, an answer, the all-clear strip, and the need, fail, alert and pause pills. Healthy and waiting pills show their mark and word with no outline, a step pill and an epic watcher chip are tint only, and `Advancing` reads in `text-2`. Name a stall or a failure in words and a shape, `Silent 90h` with pause bars or `Worker failed` with a cross, never color alone, and keep an expected wait, such as a ticket waiting on a release, apart from failure.
 - **The One Answer Rule.** Each view opens with the answer to its own question, in Glance's large type where the view has a lead: Triage says how many reports wait, Queue says what starts next or why nothing can, Activity says what changed since the last look. Say each fact once on a screen. When every row of a group shares a state, the group header says it and the rows keep only their mark. Work that is idle and healthy folds into one line that counts it.
 - **The One Status Rule.** An initiative takes its status, name and reason from the same source in every view (`projectBriefs`). A view never words them for itself.
-- **The Motion Says Something Rule.** Every movement answers one question, and the Signals table lists them all. Before adding one, name the fact it carries; if the still page already says it and nothing changed, leave it out. Nothing loops, spins or pulses to look busy. A refresh with the same content moves nothing, a list where more than 12 items change place moves none of them, more than 3 changes at once skip the tint, and a held pane or a row under the pointer or focus stays still. Movement uses the four springs in `web/src/layout/spring.ts`: `fast` for a glyph, `move` for a row, `slow` for a drawer (`move` as it closes) and `tint` for a fade, which never overshoots. `prefers-reduced-motion` turns all of it off, and nothing is lost, because each signal also has a word or a shape.
+- **The Motion Says Something Rule.** Every movement answers one question, and the Signals table lists them all. Before adding one, name the fact it carries; if the still page already says it and nothing changed, leave it out. Nothing loops, spins or pulses to look busy. A refresh with the same content moves nothing, a list where more than 12 items change place moves none of them, more than 3 changes at once skip the tint, and a held pane or a row under the pointer or focus stays still. Movement uses the four springs in `web/src/layout/spring.ts`: `fast` for a glyph, `move` for a row, `slow` for a drawer (`move` as it closes) and `tint` for a fade, which never overshoots. What opens with a movement closes with its counterpart ([Opening and closing](#opening-and-closing)). `prefers-reduced-motion` turns all of it off, and nothing is lost, because each signal also has a word or a shape.
 - **The Peek Rule.** At rest a row shows what it is, its state and what you can do about it, and its second line, the class `peek-line` inside a `peeks` row, keeps the facts you scan for in quiet grey: the reference, the age, the cause and a failing pull request. Those children carry `data-rest`. The others, such as the worker, its branch and the subject, are the peek. They keep their space, so the title never moves and the page never reflows. A lone element outside that line takes the class `peek`. The peek fades in once the pointer has rested on a row for `300ms`, at once on keyboard focus, and stays up for the neighbours until the pointer has been away for `500ms`. **Show text labels** keeps every line up, and a touch screen reaches the same facts through the inspector. Never put a decision, a consequence, a blocker, a cause or a failure in a peek, and keep the words on a button that acts on the work.
 - **The Triple-Encoded Status Rule.** Express every operational state through three simultaneous cues: the family's hue, a distinct geometric shape or icon (diamond for merge gates, warning triangle for blockers, check for ready/merged, play triangle for building workers, clock for review), and explicit uppercase monospace wording. Never rely on color alone. The signal hue bands keep the hue cue true in every theme.
 
@@ -258,7 +258,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Phone bar totals | Decisions due, initiatives blocked or stalled, and workers running across the whole board |
 | Dot on the phone section or Menu | New items in that section or an answer waiting in Ask |
 | Drawer grows out of a row | The drawer belongs to that row |
-| Drawer slides back to the right edge, or down on a phone, as the board behind it brightens | You closed it |
+| Drawer, sheet, dialog, menu, notice or section goes back the way it came, as the board behind it brightens | You closed it |
 | The same ticket lights up in every pane | These rows are one piece of work |
 | Cells beside the Flow slots count | One per slot: a used slot takes its ticket's state color, in the order of the list; a faint cell is free |
 | Branch before a pull request | Open or draft with no check or review running; a clock means one is running |
@@ -272,7 +272,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | State badge beside a blocker | The blocker holds a flow slot now, and this is its live state |
 | Row of cells behind the slots button | One cell per execution slot, in the state color of the ticket that holds it. The words under it name each color with its count. A faint cell is free |
 | Crossed-out key | That shortcut is off |
-| Menu or panel grows out of a point | It belongs to the row or button at that point |
+| Menu or panel grows out of a point, and shrinks back to it | It belongs to the row or button at that point |
 | Slot marks beside a project | Its occupied flow slots, in the same order as the list above. The outline follows the selected ticket. |
 | Branches from an issue | Issues waiting on it. Only the ones with no other known condition count as released when it closes. |
 | Dot beside a Triage report | Filed in the last 24 hours |
@@ -305,6 +305,54 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | `At once` on an Ask tile | The board answers this itself, with no thread |
 | Pins beside `merged` on a calm board | Merges (green, tall) and launches (blue, short) across the last hour in true time |
 | Bar with a vertical tick beside a launch model or a pool member | Remaining usage on that instance (green ready, amber at reserve, red over limit), with the tick at its reserve threshold |
+
+### Opening and closing
+
+What moves as it opens moves back as it closes: along the same line, to the same edge or point, and usually quicker. `useLeaving` in `web/src/layout/leaving.ts` keeps a closing layer drawn until its transitions end, and `Exits` in `web/src/layout/Exits.tsx` does the same for a layer its parent stops rendering.
+
+- **Closing is over at once.** From the first frame of its exit a layer is inert, carries no dialog or menu role, and holds no focus. Focus, clicks and shortcuts go to the board while the layer is still fading. A modal `<dialog>` closes for real and finishes its exit as a manual popover, so the page behind it is live. It stays above a drawer it hands over to, so Plan work slides off Launch as Launch slides in.
+- **Reopening turns it around.** A layer opened again while it leaves reverses from where it is, with its current content. One that starts over on each open, such as Run, Plan work, Full message, a row's menu or the theme editor, opens fresh above the one still leaving.
+- **Write entrances as `@starting-style` and transitions.** A keyframe entrance can't be turned around, and it replays when a rule that switched it off no longer applies.
+- **Reduced motion skips both ways.** Nothing leaves: the layer is gone on the next paint.
+
+Every interaction on the board that opens and closes, or shows and hides, is in this table. A new one gets a row here.
+
+| Surface | Opens | Closes | Status |
+| --- | --- | --- | --- |
+| Inspector, Launch and Ask, with their backdrops | Slides in from the right edge, or grows out of the row it was opened from | Slides to the right edge as the backdrop fades. It never shrinks into a row, which may have moved or gone | Paired |
+| The same drawers on a phone | Rise from the phone bar | Slide back down, from where the finger let go if they were pulled | Paired |
+| Work story in the inspector | Unfolds | Folds | Paired |
+| Second line of a row (`peek`), and the filter pickers at rest | Fade in under the pointer or focus | Fade out | Paired |
+| Decision picked from **Up next** | Trades places with the tile | Trades back when the other one is picked | Paired |
+| Chevron on a group, row or section | Turns | Turns back | Paired |
+| Selected view's underline, and the phone view that slides in | Moves toward the picked tab | Moves the other way for the tab before it | Paired |
+| Settings and Keyboard shortcuts, with their backdrops | Fade in and rise | Fade out and sink | Fixed |
+| Run dialog, with its backdrop | Fades in and rises | Fades out and sinks | Fixed |
+| Full message, with its backdrop | Fades in, rises and grows a little | Fades out, sinks and shrinks as much | Fixed |
+| Plan work, with its backdrop | Slides in from the right edge | Slides back to it | Fixed |
+| Rules in Plan work | Drops in under its button | Lifts back up | Fixed |
+| Dispatch and Search sheets on a phone, with their backdrops | Rise from the phone bar | Slide back down, from where the finger let go if they were pulled | Fixed |
+| Menu in the header, and the menu of a row or card opened with a right click or a long press | Grows out of its button or the pointer | Shrinks back to it | Fixed |
+| Routing, capacity, update, skills and version popovers | Grow out of their button | Shrink back to it | Fixed |
+| Theme picker and theme editor | Grow out of the Menu button | Shrink back to it. The editor grows as the picker it replaces shrinks | Fixed |
+| Options of a filter, and Context | Fade in | Fade out | Fixed |
+| Done notice | Drops in from the top | Lifts back up as it fades. The other notices stay | Fixed |
+| Expanded group in the graph | Slides down as it fades in | Slides back up as it fades | Fixed |
+| Earlier updates of a row, and the board log, in Activity | Fade in | Fade out | Fixed |
+| Editor of a model in Settings | Rises as it fades in | Sinks as it fades | Fixed |
+| Inspector on leaving Focus | Stays where the docked panel was | Stays | Fixed: it slid in again if it was first opened on a narrow window |
+| **This launch only** choices in the Launch drawer | Stay put while the drawer moves | Stay put, and fold once the drawer is gone | Fixed: they folded during the slide |
+| Sheet reopened with a key while a finger still holds its handle | A key lets go of the handle | Lifting the finger does nothing | Fixed: the sheet closed again |
+| Options of a filter on a phone when another filter opens | The next filter's options fade in | Gone at once | Exception: both sit in the flow of the sheet, so two at a time would push the filters around |
+| Content of the inspector when another row is picked, and the view under a tab | The new content fades in | The old content is replaced | Exception: a swap has no closed state, and it looks the same in both directions |
+| Selected report in Triage | Its details fade in | The old details are replaced | Exception: one report is always open |
+| Message in the queue map's focus line | Fades in | The next message replaces it | Exception: a swap |
+| Theme editor inside Settings | Replaces the list with no motion | Replaces the editor with no motion | Exception: nothing moves either way |
+| Card's **More** menu, answer tooltips and confirmations, settings search results, theme notice, native `<details>` | No motion | No motion | Exception: nothing moves either way |
+| Tint on a new or changed row, `Saved` flash, a tick, a ticket picked up in another pane | Plays once | None | Exception: feedback on something that happened, with nothing to undo |
+| Glyph that rises or drops, a row that slides, the line that follows a live change | Plays once per change | None | Exception: the opposite change plays its own movement |
+| Line that takes the place of a report launched or dismissed in Triage | Slides in from the side | The list closes over it | Exception: it says what you did, then runs out |
+| Answer that flies to the title bar, and the bar that drains while **Undo** is offered | Plays once | None | Exception: it shows where the answer went, or time running out |
 
 ## Typography
 
@@ -423,7 +471,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 - `.main-nav` implements WAI-ARIA `role="tablist"` with roving `tabindex` (`ArrowLeft`, `ArrowRight`, `Home`, `End`, plus `1`-`4` shortcuts). Selected tabs lock a `3px` bottom `go` bar and a full-brightness `header-text` label; `.nav-count` badges switch to solid ochre with dark ink when waiting decisions exceed zero.
 
 ### Slide-Over Drawers, Popovers & Dialogs
-- **Detail Inspector & Launch/Ask Drawers (`.drawer`):** `460px` (`max-width: 100vw`) right-aligned surfaces sliding in over `200ms` (`cubic-bezier(0.16, 1, 0.3, 1)`), with `surface-raised` headers, scrolling sections, external GitHub/T3 links, and automatic focus return on `Esc` or close. A closing drawer slides back to the edge it came from while its backdrop fades. It is inert and no longer a dialog from the moment it starts to leave (`useLeaving` in `web/src/layout/leaving.ts`), so focus, clicks and shortcuts go to the board at once.
+- **Detail Inspector & Launch/Ask Drawers (`.drawer`):** `460px` (`max-width: 100vw`) right-aligned surfaces sliding in over `200ms` (`cubic-bezier(0.16, 1, 0.3, 1)`), with `surface-raised` headers, scrolling sections, external GitHub/T3 links, and automatic focus return on `Esc` or close. A closing drawer slides back to the edge it came from while its backdrop fades.
 - **Routing Popover (`.popover`):** `360px` floating telemetry panel showing pool member share bars (`done-fill` ready, `interrupt-fill` reserve) and a 24-hour picks bar chart (`active-fill` active buckets).
 - **Shortcuts Dialog (`<dialog>`):** Centered `440px` modal documenting all single-key dispatch bindings (`1-4`, `/`, `l`, `a`, `t`, `d`, `j/k`, `g i/s/r`, `Enter`/`Space`, `Esc`, `?`).
 

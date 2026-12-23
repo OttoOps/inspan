@@ -4,6 +4,7 @@ import type { RestartView } from "../api/generated/RestartView";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import type { UpdateStage } from "../api/generated/UpdateStage";
 import { readPageVersion } from "../api/version";
+import { Exits, Layer } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useOptionalComposer, type ComposerApi } from "../launch/ComposerProvider";
 import { usePlan, type PlanApi } from "../panes/PlanWork";
@@ -650,20 +651,23 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
           <span className="hl">{label}</span>
         </button>
       ) : null}
-      {shown && (offer || installed) ? (
-        <div
-          className="pop upd-pop"
-          id={id}
-          ref={pop}
-          role="group"
-          aria-label="inspan update"
-          aria-busy={inFlight ? "true" : undefined}
-          tabIndex={-1}
-          onKeyDown={escapeCloses(() => close(true))}
-        >
-          {offer ? body(offer) : installed ? installedBody(installed) : null}
-        </div>
-      ) : null}
+      <Exits>
+        {shown && (offer || installed) ? (
+          <Layer
+            key="update"
+            className="pop upd-pop"
+            id={id}
+            ref={pop}
+            role="group"
+            aria-label="inspan update"
+            aria-busy={inFlight ? "true" : undefined}
+            tabIndex={-1}
+            onKeyDown={escapeCloses(() => close(true))}
+          >
+            {offer ? body(offer) : installed ? installedBody(installed) : null}
+          </Layer>
+        ) : null}
+      </Exits>
     </span>
   );
 }
@@ -735,18 +739,20 @@ export function DriftButton() {
           <span className="hl">{drift.label}</span>
         </button>
       ) : null}
-      {shown && drift ? (
-        <div className="pop upd-pop drift-pop" id={id} ref={pop} role="group" aria-label="Inspan workflow skills" onKeyDown={escapeCloses(() => close(true))}>
-          <h2>{drift.label}</h2>
-          {drift.lines.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-          <p>{drift.fixes.length === 1 ? "Run this to fix it:" : "Run these, in order:"}</p>
-          {drift.fixes.map((cmd) => (
-            <DriftFix key={cmd} cmd={cmd} />
-          ))}
-        </div>
-      ) : null}
+      <Exits>
+        {shown && drift ? (
+          <Layer key="drift" className="pop upd-pop drift-pop" id={id} ref={pop} role="group" aria-label="Inspan workflow skills" onKeyDown={escapeCloses(() => close(true))}>
+            <h2>{drift.label}</h2>
+            {drift.lines.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+            <p>{drift.fixes.length === 1 ? "Run this to fix it:" : "Run these, in order:"}</p>
+            {drift.fixes.map((cmd) => (
+              <DriftFix key={cmd} cmd={cmd} />
+            ))}
+          </Layer>
+        ) : null}
+      </Exits>
     </span>
   );
 }

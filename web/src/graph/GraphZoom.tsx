@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, type KeyboardEvent } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { Ctx } from "../inspector/model";
 import { projectCue } from "../panes/projects";
+import { Exits, Layer } from "../layout/Exits";
 import { useGlide } from "../layout/glide";
 import { Tick } from "../layout/Lead";
 import { STATES, STATUS_LABEL } from "../panes/glance";
@@ -257,57 +258,59 @@ export function GraphZoom({
           </div>
         ) : null}
       </div>
-      {x && g ? (
-        <section className="gzexp" aria-labelledby={head}>
-          <div className="gzeh">
-            <h3 id={head}>{x.head}</h3>
-            <span className="gzeh-note" title={x.note || undefined}>
-              {x.note}
-            </span>
-            {x.off ? <span className="gzoff">{x.off}</span> : null}
-            <button type="button" className="ni-btn" data-quiet="" onClick={() => { setFocus(null); onCollapse(); }}>
-              Collapse group
-            </button>
-          </div>
-          {m.projects.get(g.id)?.why ? <p className="gz-detail">{m.projects.get(g.id)?.why}</p> : null}
-          <div className="gzcols">
-            {x.cols.map(([h, list], i) => (
-              <section key={i} className="gzcol" data-empty={!list.length || undefined} aria-labelledby={`${head}-${i}`}>
-                <h4 id={`${head}-${i}`}>{h}</h4>
-                {list.length ? (
-                  <div className="gzl">
-                    {list.map((n) => {
-                      const out = !!hits && !hits.has(n.id);
-                      const cls = ["xnode", n.hot ? "hot" : "", n.down ? "down" : "", n.cross ? "cross" : "", n.dim ? "dim" : "", out ? "out" : ""].filter(Boolean).join(" ");
-                      return (
-                        <button
-                          key={n.id}
-                          type="button"
-                          className={cls}
-                          data-id={n.id}
-                          data-issue={n.id}
-                          data-inspected={inspected(n.id) ? "true" : undefined}
-                          aria-label={`${n.said}${out ? ", outside the filter" : ""}`}
-                          onClick={(e) => { setFocus(n.id); onInspect(n.id, e.currentTarget); }}
-                        >
-                          <span className="xk">
-                            {n.label}
-                            {n.tag ? <span className="xtag">{` · ${n.tag}`}</span> : null}
-                          </span>
-                          <span className="xt">{n.title}</span>
-                          <span className="xm">{n.meta}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="gze">None</p>
-                )}
-              </section>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <Exits>
+        {x && g ? (
+          <Layer key="group" as="section" className="gzexp" aria-labelledby={head}>
+            <div className="gzeh">
+              <h3 id={head}>{x.head}</h3>
+              <span className="gzeh-note" title={x.note || undefined}>
+                {x.note}
+              </span>
+              {x.off ? <span className="gzoff">{x.off}</span> : null}
+              <button type="button" className="ni-btn" data-quiet="" onClick={() => { setFocus(null); onCollapse(); }}>
+                Collapse group
+              </button>
+            </div>
+            {m.projects.get(g.id)?.why ? <p className="gz-detail">{m.projects.get(g.id)?.why}</p> : null}
+            <div className="gzcols">
+              {x.cols.map(([h, list], i) => (
+                <section key={i} className="gzcol" data-empty={!list.length || undefined} aria-labelledby={`${head}-${i}`}>
+                  <h4 id={`${head}-${i}`}>{h}</h4>
+                  {list.length ? (
+                    <div className="gzl">
+                      {list.map((n) => {
+                        const out = !!hits && !hits.has(n.id);
+                        const cls = ["xnode", n.hot ? "hot" : "", n.down ? "down" : "", n.cross ? "cross" : "", n.dim ? "dim" : "", out ? "out" : ""].filter(Boolean).join(" ");
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            className={cls}
+                            data-id={n.id}
+                            data-issue={n.id}
+                            data-inspected={inspected(n.id) ? "true" : undefined}
+                            aria-label={`${n.said}${out ? ", outside the filter" : ""}`}
+                            onClick={(e) => { setFocus(n.id); onInspect(n.id, e.currentTarget); }}
+                          >
+                            <span className="xk">
+                              {n.label}
+                              {n.tag ? <span className="xtag">{` · ${n.tag}`}</span> : null}
+                            </span>
+                            <span className="xt">{n.title}</span>
+                            <span className="xm">{n.meta}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="gze">None</p>
+                  )}
+                </section>
+              ))}
+            </div>
+          </Layer>
+        ) : null}
+      </Exits>
     </div>
   );
 }

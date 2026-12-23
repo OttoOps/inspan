@@ -262,9 +262,11 @@
 .stack-pane .gzexp { flex: none; overflow-wrap: anywhere; }
 .stack-pane .gzexp .gzeh-note { white-space: normal; }
 @media (prefers-reduced-motion: no-preference) {
-  .stack-pane .gzexp { animation: gz-reveal var(--spring-slow); }
+  .stack-pane .gzexp { transition: opacity var(--spring-slow), translate var(--spring-slow); }
+  .stack-pane .gzexp[data-leaving] { transition: opacity var(--spring-tint), translate var(--spring-tint); }
 }
-@keyframes gz-reveal { from { opacity: .25; translate: 0 -10px; } }
+.stack-pane .gzexp[data-leaving] { opacity: 0; translate: 0 -10px; }
+@starting-style { .stack-pane .gzexp { opacity: .25; translate: 0 -10px; } }
 @media (pointer: coarse) {
   .stack-pane :is(.gzbar .ni-seg-btn, .gzeh .ni-btn, .gzcp, .gzbn .ni-btn, .gacts .ni-btn) { min-height: 44px; }
 }

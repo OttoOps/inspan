@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer,
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardThread } from "../api/board";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useGlide } from "../layout/glide";
 import { useRevealPane } from "../layout/nav";
@@ -78,8 +79,10 @@ function Line({ f, sub, from, lead = false, event, rest = false }: { f: FeedEntr
 const ONLY_PR = "PR 1/1";
 
 function Entries({ rows, tickets, now, label }: { rows: readonly FeedEntry[]; tickets: readonly Ticket[]; now: number; label: string | null }) {
+  const box = useRef<HTMLOListElement>(null);
+  const exit = useExit(box);
   return (
-    <ol className="af-earlier">
+    <ol ref={box} className="af-earlier" {...exit}>
       {rows.map((r) => {
         const { sub } = whoOf(r, tickets);
         return (
@@ -232,7 +235,7 @@ function Row({ g, meta, windowStart, windowEnd, visitX, tickets, now, open, onFl
             <span className="af-sub" title={sub}>{sub}</span>
           </div>
         ) : null}
-        {open && n ? <Entries rows={g.rows.slice(1)} tickets={tickets} now={now} label={f.label ?? null} /> : null}
+        <Exits>{open && n ? <Entries key="earlier" rows={g.rows.slice(1)} tickets={tickets} now={now} label={f.label ?? null} /> : null}</Exits>
       </div>
       <TicketLane
         steps={meta.steps}
@@ -466,7 +469,7 @@ export function Activity() {
               >
                 {`${openSet.has(LOG) ? "Hide" : "Show"} board log: ${routineText(routine)}`}
               </button>
-              {openSet.has(LOG) ? <Entries rows={routine} tickets={tickets} now={now} label="board" /> : null}
+              <Exits>{openSet.has(LOG) ? <Entries key="log" rows={routine} tickets={tickets} now={now} label="board" /> : null}</Exits>
             </li>
           ) : null}
         </ol>
