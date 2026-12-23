@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0](https://github.com/OttoOps/inspan/compare/v1.12.2...v1.13.0) - 2026-12-23
+
+### Added
+
+- *(web)* close phone sheets on handle taps
+- *(web)* preview and undo Triage swipes
+- *(web)* slide between phone views by touch
+
+### Fixed
+
+- *(web)* pin swipe launches to the chosen issue
+- *(web)* keep Queue tiles scrollable on phones
+- *(web)* keep the newest swipe Undo visible
+- *(web)* require parallel two-finger drags
+- *(web)* check finger position at release
+- *(web)* keep the search handle still on input
+- *(web)* keep focus on the active phone view
+- *(web)* keep expanded cards when paging back
+
+### Other
+
+- *(web)* show touch gestures in phone help
+
 ## [1.12.1](https://github.com/OttoOps/inspan/compare/v1.12.0...v1.12.1) - 2026-12-23
 
 ### Fixed
