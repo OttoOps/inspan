@@ -298,7 +298,7 @@ a.hbtn { text-decoration: none; }
 .cap-h { margin: 0 0 6px; font: 700 12.5px/18px var(--sans); color: var(--fg); }
 
 .t-group > .t-wait,
-.t-slots .t-long, .t-group[data-fold~="words"] .t-verb, .t-group[data-fold~="wait"] > .t-wait, .t-group[data-fold~="facts"] .conn-facts, .t-group[data-fold~="full"] .t-slots .t-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.t-group[data-fold~="words"] .t-verb, .t-group[data-fold~="wait"] > .t-wait, .t-group[data-fold~="facts"] .conn-facts, .t-group[data-fold~="room"] .t-room { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .t-group[data-fold~="route"] .route-btn .rm > :is(.route-label, .route-note) { display: none; }
 
 .route { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }
@@ -432,7 +432,6 @@ a.hbtn { text-decoration: none; }
   .hbtn.ib, .hbtn.icon-btn, :root:not([data-labels="on"]) .hbtn:is(:not(.ib), .is-go) { width: 34px; padding: 0; }
   :root:not([data-labels="on"]) .hbtn.is-go .hl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   :root[data-labels="on"] .hbtn.icon-btn { width: auto; padding: 0 10px; }
-  .t-long { display: none; }
   .tele { padding: 6px 12px; gap: 4px var(--sp-sm); }
   .t-btn { min-height: 36px; }
   .main > .notice { margin: 14px; }
@@ -453,7 +452,6 @@ a.hbtn { text-decoration: none; }
   .t-slots .num { white-space: normal; }
   .tele .conn:is([data-tone="ok"], [data-tone="info"]) .conn-facts, .app[data-offline] .tele .conn .conn-facts { display: none; }
   .tele .conn-facts { white-space: normal; overflow-wrap: anywhere; }
-  .t-full > .t-long { display: inline; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .conn[data-tone="ok"] .conn-short { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tele .t-end { flex: 0 0 auto; margin-left: auto; }
   .tele .t-end:has(.fbar:is([data-open], [data-typed]), .fb-btn[data-on], .fb-new, .fb-miss) { flex: 1 1 100%; margin-left: 0; padding-bottom: 4px; }

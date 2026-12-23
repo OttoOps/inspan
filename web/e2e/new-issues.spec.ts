@@ -475,7 +475,7 @@ for (const [action, id, x, direction, width] of [["Dismiss", "n1", 234, -1, 360]
     const actions = await serveActions(page);
     await openSwipeBoard(page);
     if (action === "Restore") await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issue" }).tap();
-    else await page.locator(".tele").tap();
+    else await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
     const { item, y, halfway, touch } = await issueTouch(page, id);
     const expanded = await item.getAttribute("data-active");
     const move = (distance: number) => touch.move(x + direction * distance, y);
@@ -520,7 +520,7 @@ test("a slow swipe that returns or is interrupted gets no release tick", async (
   const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
-  await page.locator(".tele").tap();
+  await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
   const { item, y, touch } = await issueTouch(page, "n2");
   for (const cancel of [false, true]) {
     await touch.down(232, y);
@@ -546,7 +546,7 @@ test("a row ticks at the visual threshold, on retreat and on successful Undo", a
   const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
-  await page.locator(".tele").tap();
+  await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
   const { item, y, touch } = await issueTouch(page, "n2");
   await touch.startSwipe(245, 137, y);
   await expect(item).not.toHaveAttribute("data-ready");
@@ -596,7 +596,7 @@ test("a vibration rejection never prevents Undo or launches a report", async ({ 
   const pulses = await recordVibrations(page, true, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
-  await page.locator(".tele").tap();
+  await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
   const { y, touch } = await issueTouch(page, "n1");
   await touch.startSwipe(92, 302, y);
   await touch.up();
@@ -684,7 +684,7 @@ test("a short hold, cancellation and a right swipe on a review-only report all l
   const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
-  await page.locator(".tele").tap();
+  await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
   const { item, y, touch } = await issueTouch(page, "n2");
   await touch.startSwipe(222, 119, y);
   await expect(item.locator(".ni-swipe")).toHaveText("Dismiss");
@@ -751,7 +751,7 @@ test("two fingers page over Triage without acting on either row", async ({ page,
   const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
-  await page.locator(".tele").tap();
+  await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
   const touch = await finger(page);
   const box = (await row(page, "n2").boundingBox())!;
   const y = box.y + box.height - 9;
@@ -785,7 +785,7 @@ test("a pinch on a report zooms the page without navigating or acting", async ({
   const pulses = await recordVibrations(page, true);
   const actions = await serveActions(page);
   await openSwipeBoard(page);
-  await page.locator(".tele").tap();
+  await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
   const touch = await finger(page);
   const box = (await row(page, "n2").boundingBox())!;
   const y = box.y + box.height - 9;

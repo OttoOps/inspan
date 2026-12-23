@@ -10,7 +10,7 @@ test("renders the shell from the event stream with no external requests", async 
   await serveBoard(page, boardState());
   await page.goto("./");
   await expect(page.getByText(/Ready for work|Decisions unconfirmed/)).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Capacity:/ })).toContainText("0/4");
+  await expect(page.getByRole("button", { name: /^Capacity:/ })).toContainText("0 issues in progress · room for 2");
   if (isMobile) {
     await page.locator("#vtab-dispatch").click();
     await expect(page.getByRole("tablist", { name: "Board sections" }).getByRole("tab", { name: /PRs in progress/ })).toBeVisible();

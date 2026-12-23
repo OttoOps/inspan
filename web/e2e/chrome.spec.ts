@@ -225,11 +225,11 @@ test("the update and skills popovers sit over the strip and panes", async ({ pag
   await onTop(page, drift);
 });
 
-test("the capacity line names both budgets and opens its details from the keyboard", async ({ page, isMobile }) => {
+test("the capacity line counts workers and open issues and opens its details from the keyboard", async ({ page, isMobile }) => {
   const pool = "organizationManagedCodingAssistantFallbackPoolWithAVeryLongName";
   await open(page, {}, state({ ...ROUTING, pool }));
   const cap = page.getByRole("button", { name: /^Capacity:/ });
-  await expect(cap).toHaveAccessibleName(isMobile ? /^Capacity: 3\/4\s+slots · 3\s+workers running · ticket cap full$/ : "Capacity: 3/4 execution slots · 3 workers running · ticket cap full");
+  await expect(cap).toHaveAccessibleName("Capacity: 3 workers running · 2 issues in progress · cap full");
   await expect(cap).toHaveAccessibleDescription("Capacity: 3 of 4 execution slots used, 3 workers running, ticket cap full at 2 of 2 open tickets");
   await expect(cap.locator(".dot")).toHaveAttribute("data-tone", "warn");
   expect(await cap.locator(".dot").evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("2px");
@@ -300,7 +300,7 @@ test("the running count says workers in view at every width", async ({ page, isM
   const running = page.locator(".tele .t-running");
   for (const width of [1440, 1181, 1024, 760]) {
     await page.setViewportSize({ width, height: 800 });
-    await expect(running).toHaveText("· 3 workers running");
+    await expect(running).toHaveText("3 workers running ·");
     expect(await wordWidth(running), `${width}`).toBeGreaterThan(30);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }

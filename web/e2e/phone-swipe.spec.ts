@@ -214,7 +214,7 @@ test("a cancelled page is quiet and a completed page gets one selection tick", a
   const pulses = await recordVibrations(page, true);
   await open(page);
   const touch = await finger(page);
-  await page.locator(".tele").tap();
+  await page.locator(".tele").tap({ position: { x: 4, y: 4 } });
   await touch.startSwipe(275, 190, 490);
   await touch.move(132, 490);
   await touch.move(262, 490);

@@ -159,7 +159,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   const failed = useBoard((st) => st.flow.error !== null);
   const fv = board.flow && flow?.enabled && flow.capacity ? flow : null;
   const cap = fv?.capacity;
-  const room = Math.max(0, Math.min(s.active.free, s.open.free));
+  const room = Math.max(0, s.open.free);
   const line = fv?.queue ?? [];
   const due = useAttention()?.due;
   const stuck = Math.min(waiting.person, (due ?? []).filter(isFail).length);
@@ -167,8 +167,8 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   return (
     <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details" {...exit}>
       <div className="lead">
-        <h2 className="lead-h">{room ? `Room for ${room} more ${room === 1 ? "ticket" : "tickets"}` : "No room for a new ticket"}</h2>
-        {capFull ? <p className="lead-s">The ticket cap is full, so new launches are refused.</p> : execFull ? <p className="lead-s">Every execution slot is in use.</p> : null}
+        <h2 className="lead-h">{room ? `You can launch ${room} more ${room === 1 ? "issue" : "issues"}` : "No room for a new issue"}</h2>
+        {capFull ? <p className="lead-s">The ticket cap is full, so new launches are refused.</p> : execFull ? <p className="lead-s">Every slot is in use, so the flow starts nothing by itself.</p> : null}
         {cap ? <p className="lead-s">{flowLine(cap, fv.launch)}</p> : null}
         {fv && (failed || fv.stale === true) ? (
           <p className="cap-note" data-part="flow-stale">
@@ -180,7 +180,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
       <section className="cap-use" aria-label="Who is using the slots">
         <p className="cap-line">
           <span className="num">
-            {s.active.used} of {s.active.cap} slots in use
+            {`${s.open.used} ${s.open.used === 1 ? "issue uses" : "issues use"} ${s.active.used} of ${s.active.cap} slots`}
           </span>
           <b className="num">{execFull ? "Full" : `${s.active.free} free`}</b>
         </p>
@@ -196,7 +196,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
       </section>
 
       <div className="cap-limits">
-        <Limit term="Tickets" {...s.open} />
+        <Limit term="Open issues" {...s.open} />
         {cap ? <Limit term="Flow" {...cap.flow} tag={FLOW_TAG[fv.launch ?? "ask"]} /> : null}
       </div>
 
@@ -278,8 +278,6 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
   const btn = useRef<HTMLButtonElement>(null);
   const id = useId();
   const said = useId();
-  const execFull = s.full.includes("execution");
-  const capFull = s.full.includes("ticket");
 
   const close = useCallback((focus: boolean) => {
     setOpen(false);
@@ -331,17 +329,16 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
       >
         <span className="dot" data-tone={s.full.length ? "warn" : "info"} data-idle={s.running ? undefined : ""} aria-hidden="true" />
         <span className="num">
-          <span className="sr">Capacity:</span> {s.active.used}/{s.active.cap} <span className="t-long">execution</span> slots
-          {execFull ? " full" : ""}{" "}
+          <span className="sr">Capacity:</span>{" "}
           <span className="t-running">
-            · <b className="t-run">{s.running}</b> {s.running === 1 ? "worker" : "workers"} <span className="t-verb">running</span>
+            <b className="t-run">{s.running || "No"}</b> {s.running === 1 ? "worker" : "workers"}{" "}
+            <span className="t-verb">running</span>
+            {" ·"}
+          </span>{" "}
+          {s.open.used} {s.open.used === 1 ? "issue" : "issues"} <span className="t-verb">in progress</span>{" "}
+          <span className={s.full.length ? "t-room t-full" : "t-room"}>
+            {s.full.includes("ticket") ? "· cap full" : s.full.length ? "· slots full" : `· room for ${s.open.free}`}
           </span>
-          {capFull ? (
-            <>
-              {" "}
-              <span className="t-full">· <span className="t-long">ticket</span> cap full</span>
-            </>
-          ) : null}
         </span>
         <Icon name="chevron" small />
       </button>
@@ -382,7 +379,7 @@ function NeedsJump({ onNeedsJump }: { onNeedsJump: () => void }) {
   );
 }
 
-const FOLDS = ["words", "route", "wait", "facts", "full"] as const;
+const FOLDS = ["words", "route", "wait", "facts", "room"] as const;
 
 function useFold(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
