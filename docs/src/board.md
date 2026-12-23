@@ -3049,6 +3049,11 @@ so you don't apply someone else's changes by mistake.
 
 ## Updates
 
+Open [Settings → Components & updates](components.md) to see the installed
+and running versions, review a specific Inspan release, schedule or cancel
+its restart, and manage optional Drawbar updates. The header follows the
+latest Inspan release as described below.
+
 To see which version of Inspan is running, hold the pointer over the Inspan
 logo or name at the top left for two seconds, or click or tap it. From the
 keyboard, move focus to the logo and press Enter or Space. The version comes
@@ -3210,9 +3215,11 @@ the same update as **Update now** and restarts. It never installs an older
 release.
 
 An automatic update installs a release only after `gh attestation verify`
-confirms that `OttoOps/inspan` built it. **Update now** and `inspan update` skip
-that check when `gh` can't run it, and an automatic update never does. It needs
-`gh` 2.49 or later with its own login, from `gh auth login` or a
+confirms the release tag and the `OttoOps/inspan` release workflow. The
+same requirement applies to an update selected in Components & updates and
+to any update that prepares an active Local model. Other manual updates can
+skip the check when `gh` cannot run it. Strict checks need a version of `gh`
+supporting `--source-ref` and `--signer-workflow`, with `gh auth login` or a
 [GitHub App](github-app.md) that can reach `OttoOps/inspan`. On Linux and
 macOS, a `GH_TOKEN` or `GITHUB_TOKEN` in the service's environment doesn't
 count, because an automatic update runs without them. On Windows the update
@@ -6993,6 +7000,11 @@ return the updated workflow view.
 | `POST /api/settings/unridden/test` | Loopback or the Tailscale owner: ask the running worker a fixed made-up question set |
 | `GET /api/update/restart` | What a restart would do to the tool calls in flight now: `{calls, drainSecs}`. `calls` is how many are running, and `drainSecs` is how many seconds a restart gives them to finish, or `null` where it interrupts them. `/api/state` carries the same object as `service.restart`, as of its last push |
 | `POST /api/update/check` | Loopback or the Tailscale owner with a CSRF header. Returns 202 `{}` and queues a release check when enabled. Concurrent requests can share a check. A changed offer arrives through the board event stream. This never installs an update. |
+| `GET /api/settings/components` | Read the host, user, release results, installed and running versions, required worker, Drawbar routes and available actions. |
+| `POST /api/settings/components/check` | Refresh each project's release result when checks are enabled. |
+| `POST /api/settings/components/inspan` | Start the reviewed release with `{version, windowStart?}`. An optional timestamp with a zone selects a one-hour restart window in the next 24 hours. |
+| `POST /api/settings/components/inspan/cancel` | Cancel the selected update with its progress `{id}` before the switch. A different or committed selection returns 409. |
+| `POST /api/settings/components/drawbar` | Send `operation` and its argument. Use `preview` with `version`, `apply` or `cancel` with the review `id`, or `automatic` with `enabled`. Applying a review and granting automatic updates require host approval. |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
 | `POST /api/update/offer/dismiss` | Loopback or the Tailscale owner with a CSRF header: stop offering automatic updates on this board, for every browser. Returns 200 `{}`, also when the offer was already answered, and 500 `{error}` when the answer could not be stored, which leaves the offer up. It changes no setting. See [The one-time offer](#the-one-time-offer) |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards, report}`, or 404 when no launch with that label and `launchId` is waiting. `report` is the id of the New issues report the drop put back, such as `n3`, or `null` when it put none back (see [Where each entry belongs](#where-each-entry-belongs)). `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |

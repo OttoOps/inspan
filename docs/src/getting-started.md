@@ -247,6 +247,10 @@ starts.
 
 ## Update
 
+Use [Settings → Components & updates](components.md) to choose an exact
+release and a restart window. Inspan also shows the matching Sidepull
+worker and can manage Drawbar with separate host approval.
+
 ```bash
 inspan update          # install the latest release and restart the service on it
 inspan update --check  # only say whether a newer release is out
@@ -256,6 +260,9 @@ inspan update --check  # only say whether a newer release is out
 machine's archive, and checks it against the release's `SHA256SUMS` and, with
 `gh` signed in, its build provenance, as the installers do. It replaces the
 binary in place and keeps the old one next to it as `inspan.old`.
+With an active Local model, verifying the release tag and workflow is
+required. The target Inspan prepares its matching worker first. An
+unsupported model or worker stops the update before the switch.
 
 When the service is running, `inspan update` restarts it: on Linux with
 `systemctl --user restart`, on macOS with `launchctl kickstart -k`, and on
@@ -270,7 +277,9 @@ restart ends runs in flight. The board reconnects by itself. The update then
 waits for `/healthz` to report the new version.
 If the service stops or does not report it within 45 seconds, `inspan update`
 puts the old binary back, restarts the service on it, and exits non-zero. Once
-the new version serves, it deletes `inspan.old`.
+the new version serves and any required Local decision succeeds, it deletes
+`inspan.old`. If Local was stopped, the updater keeps the fallback until
+the next requested start passes that check.
 
 When Inspan installed the workflow skills, `inspan update` runs the new
 binary's `inspan skills update` after it installs the binary and before it
@@ -339,8 +348,8 @@ also requests a fresh check. See [The board](board.md#updates).
 
 The relay sees the service's public IP address. The service sends no board
 data or credentials. Set `updatePush` to `false` to skip the relay and check
-GitHub hourly. The service also checks hourly while disconnected or when
-you use a different release source.
+GitHub periodically. It checks about every 55 minutes even when connected.
+Sidepull and Drawbar have their own periodic release checks.
 
 `inspan --version`, `inspan --help` and a bare `inspan` show a notice on
 stderr when it is a terminal and a newer release is available. The CLI
@@ -354,7 +363,8 @@ turn on **Install new releases automatically** in the board's Runtime
 settings. A board that can update itself also
 [offers this once](board.md#the-one-time-offer). The service then runs the same update by itself once no tool calls
 are running, and restarts. It needs an install that `inspan update` can
-restart, and `gh` 2.49 or later, signed in with `gh auth login` or through the
+restart, and `gh` with support for `attestation verify --source-ref` and
+`--signer-workflow`, signed in with `gh auth login` or through the
 [GitHub App](github-app.md), so it can check each release's build provenance.
 Without them the board only shows the offer.
 Going back with `--version` keeps the release you left from installing itself
