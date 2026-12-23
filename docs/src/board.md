@@ -405,10 +405,12 @@ the same things.
   window also moves answers after the first behind `+N` before a card
   grows past the most height Needs you can take; a maximized Needs you shows
   them all. A card too narrow to fit **Preview run**, the age and More beside a
-  short answer moves **Preview run** into the More menu. Under the ask, every card shows a
-  **Full message** button with a document icon, labelled like its neighbors
-  once text labels are on, that opens [the full message](#the-full-message). A card
-  whose thread T3 can link adds an arrow out of a box beside it, **Open the thread**, or
+  short answer moves **Preview run** into the More menu.
+  [One-time exceptions](#one-time-exceptions) have a **Review exception** button.
+  On other cards, the document icon under the ask opens
+  [the full message](#the-full-message). Its label is **Full message** or,
+  on compact phone cards, **Read**. A card whose thread T3 can link adds
+  an arrow out of a box, **Open the thread**, or
   **Open widgets#12 PR 2/4** when the card names its worker, which opens that thread in
   one click, where the More menu's item would
   ([thread links](#using-the-board-from-a-phone-or-laptop)), and in a new tab with a
@@ -1983,8 +1985,9 @@ Needs you and keep Initiatives, the button appears above the panes.
 - **Work due** shows the total, such as "3 due · 1 reply pending",
   counting the asks the filter hides. On larger screens the highest-priority
   ask opens in full below the line. It shows the target, age, answers and
-  what each answer does, its menu with Full message and Inspect, and Undo. A
-  reply waiting to send keeps its card and Undo in place while it counts
+  what each answer does. The [context menu](#context-menus) offers **Inspect**
+  and either **Full message** or **Review exception**, depending on the card.
+  A reply waiting to send keeps its card and Undo in place while it counts
   down, and the next ask is listed in full beside or below it; in a short
   window that can be below the area until the reply has gone. Then, once the
   pane is not in use, the next ask moves to the top. **Show all** lists every ask, and a card
