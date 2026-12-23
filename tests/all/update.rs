@@ -1182,23 +1182,40 @@ case "$1" in"#
     const BEFORE_PAIRS: &str =
         "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'inspan 0.0.1' ;;\n  skills) ;;\n  *) exit 2 ;;\nesac\n";
 
+    const OLD_RUNTIME: &str = "0123456789abcdef01234567";
+    const NEW_RUNTIME: &str = "76543210fedcba9876543210";
+
+    fn runtime_ids(env: &Env) -> Vec<String> {
+        let runtimes = std::fs::read_dir(env.state().join("unridden/runtime")).unwrap();
+        let mut ids: Vec<String> = runtimes
+            .map(|e| e.unwrap().file_name().to_string_lossy().rsplit_once('-').unwrap().1.to_string())
+            .collect();
+        ids.sort();
+        ids
+    }
+
     async fn go_back_with_local(pending: Option<&str>) -> (Output, Env) {
         let (env, _releases) = publishing("0.0.1", BEFORE_PAIRS).await;
         write_gh(&env, "exit 0");
         let root = env.state().join("unridden");
         std::fs::create_dir_all(&root).unwrap();
-        let record = serde_json::json!({ "runtime": null, "models": {}, "active": "small" });
+        let runtime = |id: &str| {
+            let dir = format!("0.0.1-cpu-{id}");
+            std::fs::create_dir_all(root.join("runtime").join(&dir)).unwrap();
+            serde_json::json!({
+                "version": "0.0.1", "commit": "next", "flavor": "cpu", "dir": dir, "server": "linked", "source": "",
+                "uv": "", "worker": "f".repeat(64),
+            })
+        };
+        let new = runtime(NEW_RUNTIME);
+        let original = serde_json::json!({ "runtime": runtime(OLD_RUNTIME), "models": {}, "active": "small" });
+        let record = serde_json::json!({ "runtime": new, "models": {}, "active": "small" });
         std::fs::write(root.join("install.json"), record.to_string()).unwrap();
         if let Some(phase) = pending {
             let pair = serde_json::json!({
                 "id": "earlier", "binary": "b", "target": env!("CARGO_PKG_VERSION"), "previous": "0.0.0",
-                "previousHash": "p", "original": record, "settings": "s", "healthTimeoutSecs": 1, "active": false,
-                "phase": phase,
-                "replacement": {
-                    "version": "0.0.1", "commit": "next", "flavor": "cpu",
-                    "dir": "0.0.1-cpu-0123456789abcdef01234567", "server": "linked", "source": "", "uv": "",
-                    "worker": "f".repeat(64),
-                },
+                "previousHash": "p", "original": original, "settings": "s", "healthTimeoutSecs": 1, "active": false,
+                "phase": phase, "replacement": new,
             });
             std::fs::write(root.join("paired-update.json"), pair.to_string()).unwrap();
         }
@@ -1216,6 +1233,7 @@ case "$1" in"#
             assert!(t.contains("choose Repair runtime in Settings"), "{t}");
             assert_eq!(std::fs::read_to_string(&env.bin).unwrap(), BEFORE_PAIRS);
             assert!(!env.state().join("unridden/paired-update.json").exists());
+            assert_eq!(runtime_ids(&env), [NEW_RUNTIME]);
         }
     }
 
@@ -1226,6 +1244,7 @@ case "$1" in"#
         assert!(!out.status.success(), "{t}");
         assert!(t.contains("complete its pending health check"), "{t}");
         assert!(env.state().join("unridden/paired-update.json").exists());
+        assert_eq!(runtime_ids(&env), [OLD_RUNTIME, NEW_RUNTIME]);
         assert_ne!(std::fs::read(&env.bin).unwrap(), BEFORE_PAIRS.as_bytes());
     }
 

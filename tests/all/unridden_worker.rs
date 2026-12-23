@@ -2210,6 +2210,10 @@ fn pair(f: &Fixture) -> Value {
     serde_json::from_slice(&std::fs::read(f.root().join("paired-update.json")).unwrap()).unwrap()
 }
 
+fn recorded(f: &Fixture) -> Value {
+    serde_json::from_slice(&std::fs::read(f.root().join("install.json")).unwrap()).unwrap()
+}
+
 fn edit_pair(f: &Fixture, fields: Value) -> Value {
     let mut pair = pair(f);
     pair.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
@@ -2498,7 +2502,211 @@ async fn another_release_drops_an_update_it_cannot_finish() {
     updating.unlock().unwrap();
     next.resume_pair().await.unwrap();
     assert!(!l.f.root().join("paired-update.json").exists());
+    assert_eq!(l.f.runtimes().len(), 2);
+    serve_updates(&l.f);
+    let old = l.f.manager.installed().unwrap();
+    until_runtimes(&l.f, &[&runtime_of(&recorded(&l.f)["runtime"])]).await;
+    assert_eq!(l.f.manager.installed().unwrap(), old);
     assert!(l.f.manager.remove_model("small").await.is_ok());
+}
+
+fn runtime_of(record: &Value) -> String {
+    record["dir"].as_str().unwrap().to_string()
+}
+
+fn old_and_new(f: &Fixture) -> (String, String) {
+    let pair = pair(f);
+    (runtime_of(&pair["original"]["runtime"]), runtime_of(&pair["replacement"]))
+}
+
+async fn until_runtimes(f: &Fixture, left: &[&String]) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while f.runtimes().iter().collect::<Vec<_>>() != left {
+        assert!(Instant::now() < deadline, "expected {left:?}, got {:?}", f.runtimes());
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+fn hold_worker_lock(f: &Fixture) -> std::fs::File {
+    let path = f.root().join(".worker.inspan-lock");
+    let lease = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path).unwrap();
+    lease.lock().unwrap();
+    lease
+}
+
+fn lock_updates(f: &Fixture) -> std::fs::File {
+    let updating = std::fs::File::create(f.h.dir.path().join("update.lock")).unwrap();
+    updating.lock().unwrap();
+    updating
+}
+
+fn serve_updates(f: &Fixture) -> PathBuf {
+    let exe = f.h.dir.path().join("inspan");
+    std::fs::write(&exe, "previous").unwrap();
+    f.h.app.wf.set_updater(inspan::board_update::Updater::new(
+        f.h.dir.path().to_path_buf(),
+        9,
+        exe.clone(),
+        Arc::new(crate::board_update::FakeLauncher::default()),
+    ));
+    exe
+}
+
+#[tokio::test]
+async fn a_healthy_update_deletes_the_old_runtime_and_a_pending_one_keeps_both() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    l.f.manager.stop_worker().await;
+    let next = paired_target(&l, false, false).await;
+    edit_pair(&l.f, json!({ "previous": "0.0.1", "previousHash": "gone" }));
+    let (_, new) = old_and_new(&l.f);
+    let both = l.f.runtimes();
+    assert_eq!(both.len(), 2);
+    l.f.manager.stop_worker().await;
+    assert_eq!(l.f.runtimes(), both, "a prepared update keeps both");
+    next.resume_pair().await.unwrap();
+    next.stop_worker().await;
+    assert_eq!(l.f.runtimes(), both, "a deferred check keeps both");
+
+    staged_control(&l.f, json!({ "delayMs": 1500 }));
+    let cfg = l.f.h.app.wf.unridden_run_config();
+    next.start_worker(&cfg).await;
+    until_probed(&l.f).await;
+    assert_eq!(pair(&l.f)["phase"], "testing");
+    assert_eq!(l.f.runtimes(), both, "a running check keeps both");
+    until_runtimes(&l.f, &[&new]).await;
+    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(next.worker().pid.is_some_and(alive));
+    assert!(next.test_worker(&cfg).await.ok);
+    next.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_healthy_update_keeps_the_old_runtime_until_its_updater_ends() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, true, false).await;
+    edit_pair(&l.f, json!({ "previous": "0.0.1", "previousHash": "gone" }));
+    let both = l.f.runtimes();
+    l.f.manager.stop_worker().await;
+    let _updating = lock_updates(&l.f);
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "healthy").await;
+    next.shutdown_worker().await;
+    assert_eq!(l.f.runtimes(), both, "the updater can still roll back");
+}
+
+#[tokio::test]
+async fn a_rolled_back_update_deletes_the_new_runtime() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let next = paired_target(&l, true, true).await;
+    let (old, _) = old_and_new(&l.f);
+    l.f.manager.stop_worker().await;
+    next.resume_pair().await.unwrap();
+    pair_phase(&l.f, "failed").await;
+    until_runtimes(&l.f, &[&old]).await;
+    ready(&l).await;
+    assert!(l.f.manager.test_worker(&l.f.h.app.wf.unridden_run_config()).await.ok);
+    l.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_service_that_starts_after_a_rollback_deletes_the_new_runtime() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    paired_target(&l, false, false).await;
+    let (old, _) = old_and_new(&l.f);
+    let here = env!("CARGO_PKG_VERSION");
+    edit_pair(&l.f, json!({ "previous": here, "target": "999.0.0", "phase": "testing" }));
+    l.f.manager.resume_pair().await.unwrap();
+    assert!(!l.f.root().join("paired-update.json").exists());
+    serve_updates(&l.f);
+    until_runtimes(&l.f, &[&old]).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_update_deletes_the_new_runtime_while_local_runs() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let worker = ready(&l).await;
+    paired_target(&l, true, false).await;
+    let (old, _) = old_and_new(&l.f);
+    let both = l.f.runtimes();
+    let updating = lock_updates(&l.f);
+    let exe = serve_updates(&l.f);
+    let hash: String = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(exe).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    edit_pair(&l.f, json!({ "previous": env!("CARGO_PKG_VERSION"), "target": "999.0.0", "previousHash": hash }));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(l.f.runtimes(), both, "a running update keeps both");
+    updating.unlock().unwrap();
+    until_runtimes(&l.f, &[&old]).await;
+    assert_eq!(l.f.manager.worker().pid, worker.pid);
+    assert!(l.f.manager.test_worker(&l.f.h.app.wf.unridden_run_config()).await.ok);
+    l.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_failed_preparation_deletes_the_runtime_it_built() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let worker = ready(&l).await;
+    let before = l.f.runtimes();
+    let fetched = l.f.downloads();
+    l.f.release.mode("/worker-cpu.tar.gz", crate::unridden::Mode::Slow(1500));
+    let next = paired_host(&l.f);
+    let preparing = tokio::spawn(async move { next.prepare_pair(true, None, None).await });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !l.f.fetched()[fetched..].iter().any(|path| path == "/worker-cpu.tar.gz") {
+        assert!(Instant::now() < deadline, "the update never fetched its worker");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let record = l.f.root().join("install.json");
+    let mut changed = recorded(&l.f);
+    changed["active"] = Value::Null;
+    std::fs::write(&record, changed.to_string()).unwrap();
+    let failed = preparing.await.unwrap().unwrap_err();
+    assert!(failed.to_string().contains("Local changed while preparing"), "{failed:#}");
+    assert!(!l.f.root().join("paired-update.json").exists());
+    assert_eq!(l.f.runtimes(), before);
+    assert!(worker.pid.is_some_and(alive));
+    l.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn a_runtime_another_services_worker_may_use_stays_until_that_worker_stops() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    paired_target(&l, false, false).await;
+    let (old, _) = old_and_new(&l.f);
+    let both = l.f.runtimes();
+    std::fs::remove_file(l.f.root().join("paired-update.json")).unwrap();
+    let lease = hold_worker_lock(&l.f);
+    l.f.manager.stop_worker().await;
+    assert_eq!(l.f.runtimes(), both);
+    lease.unlock().unwrap();
+    l.f.manager.stop_worker().await;
+    assert_eq!(l.f.runtimes(), [old]);
+}
+
+#[tokio::test]
+async fn a_runtime_this_services_worker_runs_on_stays_until_it_stops() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let worker = ready(&l).await;
+    paired_target(&l, true, false).await;
+    let (old, new) = old_and_new(&l.f);
+    let record = l.f.root().join("install.json");
+    let mut updated = recorded(&l.f);
+    updated["runtime"] = pair(&l.f)["replacement"].clone();
+    std::fs::write(&record, updated.to_string()).unwrap();
+    std::fs::remove_file(l.f.root().join("paired-update.json")).unwrap();
+    let killed = "0.1.0-cpu-0123456789abcdef01234567".to_string();
+    std::fs::create_dir(l.f.root().join("runtime").join(&killed)).unwrap();
+
+    serve_updates(&l.f);
+    let mut kept = [&old, &new];
+    kept.sort();
+    until_runtimes(&l.f, &kept).await;
+    assert_eq!(l.f.manager.worker().pid, worker.pid);
+    assert!(worker.pid.is_some_and(alive));
+    l.f.manager.stop_worker().await;
+    assert_eq!(l.f.runtimes(), [new]);
 }
 
 #[tokio::test]

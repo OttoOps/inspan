@@ -682,10 +682,13 @@ impl Runtime {
             .and_then(|p| p.lease.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f.try_clone().ok()))
     }
 
+    pub(crate) fn runs_in(&self, path: &Path) -> bool {
+        self.snapshot().1.is_some_and(|p| p.runtime == path)
+    }
+
     /// Stops the worker when it runs on the runtime at `path`. The caller holds [`Runtime::hold`].
     pub(crate) async fn stop_runtime(&self, path: &Path) {
-        let (_, current) = self.snapshot();
-        if current.is_some_and(|p| p.runtime == path) {
+        if self.runs_in(path) {
             self.stop_current(Phase::Idle).await;
         }
     }
@@ -876,8 +879,10 @@ impl Manager {
     async fn stop_as(self: &Arc<Self>, after: Phase) {
         let m = self.clone();
         detach(async move {
-            let _ops = m.runtime().ops.lock().await;
+            let ops = m.runtime().ops.lock().await;
             m.runtime().stop_current(after).await;
+            drop(ops);
+            m.clear_unused_runtimes().await;
         })
         .await;
     }

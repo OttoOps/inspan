@@ -71,6 +71,10 @@ the runtime there if Local doesn't start.
   the new worker. Keep `inspan.old` until that succeeds. Finish the check
   before changing models or installing another Inspan release. Removing
   all Local files explicitly discards the pending worker check.
+- **The update has ended.** Both runtimes stay on disk until the check is
+  decided. After a successful, cancelled or failed update, Inspan deletes the
+  one it no longer uses. A runtime that a running worker may use stays until
+  Inspan next stops its worker or starts.
 - **Local already needs repair.** An older installer or a manually replaced
   host may have left an incompatible runtime, or the worker's files changed
   and failed the check at its last start. Open **Decisions & provider**
