@@ -40,11 +40,11 @@ summary, what waits, where the next ticket launch goes, as
 Above 1180 px, a status item that would make the line taller, as when a live
 update adds one, makes the status items give up detail instead, so the panes
 below stay where the pointer left them. In order: the capacity summary
-shortens to "3/4 slots · 2 workers", Launch routing shows only its dot, what
-waits leaves the line, the connection's details leave the line, and "ticket
-cap full" leaves the capacity summary. The capacity details still count what
-waits and say when the ticket cap is full, the capacity dot keeps its warning
-ring, and the connection's tooltip still holds its details. The board takes
+shortens to "2 workers · 3 of 4 issues", Launch routing shows only its dot,
+what waits leaves the line, the connection's details leave the line, and "cap
+full" leaves the capacity summary. The capacity details still count what waits
+and say when the cap is full, the capacity dot keeps its warning ring, and the
+connection's tooltip still holds its details. The board takes
 the fewest of these steps that make the line as short as it can be. When
 every step together still leaves the line taller, the board takes all of them
 and keeps the filter bar on one row by shortening the labels of the picked
@@ -63,20 +63,25 @@ counts and the section counts dim so stale numbers do not read as live. The
 board reconnects with growing waits, and at once when the browser comes back
 online or the tab becomes visible again.
 
-The capacity summary reads like "3/4 slots · 2 workers running", and a screen
-reader hears "3/4 execution slots" above 640 px. On a phone the line keeps
-"3/4 slots", and the bar at the bottom of the screen counts the workers
-running.
+The capacity summary reads like "2 workers running · 3 issues in progress ·
+room for 1". On a phone the line starts at the issues, and the bar at the bottom
+of the screen counts the workers running.
 
-- **execution slots** is the [execution slots](config.md#execution-slots)
-  in use out of `maxActiveWork`. A ticket takes one per unpaused worker,
-  launching workers included, and at least one. A launch still waiting to
-  join takes one, and a paused ticket, an [idle](config.md#idle-tickets) one
-  or an epic watcher takes none.
 - **workers running** counts the running workers under open tickets.
+- **issues in progress** is the tickets open on the board, the number the
+  Issues in progress pane shows. Launches still waiting to join count, and epic
+  watchers do not.
+- **room for** is how many more issues you can launch before the board reaches
+  the [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`.
 
-Click or tap the summary, or press Enter or Space on it, for its details.
-With the flow queue on, they open with a **Flow queue** section built from
+Click or tap the summary, or press Enter or Space on it, for its details. They
+open with how many more issues you can launch, such as "You can launch 7 more
+issues", then who uses the [execution slots](config.md#execution-slots): a
+ticket takes one per unpaused worker, launching workers included, and at least
+one, so 23 issues can use 24 slots. A paused ticket, an
+[idle](config.md#idle-tickets) one or an epic watcher takes none.
+
+**Every count, explained** holds the rest. With the flow queue on, they open with a **Flow queue** section built from
 the `capacity` in `GET /api/flow`, each number with a line under it that
 says what it counts, so nothing needs a hover:
 
@@ -113,15 +118,12 @@ a line saying what counts against them:
 - a link to Queue, which moves focus into the Queue view.
 
 Escape, a click elsewhere, moving focus out or opening Launch routing closes
-them. Above 640 px, the button's name is its full text, words a crowded line
-folds away included; at 640 px and below it leaves out "execution", as in "4/4
-slots full · 13 workers running". Its description spells the counts out in
-words.
+them. The button's name is its full text, words a crowded line or a phone
+leaves out included. Its description spells the counts out in words.
 
 Both counts come from `capacity` in `/api/state`. Full limits show while
-the details are closed. A full execution budget reads "4/4 slots full", a full
-ticket cap adds "ticket cap full" unless a crowded line folds it away, and the
-dot turns to a warning ring, which stays as a grey ring while offline. With
+the details are closed. A full ticket cap turns the room into "cap full", full
+execution slots turn it into "slots full", and the dot turns to a warning ring, which stays as a grey ring while offline. With
 flow launching on, the flow then holds its next pick, and at the ticket cap new
 launches are refused too.
 
@@ -167,7 +169,7 @@ Initiative, State and Repo buttons, and the Active, Merged and All buttons.
 In a narrow pane they stay in a line above the list. While Issues in progress
 or PRs in progress holds its layout, its filters stay where they are unless
 you resize the pane. An idle pane checks the space again when its summary
-changes, so clearing a merge gate can put the filters back in the title bar.
+changes, so answering a decision can put the filters back in the title bar.
 As asks arrive and resolve, Needs you grows or shrinks to match, but not
 while the pointer or focus is in a pane below it, on a border between panes,
 or in a menu or dialog, so nothing moves under you. It fits once you move
@@ -197,28 +199,32 @@ Each Dispatch pane has Collapse and Maximize buttons in its header, in both
 layouts. A folded pane shrinks to its header, which keeps its title and live
 count, and its neighbors take the room. In Stacked Dispatch, folding
 Issues in progress and PRs in progress gives their room to Initiatives and
-leaves Needs you as it was. The header gives each count once:
-its words add only what the count does not say, such as `2 need you`,
-`1 failed` or `2 merge gates`, and a pane with nothing to flag shows its
-count alone. Only the Needs you count fills amber, because it counts
-decisions. Initiatives, Issues in progress and PRs in progress keep a
-neutral count and flag a decision with the diamond and words beside it in
-the pane header,
-while red still marks a blocker: an initiative with an open blocker, error or
-escalation card turns the Initiatives count red, and a failed or blocked
-ticket with no card in Needs you turns the Issues in progress count red. A failed worker or a blocked
-dependency also turns the Initiatives count red, in every preset and in the
-phone's list of sections. PRs in progress
-counts stay neutral, since a failing PR shows on its row. The phone's list of
-sections and the Workspace sidebar count the same way. The phone's Initiatives entry
-counts the blocked initiatives with active work, as Glance does. Its list
+leaves Needs you as it was.
+
+The header counts the rows the pane lists, then one tally per state that needs
+a look, each with its own mark, color and words: red `1 blocked`, `1 failing`
+or `1 in conflict`, amber `4 need you` and violet `2 stalled`. Each tally
+equals the number of rows in the pane that carry that mark, and a row counts in
+one tally only. A state with no rows has no tally, so a pane with nothing to
+flag shows its count alone. `need you` means the same everywhere: an open
+decision of yours. Needs you splits its own count into blockers and decisions
+when it holds both. PRs in progress counts pull requests only. The workers
+still building one show on their own rows, and in the header of a folded pane as
+`2 workers building`. Its Active,
+Merged and All buttons give the count of the other lists, and no number where
+it would repeat the one shown. As a pane gets
+narrower, its tallies drop their words from the last one back and keep the mark
+and number. The phone's list of sections and the
+Workspace sidebar count the same way. The phone's Initiatives list
 folds the ones with no active work into one line, such as
 `15 with no active work · 4 blocked`. In Dispatch, Initiatives lists the
 blocked ones first, since the cards in Needs you already name what waits on
 you. The phone's Issues section opens with up to two lines of **Moving** work.
 Tap one to go to its ticket. A folded pane's header also says what its hidden body would
-have shown, such as Initiatives' `1 to investigate`, even in a narrow
-column whose open header drops its words. A maximized pane keeps
+have shown and no tally counts, such as Initiatives' `1 to investigate`, even in a narrow
+column whose open header drops its words. When more initiatives sit below the
+edge of the pane, its header links to them, such as `2 more initiatives`, which
+opens the pane whole. A maximized pane keeps
 the same header. Expand opens it again. Collapse is
 off while the pane has no open neighbor to give its room to, and while you
 edit the layout. Maximize fills Dispatch with that pane, and Restore or `Esc`
@@ -242,7 +248,7 @@ describes. In the second, look at the top of
 Initiatives: Needs investigation lists the work that has stopped, each row
 with a mark, a word and how long, such as `Silent 90h` or `Worker failed`,
 and its count shows even when the pane is short. Capacity is the telemetry
-line's `11/24 slots · 4 workers running`, and healthy work sits
+line's `4 workers running · 11 issues in progress · room for 13`, and healthy work sits
 below, quiet. The
 [verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
 records these layouts at each reference size.
@@ -1016,12 +1022,12 @@ included, however many issues, initiatives or runs the board holds:
   focus to it, or to the summary once the card is gone, and when the filter
   hides the card it says so and moves focus to Clear filters.
 - **Waiting and open runs.** The issues waiting on other work, a button that
-  opens the Blocked by dependency column and moves focus to its heading, and
+  opens the column of that name and moves focus to its heading, and
   the open flow runs, a button that moves focus to Flow runs. While the filter
   is on, the waiting count reads visible/total, as the column does. A count
   with nothing to go to is plain text. On a wide screen, the waiting count
   stays out while the next issue is named only in its row and four or fewer
-  issues are ready, because the Blocked by dependency column then starts just
+  issues are ready, because the Waiting on other work column then starts just
   below.
 - **Dependencies** and **Routing,** which move focus to the Dependency graph
   and open Launch routing.
@@ -1096,7 +1102,7 @@ bottom:
   and flow issue in track lanes with the links between them, as
   [The Queue & Graph view](#the-queue--graph-view) describes.
 - **Flow queue,** when the config has a [`flow` block](config.md#flow): the
-  Ready, Blocked by dependency and Skipped issues side by side, Ready in the
+  Ready, Waiting on other work and Skipped issues side by side, Ready in the
   order the board launches it. [The flow queue](#the-up-next-panel) covers
   what each row shows. Without a `flow` block a one-line note in its place
   reads "Flow queue is off", names the Flow ticket limit under Settings → Flow queue as
@@ -1124,7 +1130,9 @@ has failed, no blocker is due, no open pull request has failing checks, a
 conflict or changes asked for, every status could be refreshed, and no ticket's
 latest update says something failed. It is left out while the board is offline or filtered, when it could
 not know. When nothing changed,
-the view says so. Below are the activity feed and the finished tickets:
+the view says so. What a lane counts that has no row of its own ends the hour's
+rows on one line, such as `3 more waiting` with a link to answer each, so the
+lanes and the rows add up. Below are the activity feed and the finished tickets:
 
 - **Activity.** Notes and events from tickets, the latest `board.feed` (50)
   of them, under the ticket and worker that sent them. Runs from the same
@@ -1672,7 +1680,8 @@ Glance on this phone until you select another section. A jump to a card
 leaves that preference alone.
 
 One bar stays at the bottom of the screen in every view. Its first row reads the
-whole board: decisions due, initiatives blocked or stalled, and workers running.
+whole board: the blockers and decisions that wait for you, initiatives blocked or
+stalled, and workers running.
 Below it are the four views, Search, Launch and **Menu**, which holds Ask,
 Settings and the running version. The Dispatch tab names the section you are in.
 Tap it again to choose another: Glance, Needs you, Initiatives, Issues or PRs,
@@ -4550,8 +4559,7 @@ A group of more than 11 shows its first 10 behind a "Show N earlier" button,
 except Needs a second look, which always shows every report. A closed report
 carries a neutral mark, since inspan does not know who closed the issue or
 whether it was fixed. A failed GitHub check moves no report: its row says when
-GitHub was last read, and the heading counts such reports as "not rechecked on
-GitHub". A row's title opens the report in [the inspector](#the-inspector).
+GitHub was last read, and the heading counts such reports as "unverified". A row's title opens the report in [the inspector](#the-inspector).
 The list holds still under the pointer or focus as the other views do: a report
 that arrives meanwhile waits behind "Show N new", and a route that no longer
 goes where it says turns off. Each row has the same menu as in the other
@@ -4791,10 +4799,10 @@ what [`wf.flow()`](globals.md#wfflow) returns. Reading the panel never records
 a skip, raises a card or launches anything.
 
 - The heading counts the ready issues and shows the flow slots free now,
-  such as "1 of 3 free". A closed line above the list gives each limit as
-  used/limit, such as "Flow 2/3 · Tickets 4/30 · Exec 6/40", or reads "Limits
-  from the last read" while the newest read is stale or failed. Open it for the
-  slots in words, "1 of 3 flow slots free · launch: ask", the open tickets,
+  such as "1 of 3 free". A closed line above the list, **Tickets and limits**,
+  reads "Limits from the last read" while the newest read is stale or failed.
+  Open it for the slots in words, "1 of 3 flow slots free · launch: ask", each
+  limit as used/limit, such as "Flow 2/3 · Tickets 4/30 · Slots 6/40", the open tickets,
   which limit holds the queue when it is not the flow limit itself (the ticket
   cap or execution slots, when they leave less than the flow limit would), what
   the launch mode does with a free slot, and the scope of the rows. The open
@@ -4818,7 +4826,7 @@ a skip, raises a card or launches anything.
   next is tinted and tagged: **Offered next** or **Starts next** in green
   when a slot is free for it, **Offered** in amber when its launch card waits
   on you, and **Up next** while it waits for a slot.
-- **Blocked by dependency** lists the opted-in issues that still wait on
+- **Waiting on other work** lists the opted-in issues that still wait on
   something. Each issue the top bottleneck holds is marked in red. Each row
   names its open blockers from GitHub links or parsed issue bodies, with the
   live state of a blocker that holds a flow slot now, adds "and
@@ -4830,7 +4838,7 @@ a skip, raises a card or launches anything.
 - **Skipped** lists the issues the flow skipped ([skip memory](#the-flow)),
   each with the same details as a ready row.
 
-Blocked and Skipped start open, and their headings fold them. Each row is one
+Waiting on other work and Skipped start open, and their headings fold them. Each row is one
 stop for `j`, `k` and the arrow keys, keeps its focus when the queue reloads,
 and opens its issue in [the inspector](#the-inspector) on a click or Enter.
 
@@ -4959,7 +4967,7 @@ Each picked issue shows:
   short name stay apart;
 - its place: its position in Ready among the issues no flow run holds, or
   the flow run that holds it (a paused run holds it until the run resumes
-  or is cancelled), what holds it in Blocked by dependency
+  or is cancelled), what holds it in Waiting on other work
   (blockers, stacked pull requests, file conflicts or unresolved
   references), skipped, held, not in the queue, running, closed, outside
   the covered repositories, or missing from the last flow read;
@@ -5940,8 +5948,8 @@ The top level gains:
     blocker that holds nothing open downstream stays in Needs you alone.
     While the board is offline, times stop at its last read and the group
     says so. With nothing to investigate the group is gone. The group's
-    heading counts what it lists, and a folded pane's summary adds that
-    count.
+    heading counts what it lists, and a folded pane's summary adds the
+    ones that none of its tallies counts.
 - `topBottleneck`: the open issue that holds up the most open work. Only an
   issue that blocks at least one open issue is a candidate. An issue that
   touches active work ranks ahead of backlog: it holds at least one open issue,
