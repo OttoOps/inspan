@@ -7,6 +7,7 @@ use inspan::config::Config;
 use inspan::fake::jira_issue;
 use inspan::jira::{Bound, JiraRead, JiraRef, Reason, Verdict};
 use inspan::jira_search::{JiraSearch, MAX_CANDIDATES};
+use inspan::upstream::SIGN_IN_FORBIDS;
 use serde_json::{Value, json};
 
 const SITE: &str = "jira.acme.example/jira";
@@ -330,6 +331,7 @@ async fn a_refused_unavailable_or_unsupported_upstream_names_its_cause() {
             Reason::Missing,
             "cannot see it",
         ),
+        ("errors", said("*", SIGN_IN_FORBIDS), Reason::NoAccess, "the sign-in of upstream atlassian does not allow"),
         ("errors", said("*", "something broke near token-1234"), Reason::Unreachable, "answered with an error"),
         ("answers", said("*", "not JSON"), Reason::Unreachable, "a format the mcp-atlassian adapter does not know"),
         ("answers", said("*", "[]"), Reason::Unreachable, "a format the mcp-atlassian adapter does not know"),

@@ -6,7 +6,7 @@ use crate::jira::{Reason, answered_site, cloud_id, jira_key};
 use crate::jira_connector::{ATLASSIAN_GATEWAY, cloud_site};
 use crate::jira_html::{carries, html_text};
 use crate::jira_search::Backlinks;
-use crate::upstream::UpstreamError;
+use crate::upstream::{SIGN_IN_FORBIDS, UpstreamError};
 use crate::wf::Wf;
 
 const GET_ISSUE: &str = "jira_get_issue";
@@ -377,6 +377,10 @@ impl<'a> Bridge<'a> {
 
     fn refused(&self, tool: &str, key: &str, text: &str) -> Held {
         let (name, site) = (self.name, self.site);
+        if text.contains(SIGN_IN_FORBIDS) {
+            let detail = format!("the sign-in of upstream {name} does not allow {tool}, which reading {site} needs");
+            return Held::No(Reason::NoAccess, detail);
+        }
         if text.contains("JIRA_PROJECTS_FILTER") {
             return Held::No(
                 Reason::NoAccess,
