@@ -28,7 +28,6 @@ export function useIssueSwipe(enabled: boolean, canLaunch: boolean, flip: IssueS
     window.removeEventListener("blur", reset);
     d.row.removeEventListener("touchmove", blockFling);
     d.row.style.removeProperty("--swipe-x");
-    d.row.style.removeProperty("--swipe-fade");
     d.row.removeAttribute("data-ready");
     setPreview(null);
   }, [blockFling]);
@@ -59,15 +58,16 @@ export function useIssueSwipe(enabled: boolean, canLaunch: boolean, flip: IssueS
       setPreview(step);
     }
     const offset = Math.max(-LIMIT, Math.min(LIMIT, dx));
-    d.row.style.setProperty("--swipe-x", offset + "px");
-    d.row.style.setProperty("--swipe-fade", String(step === "dismiss" ? 1 - .72 * Math.abs(offset) / LIMIT : 1));
+    d.row.style.setProperty("--swipe-x", String(offset));
     d.row.toggleAttribute("data-ready", Math.abs(dx) >= SNAP);
   };
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     reset();
-    if (!enabled || !d.step || !d.swipe.commit(SNAP, e.timeStamp)) return;
+    if (!enabled || !d.step) return;
+    d.swipe.move(e.clientX, e.clientY, e.timeStamp);
+    if ((d.swipe.dx > 0) !== (d.step === "launch") || !d.swipe.commit(SNAP, e.timeStamp)) return;
     if (d.step === "launch" ? canLaunch : d.step === flip) commit(d.step);
   };
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
@@ -76,5 +76,5 @@ export function useIssueSwipe(enabled: boolean, canLaunch: boolean, flip: IssueS
     e.preventDefault();
     e.stopPropagation();
   };
-  return { preview, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: reset, onClickCapture } };
+  return { preview, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: reset, onLostPointerCapture: reset, onClickCapture } };
 }

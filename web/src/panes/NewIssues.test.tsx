@@ -1624,6 +1624,19 @@ describe("Triage pane", () => {
       expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
     });
 
+    it("disarms when the finger releases back inside the snap point after the last move event", async () => {
+      const { api } = await mount(issues(), async () => ({ ok: true }));
+      const target = document.querySelector<HTMLElement>(".ni-row[data-key]")!;
+      const touch = { pointerId: 1, isPrimary: true, pointerType: "touch", clientY: 100 };
+      fireEvent.pointerDown(target, { ...touch, clientX: 120 });
+      fireEvent.pointerMove(target, { ...touch, clientX: 233 });
+      expect(target).toHaveAttribute("data-ready");
+      fireEvent.pointerUp(target, { ...touch, clientX: 155 });
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(api.newIssue).not.toHaveBeenCalled();
+      expect(target).not.toHaveAttribute("aria-busy");
+    });
+
     it("launches on a swipe from inside the row, never on one that starts at the screen's edge", async () => {
       const { api } = await mount(issues(), async () => ({ ok: true }));
       const target = document.querySelector<HTMLElement>(".ni-row[data-key]")!;

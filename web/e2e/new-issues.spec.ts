@@ -489,6 +489,24 @@ test("a right swipe shows Launch and Undo still works after leaving Triage", asy
   expect(actions).toHaveLength(0);
 });
 
+test("a failed swipe announces the report and reason after leaving Triage", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page, () => ({ ok: false, error: "No worker available" }));
+  await openSwipeBoard(page);
+  const { y, touch } = await issueTouch(page, "n1");
+  await touch.down(94, y);
+  await touch.move(137, y);
+  await touch.move(217, y);
+  await touch.up();
+  await expect(page.locator(".swipe-undo")).toContainText("Launching widgets#21");
+  await page.locator("#vtab-queue").tap();
+  const dock = page.getByRole("region", { name: "Triage actions" });
+  await expect(dock.getByRole("alert")).toHaveText(/widgets#21.*No worker available/, { timeout: 10000 });
+  expect(actions.map(r => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n1/launch"]);
+  await dock.getByRole("button", { name: "Close swipe message" }).tap();
+  await expect(dock).toHaveCount(0);
+});
+
 test("a short hold, cancellation and a right swipe on a review-only report all leave it alone", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone rows");
   const actions = await serveActions(page);
@@ -568,6 +586,22 @@ test("two fingers page over Triage without acting on either row", async ({ page,
   await touch.up();
   await expect(page.locator("#vtab-queue")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".ni-row, .swipe-undo")).toHaveCount(0);
+  expect(actions).toHaveLength(0);
+});
+
+test("adding a second finger to an armed row cancels it without changing pages", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page);
+  await openSwipeBoard(page);
+  const { item, y, touch } = await issueTouch(page, "n2");
+  await touch.down(256, y);
+  await touch.move(155, y);
+  await expect(item).toHaveAttribute("data-ready");
+  await touch.down(155, y, { x: 155, y: y + 60 });
+  await expect(item).not.toHaveAttribute("data-swipe");
+  await touch.up();
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".swipe-undo")).toHaveCount(0);
   expect(actions).toHaveLength(0);
 });
 
