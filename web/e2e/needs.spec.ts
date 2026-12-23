@@ -1294,6 +1294,44 @@ test.describe("container reflow", () => {
     await check();
   });
 
+  test("keeps Up next in view when only Snoozed needs scrolling", async ({ page }) => {
+    await page.setViewportSize({ width: 1660, height: 700 });
+    await pinFonts(page);
+    const cards = gateCards(8);
+    const asleep = { ...cards[7]!, snoozedUntil: new Date(Date.now() + 3600_000).toISOString() };
+    await serveCards(page, [...cards.slice(0, 7), asleep]);
+    const needs = pane(page, "needs");
+    const next = needs.getByRole("group", { name: "Up next" });
+    const snoozed = needs.getByRole("button", { name: "Snoozed (1)" });
+    await expect(snoozed).toBeVisible();
+    await expect(snoozed).not.toBeInViewport({ ratio: 1 });
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await snoozed.click();
+    await expect(needs.getByRole("list", { name: "Snoozed" })).toBeVisible();
+    await snoozed.blur();
+    await page.mouse.move(0, 0);
+    await needs.locator(".pane-body").evaluate(el => { el.scrollTop = 0; });
+    await expect(next).toBeInViewport({ ratio: 1 });
+  });
+
+  test("uses spare space in a stretched card before hiding its answers", async ({ page }) => {
+    await page.setViewportSize({ width: 1660, height: 700 });
+    await pinFonts(page);
+    const [tall, short] = gateCards(2);
+    const answers = ["Deploy now", "Save draft", "Wait"];
+    const long = "Confirm the release and check the build and signature before proceeding with the next deployment step. ".repeat(4).trim();
+    await serveCards(page, [
+      { ...tall, text: "Which release target should we use?", options: [long] },
+      { ...short, text: "What should we do?", options: answers },
+    ]);
+    const tile = card(page, "c1");
+    await expect(tile).toBeVisible();
+    const body = pane(page, "needs").locator(".pane-body");
+    await expect.poll(() => body.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expect(tile.locator(".nc-plus")).toBeHidden();
+    await expectWhole(tile, answers);
+  });
+
   test("keeps Up next from covering the card tools in a shortened pane", async ({ page }) => {
     await page.setViewportSize({ width: 1660, height: 1100 });
     await serveCards(page, gateCards(6).map(c => ({ ...c, label: `${c.label}: Confirm the release` })));

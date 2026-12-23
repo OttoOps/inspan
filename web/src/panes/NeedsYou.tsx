@@ -457,15 +457,12 @@ function roomFor(act: HTMLElement): number {
   if (!body?.dataset.room || !content || !first || !item) return Number.POSITIVE_INFINITY;
   const s = getComputedStyle(body);
   const above = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
-  const peers = itemsOf(item.parentElement);
-  const thread = Math.max(0, ...peers.flatMap(peer => {
-    if (peer.offsetTop !== item.offsetTop) return [];
-    const asked = peer.querySelector<HTMLElement>(".nc-asked");
-    if (!asked) return [];
-    const before = asked.previousElementSibling;
-    return [asked.getBoundingClientRect().bottom - (before ? before.getBoundingClientRect().bottom : (asked.parentElement ?? asked).getBoundingClientRect().top)];
-  }));
-  const rest = item.getBoundingClientRect().height - act.getBoundingClientRect().height - thread;
+  const tools = item.querySelector(".nc-quick");
+  const slack = tools ? parseFloat(getComputedStyle(tools).marginTop) || 0 : 0;
+  const asked = item.querySelector(".nc-asked");
+  const before = asked?.previousElementSibling;
+  const thread = asked && before ? asked.getBoundingClientRect().bottom - before.getBoundingClientRect().bottom : 0;
+  const rest = item.getBoundingClientRect().height - act.getBoundingClientRect().height - slack - thread;
   return Number(body.dataset.room) - (parseFloat(s.paddingTop) || 0) - (parseFloat(s.paddingBottom) || 0) - above - rest - 1;
 }
 
