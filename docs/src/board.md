@@ -37,10 +37,10 @@ summary, what waits, where the next ticket launch goes, as
 [Launch routing](#launch-routing) describes, and the
 [filter bar](#filtering-the-page) with search. Below 1180 px the line wraps.
 
-Above 1180 px, a status item that would make the line taller, as when a
-live update adds one, makes the status items give up detail instead, so the
-panes below stay where the pointer left them. In order: the capacity summary
-shortens to "3/4 slots · 2 running", Launch routing shows only its dot, what
+Above 1180 px, a status item that would make the line taller, as when a live
+update adds one, makes the status items give up detail instead, so the panes
+below stay where the pointer left them. In order: the capacity summary
+shortens to "3/4 slots · 2 workers", Launch routing shows only its dot, what
 waits leaves the line, the connection's details leave the line, and "ticket
 cap full" leaves the capacity summary. The capacity details still count what
 waits and say when the ticket cap is full, the capacity dot keeps its warning
@@ -63,8 +63,10 @@ counts and the section counts dim so stale numbers do not read as live. The
 board reconnects with growing waits, and at once when the browser comes back
 online or the tab becomes visible again.
 
-The capacity summary reads like "3/4 execution slots · 2 workers running".
-Below 641 px it shortens to "3/4 slots · 2 running".
+The capacity summary reads like "3/4 slots · 2 workers running", and a screen
+reader hears "3/4 execution slots" above 640 px. On a phone the line keeps
+"3/4 slots", and the bar at the bottom of the screen counts the workers
+running.
 
 - **execution slots** is the [execution slots](config.md#execution-slots)
   in use out of `maxActiveWork`. A ticket takes one per unpaused worker,
@@ -112,17 +114,16 @@ a line saying what counts against them:
 
 Escape, a click elsewhere, moving focus out or opening Launch routing closes
 them. Above 640 px, the button's name is its full text, words a crowded line
-folds away included; at 640 px and below it uses the short wording, such as
-"4/4 slots full · 13 running". Its description spells the counts out in
+folds away included; at 640 px and below it leaves out "execution", as in "4/4
+slots full · 13 workers running". Its description spells the counts out in
 words.
 
 Both counts come from `capacity` in `/api/state`. Full limits show while
-the details are closed. A full execution budget reads "4/4 execution slots
-full", a full ticket cap adds "ticket cap full" unless a crowded line folds
-it away, and the dot turns to a warning ring, which stays as a grey ring
-while offline. With flow launching
-on, the flow then holds its next pick, and at the ticket cap new launches are
-refused too.
+the details are closed. A full execution budget reads "4/4 slots full", a full
+ticket cap adds "ticket cap full" unless a crowded line folds it away, and the
+dot turns to a warning ring, which stays as a grey ring while offline. With
+flow launching on, the flow then holds its next pick, and at the ticket cap new
+launches are refused too.
 
 A waiting count follows when something waits, such as "Waiting: 2 person ·
 6 dep". It shows only the causes with a count above zero. **person** is the
@@ -240,7 +241,7 @@ describes. In the second, look at the top of
 Initiatives: Needs investigation lists the work that has stopped, each row
 with a mark, a word and how long, such as `Silent 90h` or `Worker failed`,
 and its count shows even when the pane is short. Capacity is the telemetry
-line's `11/24 execution slots · 4 workers running`, and healthy work sits
+line's `11/24 slots · 4 workers running`, and healthy work sits
 below, quiet. The
 [verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
 records these layouts at each reference size.
@@ -899,15 +900,20 @@ included, however many issues, initiatives or runs the board holds:
 
 - **Flow slots.** The heading reads used/limit, then "full", "N free" or
   "N over", and counts the tickets by state. "0 free" below the limit means
-  the ticket cap or the execution slots are full. Under it, each ticket that
-  holds a slot is a tile with its state, its age and, on a wide screen, its
-  title. The age of an idle ticket counts from its last progress.
-  Blocked tickets and the ones that need you come first, then the ones idle
-  past the stall threshold, and dashed tiles stand for free slots. A slot
-  whose ticket the page cannot name yet counts under "N more in use". Press a
-  tile and the line below names the ticket, says what it asks of you with a
-  link to that decision, and lists the issues it holds up. Until you press
-  one, the line shows the issue that unblocks the most.
+  the ticket cap or the execution slots are full. While every slot is in use, a
+  line under the heading says what frees one: a flow ticket finishes, is paused
+  or stays idle for `flow.idleReleaseMinutes`, with idling left out when that
+  is `0`. The line also counts the open tickets that take no slot, by reason,
+  such as "3 open tickets take no slot: 2 idle past the limit, 1 paused." It
+  goes away while the newest read is stale or failed. Below it, each ticket
+  that holds a slot is a tile with its state, its age and, on a wide screen,
+  its title. The age of an idle ticket counts from its last progress. Blocked
+  tickets and the ones that need you come first, then the ones idle past the
+  stall threshold, and dashed tiles stand for free slots. A slot whose ticket
+  the page cannot name yet counts under "N more in use". Press a tile and the
+  line below names the ticket, says what it asks of you with a link to that
+  decision, and lists the issues it holds up. Until you press one, the line
+  shows the issue that unblocks the most.
 - **Plan work,** beside the launch mode, which opens
   [the planner](#planning-work).
 - **What comes next.** The ready issue the flow moves on next, read from
@@ -4623,12 +4629,16 @@ a skip, raises a card or launches anything.
   such as "1 of 3 free". A closed line above the list gives each limit as
   used/limit, such as "Flow 2/3 · Tickets 4/30 · Exec 6/40", or reads "Limits
   from the last read" while the newest read is stale or failed. Open it for the
-  slots in words, "1 of 3 flow slots free · launch: ask", the tickets that
-  hold them, which limit holds the queue
-  when it is not the flow limit itself (the ticket cap or execution slots,
-  when they leave less than the flow limit would), what the launch mode does with a free slot,
-  and the scope of the rows. Flow slots are `flow.maxTickets`, apart from
-  the global caps the telemetry line counts.
+  slots in words, "1 of 3 flow slots free · launch: ask", the open tickets,
+  which limit holds the queue when it is not the flow limit itself (the ticket
+  cap or execution slots, when they leave less than the flow limit would), what
+  the launch mode does with a free slot, and the scope of the rows. The open
+  tickets come in two lists. **In flow slots** names the ones that count,
+  working or idle. **Take no flow slot** names the rest, each with its reason:
+  `idle past the limit`, `paused`, `watching a run`, `not in the flow` or `for
+  a pull request`. Flow slots are `flow.maxTickets`, apart from the global caps
+  the telemetry line counts. With nothing ready, the Ready column counts the
+  open tickets, such as "8 tickets open.", idle ones included.
 - The tab, the heading count and the Ready rows count the same list, the
   flow queue's Ready list across every covered repository. The scope line
   says so, and while the filter is on it reads "Filtered: 2 of 13 ready

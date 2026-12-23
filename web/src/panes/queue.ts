@@ -17,6 +17,7 @@ import type { RunState } from "../api/generated/RunState";
 import type { RunTicket } from "../api/generated/RunTicket";
 import type { RunView } from "../api/generated/RunView";
 import type { SlotBudget } from "../api/generated/SlotBudget";
+import type { Uncounted } from "../api/generated/Uncounted";
 import type { WaitActor } from "../api/generated/WaitActor";
 import type { WaitKind } from "../api/generated/WaitKind";
 import type { WaitReason } from "../api/generated/WaitReason";
@@ -356,8 +357,40 @@ export const LAUNCH_SAYS: Readonly<Record<Launch, string>> = {
   off: "Nothing starts on its own: launch issues from Plan work.",
 };
 
+export function slotFrees(c: Pick<FlowCapacity, "flow" | "idleReleaseMinutes">): string {
+  const n = c.flow.used - c.flow.cap + 1;
+  const [who, finish, are, stay] = n > 1 ? [`${n} flow tickets`, "finish", "are", "stay"] : ["a flow ticket", "finishes", "is", "stays"];
+  const idle = c.idleReleaseMinutes;
+  return idle > 0 ? `${who} ${finish}, ${are} paused or ${stay} idle for ${count(idle, "minute")}` : `${who} ${finish} or ${are} paused`;
+}
+
+const NO_SLOT: Readonly<Record<Uncounted, string>> = {
+  idle: "idle past the limit",
+  paused: "paused",
+  watchesRun: "watching a run",
+  notInFlow: "not in the flow",
+  pullRequest: "for a pull request",
+};
+
+const isKnown = (u: string): u is Uncounted => Object.hasOwn(NO_SLOT, u);
+
+export function slotReason(t: Pick<FlowTicket, "uncounted">): string | null {
+  if (!t.uncounted) return null;
+  return isKnown(t.uncounted) ? NO_SLOT[t.uncounted] : "takes no slot";
+}
+
+export function slotlessLine(running: readonly Pick<FlowTicket, "uncounted">[]): string | null {
+  const reasons = running.flatMap((t) => t.uncounted ?? []);
+  if (!reasons.length) return null;
+  const known = (Object.keys(NO_SLOT) as Uncounted[]).map((u) => [reasons.filter((r) => r === u).length, NO_SLOT[u]] as const);
+  const other = reasons.filter((r) => !isKnown(r)).length;
+  const parts = [...known, [other, "for another reason"] as const].filter(([n]) => n);
+  const why = parts.length > 1 ? `: ${parts.map(([n, says]) => `${n} ${says}`).join(", ")}` : other ? "" : `: ${parts[0]![1]}`;
+  return `${count(reasons.length, "open ticket")} ${reasons.length === 1 ? "takes" : "take"} no slot${why}.`;
+}
+
 export function heldSays(c: FlowCapacity): string {
-  if (c.heldBy === "flow") return `The flow limit is full: ${c.flow.used} of ${c.flow.cap} flow slots are in use, so the queue launches nothing until one frees.`;
+  if (c.heldBy === "flow") return `The flow limit is full: ${c.flow.used} of ${c.flow.cap} flow slots are in use, so the queue launches nothing until ${slotFrees(c)}.`;
   if (c.heldBy === "tickets") return `The ticket cap leaves room for ${c.free === 1 ? "only 1 more ticket" : `only ${c.free} more tickets`}, fewer than the ${c.flow.free} the flow limit leaves.`;
   if (c.heldBy === "execution") return `The execution slots leave room for ${c.free === 1 ? "only 1 more ticket" : `only ${c.free} more tickets`}, fewer than the ${c.flow.free} the flow limit leaves.`;
   return c.free ? `The flow limit leaves ${c.free} free, and the global caps have room for them.` : "Nothing is free, and no single limit is to blame.";
@@ -373,17 +406,17 @@ export interface CapRow {
 
 const used = (b: SlotBudget) => `${b.used} of ${b.cap} used, ${b.free} free`;
 
-export const CAP_NOTE = {
-  tickets: "Every open ticket on the board and every launch under way count against maxTicketsTotal; epic watchers do not.",
-  execution: "Each unpaused worker takes one slot of maxActiveWork, at least one per ticket. Tickets idle past flow.idleReleaseMinutes take none.",
-} as const;
+export const TICKETS_NOTE = "Every open ticket on the board and every launch under way count against maxTicketsTotal; epic watchers do not.";
+
+export const executionNote = (c: Pick<FlowCapacity, "idleReleaseMinutes">) =>
+  `Each unpaused worker takes one slot of maxActiveWork, at least one per ticket.${c.idleReleaseMinutes > 0 ? " Tickets idle past flow.idleReleaseMinutes take none." : ""}`;
 
 export function capacityRows(c: FlowCapacity, launch: Launch | null): CapRow[] {
   const mode = launch || "ask";
   const rows: CapRow[] = [
     { key: "free", term: "Free flow slots", value: `${c.free}`, note: mode === "off" ? `${heldSays(c)} Launch is off, so the flow fills none of them on its own.` : heldSays(c), full: c.free === 0 },
     { key: "flow.launch", term: "Launch mode", value: mode, note: LAUNCH_SAYS[mode], full: mode === "off" },
-    { key: "flow.maxTickets", term: "Flow limit", value: used(c.flow), note: "Tickets for issues in the flow that are neither paused nor idle past flow.idleReleaseMinutes, and flow launches under way, count against flow.maxTickets.", full: c.flow.free === 0 },
+    { key: "flow.maxTickets", term: "Flow limit", value: used(c.flow), note: `Tickets for issues in the flow that are ${c.idleReleaseMinutes > 0 ? "neither paused nor idle past flow.idleReleaseMinutes" : "not paused"}, and flow launches under way, count against flow.maxTickets.`, full: c.flow.free === 0 },
   ];
   const also = [
     c.pendingLaunches ? `${c.pendingLaunches} ${c.pendingLaunches === 1 ? "launch" : "launches"} under way` : "",

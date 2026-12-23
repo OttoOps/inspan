@@ -245,6 +245,7 @@ describe("App shell", () => {
       fireEvent.scroll(queue, { target: { scrollTop: 172 } });
       await user.click(views.getByRole("tab", { name: /^Activity/ }));
       expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent("1 due");
+      expect(screen.getByRole("group", { name: "Whole board" })).toHaveTextContent(/1 worker running$/);
       await user.click(views.getByRole("tab", { name: /^Queue/ }));
       await waitFor(() => expect(document.querySelector(".stack")?.scrollTop).toBe(172));
       await user.click(views.getByRole("tab", { name: /^Dispatch/ }));

@@ -1,6 +1,7 @@
-import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { BlockedIssue } from "../api/generated/BlockedIssue";
 import type { FlowCapacity } from "../api/generated/FlowCapacity";
+import type { FlowTicket } from "../api/generated/FlowTicket";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
@@ -54,6 +55,7 @@ import {
   refText,
   runOpen,
   SETTING_NAME,
+  slotReason,
   slotsLine,
   slotsShort,
   WAIT_WORD,
@@ -588,8 +590,37 @@ function Placeholder({ failed }: { failed: boolean }) {
 
 const otherCap = (c: FlowCapacity) => c.heldBy === "execution" || c.heldBy === "tickets";
 
+function TicketList({ name, tickets }: { name: string; tickets: readonly FlowTicket[] }) {
+  const id = useId();
+  if (!tickets.length) return null;
+  return (
+    <div>
+      <p id={id} className="fq-slot-h">{name}</p>
+      <ul aria-labelledby={id}>
+        {tickets.map((t, i) => {
+          const link = safeUrl(t.link);
+          const issue = safeUrl(t.url);
+          const ref = issueId(t);
+          const reason = slotReason(t);
+          return (
+            <li key={t.thread ?? `${ref}:${i}`}>
+              {t.thread && link ? (
+                <ThreadLink href={link} label={`Open thread ${ref}`}>{ref}</ThreadLink>
+              ) : issue ? (
+                <a href={issue} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${ref} ${onForge(issue)}`}>{ref}</a>
+              ) : ref}
+              {reason ? <span className="fq-no-slot"> {reason}</span> : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
   const cap = capacityOf(v);
+  const idle = cap.idleReleaseMinutes;
   const open = (v.runs ?? []).filter(runOpen).length;
   const bits = [
     `Flow ${cap.flow.used}/${cap.flow.cap}`,
@@ -604,25 +635,9 @@ function SlotDetails({ v, live }: { v: FlowView; live: boolean }) {
         <p className="num">{v.queue.length} ready · {v.blocked.length} blocked · {v.skipped.length} skipped · {open} open {open === 1 ? "run" : "runs"}</p>
         <p>{LAUNCH_SAYS[v.launch || "ask"]}</p>
         {live && otherCap(cap) ? null : <p>{heldSays(cap)}</p>}
-        <p>Tickets for issues in the flow, and flow launches, use flow slots. Paused tickets, and tickets idle past the limit, free theirs. Workers also need execution slots.</p>
-        {v.running.length ? (
-          <ul aria-label="Flow tickets, including paused">
-            {v.running.map((t, i) => {
-              const link = safeUrl(t.link);
-              const issue = safeUrl(t.url);
-              const id = issueId(t);
-              return (
-                <li key={t.thread ?? `${id}:${i}`}>
-                  {t.thread && link ? (
-                    <ThreadLink href={link} label={`Open thread ${id}`}>{id}</ThreadLink>
-                  ) : issue ? (
-                    <a href={issue} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${id} ${onForge(issue)}`}>{id}</a>
-                  ) : id}
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
+        <p>Tickets for issues in the flow, and flow launches, use flow slots. Paused tickets{idle > 0 ? `, and tickets idle for ${idle} ${idle === 1 ? "minute" : "minutes"},` : ""} free theirs. Workers also need execution slots.</p>
+        <TicketList name="In flow slots" tickets={v.running.filter((t) => !t.uncounted)} />
+        <TicketList name="Take no flow slot" tickets={v.running.filter((t) => t.uncounted)} />
       </div>
     </details>
   );
@@ -930,7 +945,7 @@ export function FlowQueue() {
               title="No ready issues."
               detail={
                 v.running.length
-                  ? `${v.running.length} flow ${v.running.length === 1 ? "ticket" : "tickets"} running.`
+                  ? `${v.running.length} ${v.running.length === 1 ? "ticket" : "tickets"} open.`
                   : undefined
               }
             />

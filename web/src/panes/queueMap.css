@@ -150,6 +150,7 @@
 .qm-mix-item.s-run { color: var(--blue-text); }
 .qm-mix-item.s-launch { color: var(--review); }
 .qm-mix-item.s-pr-green { color: var(--done); }
+.ql .qm-note { margin: 0; max-width: none; font: 400 12.5px/17px var(--sans); color: var(--fg-2); overflow-wrap: anywhere; }
 .qm-acts { display: flex; align-items: center; gap: 6px 10px; margin-inline-start: auto; }
 .qm-acts .ql-plan-btn { min-height: 32px; }
 .qm-launch {

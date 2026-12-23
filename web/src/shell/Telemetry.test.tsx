@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
@@ -65,6 +65,7 @@ describe("Telemetry strip", () => {
     expect(slots()).toHaveAccessibleDescription("Capacity: 1 of 4 execution slots used, 1 worker running");
     expect(slots()).toHaveAttribute("aria-expanded", "false");
     expect(slots()).not.toHaveTextContent(/open|ticket/);
+    expect([...slots().querySelectorAll(".t-long")].map((el) => el.textContent)).toEqual(["execution"]);
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "info");
     expect(details()).toBeNull();
   });
@@ -220,6 +221,28 @@ describe("Telemetry strip", () => {
     expect(pop.queryByText("Flow limit", { selector: "dt" })).toBeInTheDocument();
     for (const el of (details() as HTMLElement).querySelectorAll(".cap-row [title]")) expect(el).toBeNull();
     expect((details() as HTMLElement).querySelector('[data-part="flow-stale"]')).toBeNull();
+  });
+
+  it.each([
+    [0, "Paused tickets and epic watchers take none."],
+    [90, "Paused tickets, tickets idle past the limit and epic watchers take none."],
+  ])("promises that idle tickets free execution slots only while a limit is set: %i", async (idleReleaseMinutes, says) => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip({ flow: flowView({ capacity: flowCapacity({ idleReleaseMinutes }) }) });
+    await emit({ flow: true });
+    await user.click(await screen.findByRole("button", { name: /^Capacity:/ }));
+    const all = within(details() as HTMLElement).getByText("Every count, explained").closest("details")!;
+    await waitFor(() => expect(all.querySelector(".why")).toHaveTextContent(says));
+    expect(/idle/i.test(all.textContent!)).toBe(idleReleaseMinutes > 0);
+  });
+
+  it("names the idle limit without promising a release while the page has not read it", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit({ flow: false });
+    await user.click(await screen.findByRole("button", { name: /^Capacity:/ }));
+    const all = within(details() as HTMLElement).getByText("Every count, explained").closest("details")!;
+    expect(all.querySelector(".why")).toHaveTextContent(/Paused tickets and epic watchers take none\. Tickets idle past flow\.idleReleaseMinutes take none either, unless that is 0\.$/);
   });
 
   it("marks the flow's slots as the last read when a later read fails", async () => {

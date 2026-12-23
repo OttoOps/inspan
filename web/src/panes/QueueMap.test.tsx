@@ -188,6 +188,41 @@ describe("Queue map", () => {
     expect(within(slots).getByRole("button", { name: /acme\/widgets#1/ })).toBeInTheDocument();
   });
 
+  it("says what frees a slot while the limit is full, and which open tickets take none", async () => {
+    const outside = (n: number, uncounted: FlowTicket["uncounted"]) => ({ ...slot(n), uncounted });
+    const running = [slot(1), slot(2), outside(3, "idle"), outside(4, "idle"), outside(5, "paused")];
+    const tree = [ticket(1, { status: "running" }), ticket(2, { lastProgressAt: minsAgo(30) }), ...[3, 4, 5].map((n) => ticket(n))];
+    const { store, api } = await mountPane(<QueueLead />, boardState({ flow: true, tree }), { flow: using(2, 2, 0, running) });
+    const note = () => document.querySelector(".qm-note")?.textContent ?? null;
+    const none = "3 open tickets take no slot: 2 idle past the limit, 1 paused.";
+    expect(screen.getByRole("group", { name: "Slot breakdown" })).toHaveTextContent("1 running 1 idle");
+    expect(note()).toBe(`A slot frees when a flow ticket finishes, is paused or stays idle for 120 minutes. ${none}`);
+    const show = async (v: typeof flow) => {
+      vi.mocked(api.flow).mockResolvedValue(v);
+      await act(() => store.refreshFlow({ force: true }));
+    };
+    const never = using(2, 2, 0, running);
+    await show({ ...never, capacity: { ...never.capacity, idleReleaseMinutes: 0 } });
+    expect(note()).toBe(`A slot frees when a flow ticket finishes or is paused. ${none}`);
+    await show(using(3, 2, 0, running));
+    expect(note()).toBe(`A slot frees when 2 flow tickets finish, are paused or stay idle for 120 minutes. ${none}`);
+    await show(using(2, 3, 1, running));
+    expect(note()).toBe(none);
+    await show(using(2, 3, 1, [slot(1), slot(2)]));
+    expect(note()).toBeNull();
+    await show({ ...using(2, 2, 0, running), stale: true });
+    expect(note()).toBeNull();
+  });
+
+  it("leaves what frees a slot to the panel when the next issue waits on the flow limit", async () => {
+    const next = "a flow ticket finishes, is paused or stays idle for 120 minutes: 2 of 2 flow slots are in use";
+    const waiting = { ...using(2, 2, 0, [slot(1), slot(2)]), queue: [issue(4, { wait: wait("flowFull", [at.setting("flow.maxTickets")], { next }) })] };
+    await mountPane(<QueueLead />, state, { flow: waiting });
+    expect(document.querySelector("#ql-line")).toHaveTextContent(`Ready. Waits until ${next}.`);
+    expect(document.querySelector("#ql-line > :not(.sr)")).toBeNull();
+    expect(document.querySelector(".qm-note")).toHaveTextContent("A slot frees when a flow ticket finishes, is paused or stays idle for 120 minutes.");
+  });
+
   it("refocuses the selected flow ticket on expanding an initiative", async () => {
     const { user } = await mountPane(<><QueueLead /><GraphPane /></>, state, { flow });
     await act(() => vi.advanceTimersByTimeAsync(20));

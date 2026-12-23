@@ -9,7 +9,7 @@ import { useInspector } from "../panes/inspect";
 import { useAttention } from "../panes/attention";
 import { isFail } from "../panes/needs";
 import { prRows } from "../panes/prs";
-import { CAP_NOTE, capacityRows } from "../panes/queue";
+import { capacityRows, executionNote, TICKETS_NOTE } from "../panes/queue";
 import { Mark, type MarkState } from "../panes/Mark";
 import { activeSlotsOf, cardsByThread, isWatcher, rowState, ticketsOf, type RowState, type Ticket } from "../panes/tickets";
 import { useBoard } from "../store/react";
@@ -247,10 +247,10 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
         <summary>Every count, explained</summary>
         {fv ? <FlowRows v={fv} /> : null}
         <dl className="cap-list">
-          <Row term="Execution slots" full={execFull} note={fv ? CAP_NOTE.execution : undefined}>
+          <Row term="Execution slots" full={execFull} note={cap ? executionNote(cap) : undefined}>
             {s.active.used} of {s.active.cap} used, {s.active.free} free{execFull ? ". Full" : ""}
           </Row>
-          <Row term="Ticket cap" full={capFull} note={fv ? CAP_NOTE.tickets : undefined}>
+          <Row term="Ticket cap" full={capFull} note={cap ? TICKETS_NOTE : undefined}>
             {s.open.used} of {s.open.cap} open tickets, {s.open.free} free{capFull ? ". Full: new launches are refused" : ""}
           </Row>
           <Row term="Workers running">{s.running}</Row>
@@ -262,7 +262,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
           <Row term="Merged">{`${merged} pull ${merged === 1 ? "request" : "requests"} on open tickets`}</Row>
           {routing ? <Row term="Launch pool">{routeHealth(routing)}</Row> : null}
         </dl>
-        <p className="why">A ticket takes one execution slot per unpaused worker, at least one. Paused tickets, tickets idle past the limit and epic watchers take none.</p>
+        <p className="why">A ticket takes one execution slot per unpaused worker, at least one. {cap && cap.idleReleaseMinutes > 0 ? "Paused tickets, tickets idle past the limit" : "Paused tickets"} and epic watchers take none.{cap ? "" : " Tickets idle past flow.idleReleaseMinutes take none either, unless that is 0."}</p>
       </details>
       <a className="pop-link" href={QUEUE_HREF} onClick={onGo}>
         Open Queue
@@ -334,7 +334,7 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
           <span className="sr">Capacity:</span> {s.active.used}/{s.active.cap} <span className="t-long">execution</span> slots
           {execFull ? " full" : ""}{" "}
           <span className="t-running">
-            · <b className="t-run">{s.running}</b> <span className="t-long">{s.running === 1 ? "worker" : "workers"}</span> running
+            · <b className="t-run">{s.running}</b> {s.running === 1 ? "worker" : "workers"} <span className="t-verb">running</span>
           </span>
           {capFull ? (
             <>

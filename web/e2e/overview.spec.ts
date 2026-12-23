@@ -606,6 +606,14 @@ test("keeps picked filters at 4em or more, wrapping the filter bar if it must, a
   await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /hidden by the filter/ })).toBeVisible();
   await expect.poll(() => crowding(page)).toMatchObject({ short: [], overlap: false, spill: false });
+  await expect(page.locator(".tele .t-group")).toHaveAttribute("data-fold", /words/);
+  const shown = await page.locator(".tele .t-running").evaluate((el) => {
+    const text = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
+    return { text, width: el.getBoundingClientRect().width, verb: el.querySelector(".t-verb")!.getBoundingClientRect().width };
+  });
+  expect(shown.text).toContain("workers");
+  expect(shown.width).toBeGreaterThan(50);
+  expect(shown.verb).toBeLessThanOrEqual(1);
 });
 
 test.describe("the Overview on a phone", () => {

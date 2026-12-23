@@ -229,7 +229,7 @@ test("the capacity line names both budgets and opens its details from the keyboa
   const pool = "organizationManagedCodingAssistantFallbackPoolWithAVeryLongName";
   await open(page, {}, state({ ...ROUTING, pool }));
   const cap = page.getByRole("button", { name: /^Capacity:/ });
-  await expect(cap).toHaveAccessibleName(isMobile ? /^Capacity: 3\/4\s+slots · 3\s+running · ticket cap full$/ : "Capacity: 3/4 execution slots · 3 workers running · ticket cap full");
+  await expect(cap).toHaveAccessibleName(isMobile ? /^Capacity: 3\/4\s+slots · 3\s+workers running · ticket cap full$/ : "Capacity: 3/4 execution slots · 3 workers running · ticket cap full");
   await expect(cap).toHaveAccessibleDescription("Capacity: 3 of 4 execution slots used, 3 workers running, ticket cap full at 2 of 2 open tickets");
   await expect(cap.locator(".dot")).toHaveAttribute("data-tone", "warn");
   expect(await cap.locator(".dot").evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("2px");
@@ -268,6 +268,42 @@ test("the capacity line names both budgets and opens its details from the keyboa
   expect(short.y).toBeGreaterThanOrEqual((await box(cap)).y + (await box(cap)).height);
   await cap.click();
   await expect(details).toBeHidden();
+});
+
+test("the running count says workers in view at every width", async ({ page, isMobile }) => {
+  await open(page);
+  const wordWidth = (l: Locator) =>
+    l.evaluate((el) => {
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) {
+        const at = texts.currentNode.textContent!.indexOf("workers");
+        if (at < 0) continue;
+        const word = document.createRange();
+        word.setStart(texts.currentNode, at);
+        word.setEnd(texts.currentNode, at + "workers".length);
+        const hidden = getComputedStyle(texts.currentNode.parentElement!).clipPath !== "none";
+        return hidden ? 0 : word.getBoundingClientRect().width;
+      }
+      return 0;
+    });
+  if (isMobile) {
+    const readings = page.getByRole("group", { name: "Whole board" });
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(readings).toContainText(/3 workers running$/);
+      expect(await wordWidth(readings), `${width}`).toBeGreaterThan(30);
+      expect(await readings.evaluate((el) => new Set([...el.children].map((c) => c.getBoundingClientRect().top)).size), `${width}`).toBe(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+    return;
+  }
+  const running = page.locator(".tele .t-running");
+  for (const width of [1440, 1181, 1024, 760]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(running).toHaveText("· 3 workers running");
+    expect(await wordWidth(running), `${width}`).toBeGreaterThan(30);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
 });
 
 test("Open Queue moves focus into the Queue view", async ({ page }) => {
