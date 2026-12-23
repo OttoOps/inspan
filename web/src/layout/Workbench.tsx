@@ -7,8 +7,9 @@ import {
   type IDockviewPanelProps,
 } from "dockview-react";
 import { createPortal, flushSync } from "react-dom";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent } from "react";
 import { GLANCE_PRESET, type Bucket } from "../api/layouts";
+import { usePaneMemory } from "../panes/memory";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
 import { useBoardStore } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
@@ -43,20 +44,28 @@ export interface WorkbenchProps {
   onDashboardChange?: (visible: boolean) => void;
 }
 
-interface Squeeze {
-  squeezed: boolean;
-  auto: boolean;
-}
-
 export function Workbench(props: WorkbenchProps) {
-  const [rail, setRail] = useState(false);
-  const squeeze = useRef<Squeeze>({ squeezed: false, auto: false });
+  const [manual, setManual] = usePaneMemory("workspace:rail", false);
+  const [auto, setAuto] = useState(false);
+  const squeezed = useRef(false);
+  const rail = manual || auto;
+  const toggleRail = useCallback(() => {
+    setAuto(false);
+    setManual(!rail);
+  }, [rail, setManual]);
+  const fold = useCallback((now: boolean) => {
+    if (now === squeezed.current) return false;
+    squeezed.current = now;
+    if (manual || now === auto) return false;
+    setAuto(now);
+    return true;
+  }, [manual, auto]);
   if (props.bucket === "phone") return (
     <PhoneTabsContext.Provider value={true}>
       <PhoneTabs panes={props.panes} storage={props.storage} />
     </PhoneTabsContext.Provider>
   );
-  return <DockBench key={props.bucket} {...props} rail={rail} setRail={setRail} squeeze={squeeze} />;
+  return <DockBench key={props.bucket} {...props} rail={rail} toggleRail={toggleRail} fold={fold} />;
 }
 
 function contentWidth(el: HTMLElement): number {
@@ -313,11 +322,11 @@ export function watchFit(root: HTMLElement, api: DockviewApi, controller: Workbe
 
 interface DockBenchProps extends WorkbenchProps {
   rail: boolean;
-  setRail: (update: (rail: boolean) => boolean) => void;
-  squeeze: RefObject<Squeeze>;
+  toggleRail: () => void;
+  fold: (squeezed: boolean) => boolean;
 }
 
-function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, glanceSlot, onDashboardChange, rail, setRail, squeeze }: DockBenchProps) {
+function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, glanceSlot, onDashboardChange, rail, toggleRail, fold }: DockBenchProps) {
   const extra = useMemo(() => docks.filter((d) => !base.some((p) => p.id === d.id)), [base, docks]);
   const panes = useMemo(() => [...base, ...extra], [base, extra]);
   const controller = useMemo(() => new WorkbenchController(panes), [panes]);
@@ -326,12 +335,6 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const [api, setApi] = useState<DockviewApi | null>(null);
   const reveal = useRef<{ id: string; until: number } | null>(null);
   const requestCheck = useRef<() => void>(() => {});
-  const railRef = useRef(rail);
-  railRef.current = rail;
-  const toggleRail = useCallback(() => {
-    squeeze.current.auto = false;
-    setRail((r) => !r);
-  }, [setRail, squeeze]);
   const layout = useLayoutStore({ panes, base, builtins: presets, bucket, storage, controller });
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -495,22 +498,6 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
     const host = box?.firstElementChild;
     if (!api || !root || !box || !(host instanceof HTMLElement)) return;
     let frame = 0;
-    const fold = (now: boolean): boolean => {
-      const state = squeeze.current;
-      if (now === state.squeezed) return false;
-      state.squeezed = now;
-      if (now && !railRef.current) {
-        state.auto = true;
-        setRail(() => true);
-        return true;
-      }
-      if (!now && state.auto) {
-        state.auto = false;
-        setRail(() => false);
-        return true;
-      }
-      return false;
-    };
     const check = () => {
       frame = 0;
       const room = contentWidth(box);
@@ -544,7 +531,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
       host.style.minWidth = "";
       box.removeAttribute("data-overflow");
     };
-  }, [api, controller, sidebar, setRail, squeeze]);
+  }, [api, controller, sidebar, fold]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

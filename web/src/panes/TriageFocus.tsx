@@ -116,7 +116,7 @@ function githubCheckLine(i: NewIssueView, now: number): { tone: "ok" | "warn" | 
 
 export function UndoBar({ undo, keyed, onUndo, onClose }: { undo: UndoEntry; keyed: boolean; onUndo: (u: UndoEntry) => void; onClose: () => void }) {
   return (
-    <div className="nf-undo" role="status">
+    <div className="nf-undo" role="group" aria-label="Undo dismissal">
       <span className="nf-undo-t">
         Dismissed <b className="num">{undo.label}</b> locally
       </span>
