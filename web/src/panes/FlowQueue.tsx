@@ -725,6 +725,7 @@ export function FlowQueue() {
     return { ready, blocked, skipped };
   }, [v, waitOf]);
   const live = useSteady(read.live, PRESS_ONLY);
+  const freshText = useSteady(freshLine(read), PRESS_ONLY);
   const latest = useSteady(fresh, PRESS_ONLY);
   const slotsNow = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live]);
   const slots = useSteady(slotsNow, PRESS_ONLY);
@@ -806,11 +807,10 @@ export function FlowQueue() {
     void store.refreshFlow({ force: true });
   };
 
-  const freshText = freshLine(read);
   const ctl = (
     <div className="fq-ctl peeks">
       {freshText ? (
-        <span className={read.live ? "fq-fresh meta peek" : "fq-fresh meta"} data-touch="off" data-part="fresh">
+        <span className={live ? "fq-fresh meta peek" : "fq-fresh meta"} data-touch="off" data-part="fresh">
           {freshText}
         </span>
       ) : null}

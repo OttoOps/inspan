@@ -11,7 +11,7 @@ import { ApiError } from "../api/errors";
 import { FilterProvider, useFilterController, useFilterState } from "../filter/FilterProvider";
 import { PaneNavContext } from "../layout/nav";
 import { boardState, flowView, newIssue, card } from "../test/fixtures";
-import { mountPane, NOW, ticket } from "../test/tickets";
+import { mountPane, NOW, ticket, worker } from "../test/tickets";
 import { setChord } from "../shell/keys";
 import { PRESS_MS } from "../shell/RowMenu";
 import { setShortcutsOn } from "../shell/shortcuts";
@@ -793,14 +793,43 @@ describe("Triage pane", () => {
       expect(report("n2")).toHaveTextContent("PR #88 merged");
     });
 
-    it("turns a held route off once GitHub no longer finds the issue", async () => {
+    it("turns a held route off once the work it leads to has ended", async () => {
       const { emit } = await mount(sortedOnly());
       fireEvent.pointerEnter(paneRoot());
-      const lost = { since: "2026-12-01T10:00:00Z", last: "2026-12-01T10:20:00Z", reason: "identity" as const };
-      await emit(sortedOnly({ newIssues: sortedOnly().newIssues.map((i) => (i.id === "n2" ? { ...i, github: { ...i.github, stale: lost } } : i)) }));
+      await emit(sortedOnly({ newIssues: sortedOnly().newIssues.map((i) => (i.id === "n2" ? { ...i, disposition: "closed" as const, reason: "closed" as const, route: null, coveredBy: [] } : i)) }));
       expect(within(report("n2")).getByRole("link", { name: /^View PR #90 for widgets#22 on GitHub\. It changed/ })).not.toHaveAttribute("href");
       fireEvent.contextMenu(report("n2").querySelector(".st-state")!, { clientX: 40, clientY: 50 });
       expect(screen.queryByRole("menuitem", { name: /PR #90/ })).toBeNull();
+    });
+
+    it("keeps a held row on its pull request when a snoozed blocker wakes", async () => {
+      const change = (n: number): IssueCover => ({ ...mergedCover, kind: "pr", ticket: "widgets#20", ticketThread: "th-20", worker: `widgets#20 PR ${n}`, thread: `w-${n}`, pr: { url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" } });
+      const held = { ...routedTo("n2", 22, { label: "PR #90", url: "https://github.com/acme/widgets/pull/90", thread: "w-90" }, "PR #90 is open."), coveredBy: [change(90), change(91)] };
+      const blocker = card({ kind: "blocker", ticket: "th-20", worker: { thread: "w-91", label: "widgets#20 PR 91", link: null, gate: "blocked" }, snoozedUntil: new Date(NOW + 1000).toISOString() });
+      const workers = [worker("w-90", { status: "running" }), worker("w-91", { status: "idle" })];
+      const { user } = await mount(handled({ newIssues: [held], tree: [ticket(20, { status: "running", workers })], cards: [blocker] }));
+      await user.click(seg(/^Routed/));
+      act(() => (document.activeElement as HTMLElement).blur());
+      fireEvent.pointerEnter(paneRoot());
+      const link = within(row("n2")).getByRole("link", { name: /^View PR #90 for/ });
+      fireEvent.pointerDown(link);
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(screen.queryByRole("link", { name: /PR #91 for widgets#22/ })).toBeNull();
+      for (const old of screen.getAllByRole("link", { name: /^View PR #90 for widgets#22 on GitHub\. It changed/ })) expect(old).not.toHaveAttribute("href");
+      fireEvent.pointerLeave(paneRoot());
+      await settle();
+      expect(within(row("n2")).getByRole("link", { name: /^View PR #91 for/ })).toHaveAttribute("title", "PR #91 is open from widgets#20 PR 91");
+    });
+
+    it("offers no fold on the group that always shows every report", async () => {
+      const asks = Array.from({ length: 11 }, (_, k) => ({ ...routedTo(`p${k}`, 40 + k, { kind: "card", label: `widgets#${40 + k}`, url: null, id: `c${k}` }, "Asked."), reason: "card" as const }));
+      const { emit } = await mount(handled({ newIssues: asks }));
+      fireEvent.pointerEnter(paneRoot());
+      const late = { ...routedTo("q1", 300, { kind: "card", label: "widgets#300", url: null, id: "c99" }, "Asked."), reason: "card" as const, at: "2026-12-01T01:00:00Z" };
+      await emit(handled({ newIssues: [...asks, late] }));
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 live arrival in Triage" }));
+      expect(document.querySelectorAll('.st-place[data-place="look"] .st-row')).toHaveLength(12);
+      expect(within(document.querySelector<HTMLElement>('.st-place[data-place="look"]')!).queryByRole("button", { name: /^Show/ })).toBeNull();
     });
 
     it.each([null, "Newest"])("keeps a held route from sending you somewhere it no longer goes (grouped by %s)", async (by) => {

@@ -60,6 +60,11 @@ const PR_WORD: Readonly<Record<string, string>> = {
   changes: "PR needs changes",
 };
 
+const LOST: Readonly<Record<"notFound" | "identity", readonly [string, string]>> = {
+  notFound: ["Not found", "GitHub no longer finds this issue."],
+  identity: ["Issue changed", "GitHub now shows another issue at this address."],
+};
+
 const RANK: Readonly<Record<RouteView["kind"], number>> = { card: 0, pr: 1, worker: 2, ticket: 3, run: 4, queue: 5 };
 
 const stuck = (st: WorkState) => st === "need" || st === "blocked" || st === "fail";
@@ -146,21 +151,18 @@ function judge(i: NewIssueView, route: RouteView, board: SortedBoard): SortedRep
 }
 
 function placeOf(i: NewIssueView, board: SortedBoard): SortedReport {
-  const lost = lostOf(i);
-  if (lost === "notFound") return put(i, null, "look", "alert", "Not found", "GitHub no longer finds this issue.");
-  if (lost === "identity") return put(i, null, "look", "alert", "Issue changed", "GitHub now shows another issue at this address.");
   const lead = evidenceRouteOf(i);
   const live = coversOf(i).filter(coverLive);
+  const judged = [...(lead ? [lead] : []), ...live.flatMap((c) => coverRoute(i, c) ?? [])].map((r) => judge(i, r, board));
+  const first = judged.find((r) => r.place === "look") ?? judged[0] ?? null;
+  const lost = lostOf(i);
+  if (lost) return put(i, i.disposition === "routed" || live.length ? (first?.route ?? null) : null, "look", "alert", ...LOST[lost]);
   if (i.disposition === "closed") {
     const close = closeOf(i);
     const word = close.at && !close.exact ? "Seen closed" : "Closed";
-    return { ...(live.length ? put(i, lead, "look", "need", "Work still open", "The issue is closed, but work on it is not.") : put(i, lead, "closed", "closed", word)), ...close };
+    return { ...(live.length ? put(i, first?.route ?? null, "look", "need", "Work still open", "The issue is closed, but work on it is not.") : put(i, lead, "closed", "closed", word)), ...close };
   }
-  if (!lead) return put(i, null, "covered", "wait", "Covered", i.why || null);
-  const first = judge(i, lead, board);
-  if (first.place === "look") return first;
-  const others = live.flatMap((c) => coverRoute(i, c) ?? []).map((r) => judge(i, r, board));
-  return others.find((r) => r.place === "look") ?? first;
+  return first ?? put(i, null, "covered", "wait", "Covered", i.why || null);
 }
 
 export function labelsOn(i: NewIssueView, board: SortedBoard): NewLabels {

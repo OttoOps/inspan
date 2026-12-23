@@ -327,6 +327,20 @@ describe("Flow queue pane", () => {
       expect(screen.queryByRole("button", { name: "1 open run" })).toBeNull();
     });
 
+    it("keeps when the queue was read as it was while the bar is pressed", async () => {
+      const board = await stacked(bare());
+      await settle();
+      const said = () => document.querySelector(".fq-fresh")!;
+      const was = [said().textContent, said().className];
+      fireEvent.pointerEnter(stack());
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Refresh the flow queue from GitHub" }));
+      await read(board, bare({ stale: true }));
+      expect([said().textContent, said().className]).toEqual(was);
+      fireEvent.pointerUp(window);
+      await settle();
+      expect([said().textContent, said().className]).not.toEqual(was);
+    });
+
     it("moves focus from the hidden Routing button to the one in the bar", async () => {
       let answer: (v: FlowView) => void = () => undefined;
       const routing = { mode: "pool", pool: "claude", strategy: "weighted", running: [], members: [{ instanceId: "claude-a" }] };

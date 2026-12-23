@@ -231,6 +231,18 @@ describe("Queue map", () => {
     expect(screen.getByRole("button", { name: /Show acme\/widgets#1/ })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("opens the newly ready issue itself once a held failure is read again", async () => {
+    const graph = (over: object) => ({ nodes: [node(8, "one", over)], edges: [], warnings: [] });
+    const calm = { ...flow, running: [], queue: [], blocked: [], skipped: [] };
+    const { user, inspected, store, api } = await mountPane(<><QueueLead /><button type="button" className="gnode">Graph node</button></>, boardState({ flow: true, tree: [ticket(8)] }), { flow: { ...calm, stale: true, graph: graph({}) } });
+    act(() => screen.getByRole("button", { name: "Graph node" }).focus());
+    vi.mocked(api.flow).mockResolvedValue({ ...calm, queue: [issue(8)], graph: graph({ ticket: null, ready: true, flowList: "queue" }) });
+    await act(() => store.refreshFlow({ force: true }));
+    act(() => screen.getByRole("button", { name: "Graph node" }).focus());
+    await user.click(screen.getByRole("button", { name: /^Inspect widgets#8/ }));
+    expect(inspected.at(-1)).toMatchObject({ kind: "issue", key: id(8) });
+  });
+
   it("keeps a second ticket for the same issue linked to its own failure and thread", async () => {
     const board = boardState({
       flow: true,
