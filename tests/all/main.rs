@@ -43,6 +43,7 @@ mod lifecycle;
 mod limit_watcher;
 mod live_github;
 mod live_gitlab;
+mod live_jira;
 mod loose_cards;
 mod loose_prs;
 mod map_discover;
