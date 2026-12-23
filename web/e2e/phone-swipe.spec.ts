@@ -180,7 +180,10 @@ test("the phone menu explains gestures and Undo alongside keyboard shortcuts", a
   await help.tap();
   const guide = page.getByRole("region", { name: "Touch gestures" });
   await expect(guide).toContainText("two fingers");
+  await expect(guide).toContainText("halfway");
   await expect(guide).toContainText("Undo");
+  await expect(guide).toBeInViewport({ ratio: 1 });
+  await page.getByRole("dialog", { name: "Keyboard shortcuts" }).evaluate((el) => el.style.setProperty("--fs-text", "16px"));
   await expect(guide).toBeInViewport({ ratio: 1 });
 });
 

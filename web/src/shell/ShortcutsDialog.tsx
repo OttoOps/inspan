@@ -131,12 +131,12 @@ export function ShortcutsDialog({ open, onClose, phone }: { open: boolean; onClo
         {phone ? (
           <section className="keys-group" aria-labelledby={heading + "-touch"}>
             <h3 id={heading + "-touch"}>Touch gestures</h3>
-            <dl>
-              <div className="keys-row"><dt>Change views</dt><dd>Swipe across the middle. Over a Triage report, use two fingers together.</dd></div>
-              <div className="keys-row"><dt>Triage a report</dt><dd>Drag left to dismiss or restore. Drag right to launch when available.</dd></div>
-              <div className="keys-row"><dt>Release</dt><dd>Drag halfway until the color fills in, then release. Drag back to cancel or flick to act sooner.</dd></div>
-              <div className="keys-row"><dt>Undo</dt><dd>Tap Undo above the tabs before the countdown ends.</dd></div>
-              <div className="keys-row"><dt>Close a sheet</dt><dd>Tap the handle or pull it down.</dd></div>
+            <dl className="keys-touch">
+              <div className="keys-row"><dt>Views</dt><dd>Swipe mid-screen. Use two fingers on reports.</dd></div>
+              <div className="keys-row"><dt>Triage</dt><dd>Left to dismiss or restore. Right to launch if available.</dd></div>
+              <div className="keys-row"><dt>Release</dt><dd>Flick or let go halfway when the color fills in. Drag back to cancel.</dd></div>
+              <div className="keys-row"><dt>Undo</dt><dd>Tap Undo above the tabs before time runs out.</dd></div>
+              <div className="keys-row"><dt>Sheets</dt><dd>Tap or pull down the handle to close.</dd></div>
             </dl>
             {haptics && (
               <label className="keys-switch">
