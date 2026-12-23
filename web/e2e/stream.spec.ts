@@ -125,6 +125,33 @@ test("reconnects at once when the tab becomes visible again", async ({ page }) =
   expect(await page.evaluate(() => (window as unknown as StreamWindow).__page)).toBe("same");
 });
 
+test("keeps the slots panel open when a reconnect slides Launch routing under the mouse", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone has no resting mouse");
+  await openLive(page);
+  const route = page.locator(".route-btn");
+  const live = (await route.boundingBox())!;
+  const spot = [live.x + live.width / 2, live.y + live.height / 2] as const;
+  await speak(page, false);
+  await page.clock.runFor(SILENCE_MS);
+  await expect(status(page)).toHaveText("Offline, reconnecting");
+  await page.mouse.move(...spot);
+  await expect(page.locator(".route-btn:hover")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Capacity:/ }).press("Enter");
+  const slots = page.getByRole("group", { name: "Capacity details" });
+  await expect(slots).toBeVisible();
+  await speak(page, true);
+  await opensOn(page, "window", "online");
+  await expect(status(page)).toHaveText("Live");
+  await expect(page.locator(".route-btn:hover")).toHaveCount(1);
+  await page.clock.runFor(1000);
+  await expect(slots).toBeVisible();
+  await expect(page.getByRole("group", { name: "Launch routing" })).toHaveCount(0);
+  await page.mouse.move(spot[0], spot[1] - 60);
+  await page.mouse.move(...spot);
+  await expect(page.getByRole("group", { name: "Launch routing" })).toBeVisible();
+  await expect(slots).toHaveCount(0);
+});
+
 test("stays live while the server keeps pinging", async ({ page }) => {
   await openLive(page);
   await speak(page, false);
