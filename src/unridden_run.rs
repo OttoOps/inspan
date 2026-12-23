@@ -27,6 +27,7 @@ const HEALTH_EVERY: Duration = Duration::from_millis(200);
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 const BACKEND_EVERY: Duration = Duration::from_millis(500);
 const SERVE_LAST_EVERY: Duration = Duration::from_millis(50);
+pub(crate) const DEFAULT_THREADS: usize = 2;
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_STARTUP_SECS: u64 = 600;
 const WORKER_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR"];
@@ -113,6 +114,10 @@ impl Default for UnriddenRunConfig {
 impl UnriddenRunConfig {
     pub fn is_default(&self) -> bool {
         *self == UnriddenRunConfig::default()
+    }
+
+    fn worker_threads(&self) -> usize {
+        self.threads.map_or(DEFAULT_THREADS, |n| n as usize)
     }
 
     pub fn effective_server(&self) -> UnriddenServer {
@@ -298,7 +303,7 @@ impl LaunchSpec {
                 self.installed.weights,
                 cfg.device,
                 cfg.context_tokens,
-                cfg.threads,
+                cfg.worker_threads(),
                 cfg.launcher
             ]);
             return Some(PreparedActivity { route, scope: Sha256::digest(scope.to_string()).into() });
@@ -540,9 +545,7 @@ pub(crate) fn command_line(
     if let Some(n) = cfg.context_tokens {
         argv.extend(["--context".into(), n.to_string()]);
     }
-    if let Some(n) = cfg.threads {
-        argv.extend(["--threads".into(), n.to_string()]);
-    }
+    argv.extend(["--threads".into(), cfg.worker_threads().to_string()]);
     argv.extend(["--request-timeout".into(), cfg.timeout_secs.to_string()]);
     argv.extend(["--startup-timeout".into(), cfg.startup_timeout_secs.to_string()]);
     match command {
@@ -2929,6 +2932,7 @@ mod tests {
             "the legacy Python server never uses prepared activity"
         );
         let scope = launch.prepared(&cfg).unwrap().scope;
+        assert_eq!(scope, launch.prepared(&UnriddenRunConfig { threads: Some(2), ..cfg.clone() }).unwrap().scope);
         write("rubric-prefix-v1", "34");
         assert_ne!(scope, launch.prepared(&cfg).unwrap().scope);
         write("rubric-prefix-v1", "12");
@@ -2954,6 +2958,7 @@ mod tests {
         assert_eq!(at("--model-sha256"), Some("ab".repeat(32).as_str()));
         assert_eq!(at("--uds"), Some("/srv/u/run/x/api.sock"));
         assert_eq!(at("--context"), Some("4096"));
+        assert_eq!(at("--threads"), Some("2"));
         assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/unridden-worker"));
         assert_eq!(at("--log-level"), Some("warning"));
         assert!(!argv.contains(&"--prepared-activity".to_string()));

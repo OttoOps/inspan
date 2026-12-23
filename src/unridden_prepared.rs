@@ -91,7 +91,7 @@ pub struct Worker {
     gpu: bool,
     #[arg(long, default_value_t = 2048)]
     context: usize,
-    #[arg(long, default_value_t = 8)]
+    #[arg(long, default_value_t = crate::unridden_run::DEFAULT_THREADS)]
     threads: usize,
     #[arg(long)]
     request_timeout: u64,

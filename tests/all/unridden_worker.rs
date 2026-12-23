@@ -213,6 +213,7 @@ async fn a_local_decision_runs_on_the_worker_with_no_hosted_request_and_no_t3_tu
     let at = |flag: &str| argv.iter().position(|a| *a == flag).map(|i| argv[i + 1]);
     assert_eq!(&argv[1..5], ["-m", "unridden.api.cli", "serve", "--uds"]);
     assert_eq!(at("--model-sha256"), Some(weights.as_str()));
+    assert_eq!(at("--threads"), Some("2"));
     assert!(!argv.contains(&"--gpu"), "the CPU worker runs without --gpu");
     let socket = PathBuf::from(at("--uds").unwrap());
     assert!(socket.as_os_str().len() <= 100, "{socket:?}");
@@ -1478,6 +1479,15 @@ mod linked {
         let wf = &f.h.app.wf;
         wf.wait_activity_idle().await;
         wf.feed(50).unwrap().into_iter().find(|m| m["handle"] == handle).unwrap()["activity"].clone()
+    }
+
+    #[tokio::test]
+    async fn linked_worker_starts_with_a_small_cpu_budget() {
+        let (l, dir) = prepared_local().await;
+        ready(&l).await;
+        let args = argv(&native_launches(&dir)[0]);
+        assert!(args.windows(2).any(|pair| pair == ["--threads", "2"]));
+        l.f.manager.shutdown_worker().await;
     }
 
     #[tokio::test]

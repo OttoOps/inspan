@@ -2391,7 +2391,7 @@ the worker's next start:
 | `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists for a CUDA worker, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
 | `contextTokens` | Sidepull's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
-| `threads` | Sidepull's 8 | CPU threads, 1 to 256. |
+| `threads` | 2 | CPU inference threads per worker, 1 to 256. Both servers pass this limit to Sidepull, including when the model runs on a GPU. Use a higher value only if you want to dedicate more CPU time to Local. |
 | `timeoutSecs` | 30 | How long one question set may take, 1 to 600 seconds. A feature's own deadline can only shorten it. Like every key here it applies at the next start: until then inspan and the worker both keep the value the worker started with. |
 | `startupTimeoutSecs` | 600 | How long loading and the first check may take, 10 to 3600 seconds. On a Mac this also covers the first start's Metal kernel compile, so keep it above about 60. |
 
