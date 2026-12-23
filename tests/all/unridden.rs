@@ -3061,6 +3061,47 @@ async fn a_server_its_release_cannot_serve_is_refused_and_settings_names_the_oth
 
 #[cfg(all(unix, feature = "unridden"))]
 #[tokio::test]
+async fn a_refusal_names_the_other_server_only_when_it_runs_on_the_selected_device() {
+    for (device, named) in [("auto", true), ("0", false), ("1", true)] {
+        let mut f = Fixture::with(on_device(device)).await;
+        let mut manifest = f.rust_only();
+        manifest.linked.glibc = Some((2, 41));
+        manifest.linked.cuda_archs.push((10, 0));
+        f.adopt(manifest);
+        f.host.set(|p| {
+            p.driver = Some((570, 1));
+            p.compute = Some((10, 0));
+        });
+        *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (10, 0)), gpu(1, (8, 9))]);
+        let why = f.manager.status().await.refused.unwrap();
+        assert!(why.contains("glibc 2.41"), "device {device}: {why}");
+        assert_eq!(why.contains("Set decisions.unridden.server to \"python\""), named, "device {device}: {why}");
+        let refused = f.manager.install("small", None).await.unwrap_err();
+        assert!(matches!(&refused, Refused::Unsupported(e) if *e == why), "device {device}: {refused}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_cpu_device_installs_a_cpu_worker_when_the_release_has_none_for_the_gpu() {
+    for (device, supported) in [("cpu", true), ("auto", false)] {
+        let mut f = Fixture::with(on_device(device)).await;
+        let mut manifest = f.manifest.clone();
+        for pins in [&mut manifest.linked, &mut manifest.python.runtime] {
+            pins.workers.retain(|w| w.flavor == Flavor::Cpu);
+        }
+        f.adopt(manifest);
+        on_blackwell(&f);
+        assert_eq!(f.manager.status().await.supported, supported, "device {device}");
+        if supported {
+            assert_eq!(f.install("small").await.stage, JobStage::Done);
+            assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cpu);
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "unridden"))]
+#[tokio::test]
 async fn each_server_matches_a_gpu_against_its_own_workers() {
     let mut f = Fixture::with(served_by(Some(UnriddenServer::Python))).await;
     let mut manifest = f.rust_only();

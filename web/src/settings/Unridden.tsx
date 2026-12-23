@@ -9,6 +9,7 @@ import {
   forQuant,
   installedAny,
   isDeviceRefusal,
+  isServerRefusal,
   jobLine,
   memoryLine,
   modelName,
@@ -276,8 +277,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
   if (!local && !any && !installing) return null;
 
   const off = busy !== "" || !!confirm;
-  const deviceRefused = isDeviceRefusal(status.refused);
-  const startBlocked = deviceRefused || status.models.some((m) => m.active && !installedQuantRuns(m));
+  const startBlocked = isDeviceRefusal(status.refused) || isServerRefusal(status.refused) || status.models.some((m) => m.active && !installedQuantRuns(m));
   const headline: Line = !status.supported
     ? { text: unsupportedHeadline(status.refused), tone: "bad" }
     : installing

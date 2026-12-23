@@ -102,10 +102,10 @@ export function unsupportedHeadline(refused: string | null): string {
 
 export function runtimeLine(s: UnriddenStatus): string {
   if (s.runtime) return `Sidepull ${s.runtime.version}, ${flavorName(s.runtime.flavor)} worker, is installed.`;
-  if (!s.supported) return "Not installed.";
   const fetched = `Sidepull ${s.version}${s.flavor ? ` with its ${flavorName(s.flavor)} worker` : ""}`;
-  if (!s.models.some((m) => m.installed)) return `Not installed yet. The first install also fetches ${fetched}.`;
-  return `Not ready for the ${s.server === "python" ? "Python" : "linked"} server. Repair runtime fetches ${fetched} and keeps the installed models.`;
+  if (!s.models.some((m) => m.installed)) return s.supported ? `Not installed yet. The first install also fetches ${fetched}.` : "Not installed.";
+  const notReady = `Not ready for the ${s.server === "python" ? "Python" : "linked"} server.`;
+  return s.supported ? `${notReady} Repair runtime fetches ${fetched} and keeps the installed models.` : notReady;
 }
 
 export function refusalHint(refused: string): string {
