@@ -9,7 +9,8 @@ import type { WaitTarget } from "../api/generated/WaitTarget";
 import { activityOf, type ActivityKind } from "./activity";
 import type { InspectTarget } from "./inspect";
 import type { Milestone, Placer } from "./movement";
-import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
+import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, tidy, untok, type FlowIndex } from "./needs";
+import { taskTitle } from "./glanceBrief";
 import { prRepoName, routeOf } from "./prs";
 import { wakeText, wakeTime } from "./snooze";
 import { issueId, WAIT_WORD } from "./queue";
@@ -1083,4 +1084,34 @@ export function invTally(items: readonly Investigation[]): string {
   const n = new Map<InvKind, number>();
   for (const x of items) n.set(x.kind, (n.get(x.kind) ?? 0) + 1);
   return [...n].map(([k, c]) => `${c} ${KIND_WORD[k]}`).join(" · ");
+}
+
+export function stallDetail(
+  group: TicketGroup,
+  feed: readonly { ticket?: string | null; head?: string | null }[],
+  now: number,
+): string {
+  const silent = group.rows.filter(
+    (r) => !r.watcher && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t),
+  );
+  if (!silent.length) return "";
+  for (const r of silent) {
+    const raw = r.t.latest?.head || r.t.last?.head || feed.find((f) => f.ticket && f.ticket === r.t.thread && f.head)?.head || "";
+    const note = untok(tidy(raw));
+    if (note) return `${r.t.label}: ${note}`;
+  }
+  const hasWorker = (r: TicketRow) => (r.t.workers ?? []).some((w) => !w.done) || !!r.t.pr;
+  if (silent.length === 1) {
+    const r = silent[0]!;
+    const title = taskTitle(titleOf(r.t) || r.n?.title || "");
+    const parts = [r.t.label, title && title.toLowerCase() !== group.name.toLowerCase() ? title : "", hasWorker(r) ? "" : "no worker"].filter(Boolean);
+    return parts.join(" · ");
+  }
+  const items = silent.slice(0, 2).map((r) => {
+    const m = sinceMins(r.t, now);
+    return m !== null ? `${r.t.label} (${minsText(m)})` : r.t.label;
+  });
+  const extra = silent.length > 2 ? ` +${silent.length - 2}` : "";
+  const noneActive = silent.every((r) => !hasWorker(r));
+  return `${items.join(", ")}${extra}${noneActive ? " · no workers" : ""}`;
 }

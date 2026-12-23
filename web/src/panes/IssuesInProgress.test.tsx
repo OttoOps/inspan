@@ -11,6 +11,9 @@ import { PhoneTabsContext } from "../layout/context";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
+import { autoOpenGroups, groupCounts, issueLayout } from "./issues";
+import { FlowIndex } from "./needs";
+import { dispatchOf } from "./tickets";
 
 function Summary() {
   const s = useIssuesSummary();
@@ -79,14 +82,14 @@ describe("Issues in progress pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0 None open");
   });
 
-  it("shows a glyph for each ticket in a folded group, worst first, and leaves out the epic watcher", async () => {
+  it("shows readable ticket state counts in a folded group, worst first, and leaves out the epic watcher", async () => {
     const { user } = await mount({ tree: epicTree() });
-    const pips = (gid: string) => [...head(gid).querySelectorAll<HTMLElement>("[data-pip]")].map((n) => n.dataset.pip);
-    expect(pips(EPIC)).toEqual(["run", "idle", "idle"]);
-    expect(pips("repo:acme/ledger")).toEqual(["idle"]);
+    const counts = (gid: string) => [...head(gid).querySelectorAll<HTMLElement>("[data-count]")].map((n) => n.textContent?.replace(/^·/, ""));
+    expect(counts(EPIC)).toEqual(["1 running", "2 idle"]);
+    expect(counts("repo:acme/ledger")).toEqual(["1 idle"]);
     expect(head(EPIC).querySelector(".ix-hd-peek")).toHaveTextContent("Ticket 12");
     await user.click(head(EPIC));
-    expect(pips(EPIC)).toEqual([]);
+    expect(counts(EPIC)).toEqual([]);
     expect(row("th-12")).toBeVisible();
   });
 
@@ -1089,5 +1092,20 @@ describe("Issues in progress pane", () => {
     expect(blocks.get("max-width: 360px")).toMatch(/\.ix-seg-btn \{[^}]*flex: 1 1 0/);
     expect(blocks.get("max-width: 220px")).toMatch(/\.ix-seg \{ flex-direction: column; \}/);
     expect(blocks.get("max-width: 220px")).toMatch(/\.ix-age \{ display: none; \}/);
+  });
+
+  it("auto-opens PR trouble and active groups while vertical room lasts, and folds when room is tight", () => {
+    const tree = [
+      ticket(12, { repo: "acme/alpha", issue: "acme/alpha#12", label: "alpha#12", status: "running" }),
+      ticket(20, { repo: "acme/beta", issue: "acme/beta#20", label: "beta#20", status: "idle" }),
+      ticket(30, { repo: "acme/gamma", issue: "acme/gamma#30", label: "gamma#30", status: "running", pr: { url: "https://github.com/acme/gamma/pull/30", number: 30, state: "open", verdict: "checksFailing" } }),
+    ];
+    const d = dispatchOf(tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    const L = issueLayout(d, "initiative", { fx: new FlowIndex(null), cards: [], tree });
+    expect([...autoOpenGroups(L.groups, 0)]).toEqual([]);
+    expect([...autoOpenGroups(L.groups, 130)]).toEqual(["repo:acme/gamma"]);
+    expect([...autoOpenGroups(L.groups, 360)].sort()).toEqual(["repo:acme/alpha", "repo:acme/beta", "repo:acme/gamma"]);
+    const alpha = L.groups.find((g) => g.id === "repo:acme/alpha")!;
+    expect(groupCounts(alpha, "initiative").map((c) => c.label)).toEqual(["1 running"]);
   });
 });

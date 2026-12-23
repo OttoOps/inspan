@@ -447,7 +447,7 @@ export function NeedsCalm({
           ) : null}
           {moving.prsReady > 0 ? (
             <span className="cm-extra">
-              <StatusChip state="pr-green" text={`${moving.prsReady} ready`} onClick={() => reveal("prs")} />
+              <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR ready" : "PRs ready"}`} onClick={() => reveal("prs")} />
             </span>
           ) : moving.ciRunning > 0 ? (
             <span className="cm-extra">
@@ -470,5 +470,82 @@ export function NeedsCalm({
         <ActionButton action={nextAction} onRun={(el) => runAction(nextAction, el)} />
       ) : null}
     </div>
+  );
+}
+
+export function NeedsSingleAside({ summary }: { summary: CalmSummary }) {
+  const reveal = useRevealPane();
+  const { away, moving, flowReady, triageCount } = summary;
+  const hasAway = away.merges > 0 || away.starts > 0 || away.doneToSettle > 0;
+  const hasMoving = moving.workers > 0 || moving.ciRunning > 0 || moving.prsFailing > 0 || moving.crew !== null;
+  const hasNext = !!flowReady || triageCount > 0;
+  if (!hasAway && !hasMoving && !hasNext) return null;
+  return (
+    <aside className="cm-aside" aria-label="Elsewhere on the board">
+      <div className="cm-aside-head">
+        <span className="cm-aside-k">Rest of the board</span>
+      </div>
+      <div className="cm-aside-body">
+        {hasMoving ? (
+          <div className="cm-aside-row">
+            <span className="cm-aside-l">Moving</span>
+            <div className="cm-aside-v">
+              {moving.workers > 0 ? (
+                <StatusChip state="run" text={`${moving.workers} ${moving.workers === 1 ? "worker" : "workers"} running`} onClick={() => reveal("issues")} />
+              ) : null}
+              {moving.crew ? (
+                <button type="button" className="cm-aside-note" onClick={() => reveal("issues")}>
+                  <span className="cm-aside-ref num">{moving.crew.workers} on {moving.crew.label}</span>
+                  <span className="cm-aside-title">{moving.crew.title}</span>
+                </button>
+              ) : null}
+              {moving.prsFailing > 0 ? (
+                <StatusChip state="fail" text={moving.broken} onClick={() => reveal("prs")} />
+              ) : null}
+              {moving.ciRunning > 0 ? (
+                <StatusChip state="pr-review" text={`${moving.ciRunning} in CI`} onClick={() => reveal("prs")} />
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {hasAway ? (
+          <div className="cm-aside-row">
+            <span className="cm-aside-l">Last {away.windowMins === 60 ? "hour" : `${away.windowMins}m`}</span>
+            <div className="cm-aside-v">
+              {away.merges > 0 ? (
+                <button type="button" className="cm-chip is-link" data-tone="done" onClick={() => reveal("activity")}>
+                  {away.events.length > 0 ? <AwayPulse events={away.events} /> : <Glyph state="done" />}
+                  <span className="num">{away.merges} merged</span>
+                </button>
+              ) : null}
+              {away.doneToSettle > 0 ? (
+                <StatusChip state="pr-green" text={`${away.doneToSettle} to settle`} onClick={() => reveal("finished")} />
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {flowReady ? (
+          <div className="cm-aside-row">
+            <span className="cm-aside-l">Start next</span>
+            <div className="cm-aside-v">
+              <button type="button" className="cm-aside-note is-ready" onClick={() => reveal("flow")}>
+                <Glyph state="pr-green" />
+                <span className="num">{flowReady.count} ready</span>
+                <span className="cm-aside-ref num">{flowReady.ref}</span>
+                <span className="cm-aside-title">{flowReady.title}</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+      {triageCount > 0 ? (
+        <div className="cm-aside-foot">
+          <button type="button" className="cm-btn cm-aside-act" onClick={() => reveal("newIssues")}>
+            <span>{triageCount === 1 ? "Triage 1 report" : `Triage ${triageCount} reports`}</span>
+            <Icon name="chevron" small />
+          </button>
+        </div>
+      ) : null}
+    </aside>
   );
 }

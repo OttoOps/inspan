@@ -7,7 +7,8 @@ import { doneTickets, feedOf, settledItems } from "./activity";
 import type { Attention } from "./attention";
 import { livePr, prVerdict } from "./prs";
 import { wakeTime } from "./snooze";
-import { ticketLive, ticketsOf, type Ticket } from "./tickets";
+import { taskTitle } from "./glanceBrief";
+import { ticketLive, ticketsOf, titleOf, workerState, type Ticket } from "./tickets";
 
 export type CalmKind = "loading" | "offline" | "filtered" | "clear" | "empty";
 
@@ -31,6 +32,12 @@ export interface NextWake {
   count: number;
 }
 
+export interface CrewHighlight {
+  label: string;
+  title: string;
+  workers: number;
+}
+
 export interface MovingSummary {
   workers: number;
   openTickets: number;
@@ -39,6 +46,13 @@ export interface MovingSummary {
   prsFailing: number;
   broken: string;
   nextWake: NextWake | null;
+  crew: CrewHighlight | null;
+}
+
+export interface ReadyPreview {
+  ref: string;
+  title: string;
+  count: number;
 }
 
 export interface SlotSummary {
@@ -59,6 +73,7 @@ export interface CalmSummary {
   away: AwaySummary;
   moving: MovingSummary;
   slots: SlotSummary;
+  flowReady: ReadyPreview | null;
   triageCount: number;
   settledCount: number;
   nextAction: NextAction | null;
@@ -190,6 +205,14 @@ export function calmSummary(
   const openTickets = Math.max(open.length, board.openTickets);
   const prCounts = collectOpenPrs(open);
 
+  let crew: CrewHighlight | null = null;
+  for (const t of open) {
+    const activeW = (t.workers ?? []).filter((w) => !w.done && workerState(w, []) === "run").length;
+    if (activeW > 1 && (!crew || activeW > crew.workers)) {
+      crew = { label: t.label, title: taskTitle(titleOf(t) || t.label), workers: activeW };
+    }
+  }
+
   const nextWake: NextWake | null =
     attention && attention.nextWake !== null && attention.waits.length > 0
       ? { at: attention.nextWake, label: wakeTime(attention.nextWake, now), count: attention.waits.length }
@@ -200,7 +223,13 @@ export function calmSummary(
   const free = board.capacity?.activeWorkFree ?? Math.max(0, cap - used);
   const slots: SlotSummary = { used, cap, free };
 
-  const flowReady = board.flow && flow?.enabled ? flow.queue.length : 0;
+  const flowQueue = board.flow && flow?.enabled ? flow.queue : [];
+  const flowReadyCount = flowQueue.length;
+  const firstReady = flowQueue[0];
+  const flowReady: ReadyPreview | null =
+    flowReadyCount > 0 && firstReady
+      ? { ref: firstReady.label, title: taskTitle(firstReady.title), count: flowReadyCount }
+      : null;
 
   let nextAction: NextAction | null = null;
   if (virgin) {
@@ -223,11 +252,11 @@ export function calmSummary(
       count: done.length,
       pane: "finished",
     };
-  } else if (flowReady > 0) {
+  } else if (flowReadyCount > 0) {
     nextAction = {
       kind: "queue",
-      label: flowReady === 1 ? "1 ready in Queue" : `${flowReady} ready in Queue`,
-      count: flowReady,
+      label: flowReadyCount === 1 ? "1 ready in Queue" : `${flowReadyCount} ready in Queue`,
+      count: flowReadyCount,
       pane: "flow",
     };
   } else if (openTickets === 0 && free > 0) {
@@ -246,8 +275,10 @@ export function calmSummary(
       openTickets,
       ...prCounts,
       nextWake,
+      crew,
     },
     slots,
+    flowReady,
     triageCount,
     settledCount,
     nextAction,

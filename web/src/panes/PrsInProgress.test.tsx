@@ -179,7 +179,7 @@ describe("PRs in progress pane", () => {
     expect(within(gated).getByRole("button", { name: /View the decision for PR #81 in Needs you$/ })).toHaveTextContent(/^Merge\?$/);
     expect(within(gated).queryByText("Merge gate")).toBeNull();
     expect(gated).not.toHaveTextContent("d4db97c");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 merge gate · 1 worker gate$/);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3 1 merge gate gate$/);
   });
 
   it("names another repository's pull request with its owner and repository beside the ticket", async () => {
@@ -801,6 +801,23 @@ describe("PRs in progress pane", () => {
     it("treats www and a trailing slash as the same pull request", async () => {
       await mount({ tree: [ticket(12, { pr: pr(605, { verdict: "ready" }) })], loosePrs: [loose(605, { url: "https://www.github.com/acme/widgets/pull/605/" })] });
       expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(605)]);
+    });
+
+    it("distinguishes sibling pull requests of one ticket by part and threads the second row", async () => {
+      const multi = ticket(101, {
+        title: "Split the sync engine's write path",
+        workers: [
+          worker("w-1", { label: "widgets#101 PR 1/2", upAt: minsAgo(3), pr: pr(150, { verdict: "open" }) }),
+          worker("w-2", { label: "widgets#101 PR 2/2", upAt: minsAgo(5), pr: pr(153, { verdict: "draft" }) }),
+        ],
+      });
+      await mount({ tree: [multi] });
+      const r1 = document.querySelector<HTMLElement>(`[data-key="${url(150)}"]`)!;
+      const r2 = document.querySelector<HTMLElement>(`[data-key="${url(153)}"]`)!;
+      expect(r1.querySelector(".pr-part")).toHaveTextContent("PR 1/2");
+      expect(r1).not.toHaveAttribute("data-sibling");
+      expect(r2).toHaveAttribute("data-sibling");
+      expect(r2.querySelector(".pr-part")).toHaveTextContent("PR 2/2");
     });
   });
 });

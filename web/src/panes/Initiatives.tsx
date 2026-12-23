@@ -22,7 +22,8 @@ import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { EvidenceLink, GlanceMovement, MOVE_WORD, whenTitle } from "./GlanceMovement";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { capacityOf, doneOf, INV_SHAPE, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
+import { capacityOf, doneOf, INV_SHAPE, invTally, invTarget, invWord, keepSlots, placerOf, stallDetail, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
+import { feedOf } from "./activity";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { glancePortfolio, glanceState, type GlanceList, type GlanceScope } from "./glance";
@@ -87,6 +88,7 @@ interface ProjectLink {
   combined: boolean;
   paired: boolean;
   jump: Jump;
+  stallNote?: string;
 }
 
 function InvCells({ x, on, inspect, trace, project }: {
@@ -105,9 +107,12 @@ function InvCells({ x, on, inspect, trace, project }: {
   const label = `Inspect ${x.work} in ${x.name}`;
   const cause = row?.why ?? "";
   const detail = cause.startsWith(x.reason + " · ") ? cause.slice(x.reason.length + 3) : cause;
-  const hint = row?.silent != null ? detail.replace(/^No progress in [^.]+\. /, "") : detail;
+  const rawHint = row?.silent != null ? detail.replace(/^No progress in [^.]+\. /, "") : detail;
+  const unknown = /^Cause unknown\.?$/i.test(rawHint.trim());
+  const hint = x.kind === "silent" && project?.stallNote ? project.stallNote : unknown ? `${x.work} · no progress` : rawHint;
   const glance = useContext(GlanceContext);
-  const impact = !glance && x.impact === "Nothing waits on it" ? "Blocks 0 issues" : x.impact;
+  const impact = !glance && x.holds === 0 && x.impact === "Nothing waits on it" ? "" : x.impact;
+  const refRedundant = !glance && !!hint && (hint.startsWith(work) || (x.kind === "silent" && !!project?.stallNote));
   const dur = x.mins !== null ? minsText(x.mins) : "";
   const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
   const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
@@ -129,13 +134,13 @@ function InvCells({ x, on, inspect, trace, project }: {
       ) : <span className="ini-inv-name">{x.name}</span>}
       <span className="ini-inv-work">
         {row ? (
-          <span className="ini-inv-sub" title={cause || undefined}>
+          <span className="ini-inv-sub" title={hint || cause || undefined}>
             {x.kind !== "silent" ? <b>{why}</b> : null}
             {hint ? <span className="ini-inv-detail">{`${x.kind !== "silent" ? " · " : ""}${hint}`}</span> : null}
           </span>
         ) : null}
-        <span className="ini-inv-ref peek" title={work === x.work ? undefined : x.work}>{work}</span>
-        {impact ? <span className={x.impact === "Nothing waits on it" ? "ini-inv-imp peek" : "ini-inv-imp"}><span> · </span>{impact}</span> : null}
+        <span className="ini-inv-ref peek" data-redundant={refRedundant ? "" : undefined} title={work === x.work ? undefined : x.work}>{work}</span>
+        {impact ? <span className={x.impact === "Nothing waits on it" ? "ini-inv-imp peek" : "ini-inv-imp"}>{refRedundant ? null : <span> · </span>}{impact}</span> : null}
       </span>
       {project ? <span className="ini-inv-progress"><ProgressMeter x={project.row} /></span> : null}
       {ask && project ? (
@@ -508,12 +513,13 @@ interface ShownRow extends GlanceRow {
   why?: string;
 }
 
-function Row({ x, inspected, onInspect, jump, concise }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump; concise: boolean }) {
+function Row({ x, inspected, onInspect, jump, concise, stallNote }: { x: ShownRow; inspected: boolean; onInspect: OnInspect; jump: Jump; concise: boolean; stallNote?: string }) {
   const { progress: p, why = "" } = x;
   const asks = x.asks;
   const decide = concise && x.mark === "need" && asks.length > 0 && asks.every(a => askWord(a.card) === "decision" && !a.nth);
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
-  const reason = !x.stale && x.delay && x.briefDelay && why.endsWith(x.delay) ? why.slice(0, -x.delay.length) + x.briefDelay : why;
+  const rawReason = !x.stale && x.delay && x.briefDelay && why.endsWith(x.delay) ? why.slice(0, -x.delay.length) + x.briefDelay : why;
+  const reason = stallNote && /Cause unknown\.?$/i.test(rawReason) ? stallNote : rawReason;
   const launch = x.queued !== null && x.launch !== why ? x.launch : "";
   const aside = x.aside.text !== why ? x.aside.text : "";
   const said = why || aside.startsWith("Silent");
@@ -810,10 +816,12 @@ export function Initiatives() {
     if (el) sizes.current.set(key, rowHeight(el));
     return sizes.current.get(key);
   };
+  const feed = feedOf(shown.source.board);
+  const stallNotes = new Map(shown.source.d.groups.map((g) => [g.id, stallDetail(g, feed, shown.source.read)] as const));
   const row = ({ key, x, gone }: Kept<ShownRow>) => {
     if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} request={glance && focusKey.current === key ? focusAsk.current : null} />;
     const on = isInspected(current, { kind: "init", key: x.id });
-    return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} concise={!!pattern} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
+    return glance ? <GlanceLine key={key} x={x} removed={lists.removed} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} concise={!!pattern} x={x} inspected={on} onInspect={onInspect} jump={jump} stallNote={stallNotes.get(x.id)} />;
   };
   const showHeld = () => {
     setProject(null);
@@ -899,11 +907,15 @@ export function Initiatives() {
     const flagged = new Set(invSlots.map(item => item.x.init));
     for (const { x } of bodySlots) {
       if (!flagged.has(x.id)) continue;
-      links.set(x.id, { row: x, combined: combined.has(x.id), paired: pattern === "split", jump });
+      links.set(x.id, { row: x, combined: combined.has(x.id), paired: pattern === "split", jump, stallNote: stallNotes.get(x.id) });
     }
   }
   const advancing = rows.filter(x => x.mark === "adv").length;
   const idleCount = rows.filter(x => x.word === "Idle").length;
+  const readyTotal = rows.reduce((sum, x) => sum + x.ready, 0);
+  const virgin = isBoardVirgin(shown.source.board, flowData);
+  const healthyVisible = bodySlots.filter((k) => !rest.has(k.key) && !links.get(k.key)?.combined).length;
+  const heavyInv = pattern === "split" && invSlots.length > healthyVisible;
   const content = (
     <div
       ref={paneRef}
@@ -911,6 +923,7 @@ export function Initiatives() {
       data-fit=""
       data-glance={glance ? "" : undefined}
       data-pattern={pattern}
+      data-heavy-inv={heavyInv ? "" : undefined}
       style={pattern === "split" ? { gridTemplateRows: `repeat(${Math.max(invSlots.length, bodySlots.length)}, auto) auto` } : undefined}
       onFocus={track}
       onBlur={untrack}
@@ -965,6 +978,10 @@ export function Initiatives() {
             action={clearFilter}
             fitRow
           />
+        ) : virgin && !tabbed ? (
+          <p className="ini-empty ini-virgin" data-fit-row="">
+            Epics, tracks and flow runs group here as tickets launch.
+          </p>
         ) : (
           <CalmPlate
             kind="empty"
@@ -972,7 +989,7 @@ export function Initiatives() {
             icon="initiatives"
             className="ini-empty"
             title="No active initiatives"
-            detail={isBoardVirgin(shown.source.board, flowData) ? "Epics and tracks group here once tickets launch." : undefined}
+            detail={virgin ? "Epics and tracks group here once tickets launch." : undefined}
             fitRow
           />
         )
@@ -992,6 +1009,12 @@ export function Initiatives() {
               </button>
             );
           })}
+          {readyTotal > 0 ? (
+            <button type="button" className="ini-recap-ready" onClick={() => revealPane("flow")}>
+              <Mark state="pr-green" word={`${readyTotal} ready to start`} />
+              <Icon name="chevron" small />
+            </button>
+          ) : null}
           <button type="button" className="ini-show" aria-label={`Show all ${rows.length} initiatives`} onClick={() => {
             controller.maximize("initiatives");
             requestAnimationFrame(() => pane.current?.querySelector<HTMLButtonElement>(".ini-go")?.focus());

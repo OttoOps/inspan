@@ -20,9 +20,9 @@ import { prChecks, prStage, stageWord } from "./journey";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
-import { buildingTogether, loosePrs, prBadge, prCount, prIdentity, prKeys, prParent, prTally, prTitle, prView, usualState, workerCount, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
+import { buildingTogether, loosePrs, prBadge, prCount, prIdentity, prKeys, prParent, prPart, prTally, prTitle, prView, usualState, workerCount, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
 import { ctlItem, linkItem } from "./rowItems";
-import { titleOf } from "./tickets";
+import { titleOf, tixKey } from "./tickets";
 import { taskTitle } from "./glanceBrief";
 import { projectsOf } from "./projects";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
@@ -104,7 +104,7 @@ interface Stories {
   flip: (key: string, name: string) => void;
 }
 
-function Row({ r, now, jump, pin, usual, member, project, stories }: { project?: PrGroup; r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean; member: boolean; stories: Stories }) {
+function Row({ r, now, jump, pin, usual, member, project, stories, part, threaded }: { project?: PrGroup; r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"]; usual: boolean; member: boolean; stories: Stories; part?: string; threaded?: boolean }) {
   const { current, inspect } = useInspector();
   const sid = useId();
   const target = targetOf(r);
@@ -112,7 +112,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
   const tag = r.pr ? forgeTag(r.pr.url) : "";
   const title = prTitle(r);
   const name = member ? r.w?.label || title : title;
-  const full = member && name !== title ? `${name}, ${title}` : title;
+  const full = member && name !== title ? `${name}, ${title}` : part ? `${title} (${part})` : title;
   const parent = prParent(r);
   const pt = titleOf(r.t);
   const subject = pt && title !== pt ? pt : undefined;
@@ -146,6 +146,7 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
       data-kind={r.s.kind}
       data-priority={project?.id}
       data-member={member ? "" : undefined}
+      data-sibling={threaded ? "" : undefined}
       data-qualified={r.pr && badge.includes("/") ? "" : undefined}
       data-thread={r.t.thread ?? undefined}
       data-track-worker={r.w?.thread ?? undefined}
@@ -177,11 +178,27 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
         <span className="pr-tt">
           {target ? (
             <button type="button" className="pr-t" aria-label={`Inspect ${badge}${tag}: ${full}`} onClick={(e) => open(e.currentTarget)}>
-              {member ? name : <TaskTitle text={title} />}
+              {threaded ? (
+                <>
+                  <span className="pr-sib-arrow" aria-hidden="true">└</span>
+                  <span className="sr">{title} </span>
+                  <span className="pr-part">{part}</span>
+                </>
+              ) : member ? (
+                name
+              ) : (
+                <TaskTitle text={title} />
+              )}
             </button>
           ) : (
             <span className="pr-t">
-              {taskTitle(title) === title ? (
+              {threaded ? (
+                <>
+                  <span className="pr-sib-arrow" aria-hidden="true">└</span>
+                  <span className="sr">{title} </span>
+                  <span className="pr-part">{part}</span>
+                </>
+              ) : taskTitle(title) === title ? (
                 title
               ) : (
                 <>
@@ -191,7 +208,8 @@ function Row({ r, now, jump, pin, usual, member, project, stories }: { project?:
               )}
             </span>
           )}
-          <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={!project && badge.endsWith(parent) ? "" : undefined}>
+          {part && !threaded ? <span className="pr-part num">{part}</span> : null}
+          <span className="pr-p" title={[r.t.issue ?? r.t.label, subject, project?.name].filter(Boolean).join(" · ")} data-said={threaded || (!project && badge.endsWith(parent)) ? "" : undefined}>
             {parent}
           </span>
         </span>
@@ -359,13 +377,42 @@ function Group({ g, name, open, onToggle, now, jump, pin, stories }: { g: HeldGr
         ) : null}
       </button>
       <div role="list" id={id} aria-label={`${g.name} pull requests`} hidden={!open}>
-        {g.slots.map((x) =>
-          "r" in x ? (
-            <Row key={idOf(x.key)} r={x.r} now={now} jump={jump} pin={pin} stories={stories} member={!!team} usual={x.r.s.word === usual?.word && !attentive(x.r)} />
-          ) : (
-            <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />
-          ),
-        )}
+        {(() => {
+          const titleCounts = new Map<string, number>();
+          if (!team) {
+            for (const x of g.slots) {
+              if (!("r" in x)) continue;
+              const k = `${tixKey(x.r.t)}|${prTitle(x.r)}`;
+              titleCounts.set(k, (titleCounts.get(k) ?? 0) + 1);
+            }
+          }
+          let prevSig = "";
+          return g.slots.map((x) => {
+            if (!("r" in x)) {
+              prevSig = "";
+              return <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />;
+            }
+            const sig = `${tixKey(x.r.t)}|${prTitle(x.r)}`;
+            const shared = !team && (titleCounts.get(sig) ?? 0) > 1;
+            const part = shared ? prPart(x.r) || (x.r.pr ? `#${x.r.pr.number}` : "") : undefined;
+            const threaded = shared && sig === prevSig && !!part;
+            prevSig = shared ? sig : "";
+            return (
+              <Row
+                key={idOf(x.key)}
+                r={x.r}
+                now={now}
+                jump={jump}
+                pin={pin}
+                stories={stories}
+                member={!!team}
+                usual={x.r.s.word === usual?.word && !attentive(x.r)}
+                part={part}
+                threaded={threaded}
+              />
+            );
+          });
+        })()}
       </div>
     </div>
   );
@@ -644,6 +691,10 @@ export function PrsInProgress() {
           ) : null}
           fitRow
         />
+      ) : mode === "active" && isBoardVirgin(view.board, flowData) ? (
+        <p className="pr-virgin" data-fit-row="">
+          Branches, checks and merge readiness appear here.
+        </p>
       ) : (
         <CalmPlate
           kind="empty"
@@ -654,11 +705,9 @@ export function PrsInProgress() {
           detail={
             mode === "merged"
               ? undefined
-              : isBoardVirgin(view.board, flowData)
-                ? "Pull requests appear once workers push branches."
-                : view.d.open.length
-                  ? `${view.d.open.length} open ${view.d.open.length === 1 ? "ticket" : "tickets"} with no pull request yet.`
-                  : undefined
+              : view.d.open.length
+                ? `${view.d.open.length} open ${view.d.open.length === 1 ? "ticket" : "tickets"} with no pull request yet.`
+                : undefined
           }
           action={mode === "merged" && v.counts.active > 0 ? { label: "Show active", count: v.counts.active, onClick: () => setMode("active") } : null}
           fitRow
@@ -689,7 +738,8 @@ export function usePrsSummary(): PaneSummary {
     const n = view.filter.count(v.counts[mode] - workers, v.totalPrs);
     const pick = mode === "active" ? (v.active.length ? "" : "None active") : FILTER_WORD[mode];
     const gates = v.gates ? `${v.gates} ${v.gates === 1 ? "merge gate" : "merge gates"}` : "";
-    const text = [pick, gates, workerCount(workers)].filter(Boolean).join(" · ");
-    return { count: n, text, urgency: v.gates ? "gate" : null };
+    const text = [pick, gates, v.gates ? "" : workerCount(workers)].filter(Boolean).join(" · ");
+    const title = v.gates && workers ? [pick, gates, workerCount(workers)].filter(Boolean).join(" · ") : undefined;
+    return { count: n, text, title, urgency: v.gates ? "gate" : null };
   }, [view, mode]);
 }
