@@ -614,6 +614,143 @@
   min-height: 44px;
 }
 
+.nc-single-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.cm-aside {
+  display: none;
+}
+
+@container pane (min-width: 780px) {
+  .nc-single-wrap {
+    grid-template-columns: minmax(340px, 448px) minmax(0, 1fr);
+    gap: 16px;
+  }
+  .nc-single-wrap > .nc-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cm-aside {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    padding: 13px 18px 10px;
+    border-radius: var(--r-lg);
+    background: color-mix(in srgb, var(--surface-2) 64%, var(--surface));
+  }
+}
+
+.cm-aside-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cm-aside-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.cm-aside-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cm-aside-k {
+  color: var(--fg-3);
+  font: 600 11px/14px var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cm-aside-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.cm-aside-l {
+  color: var(--fg-3);
+  font: 500 12px/20px var(--sans);
+  white-space: nowrap;
+}
+
+.cm-aside-v {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.cm-aside-v > .cm-chip {
+  padding-inline: 5px;
+  margin-inline-start: -5px;
+}
+
+.cm-aside-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-2);
+  font: 500 12.5px/18px var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cm-aside-note:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.cm-aside-note:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cm-aside-note.is-ready > .mark-ico {
+  color: var(--done);
+}
+
+.cm-aside-ref {
+  color: var(--fg);
+  font: 600 12px/18px var(--mono);
+  white-space: nowrap;
+}
+
+.cm-aside-title {
+  min-width: 0;
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+
+.cm-aside-act {
+  min-height: 26px;
+  padding: 0 9px;
+}
+
 @media (pointer: coarse) {
   .cm-btn {
     min-height: 44px;

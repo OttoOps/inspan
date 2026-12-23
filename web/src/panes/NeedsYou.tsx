@@ -49,7 +49,7 @@ import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
 import { calmSummary } from "./calm";
-import { NeedsCalm } from "./Calm";
+import { NeedsCalm, NeedsSingleAside } from "./Calm";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
@@ -2794,6 +2794,16 @@ export function NeedsYou() {
           ? "virgin"
           : "clear";
   const empty = !glance && !phone && calmMode === "clear" && !stale && !strip && !board.cards.length && !fails.length && !kept.length;
+  const singleAside =
+    !glance &&
+    !phone &&
+    !whole &&
+    slots.length === 1 &&
+    "card" in slots[0]! &&
+    !slots[0]!.stale &&
+    !allOn.current &&
+    !!calmData &&
+    !calmData.virgin;
   return (
     <div ref={pane} className="nc-pane" data-fit="" data-empty={empty ? "" : undefined} data-glance={glance ? "" : undefined} onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
@@ -2831,6 +2841,7 @@ export function NeedsYou() {
           </div>
         ) : null}
         {slots.length ? (
+          <div className={singleAside ? "nc-single-wrap" : undefined}>
             <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick} onPointerMove={glance ? undefined : nudged}>
               {rows.map((x) => {
                 if (x === "fold") {
@@ -2902,6 +2913,8 @@ export function NeedsYou() {
                 );
               })}
             </ul>
+            {singleAside && calmData ? <NeedsSingleAside summary={calmData} /> : null}
+          </div>
         ) : glance ? null : calmData ? (
           <NeedsCalm
             mode={calmMode}

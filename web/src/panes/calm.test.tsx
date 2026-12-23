@@ -7,7 +7,7 @@ import { PaneNavContext } from "../layout/nav";
 import { boardState, card } from "../test/fixtures";
 import { attentionOf } from "./attention";
 import { calmSummary, isBoardVirgin } from "./calm";
-import { NeedsCalm } from "./Calm";
+import { NeedsCalm, NeedsSingleAside } from "./Calm";
 
 const NOW = Date.parse("2026-12-22T17:00:00Z");
 
@@ -183,5 +183,67 @@ describe("NeedsCalm view states", () => {
     expect(screen.getByText("No decisions due.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Triage 3 reports" }));
     expect(reveal).toHaveBeenCalledWith("newIssues");
+  });
+
+  it("renders a quiet companion summary beside a single decision with moving crew and next ready issue", async () => {
+    const user = userEvent.setup();
+    const reveal = vi.fn();
+    const b = boardState({
+      flow: true,
+      counts: { cards: 1, tickets: 1, running: 1, settled: 0, newIssues: 4, closedAsks: 0 },
+      capacity: {
+        slotsUsed: 1,
+        slotsCap: 10,
+        slotsFree: 9,
+        activeWorkUsed: 9,
+        activeWorkCap: 20,
+        activeWorkFree: 11,
+        activeRunningWorkers: 9,
+        waitingPersonOpenTickets: 1,
+        waitingPersonLaunchOffers: 0,
+      },
+      tree: [
+        {
+          thread: "t1",
+          label: "atlas#400",
+          title: "Reindex search on deploy",
+          status: "running",
+          done: false,
+          workers: [
+            { thread: "w1", label: "atlas#400 PR 1/2 1", status: "running", done: false },
+            { thread: "w2", label: "atlas#400 PR 1/2 2", status: "running", done: false },
+          ],
+        },
+      ],
+    });
+    const flow = {
+      enabled: true,
+      queue: [
+        {
+          repo: "acme/ledger",
+          number: 900,
+          label: "ledger#900",
+          url: "https://github.com/acme/ledger/issues/900",
+          title: "Verify the backfill on empty accounts",
+          priority: null,
+          milestone: null,
+          createdAt: "2026-12-22T16:00:00Z",
+          parent: null,
+          unblockedBy: [],
+        },
+      ],
+    } as unknown as FlowView;
+    const summary = calmSummary(b, flow, attentionOf([], NOW), NOW);
+    expect(summary.moving.crew).toEqual({ label: "atlas#400", title: "Reindex search on deploy", workers: 2 });
+    expect(summary.flowReady).toEqual({ ref: "ledger#900", title: "Verify the backfill on empty accounts", count: 1 });
+    render(
+      <PaneNavContext.Provider value={reveal}>
+        <NeedsSingleAside summary={summary} />
+      </PaneNavContext.Provider>,
+    );
+    expect(screen.getByText("Rest of the board")).toBeInTheDocument();
+    expect(screen.getByText("2 on atlas#400")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /ledger#900/ }));
+    expect(reveal).toHaveBeenCalledWith("flow");
   });
 });

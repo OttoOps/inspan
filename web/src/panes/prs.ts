@@ -263,7 +263,17 @@ export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[],
 
 export function prTitle(r: PrRow): string {
   const w = r.w;
+  const own = r.pr?.title?.trim();
+  if (own && own !== titleOf(r.t)) return own;
   return (w && (w.humanTitle || w.issueTitle)) || titleOf(r.t) || (w ? shortLabel(w, r.t) : r.t.label);
+}
+
+export function prPart(r: PrRow): string {
+  const step = stepText(r.w, r.of);
+  if (step) return step;
+  const label = r.w ? shortLabel(r.w, r.t) : "";
+  if (label) return label;
+  return r.pr?.head ? r.pr.head.slice(0, 7) : "";
 }
 
 export function shortLabel(w: TreeWorker, t: Ticket): string {
@@ -354,7 +364,32 @@ export function prGroups(rows: readonly PrRow[], d: Dispatch, order: Dispatch = 
   }
   const rank = (g: PrGroup) => at.get(g.id) ?? d.groups.length;
   const groups = [...byId.values()].sort((a, b) => rank(a) - rank(b));
+  const partOrder = (r: PrRow): number | null => {
+    if (r.w?.step?.n) return r.w.step.n;
+    const m = /\b(?:PR|Step)\s+(\d+)(?:\/\d+)?\b/i.exec(prPart(r));
+    return m ? Number(m[1]) : null;
+  };
   for (const g of groups) {
+    if (g.rows.length > 1) {
+      const idx = new Map(g.rows.map((r, i) => [r, i] as const));
+      const firstAt = new Map<string, number>();
+      g.rows.forEach((r, i) => {
+        const k = `${RANK[r.s.kind]}:${tixKey(r.t)}`;
+        if (!firstAt.has(k)) firstAt.set(k, i);
+      });
+      g.rows.sort((a, b) => {
+        const ra = RANK[a.s.kind];
+        const rb = RANK[b.s.kind];
+        if (ra !== rb) return ra - rb;
+        const ka = `${ra}:${tixKey(a.t)}`;
+        const kb = `${rb}:${tixKey(b.t)}`;
+        if (ka !== kb) return (firstAt.get(ka) ?? 0) - (firstAt.get(kb) ?? 0);
+        const oa = partOrder(a);
+        const ob = partOrder(b);
+        if (oa !== null && ob !== null && oa !== ob) return oa - ob;
+        return (idx.get(a) ?? 0) - (idx.get(b) ?? 0);
+      });
+    }
     g.attention = g.rows.some((r) => r.s.kind === "gate" || r.s.kind === "blocked");
     const quietPrs = g.rows.every((r) => r.pr && (g.rows.length === 1 || prVerdict(r.pr) === "draft"));
     g.quiet = !g.attention && (quietPrs || !!buildingTogether(g.rows));

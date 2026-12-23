@@ -180,7 +180,7 @@ describe("Initiatives pane", () => {
     const r = row("epic:acme/widgets#12");
     expect(within(r).getByText("Stalled")).toBeInTheDocument();
     expect(r.querySelector(".ini-c-health")).toHaveTextContent(/^Stalled 5h$/);
-    expect(r.querySelector(".ini-why")).toHaveTextContent("No progress in 5h. Cause unknown.");
+    expect(r.querySelector(".ini-why")).toHaveTextContent("widgets#12 (5h), widgets#13 (5h) · no workers");
     expect(r.querySelector(".ini-why")).not.toHaveClass("peek");
     expect(r.querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#12/#13) · no card");
     expect(r.querySelector(".ini-att")).toHaveClass("a-stall");
@@ -538,8 +538,8 @@ describe("Needs investigation", () => {
     expect(items()).toEqual([
       ["blocker:th-13", "Blocker · 30m", "Initiative run-1", "widgets#13 · Holds 2 issues · reaches Storefront"],
       ["failed:th-12", "Failed · 3h", "Initiative run-1", "widgets#12 · Holds 1 issue"],
-      ["stuck:pending:widgets#14", "Launch stuck · 1h", "Initiative run-1", "widgets#14 · Blocks 0 issues"],
-      ["failed:th-15", "Failed · 1h", "Initiative run-1", "widgets#15 · Blocks 0 issues"],
+      ["stuck:pending:widgets#14", "Launch stuck · 1h", "Initiative run-1", "widgets#14"],
+      ["failed:th-15", "Failed · 1h", "Initiative run-1", "widgets#15"],
     ]);
     const blocker = document.querySelector<HTMLElement>('[data-inv="blocker:th-13"]')!;
     expect(within(blocker).getByRole("button", { name: "Open the ask on widgets#13" })).toBeInTheDocument();
@@ -652,7 +652,7 @@ describe("Needs investigation", () => {
   it("keeps Trace for a failed ticket whose issue closed", async () => {
     const flow = flowWith([], [node(12, null, { state: "closed", unlocks: ["acme/widgets#20"] }), node(20, null, { ticket: null })], { enabled: false });
     await mount({ tree: [ticket(12, { status: "failed", lastProgressAt: minsAgo(60) })] })({ flow });
-    expect(items()).toEqual([["failed:th-12", "Failed · 1h", "acme/widgets", "widgets#12 · Blocks 0 issues"]]);
+    expect(items()).toEqual([["failed:th-12", "Failed · 1h", "acme/widgets", "widgets#12"]]);
     expect(screen.getByRole("button", { name: "Trace widgets#12 on the dependency graph" })).toBeInTheDocument();
   });
 
@@ -1778,5 +1778,14 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(ids()).toEqual(["epic:acme/widgets#40"]);
     await search("widgets#43");
     expect(ids()).toEqual(["epic:acme/widgets#40"]);
+  });
+
+  it("shows a stalled ticket's last known feed note instead of Cause unknown", async () => {
+    const tree = [ticket(12, { title: "Reindex search on deploy", lastProgressAt: minsAgo(300) })];
+    const feed = [{ handle: "n1", label: "widgets#12", ticket: "th-12", head: "Bulk write refused on [[pr:widgets#410]].", kind: "note", iso: minsAgo(300) }];
+    await mount({ tree, feed })();
+    const r = row("repo:acme/widgets");
+    expect(r.querySelector(".ini-why")).toHaveTextContent("widgets#12: Bulk write refused on widgets#410.");
+    expect(r.querySelector(".ini-why")).not.toHaveTextContent(/Cause unknown/i);
   });
 });

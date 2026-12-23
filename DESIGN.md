@@ -305,6 +305,7 @@ One table for what color, shape and movement mean. A new signal gets a row here 
 | Amber note on a typed line in Launch | It will start, but check this first: it may overlap a running ticket, is blocked, is closed or finished once |
 | `At once` on an Ask tile | The board answers this itself, with no thread |
 | Pins beside `merged` on a calm board | Merges (green, tall) and launches (blue, short) across the last hour in true time |
+| Part tag (`PR 1/2`) and indented `└` row in PRs in progress | Pull requests belonging to the same ticket, distinguished by part instead of repeating the title |
 | Bar with a vertical tick beside a launch model or a pool member | Remaining usage on that instance (green ready, amber at reserve, red over limit), with the tick at its reserve threshold |
 
 ### Opening and closing

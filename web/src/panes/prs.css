@@ -100,7 +100,9 @@
   color: var(--fg-2); font: 500 12.5px/20px var(--sans);
 }
 .pr-b a { color: var(--accent); font-weight: 600; }
-.pr-tt { grid-area: 1 / 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; height: 20px; overflow: hidden; }
+.pr-tt { grid-area: 1 / 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; height: 20px; overflow: hidden; }
+.pr-tt:has(.pr-part) { flex-wrap: nowrap; }
+.pr-tt:has(.pr-part) > .pr-p { display: none; }
 .pr-tt > .pr-t { max-width: 100%; }
 .pr-t {
   flex: 0 1 auto; min-width: 0; padding: 0;
@@ -110,6 +112,15 @@
 }
 .pr-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pr-p { flex: none; color: var(--fg-2); font-size: 12px; line-height: 20px; white-space: nowrap; }
+.pr-part {
+  flex: none; padding: 0 5px; border-radius: var(--r-sm);
+  background: var(--code-bg); color: var(--code-fg);
+  font: 600 11px/18px var(--mono); white-space: nowrap;
+}
+.pr-sib-arrow { color: var(--fg-3); margin-inline-end: 6px; font: 500 12px/1 var(--mono); }
+.pr-row[data-sibling] .pr-tt { padding-inline-start: 10px; }
+.pr-row[data-sibling] .pr-t { font-weight: 500; display: inline-flex; align-items: center; }
+.pr-virgin { margin: 0; padding: 4px 8px; color: var(--fg-2); font: 400 13px/18px var(--sans); }
 .pr-row > .pr-2 > .jr { grid-area: 1 / 5; }
 .pr-when { grid-area: 1 / 6; display: flex; align-items: baseline; gap: 5px; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .pr-when > .pr-age { margin-inline-start: auto; }
