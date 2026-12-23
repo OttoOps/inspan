@@ -9,7 +9,7 @@ import { Mark } from "./Mark";
 import { age, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { actKey, coverPr, coversOf, newLabels } from "./newIssues";
-import { CoverBadge, RouteAct, type RouteShape } from "./NewIssues";
+import { CoverBadge, RouteAct, shapeOf, useRouteGo, type RouteShape } from "./NewIssues";
 import { mergedAgain, type SortedPlace, type SortedReport, type SortedReports } from "./sortedTriage";
 import "./sortedTriage.css";
 
@@ -61,6 +61,8 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
   const left = live.leftWord(i);
   const frozen = live.frozen(i);
   const restoring = busy.includes(actKey(i.id, "restore"));
+  const toHop = useRouteGo();
+  const named = !frozen && !!r.route && !!why?.endsWith(r.route.label) && shapeOf(r.route, toHop(r.route)).el === "text";
   const when = ago(at, now);
   const span = place === "closed" && at && r.exact ? short(i.at, Date.parse(at)) : "";
   const since = place === "look" && when ? `${r.exact ? "closed" : "seen closed"} ${when}` : span && span !== "now" ? `reported ${span} earlier` : `reported ${ago(i.at, now)}`;
@@ -134,7 +136,7 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
           >
             {restoring ? "Restoring..." : "Restore"}
           </button>
-        ) : r.route && !mergedAgain(r) ? (
+        ) : named ? null : r.route && !mergedAgain(r) ? (
           <RouteAct i={i} route={r.route} className="ni-btn" stale={frozen !== null} frozen={frozen} />
         ) : place === "look" ? (
           <button type="button" className="ni-btn" aria-label={L.reviewSaid} onClick={(e) => onInspect(i, e.currentTarget)}>

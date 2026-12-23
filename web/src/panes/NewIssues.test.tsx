@@ -821,6 +821,12 @@ describe("Triage pane", () => {
       expect(within(row("n2")).getByRole("link", { name: /^View PR #91 for/ })).toHaveAttribute("title", "PR #91 is open from widgets#20 PR 91");
     });
 
+    it("names a covering ticket it cannot open once", async () => {
+      await mount(handled({ newIssues: [routedTo("n6", 31, { kind: "ticket", label: "widgets#20" }, "The flow holds it for ticket widgets#20.")] }));
+      expect(report("n6")).toHaveTextContent("under widgets#20");
+      expect(report("n6").querySelector(".st-acts")).toBeEmptyDOMElement();
+    });
+
     it("offers no fold on the group that always shows every report", async () => {
       const asks = Array.from({ length: 11 }, (_, k) => ({ ...routedTo(`p${k}`, 40 + k, { kind: "card", label: `widgets#${40 + k}`, url: null, id: `c${k}` }, "Asked."), reason: "card" as const }));
       const { emit } = await mount(handled({ newIssues: asks }));

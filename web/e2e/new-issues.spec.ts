@@ -1120,14 +1120,16 @@ test("a phone opens a sorted report from anywhere on its row, and nothing runs o
       }),
     ),
   );
-  await page.setViewportSize({ width: 320, height: 900 });
+  await page.setViewportSize({ width: 320, height: 1100 });
   await page.goto("#issues");
   const p = pane(page, "newIssues");
   await expect(p.locator(".st-row")).toHaveCount(4);
+  await expect(p.locator('.st-row[data-key="n7"]').getByText("#12340")).toHaveCount(1);
   expect(await missedTaps(p)).toEqual([]);
   const wide = await p.locator(".st-row, .st-row *").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > innerWidth).map((el) => el.className));
   expect(wide).toEqual([]);
   await p.locator('.st-row[data-key="n5"] .ni-cov-b').evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
     const r = el.getBoundingClientRect();
     return [r.x + r.width / 2, r.y + r.height / 2] as const;
   }).then(([x, y]) => page.touchscreen.tap(x, y));
