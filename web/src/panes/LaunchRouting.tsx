@@ -238,10 +238,6 @@ export function LaunchRouting() {
   );
 }
 
-export function useRoutingShown(): boolean {
-  return useBoard((s) => !!obj(s.board?.routing));
-}
-
 export function useRoutingSummary(): PaneSummary {
   const routing = useBoard((s) => s.board?.routing);
   return useMemo(() => ({ count: null, text: routeMeta(routing) || "Routing unknown", urgency: null }), [routing]);

@@ -44,7 +44,7 @@ export function subjectElement(sub: InspectTarget): HTMLElement | null {
   if (sub.kind === "init") return first(byData("tr[data-init], [data-inv][data-init]", "data-init", sub.key).map((el) => el.querySelector<HTMLElement>(".ini-go, .ini-project, .ini-inv-go")));
   if (sub.kind === "card") return first(byData("[data-card]", "data-card", sub.key));
   if (sub.kind === "issue") return first(byData("[data-issue]", "data-issue", sub.key));
-  if (sub.kind === "new") return first(byData(".ni-row[data-key]", "data-key", sub.key).map((r) => r.querySelector<HTMLElement>(".ni-t") ?? r));
+  if (sub.kind === "new") return first(byData(".ni-row[data-key], .st-row[data-key]", "data-key", sub.key).map((r) => r.querySelector<HTMLElement>(".ni-t, .st-title") ?? r));
   const rows = byData(".ix-row[data-thread], .pr-row[data-thread], .fin-row[data-thread]", "data-thread", sub.key);
   const own = first(rows.map((r) => r.querySelector<HTMLElement>(".ix-t, .pr-t, button.fin-t") ?? r));
   return own ?? (sub.card ? first(byData("[data-card]", "data-card", sub.card)) : null);

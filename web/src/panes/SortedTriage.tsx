@@ -3,6 +3,8 @@ import type { IssueStep } from "../api/board";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import { onForge } from "../forge";
 import { Icon } from "../layout/icons";
+import type { RowMenuHandlers } from "../shell/RowMenu";
+import { isInspected, useInspector } from "./inspect";
 import { Mark } from "./Mark";
 import { age, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
@@ -40,6 +42,8 @@ export interface SortedLive {
   now: number;
   busy: readonly string[];
   liveIds: ReadonlySet<string>;
+  arriving: ReadonlySet<string>;
+  menu: RowMenuHandlers;
   leftWord: (i: NewIssueView) => string | null;
   frozen: (i: NewIssueView) => RouteShape | null;
   onAct: (i: NewIssueView, step: IssueStep, said: string) => void;
@@ -48,7 +52,8 @@ export interface SortedLive {
 
 function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
   const { i, place, mark, word, why, at } = r;
-  const { now, busy, liveIds, onAct, onInspect } = live;
+  const { now, busy, liveIds, arriving, onAct, onInspect } = live;
+  const { current } = useInspector();
   const L = newLabels(i);
   const href = safeUrl(i.url);
   const thread = safeUrl(i.threadLink);
@@ -56,18 +61,17 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
   const frozen = live.frozen(i);
   const restoring = busy.includes(actKey(i.id, "restore"));
   const when = ago(at, now);
-  const span = place === "closed" && at ? short(i.at, Date.parse(at)) : "";
-  const since = place === "look" && when ? `closed ${when}` : span && span !== "now" ? `${span} after the report` : `reported ${ago(i.at, now)}`;
+  const span = place === "closed" && at && r.exact ? short(i.at, Date.parse(at)) : "";
+  const since = place === "look" && when ? `${r.exact ? "closed" : "seen closed"} ${when}` : span && span !== "now" ? `${span} after the report` : `reported ${ago(i.at, now)}`;
   const covers = coversOf(i).filter((c) => c.kind === "merged" || (place === "look" && coverPr(c)?.url !== r.route?.href && c.kind === "pr"));
   const state = place === "dismissed" ? i.github.state : null;
-  const lost = i.github.stale?.reason === "notFound" || i.github.stale?.reason === "identity";
   const open = (e: MouseEvent<HTMLLIElement>) => {
     if (e.defaultPrevented || e.button !== 0 || (e.target as HTMLElement).closest("a, button")) return;
     if (String(window.getSelection?.() ?? "")) return;
     onInspect(i, e.currentTarget.querySelector<HTMLElement>(".st-title"));
   };
   return (
-    <li className="st-row peeks" data-key={i.id} data-place={place} data-live={liveIds.has(i.id) ? "" : undefined} data-left={left ? "" : undefined} onClick={open}>
+    <li className="st-row peeks" data-key={i.id} data-place={place} data-inspected={isInspected(current, { kind: "new", key: i.id }) ? "true" : undefined} data-arrive={arriving.has(i.id) ? "" : undefined} data-left={left ? "" : undefined} onClick={open}>
       <span className="st-state">
         <Mark state={mark} word={when && place !== "look" ? `${word} ${when}` : word} />
       </span>
@@ -85,6 +89,11 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
               i.label
             )}
           </span>
+          {liveIds.has(i.id) ? (
+            <span className="ni-live" data-rest="" title="Arrived live during this session">
+              Live
+            </span>
+          ) : null}
           {why ? <span data-rest="">{why}</span> : null}
           {covers.map((c) => (
             <span key={`${c.kind}:${c.thread}`} data-rest="">
@@ -124,8 +133,8 @@ function Row({ r, live }: { r: SortedReport; live: SortedLive }) {
           >
             {restoring ? "Restoring..." : "Restore"}
           </button>
-        ) : merged(i) ? null : L.primary === "route" && !lost ? (
-          <RouteAct i={i} route={L.route} className="ni-btn" stale={frozen !== null} frozen={frozen} />
+        ) : r.route ? (
+          <RouteAct i={i} route={r.route} className="ni-btn" stale={frozen !== null} frozen={frozen} />
         ) : place === "look" ? (
           <button type="button" className="ni-btn" aria-label={L.reviewSaid} onClick={(e) => onInspect(i, e.currentTarget)}>
             {L.review}
@@ -184,7 +193,7 @@ export function SortedTriage({ reports, live }: { reports: SortedReports; live: 
   const { look, covered, closed, dismissed } = reports;
   const board = covered.length + dismissed.length > 0;
   return (
-    <div className="st-board" data-split={board && closed.length ? "" : undefined}>
+    <div className="st-board" data-split={board && closed.length ? "" : undefined} {...live.menu}>
       <Place place="look" rows={look} live={live} />
       {board ? (
         <div className="st-col">

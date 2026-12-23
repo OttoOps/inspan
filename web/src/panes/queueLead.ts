@@ -129,6 +129,7 @@ function staleLine(v: FlowView, error: string | null, at: string | null): string
 }
 
 export const LEAD_UNCONFIRMED = "Order unconfirmed. Retry before launching.";
+const QUEUE_UNCONFIRMED = "Queue unconfirmed.";
 
 const RUN_HOLDS: ReadonlySet<WaitKind> = new Set(["runPaused", "runHeld", "runStalled"]);
 
@@ -219,8 +220,8 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
     }
     return { ...base, kind: "skipped", line: `Nothing is ready. The flow skipped ${plural(v.skipped.length, "issue")}.` };
   }
+  if (!current) return { ...base, kind: "error", line: `${QUEUE_UNCONFIRMED} It was empty at the last read${openRuns ? `, with ${plural(openRuns, "run")} open` : ""}.` };
   if (openRuns) return { ...base, kind: "runs", line: `Nothing is queued, and ${plural(openRuns, "run is", "runs are")} open.` };
-  if (!current) return { ...base, kind: "error", line: "Queue unconfirmed. It was empty at the last read." };
   return {
     ...base,
     kind: "empty",
@@ -232,6 +233,7 @@ export function lastRead(held: Lead, now: Lead, cards: readonly PlacedCard[]): L
   if (held === now) return held;
   const card = held.card !== null && cards.some((c) => c.id === held.card) ? held.card : null;
   const read = { slots: now.slots, fresh: now.fresh, stale: now.stale };
+  if ((held.kind === "empty" || held.kind === "runs") && now.stale !== null) return { ...held, ...read, card, kind: "error", line: now.kind === "error" ? now.line : QUEUE_UNCONFIRMED };
   if (held.kind !== "next") return held.stale === null && now.stale !== null ? { ...held, ...read, card } : held;
   const same = now.stale === null && now.kind === "next" && now.next !== null && held.next !== null && issueId(now.next) === issueId(held.next);
   if (same) return { ...held, ...read, line: now.line, card: now.card };

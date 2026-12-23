@@ -1026,17 +1026,19 @@ give no numbers until the next good read.
 
 When a good read holds no ready, blocked or skipped issue and no filter is
 on, the Flow queue folds to one line under the slot tiles and the Dependency
-graph takes the full width. The line says "Nothing waiting" and why, and
-keeps the ticket and exec limits, Refresh and any open flow runs. The fold
-holds still while the pointer or keyboard focus is anywhere in Queue & Graph:
-issues that join meanwhile wait behind a "Show N new" button, and a queue that
-empties folds once you move away. A stale read never folds the queue. If the
+graph takes the full width. The line says "Nothing waiting" and how issues
+join, and keeps the ticket and exec limits, Refresh, Routing and any open flow
+runs. The fold holds still while the pointer or keyboard focus is anywhere in
+Queue & Graph, or in the Flow queue pane where it stands alone. Issues that
+join meanwhile turn the line into "Nothing was waiting" with a "Show N new"
+button, and a queue that empties folds once you move away. A stale read never folds the queue. If the
 read behind a held fold fails, the line says "Queue unconfirmed".
 
 With the flow off, the summary says "Flow is off" and what that means, with
 **Plan a manual launch** and, for whoever may change it, **Set the flow
 ticket limit**, which opens that field in Settings. The Dependency graph
-follows. A board with no ticket and no dependency yet shows only that card.
+follows. A new board shows only that card, until it has a ticket, a
+dependency, a graph warning or a DAG triage that waits for you.
 
 A refresh never moves what you are about to press. While a pointer is down
 on a queue row, a button in the summary, such as a slot tile or Plan work,
@@ -4462,7 +4464,7 @@ need a second look, and the groups below each carry their count:
 | Needs a second look | An open Needs you card asks about it, the ticket, worker or pull request that covers it needs you, is blocked or failed, its issue closed while work on it is still open, or GitHub no longer finds the issue or shows another one at its address |
 | Covered on the board | A pull request, worker, ticket, flow run or the Flow queue holds it, with that work's own state |
 | Dismissed here | Dismissed on this board, with Restore |
-| Closed on GitHub | Closed there, latest first. A merged pull request that covered it shows as "PR #N merged", and the heading counts those reports |
+| Closed on GitHub | Closed there, latest first. "Seen closed" marks a report whose close GitHub gave no time for. A merged pull request that covered it shows as "PR #N merged", and the heading counts those reports |
 
 Needs a second look comes first, in amber, and is left out when it is empty.
 A group of more than 11 shows its first 10 behind a "Show N earlier" button,
@@ -4471,7 +4473,11 @@ carries a neutral mark, since inspan does not know who closed the issue or
 whether it was fixed. A failed GitHub check moves no report: its row says when
 GitHub was last read, and the heading counts such reports as "not rechecked on
 GitHub". A row's title opens the report in [the inspector](#the-inspector).
-The list holds still under the pointer or focus as the other views do. On a
+The list holds still under the pointer or focus as the other views do: a report
+that arrives meanwhile waits behind "Show N new", and a route that no longer
+goes where it says turns off. Each row has the same menu as in the other
+views. On a phone or tablet the whole row opens the inspector, which holds the
+links to the issue and its pull requests. On a
 board with no reports at all, Triage says what lands there and offers
 **Launch an issue**. When filtered, empty states and counts distinguish filtered matches from global
 totals. When dismissed entries exist and `counts.newIssues` is zero, the

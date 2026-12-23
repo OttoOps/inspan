@@ -168,7 +168,8 @@ function Slots({ read: { v, slots }, rows, view }: { read: QueueRead; rows: Occu
   const picked = rows.find(r => r.key === focus) ?? rows.find(r => refKey(r.id) === refKey(focus));
   const trace = map.nodes.get(refKey(picked?.id ?? focus));
   const { best } = map;
-  const chosen = picked ?? rows.find(r => refKey(r.id) === refKey(best?.id)) ?? firstSlot(rows);
+  const resting = rows.find(r => refKey(r.id) === refKey(best?.id)) ?? firstSlot(rows);
+  const chosen = picked ?? resting;
   const card = chosen?.card;
   const ask = card && (isFail(card) || card.kind === "question")
     ? parseAsk({ ...card, text: card.text.split(/\r?\n\s*\r?\n/, 1)[0] ?? "" })
@@ -199,8 +200,17 @@ function Slots({ read: { v, slots }, rows, view }: { read: QueueRead; rows: Occu
             </div>
           ) : null}
           {root ? <QueuePath map={map} root={root} select={setFocus} pinned={!!trace} inSlot={root === node} /> : null}
-          {picked && !root ? (
-            <button type="button" className="ni-btn qp-reset" data-quiet="" aria-label="Close slot detail" onClick={() => setFocus(null)}>
+          {picked && !root && (picked !== resting || !card) ? (
+            <button
+              type="button"
+              className="ni-btn qp-reset"
+              data-quiet=""
+              aria-label="Close slot detail"
+              onClick={(e) => {
+                e.currentTarget.closest(".qm")?.querySelector<HTMLElement>(`.qm-cell[data-key="${CSS.escape(picked.key)}"]`)?.focus({ preventScroll: true });
+                setFocus(null);
+              }}
+            >
               Close
             </button>
           ) : null}

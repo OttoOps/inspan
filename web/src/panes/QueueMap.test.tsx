@@ -264,6 +264,22 @@ describe("Queue map", () => {
     expect(document.querySelector(".qm-focus-bar")).toHaveTextContent("Plain running ticket");
     await user.click(screen.getByRole("button", { name: "Close slot detail" }));
     expect(document.querySelector(".qm-focus-bar")).toBeNull();
+    expect(tile).toHaveFocus();
+  });
+
+  it("offers no Close for the slot detail that is open by itself", async () => {
+    const plain = flowView({
+      active: 1, maxTickets: 2, free: 1, running: [slot(1)],
+      queue: [], blocked: [], skipped: [],
+      graph: { nodes: [node(1, "one", { title: "Asks a question" })], edges: [], warnings: [] },
+    });
+    const board = boardState({ flow: true, tree: [ticket(1, { title: "Asks a question" })], cards: [card({ kind: "question", label: "widgets#1", ticket: "th-1", text: "Which region should it use?" })] });
+    const { user } = await mountPane(<QueueLead />, board, { flow: plain });
+    const tile = within(screen.getByRole("group", { name: "Tickets occupying flow slots" })).getByRole("button", { name: /Asks a question/ });
+    expect(tile).toHaveAttribute("aria-pressed", "true");
+    await user.click(tile);
+    expect(document.querySelector(".qm-focus-bar")).toHaveTextContent("Which region should it use?");
+    expect(screen.queryByRole("button", { name: "Close slot detail" })).toBeNull();
   });
 
   it("names no change on a merge tile when the answers point at more than one", async () => {
