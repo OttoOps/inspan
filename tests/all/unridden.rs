@@ -508,6 +508,7 @@ impl Fixture {
     }
 
     /// Publishes a CPU worker bundle whose installed files inspan checks against its `build.json`.
+    #[cfg(feature = "unridden")]
     pub(crate) fn publish_checked_worker(&mut self, build: &str, executable: &[u8]) {
         let bundle = worker_bundle(build, Some(executable));
         for runtime in [&mut self.manifest.linked, &mut self.manifest.python.runtime] {
@@ -2860,7 +2861,7 @@ fn served_by(server: Option<UnriddenServer>) -> Config {
 }
 
 /// What an install fetches for `server` after the linked pin moved to a Rust-only release.
-fn rust_only_files(server: UnriddenServer) -> &'static [&'static str] {
+pub(crate) fn rust_only_files(server: UnriddenServer) -> &'static [&'static str] {
     match server {
         UnriddenServer::Linked => &["/rust-worker-cpu.tar.gz"],
         UnriddenServer::Python => &["/source.tar.gz", "/uv.tar.gz", "/worker-cpu.tar.gz"],

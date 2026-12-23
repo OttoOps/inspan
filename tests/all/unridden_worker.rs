@@ -15,7 +15,7 @@ use inspan::unridden_run::{UnriddenRunConfig, UnriddenServer, UnriddenWorker, Wo
 use serde_json::{Value, json};
 
 use crate::typesafe::{MARKER, Mock, enabled, noul_answer, ok, start};
-use crate::unridden::{Board, Fixture, PAIR_API, RUST_ONLY};
+use crate::unridden::{Board, Fixture, PAIR_API, RUST_ONLY, rust_only_files};
 
 const SECRET: &str = "private state text";
 
@@ -2532,7 +2532,7 @@ async fn components_ask_for_a_repair_when_the_runtime_cannot_serve_the_selected_
 }
 
 #[tokio::test]
-async fn a_changed_worker_is_refused_against_its_own_servers_release() {
+async fn a_changed_worker_is_refused_and_repaired_from_its_own_servers_release() {
     let mut servers = vec![(UnriddenServer::Python, "0.4.0")];
     if UnriddenServer::linked_available() {
         servers.push((UnriddenServer::Linked, RUST_ONLY));
@@ -2552,6 +2552,13 @@ async fn a_changed_worker_is_refused_against_its_own_servers_release() {
             why.contains(&format!("the worker's executable does not match Sidepull {version}")),
             "{server:?}: {why}"
         );
+        assert!(why.contains("Repair runtime"), "{server:?}: {why}");
+        let rejected = f.manager.status().await;
+        assert!(rejected.builds_runtime && rejected.runtime.is_none(), "{rejected:?}");
+        let fetched = f.downloads();
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.fetched()[fetched..], *rust_only_files(server), "{server:?}");
+        assert_eq!(f.manager.status().await.runtime.unwrap().version, version);
     }
 }
 
