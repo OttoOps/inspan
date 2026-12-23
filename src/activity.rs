@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::decide::{Decide, DecideError, Decision, DecisionProvider, FixedRubric, Query, Verdict};
+use crate::decide::{Decide, DecideError, Decision, DecisionProvider, FixedRubric, Query, Scores};
 use crate::store::{ActivityWrite, MAX_RETAINED_MESSAGES, handle_seq};
 use crate::t3::truncate_chars;
 use crate::typesafe::TypesafeError;
@@ -18,9 +18,7 @@ pub const RUBRIC: &str = "activity-v1";
 pub const MAX_EXCERPT_CHARS: usize = 400;
 pub const MAX_CONCURRENT: usize = 4;
 pub const ACTIVITY_DEADLINE: Duration = Duration::from_secs(15);
-pub const MIN_CONFIDENCE: f64 = 0.60;
-pub const MIN_TOP_PROB: f64 = 0.55;
-pub const MIN_MARGIN: f64 = 0.15;
+pub const LIMITS: Scores = Scores { confidence: 0.60, top: 0.55, margin: 0.15 };
 
 pub(crate) const QUESTION_NAME: &str = "activity";
 pub(crate) const UNCLEAR_CHOICE: &str = "unclear";
@@ -401,25 +399,8 @@ pub fn decide_label(decision: &Decision) -> Option<ActivityLabel> {
 /// The answer to a bounded choice question when the model is sure of it, and `None` when it chose "unclear",
 /// was unsure, or split its answer between two choices.
 pub(crate) fn confident_choice<'d>(decision: &'d Decision, question: &str) -> Option<&'d str> {
-    let Verdict::Choice { choice, confidence, probabilities } = decision.answers.get(question)? else {
-        return None;
-    };
-    if choice == UNCLEAR_CHOICE {
-        return None;
-    }
-    if !confidence.is_finite() || *confidence < MIN_CONFIDENCE {
-        return None;
-    }
-    let top = probabilities.get(choice).copied()?;
-    if !top.is_finite() || top < MIN_TOP_PROB {
-        return None;
-    }
-    let runner_up =
-        probabilities.iter().filter(|(k, _)| k.as_str() != choice.as_str()).map(|(_, v)| *v).fold(0.0_f64, f64::max);
-    if !runner_up.is_finite() || (top - runner_up) < MIN_MARGIN {
-        return None;
-    }
-    Some(choice)
+    let (choice, scores) = decision.answers.get(question)?.choice()?;
+    (choice != UNCLEAR_CHOICE && scores.meet(LIMITS)).then_some(choice)
 }
 
 pub fn prepare_excerpt(raw: &str, redact: &dyn Fn(String) -> String) -> Option<String> {
@@ -1245,6 +1226,7 @@ impl Wf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decide::Verdict;
 
     fn choice_decision(choice: &str, confidence: f64, probs: &[(&str, f64)]) -> Decision {
         let probabilities: BTreeMap<String, f64> = probs.iter().map(|(k, v)| ((*k).to_string(), *v)).collect();
