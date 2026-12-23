@@ -42,6 +42,7 @@ export function settingsFakes(): Pick<
   | "checkComponents"
   | "manageDrawbar"
   | "updateInspan"
+  | "cancelInspan"
   | "unridden"
   | "installUnridden"
   | "cancelUnridden"
@@ -91,6 +92,7 @@ export function settingsFakes(): Pick<
     checkComponents: vi.fn(() => new Promise<never>(() => {})),
     manageDrawbar: vi.fn(() => new Promise<never>(() => {})),
     updateInspan: vi.fn(() => new Promise<never>(() => {})),
+    cancelInspan: vi.fn(async () => ({})),
     unridden: vi.fn(() => new Promise<never>(() => {})),
     installUnridden: vi.fn(() => new Promise<never>(() => {})),
     cancelUnridden: vi.fn(() => new Promise<never>(() => {})),

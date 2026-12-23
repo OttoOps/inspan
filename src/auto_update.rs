@@ -179,12 +179,20 @@ impl Wf {
     }
 
     pub fn may_restart(&self, id: &str) -> Option<MayRestart> {
-        self.update_progress().filter(|p| p.id == id && p.automatic && !p.stage.finished())?;
-        if locked(&self.auto.stop_waiting).as_deref() == Some(id) {
-            return Some(MayRestart::Go);
-        }
-        if !self.config().installs_releases() {
-            return Some(MayRestart::Cancel);
+        let p = self.update_progress().filter(|p| p.id == id && !p.stage.finished())?;
+        if p.automatic {
+            if locked(&self.auto.stop_waiting).as_deref() == Some(id) {
+                return Some(MayRestart::Go);
+            }
+            if !self.config().installs_releases() {
+                return Some(MayRestart::Cancel);
+            }
+        } else {
+            let start = p.window_start?.parse::<jiff::Timestamp>().ok()?;
+            let now = jiff::Timestamp::now();
+            if now < start || now.duration_since(start).as_secs() >= 3600 || !self.update_running() {
+                return Some(MayRestart::Cancel);
+            }
         }
         if !self.drain.hold_if_quiet() {
             return Some(MayRestart::Wait);

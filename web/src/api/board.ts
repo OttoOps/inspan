@@ -471,7 +471,8 @@ export interface BoardApi {
   components(options?: RequestOptions): Promise<Components>;
   checkComponents(options?: RequestOptions): Promise<Components>;
   manageDrawbar(request: DrawbarRequest): Promise<DrawbarReview | null>;
-  updateInspan(version: string): Promise<UpdateStarted>;
+  updateInspan(version: string, windowStart?: string): Promise<UpdateStarted>;
+  cancelInspan(id: string): Promise<unknown>;
   unridden(options?: RequestOptions): Promise<UnriddenStatus>;
   installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
   cancelUnridden(job: string): Promise<UnriddenStatus>;
@@ -565,7 +566,8 @@ export function createBoardApi(http: HttpClient): BoardApi {
     components: (options) => http.get<Components>("/api/settings/components", options),
     checkComponents: (options) => http.request<Components>("POST", "/api/settings/components/check", { ...options, body: {} }),
     manageDrawbar: (body) => http.request<DrawbarReview | null>("POST", "/api/settings/components/drawbar", { body }),
-    updateInspan: (version) => http.request<UpdateStarted>("POST", "/api/settings/components/inspan", { body: { version } }),
+    updateInspan: (version, windowStart) => http.request<UpdateStarted>("POST", "/api/settings/components/inspan", { body: { version, windowStart } }),
+    cancelInspan: (id) => http.request("POST", "/api/settings/components/inspan/cancel", { body: { id } }),
     unridden: (options) => http.get<UnriddenStatus>("/api/settings/unridden", options),
     installUnridden: (model, quant) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/install", { body: { model, quant } }),
     cancelUnridden: (job) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/cancel", { body: { job } }),

@@ -18,3 +18,5 @@
 .components .pbtn { max-width: 100%; white-space: normal; min-height: 30px; height: auto; }
 .components .component-review ul { list-style: disc; padding-inline-start: 1.4em; }
 .component-review li + li { margin-block-start: var(--sp-xs); }
+.component-window { display: grid; gap: var(--sp-xs); min-width: 0; }
+.component-window input { width: min(100%, 17rem); min-width: 0; padding: var(--sp-xs); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: inherit; font: inherit; }

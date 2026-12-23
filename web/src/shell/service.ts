@@ -123,6 +123,7 @@ function progress(v: JsonValue | undefined): UpdateProgress | null {
     note: str(p.note),
     at: str(p.at) ?? "",
     automatic: p.automatic === true,
+    ...(typeof p.windowStart === "string" ? { windowStart: p.windowStart } : {}),
     ...(notes ? { notes } : {}),
   };
 }
