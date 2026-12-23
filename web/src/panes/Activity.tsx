@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardThread } from "../api/board";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { PreviewContext } from "../layout/context";
 import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useGlide } from "../layout/glide";
@@ -314,7 +315,8 @@ export function Activity() {
   if (edge.live || !log.current.length) log.current = feed.filter(isRoutine);
   const routine = log.current;
 
-  const look = useFeedVisit(filter.on ? 0 : feedTime(visible[0]?.rows[0]), () => {
+  const preview = useContext(PreviewContext);
+  const look = useFeedVisit(preview || filter.on ? 0 : feedTime(visible[0]?.rows[0]), () => {
     base.current = null;
   });
   const since = useMemo(() => sinceOf(look, now), [look, now]);

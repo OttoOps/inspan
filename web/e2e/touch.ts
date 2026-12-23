@@ -12,3 +12,15 @@ export async function longPress(page: Page, target: Locator, ms = 800): Promise<
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await cdp.detach();
 }
+
+export async function finger(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", x?: number, y?: number, second?: { x: number; y: number }) =>
+    session.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined || y === undefined ? [] : [{ x, y, id: 1 }, ...(second ? [{ ...second, id: 2 }] : [])] });
+  return {
+    down: (x: number, y: number, second?: { x: number; y: number }) => touch("touchStart", x, y, second),
+    move: (x: number, y: number, second?: { x: number; y: number }) => touch("touchMove", x, y, second),
+    up: () => touch("touchEnd"),
+    cancel: () => touch("touchCancel"),
+  };
+}

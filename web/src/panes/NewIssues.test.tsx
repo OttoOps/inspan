@@ -1628,7 +1628,7 @@ describe("Triage pane", () => {
       const { api } = await mount(issues(), async () => ({ ok: true }));
       const target = document.querySelector<HTMLElement>(".ni-row[data-key]")!;
       const swipe = (from: number) => {
-        fireEvent.pointerDown(target, { pointerId: 1, pointerType: "touch", clientX: from, clientY: 100 });
+        fireEvent.pointerDown(target, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: from, clientY: 100 });
         fireEvent.pointerMove(target, { pointerId: 1, pointerType: "touch", clientX: from + 110, clientY: 100 });
         fireEvent.pointerUp(target, { pointerId: 1, pointerType: "touch", clientX: from + 110, clientY: 100 });
       };
