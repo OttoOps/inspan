@@ -3473,10 +3473,14 @@ panel with a Retry button.
 ## One-time exceptions
 
 When the normal process cannot handle an action, the requesting thread
-can ask for one decision in **Needs you**. It works even if the thread
-has no ticket. Open **Review exception** to see the action, target,
-reason and expiry. Use **Open the thread** to inspect the work. Only the
-dedicated buttons can decide. Closing the dialog leaves the request open.
+can ask for one decision in **Needs you**, even without a ticket.
+The card previews the action and target. Open **Review exception** on
+the card or in the inspector to check the full target, reason and expiry.
+Use **Open the thread** to inspect the work.
+
+Choose **Approve once** for a process exception or **Push once** for a
+GitHub push. **Deny** closes the request and tells the thread to follow
+the usual rules. Closing the dialog leaves the request pending.
 
 ### Pair for approvals
 
@@ -4136,7 +4140,8 @@ inspector stays where it was.
   they close when the inspector moves to another item.
 - **Needs you.** Open decision cards sit first, right under the header, each
   with inline answer buttons, undo countdown, Full message and Go to card. A
-  card shown on its own has the same buttons.
+  card shown on its own has the same buttons. [One-time exceptions](#one-time-exceptions)
+  use **Review exception** for both approval and denial.
 - **Stage ribbon and progress deck.** One interactive ribbon (`Launch`,
   `Build`, `Review`, `Merge`) sits over the current stage's card: latest
   message (loading the full text from `GET /api/msg/{handle}` when cut short),

@@ -743,16 +743,18 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
             <Icon name="open" small />
           </T3Link>
         ) : null}
-        <FullBtn c={c} />
+        {c.exception ? null : <FullBtn c={c} />}
         <Btn label={`Go to card ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
           {`Go to card ${c.id}`}
         </Btn>
       </div>
       <DownSec n={nodeOfHit({ kind: "card", c }, env.ctx)} env={env} />
-      <Sec uid={env.uid} name="note" title="Message">
-        <MsgBody head={c.text} handle={null} at={c.at} env={env} />
-        <Meta parts={[<Age key="a" iso={c.at} local={c.atLocal} now={env.ctx.now} />]} />
-      </Sec>
+      {c.exception ? null : (
+        <Sec uid={env.uid} name="note" title="Message">
+          <MsgBody head={c.text} handle={null} at={c.at} env={env} />
+          <Meta parts={[<Age key="a" iso={c.at} local={c.atLocal} now={env.ctx.now} />]} />
+        </Sec>
+      )}
     </>
   );
 }

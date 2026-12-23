@@ -126,15 +126,16 @@ export function factsOf(card: PlacedCard, url: string | null, tree: readonly Jso
     const head = /\bat (?:head )?([0-9a-f]{7,40})\b/i.exec(card.text)?.[1]?.toLowerCase() ?? null;
     return { verdict: mergeVerdict(pr, head), checks: mergeChecks(pr, head) };
   }
-  const kind = tileKind(card);
+  const kind = card.exception ? "One-time exception" : tileKind(card);
   if (isFail(card)) return { verdict: { mark: "fail", word: kind ?? "Blocker", ready: false }, checks: ticketPr(card, tree) };
+  const verdict: Verdict = { mark: "need", word: kind ?? "Your call", ready: false };
   const push = card.exception?.review;
   if (push) {
     const checks: Check[] = [{ sign: "plain", word: `${count(push.commits, "commit")}, ${count(push.files, "file")}` }];
     if (push.workflows) checks.push({ sign: "fail", word: "Changes CI workflows" });
-    return { verdict: { mark: "need", word: "Your call", ready: false }, checks };
+    return { verdict, checks };
   }
-  return { verdict: { mark: "need", word: kind ?? "Your call", ready: false }, checks: ticketPr(card, tree) };
+  return { verdict, checks: ticketPr(card, tree) };
 }
 
 export function fateOf(card: Pick<PlacedCard, "kind" | "text">, answer: string, kind: "answer" | "discuss" | "dismiss" = "answer"): Fate {

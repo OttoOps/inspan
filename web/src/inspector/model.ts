@@ -1040,6 +1040,7 @@ export function headOf(h: Hit, c: Ctx): string {
   if (h.kind === "init") return initRowOf(h, c)?.name ?? zoomName(h.g);
   if (h.kind === "issue") return h.n.title || h.n.label || h.n.id;
   if (h.kind === "new") return h.i.title || h.i.label;
+  if (h.kind === "card" && h.c.exception) return h.c.exception.scope.kind === "githubPush" ? "Review GitHub push" : "Allow this action once?";
   if (h.kind === "card") return cardView(h.c).ask.ask || h.c.label || `Card ${h.c.id}`;
   return titleOf(h.t) || h.t.label;
 }

@@ -41,6 +41,97 @@ async function showAll(page: Page) {
   await needs.locator(".pane-body").evaluate((el) => (el.scrollTop = 0));
 }
 
+function processException() {
+  const scope = {
+    kind: "process",
+    action: "Run the playback comparison and both build checks on the release branch, including one retry if needed.",
+    target: `acme/widgets#11, ${"a".repeat(40)} and ${"b".repeat(40)}, docs/11-compare-release-builds`,
+    reason: "The preview environment has no sample recordings for the comparison.",
+  };
+  return {
+    ...gateCards(2)[1]!, label: "One-time exception", kind: "exception", ticket: null, options: [], handle: null,
+    link: "https://t3.example.test/t/one", text: `Allow once? ${scope.action} · ${scope.target}`,
+    exception: { request: "one", thread: "worker", ticket: "thread-1", project: null, scope, expiresAt: new Date(Date.now() + 3600_000).toISOString() },
+  };
+}
+
+test("explains how to approve or deny a process exception before opening its review", async ({ page }) => {
+  const item = processException();
+  const { scope } = item.exception;
+  const decisions: Request[] = [];
+  await page.route("**/api/cards/c1/exception", async (route) => {
+    decisions.push(route.request());
+    await route.fulfill({ status: 200, json: { request: "one", status: "denied" } });
+  });
+  const ordinary = await serveCards(page, [item]);
+  const tile = card(page, "c1");
+  const review = tile.getByRole("button", { name: /Review exception/ });
+  await expect(review).toBeVisible();
+  await expect(review).toHaveAccessibleDescription("Approve once or deny");
+  await expect(review.getByText("Approve once or deny")).toBeVisible();
+  await expect(tile.getByRole("button", { name: /^(Approve once|Deny|Dismiss)$/ })).toHaveCount(0);
+  const action = await tile.getByText(scope.action).boundingBox();
+  expect(action!.y + action!.height).toBeLessThanOrEqual((await review.boundingBox())!.y);
+  await review.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(scope.action)).toBeVisible();
+  await expect(dialog.getByText(scope.target)).toBeVisible();
+  await expect(dialog.getByText(scope.reason)).toBeVisible();
+  await expect(dialog.getByText(/Close leaves it pending/)).toBeVisible();
+  await expect(dialog.getByRole("link", { name: /thread/i })).toHaveAttribute("href", item.link);
+  await page.keyboard.press("Escape");
+  await expect(review).toBeFocused();
+  expect(decisions).toHaveLength(0);
+  await tile.getByRole("button", { name: /More for/ }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: /^Dismiss/ })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: /^Review exception/ }).click();
+  await dialog.getByRole("button", { name: "Deny", exact: true }).click();
+  await expect.poll(() => decisions.map((r) => r.postDataJSON())).toEqual([{ request: "one", decision: "deny", at: item.at, token: item.token }]);
+  expect(ordinary).toHaveLength(0);
+});
+
+test("jumps from Up next to the requested exception without deciding it", async ({ page }) => {
+  const item = { ...processException(), id: "c6", token: "tok-6" };
+  const writes: string[] = [];
+  page.on("request", req => {
+    if (req.method() === "POST") writes.push(req.url());
+  });
+  await serveCards(page, gateCards(9).map(c => c.id === item.id ? item : c));
+  const jump = pane(page, "needs").getByRole("button", { name: /^Go to Review exception/ });
+  const tile = card(page, item.id);
+  await expect(tile).toHaveCount(0);
+  await expect(jump).toBeInViewport({ ratio: 1 });
+  await expect(jump).toContainText(item.exception.scope.action);
+  await expect(jump.locator(".nc-jump-target")).toContainText("aaaaaaa… and bbbbbbb…");
+  expect(await jump.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await jump.press("Enter");
+  await expect(tile).toBeFocused();
+  await expect(tile.getByRole("button", { name: "Review exception" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test("shows the scope once in the inspector and opens the same exception review", async ({ page }) => {
+  const item = processException();
+  const { scope } = item.exception;
+  const posts = await serveCards(page, [item]);
+  await card(page, "c1").getByText(scope.action).click();
+  const inspector = page.locator(".insp");
+  await expect(inspector.getByText(scope.action, { exact: true })).toBeVisible();
+  await expect(inspector.getByText(scope.target, { exact: true })).toBeVisible();
+  await expect(inspector.getByText(scope.reason, { exact: true })).toBeVisible();
+  await expect(inspector).not.toContainText("Allow once?");
+  const review = inspector.getByRole("button", { name: "Review exception" });
+  await expect(review).toHaveAccessibleDescription("Approve once or deny");
+  await review.click();
+  const dialog = page.getByRole("dialog", { name: "One-time exception", exact: true });
+  await expect(dialog.getByText(scope.target, { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(review).toBeFocused();
+  expect(posts).toHaveLength(0);
+});
+
 test("reviews the exact one-time GitHub push before posting the owner's decision", async ({ page }, info) => {
   const before = "9".repeat(40);
   const head = "a".repeat(40);
@@ -63,6 +154,8 @@ test("reviews the exact one-time GitHub push before posting the owner's decision
   });
   const ordinary = await serveCards(page, [item]);
   const review = card(page, "c0").getByRole("button", { name: "Review exception" });
+  await expect(review).toHaveAccessibleDescription("Push once or deny");
+  await expect(card(page, "c0").getByText("Changes CI workflows")).toBeVisible();
   await review.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator("dt, dd")).toHaveText([
