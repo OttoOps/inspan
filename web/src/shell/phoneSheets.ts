@@ -50,7 +50,7 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
       const dy = Math.max(0, e.clientY - drag.y);
       if (drag.feedback) {
         const snap = threshold(drag.sheet);
-        if (dy !== snap) drag.feedback.move(dy, snap, e.timeStamp);
+        if (dy !== snap) drag.feedback.move(dy, snap);
       }
       drag.sheet.toggleAttribute("data-dragging", true);
       drag.sheet.style.setProperty("--drag", `${dy}px`);
@@ -70,7 +70,7 @@ export function usePhoneSheets(bar: RefObject<HTMLElement | null>) {
         const button = closeButton(sheet);
         if (!button) return;
         button.click();
-        feedback?.commit(e.timeStamp);
+        feedback?.commit();
       } else if (tap && Math.hypot(e.clientX - x, dy) <= 8) tapped = sheet;
     };
     const click = (e: MouseEvent) => {

@@ -67,29 +67,29 @@ export function useHapticPreference(storage: PrefStorage | null): Haptics | null
 
 export class SnapFeedback {
   private side = 0;
-  private last = -Infinity;
+  private lastPulse = -Infinity;
   private slowRow = false;
 
   constructor(private play: typeof pulse, private rowDownAt?: number) {}
 
-  move(offset: number, threshold: number, time: number) {
-    if (time - this.last < MIN_GAP_MS || !active()) return;
+  move(offset: number, threshold: number, eventTime?: number) {
+    if (performance.now() - this.lastPulse < MIN_GAP_MS || !active()) return;
     const distance = Math.abs(offset);
-    if (this.rowDownAt !== undefined) {
-      this.slowRow = distance < threshold / 2 && distance < FLICK_PX_PER_MS * (time - this.rowDownAt);
+    if (this.rowDownAt !== undefined && eventTime !== undefined) {
+      this.slowRow = distance < threshold / 2 && distance < FLICK_PX_PER_MS * (eventTime - this.rowDownAt);
       this.rowDownAt = undefined;
       if (this.slowRow) this.play("light");
     }
     const next = distance >= threshold ? Math.sign(offset) : 0;
     if (this.side === next || (!next && distance > threshold - RETREAT_PX)) return;
     this.side = next;
-    this.last = time;
     this.play(next ? "ready" : "retreat");
+    this.lastPulse = performance.now();
   }
 
-  commit(time: number) {
-    const gap = time - this.last;
+  commit() {
+    const gap = performance.now() - this.lastPulse;
     if (!this.side && gap >= MIN_GAP_MS) this.play("ready");
-    if (this.side && this.slowRow) this.play("light", Math.max(0, MIN_GAP_MS - gap));
+    if (this.side && this.slowRow) this.play("light", Math.max(0, Math.ceil(MIN_GAP_MS - gap)));
   }
 }

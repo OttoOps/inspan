@@ -78,7 +78,7 @@ export function useIssueSwipe(issue: NewIssueView, enabled: boolean, canLaunch: 
     d.swipe.move(e.clientX, e.clientY, e.timeStamp);
     if ((d.swipe.dx > 0) !== (d.step === "launch") || !d.swipe.commit(SNAP, e.timeStamp)) return;
     if (d.step === "launch" ? !canLaunch : d.step !== flip) return;
-    if (commit(d.step)) d.feedback?.commit(e.timeStamp);
+    if (commit(d.step)) d.feedback?.commit();
   };
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
     if (!swallow.current || !e.detail) return;
