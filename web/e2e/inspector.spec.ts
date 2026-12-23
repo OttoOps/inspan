@@ -259,7 +259,7 @@ test("keeps a long command and its surrounding text inside Behind this decision"
     Object.defineProperty(navigator, "clipboard", { value: { writeText: Reflect.get(window, "copyCode") } });
   });
   const { state, flow } = fixture();
-  const command = `verify --artifact https://example.test/builds/${"a".repeat(128)} --verbose`;
+  const command = `verify --artifact https://example.test/builds/${"a".repeat(128)} --label 'first  \n  second'`;
   const intro = "Check this release before closing the issue.\n```sh\n";
   const head = intro + "verify --artifact...";
   const body = [intro + command, "```", "Confirm only after the command succeeds."].join("\n");
