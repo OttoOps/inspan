@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 
 const SCROLLERS = [
   ".phone-page[role=tabpanel]",
@@ -11,31 +11,32 @@ const SCROLLERS = [
   ".fin-list",
 ];
 
-export function usePhonePosition(bar: RefObject<HTMLElement | null>, page: string) {
-  const positions = useRef(new Map<string, number>());
+export function usePhonePosition(root: RefObject<HTMLElement | null>, positions: Map<string, number>, page: string) {
   useLayoutEffect(() => {
-    const main = bar.current?.closest(".app")?.querySelector("main");
+    const main = root.current;
     if (!main) return;
     const key = (selector: string) => page + selector;
     const remember = (event: Event) => {
       const el = event.target;
-      if (!(el instanceof HTMLElement)) return;
+      if (!(el instanceof HTMLElement) || main.inert) return;
       const selector = SCROLLERS.find(s => el.matches(s));
-      if (selector && el.clientHeight) positions.current.set(key(selector), el.scrollTop);
+      if (selector && el.clientHeight) positions.set(key(selector), el.scrollTop);
     };
-    const frame = requestAnimationFrame(() => {
+    const restore = () => {
       if (main.contains(document.activeElement)) return;
       for (const selector of SCROLLERS) {
-        const top = positions.current.get(key(selector));
+        const top = positions.get(key(selector));
         if (!top) continue;
         const el = main.querySelector<HTMLElement>(selector);
         if (el) el.scrollTop = top;
       }
-    });
+    };
+    restore();
+    const frame = requestAnimationFrame(restore);
     main.addEventListener("scroll", remember, true);
     return () => {
       main.removeEventListener("scroll", remember, true);
       cancelAnimationFrame(frame);
     };
-  }, [bar, page]);
+  }, [root, positions, page]);
 }

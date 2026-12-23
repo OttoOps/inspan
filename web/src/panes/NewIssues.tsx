@@ -531,14 +531,17 @@ function Row({
   const drag = useRef<{ id: number; x0: number; y0: number; active: boolean; dx: number } | null>(null);
   const [swipeDir, setSwipeDir] = useState<"launch" | "dismiss" | null>(null);
 
-  const resetSwipe = () => {
+  const abandon = useCallback(() => {
+    window.removeEventListener("pointerdown", abandon, true);
     drag.current = null;
     setSwipeDir(null);
     rowRef.current?.style.removeProperty("--swipe-x");
-  };
-
+  }, []);
+  useEffect(() => () => window.removeEventListener("pointerdown", abandon, true), [abandon]);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== "touch" || e.clientX < EDGE_PX || e.clientX > innerWidth - EDGE_PX || (e.target as HTMLElement).closest("a, button, input, label, .nf-deck")) return;
+    if (!e.isPrimary) return;
+    window.addEventListener("pointerdown", abandon, true);
     drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false, dx: 0 };
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -548,7 +551,7 @@ function Row({
     const dy = e.clientY - d.y0;
     if (!d.active) {
       if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
-        resetSwipe();
+        abandon();
         return;
       }
       if (Math.abs(dx) < 16) return;
@@ -564,7 +567,7 @@ function Row({
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     const moved = d.active ? d.dx : 0;
-    resetSwipe();
+    abandon();
     if (moved >= SWIPE_TRIGGER && L.canLaunch && !stale && !launching) {
       act(i, "launch", L.launchSaid);
     } else if (moved <= -SWIPE_TRIGGER && !flipping) {
@@ -613,7 +616,7 @@ function Row({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
-      onPointerCancel={resetSwipe}
+      onPointerCancel={abandon}
     >
       <label className="ni-pick" onClick={(e) => e.stopPropagation()}>
         <input type="checkbox" className="ni-chk" checked={checked} aria-label={`Select ${i.label}`} onChange={() => onToggle(i.id)} />

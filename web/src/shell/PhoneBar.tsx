@@ -17,8 +17,7 @@ import { useDispatch } from "../panes/useDispatch";
 import { useBoard } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import { singleKey } from "./keys";
-import { VIEWS, ViewTabs, type ViewId } from "./views";
-import { usePhonePosition } from "./phonePosition";
+import { ViewTabs, type ViewId } from "./views";
 import { usePhoneSheets } from "./phoneSheets";
 import "./phone.css";
 
@@ -191,14 +190,13 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
   const waiting = usePaneNews("needs");
   const unsent = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
   const news = waiting ?? (unsent ? { label: `${unsent} ${unsent === 1 ? "reply" : "replies"} not sent`, urgent: true } : null);
-  const index = dispatch ? sections.indexOf(section) : sections.length + VIEWS.findIndex(v => v.id === view);
+  const index = dispatch ? sections.indexOf(section) : -1;
   const last = useRef(index);
-  usePhonePosition(bar, dispatch ? active : `view-${view}`);
   usePhoneSheets(bar);
   useLayoutEffect(() => {
     const prev = last.current;
     last.current = index;
-    if (prev === index || still()) return;
+    if (prev < 0 || index < 0 || prev === index || still()) return;
     const main = bar.current?.closest(".app")?.querySelector("main");
     const x = index > prev ? 32 : -32;
     const slide = main?.animate?.([{ transform: `translateX(${x}px)`, opacity: .65 }, { transform: "none", opacity: 1 }], timing("move"));

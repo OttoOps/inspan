@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { boardState, contrast, fromMenu, liveStream, openFilters, pane, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
-import { longPress } from "./touch";
+import { finger, longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -413,6 +413,40 @@ test("row context menu runs aligned actions by mouse and keyboard", async ({ pag
   await row(page, "n3").locator(".ni-sev-col").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Inspect gizmo#7" }).click();
   await expect(page.getByRole("dialog", { name: "Document the gizmo API" })).toBeVisible();
+});
+
+test("two fingers page over Triage without acting on either row", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone views");
+  const actions = await serveActions(page);
+  await openIssues(page);
+  const touch = await finger(page);
+  const box = (await row(page, "n2").boundingBox())!;
+  const y = box.y + box.height - 9;
+  await touch.down(255, y, { x: 240, y: y + 56 });
+  await touch.move(211, y, { x: 196, y: y + 56 });
+  await touch.move(110, y, { x: 95, y: y + 56 });
+  await touch.up();
+  await expect(page.locator("#vtab-queue")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".ni-row")).toHaveCount(0);
+  expect(actions).toHaveLength(0);
+});
+
+test("a pinch on a report zooms the page without navigating or acting", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone zoom");
+  const actions = await serveActions(page);
+  await openIssues(page);
+  const touch = await finger(page);
+  const box = (await row(page, "n2").boundingBox())!;
+  const y = box.y + box.height - 9;
+  await touch.down(165, y, { x: 225, y });
+  for (const d of [12, 25, 45, 68, 98, 122]) {
+    await touch.move(165 - d, y, { x: 225 + d, y });
+  }
+  await touch.up();
+  await expect.poll(() => page.evaluate(() => window.visualViewport!.scale)).toBeGreaterThan(1);
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-swipe], .swipe-undo")).toHaveCount(0);
+  expect(actions).toHaveLength(0);
 });
 
 test("a touch long press opens a row's menu without inspecting it", async ({ page }, testInfo) => {

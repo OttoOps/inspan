@@ -32,6 +32,7 @@ import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
 import { AutoUpdateOffer } from "./AutoUpdateOffer";
 import { DoneToasts } from "./DoneToasts";
+import { PhonePager } from "./PhonePager";
 import { useBackStep } from "./backStep";
 import { CardGo, GoCheck, HELD_SAID, OPT_EVENT, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
@@ -768,6 +769,34 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
 
   if (auth) return <AuthScreen error={auth} everConnected={everConnected} />;
 
+  const renderView = (id: ViewId) => {
+    const panel = viewSpec(id);
+    return panel.solo ? (
+      <SoloPane spec={panel.solo} />
+    ) : panel.stack ? (
+      <PaneStack panes={panel.panes} lead={panel.lead} />
+    ) : panel.pair ? (
+      <PanePair panes={panel.panes} />
+    ) : (
+      <PartGuard name="The workbench">
+        <Suspense fallback={null}>
+          <Workbench
+            glanceSlot={glanceSlot}
+            onDashboardChange={setDashboard}
+            panes={panel.panes}
+            dock={panel.dock}
+            presets={BUILTIN_ARRANGEMENTS}
+            sidebar={prefs.skin === "workspace"}
+            bucket={bucket}
+            editing={editing}
+            onEditingChange={setEditing}
+            storage={storage}
+          />
+        </Suspense>
+      </PartGuard>
+    );
+  };
+
   return (
     <CardGo.Provider value={goToCard}>
       <GoCheck.Provider value={canReveal}>
@@ -827,30 +856,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
         </Telemetry>
         <AutoUpdateOffer />
         <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={paneOffline ? "true" : undefined}>
-          {solo ? (
-            <SoloPane spec={solo} />
-          ) : spec.stack ? (
-            <PaneStack panes={spec.panes} lead={spec.lead} />
-          ) : spec.pair ? (
-            <PanePair panes={spec.panes} />
-          ) : (
-            <PartGuard name="The workbench">
-              <Suspense fallback={null}>
-                <Workbench
-                  glanceSlot={glanceSlot}
-                  onDashboardChange={setDashboard}
-                  panes={spec.panes}
-                  dock={spec.dock}
-                  presets={BUILTIN_ARRANGEMENTS}
-                  sidebar={prefs.skin === "workspace"}
-                  bucket={bucket}
-                  editing={editing}
-                  onEditingChange={setEditing}
-                  storage={storage}
-                />
-              </Suspense>
-            </PartGuard>
-          )}
+          {bucket === "phone" ? <PhonePager view={view} storage={storage} onPick={goView}>{renderView}</PhonePager> : renderView(view)}
         </main>
         {view === "dispatch" && !dashboard && !editing ? <WorkChange /> : null}
         <DoneToasts onActivity={() => (view === "activity" ? landIn(view) : goView("activity", true))} />

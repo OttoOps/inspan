@@ -3,7 +3,7 @@ import { cardKey } from "../api/board";
 import { wakeTime } from "./snooze";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter } from "../filter/FilterProvider";
-import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot, PreviewContext } from "../layout/context";
 import { Icon } from "../layout/icons";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
@@ -36,6 +36,7 @@ interface OverviewProps {
 
 export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, refresh, onInspect, onDetails, jump }: OverviewProps) {
   const { d, board, fx, now } = view;
+  const previewing = useContext(PreviewContext);
   const phone = useContext(GlanceContext) === "phone";
   const filter = useBoardFilter();
   const offline = useBoard(s => s.connection !== "live");
@@ -96,7 +97,7 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const workersUnknown = offline || down || unconfirmed;
   const uncertain = stale || syncing || workersUnknown;
   const compare = !uncertain && !filter.on && !selected;
-  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, board.cards, moved.movement, compare, held);
+  const { heading, since } = useGlanceVisit(board.service?.modelsSession, lists.all.items, board.cards, moved.movement, compare, held || previewing);
   const hadHistory = useRef(false);
   const lostHistory = held && hadHistory.current && !since?.activity;
   const holdComparison = held && (changes || lostHistory || (compare && !since));

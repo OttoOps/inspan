@@ -8,8 +8,17 @@
   & > .tele .conn[data-tone="ok"] .conn-short { position: static; width: auto; height: auto; clip-path: none; }
   &:has(> .auto-offer) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
   & > .auto-offer { grid-row: 2; }
-  & > .main { grid-row: -3; isolation: isolate; }
-  & > .main > :is(.pair, .solo, .stack) { padding-top: 0; animation: none; }
+  & > .main { grid-row: -3; isolation: isolate; overflow: clip; }
+}
+.phone-track {
+  position: relative; height: 100%; touch-action: pan-y pinch-zoom;
+  & :is(.phone-page, .pane-body, .stack, .pair, .ni-list, .ix-list, .pr-list, .af-list, .fin-list, .hl-list) { touch-action: pan-y pinch-zoom; }
+}
+.phone-view {
+  position: absolute; inset: 0; overflow: clip;
+  &[data-side="left"] { translate: -100%; }
+  &[data-side="right"] { translate: 100%; }
+  & > :is(.pair, .solo, .stack) { padding-top: 0; }
 }
 .phone-bar {
   grid-row: -2; position: relative; display: grid; align-items: center;
