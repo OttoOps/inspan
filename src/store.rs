@@ -6750,6 +6750,11 @@ impl Store {
         Ok(())
     }
 
+    pub fn jira_answer_expire_if(&self, kind: JiraKind, site: &str, key: &str, data: &str) -> Result<bool> {
+        let sql = format!("UPDATE {} SET at = 0 WHERE site = ?1 AND key = ?2 AND data = ?3", kind.answers());
+        Ok(self.with(|c| c.execute(&sql, [site, key, data]))? > 0)
+    }
+
     pub fn jira_answer_apply(&self, id: &str, at: i64, data: &str, cap: usize) -> Result<JiraApplied> {
         let Some((kind, seq)) = jira_request_seq(id) else { return Ok(JiraApplied::Gone) };
         let answers = kind.answers();

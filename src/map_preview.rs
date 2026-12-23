@@ -125,7 +125,7 @@ fn priority_rank(c: &MapChild) -> u8 {
 }
 
 fn whole(c: &MapChild) -> bool {
-    c.read.verdict == Verdict::Complete && c.read.gaps.is_empty()
+    c.read.whole()
 }
 
 pub(crate) fn outcome(c: &MapChild, trackers: &TrackersConfig) -> Outcome {
@@ -543,8 +543,10 @@ pub(crate) struct Snapshot<'a> {
 }
 
 pub(crate) fn map_read_in_full(graph: &JiraMapGraph) -> bool {
-    let whole = |r: &Reading| r.verdict == Verdict::Complete && r.gaps.is_empty();
-    whole(&graph.read) && graph.search.as_ref().is_some_and(whole) && graph.gaps.is_empty() && graph.unsure.is_empty()
+    graph.read.whole()
+        && graph.search.as_ref().is_some_and(Reading::whole)
+        && graph.gaps.is_empty()
+        && graph.unsure.is_empty()
 }
 
 fn verdict_word(v: Verdict) -> &'static str {
@@ -561,7 +563,6 @@ fn reading_gaps(r: &Reading) -> String {
 }
 
 pub(crate) fn map_missing(graph: &JiraMapGraph, map: &JiraRef, skipped: &[MapEntry]) -> Vec<String> {
-    let whole = |r: &Reading| r.verdict == Verdict::Complete && r.gaps.is_empty();
     let mut lines: Vec<String> = Vec::new();
     let mut push = |line: String| {
         let trimmed = line.trim().trim_end_matches('.');
@@ -573,7 +574,7 @@ pub(crate) fn map_missing(graph: &JiraMapGraph, map: &JiraRef, skipped: &[MapEnt
             lines.push(s);
         }
     };
-    if !whole(&graph.read) {
+    if !graph.read.whole() {
         let why =
             graph.read.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(String::from).unwrap_or_else(
                 || {
@@ -587,7 +588,7 @@ pub(crate) fn map_missing(graph: &JiraMapGraph, map: &JiraRef, skipped: &[MapEnt
             );
         push(format!("{} was not read in full: {why}", map.key));
     }
-    if !graph.search.as_ref().is_some_and(whole) {
+    if !graph.search.as_ref().is_some_and(Reading::whole) {
         let why = graph
             .search
             .as_ref()

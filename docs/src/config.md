@@ -1447,7 +1447,15 @@ no one, so a mistake in it stays visible.
    database, for up to 256 tickets, and reads of that ticket serve it to any
    caller, in any inspan process, for 5 minutes. After that, the next read on
    behalf of a thread asks again and serves the last good answer as `stale` in
-   the meantime.
+   the meantime. A failed, refused or partial answer is kept for those 5
+   minutes too, unless the map's ticket asks again with
+   `wf.flow.discover({ epic, retry: true })`.
+
+Two things read a Jira map on behalf of its open board ticket: the background
+refresh of an active run, and the ticket's own
+[`wf.flow.discover`](globals.md#discovering-a-jira-map) call, which works
+before the first run. Launch, `wf.flow.preview`, `wf.flow.start` and the board
+ask no agent.
 
 A request ends when its thread's link closes or the thread rejoins its
 parent: the next read or watcher pass drops it, with its wake if that still

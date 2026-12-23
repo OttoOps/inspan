@@ -5,7 +5,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
-use crate::board::BOARD;
 use crate::flow_run::{FlowRun, RunState};
 use crate::jira::{JiraRef, Verdict};
 use crate::jira_connector::Asker;
@@ -987,11 +986,7 @@ impl Wf {
                 return None;
             }
         };
-        links
-            .into_iter()
-            .filter(|l| l.parent == BOARD)
-            .find(|l| self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(map))
-            .map(|l| (l.child, l.binding))
+        links.into_iter().find(|l| self.watches_map(l, map)).map(|l| (l.child, l.binding))
     }
 
     async fn show_map(&self, seq: i64, map: JiraRef) {
@@ -1184,6 +1179,7 @@ mod tests {
             diagnostics: Vec::new(),
             unsure: Vec::new(),
             blind: Vec::new(),
+            reads: Vec::new(),
         }
     }
 
@@ -1270,6 +1266,7 @@ mod tests {
             diagnostics: Vec::new(),
             unsure: Vec::new(),
             blind: Vec::new(),
+            reads: Vec::new(),
         };
         let denied = JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-2".into() };
         let refresh = MapRefresh::default();
@@ -1397,6 +1394,7 @@ mod tests {
             diagnostics: Vec::new(),
             unsure: Vec::new(),
             blind: vec![JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-2".into() }],
+            reads: Vec::new(),
         };
         let mut links_back = blind.clone();
         links_back.children = vec![child(vec![Gap::truncated("description")])];
@@ -1435,6 +1433,7 @@ mod tests {
             blind: Vec::new(),
             diagnostics: Vec::new(),
             unsure: Vec::new(),
+            reads: Vec::new(),
         };
         let refreshed = Refreshed {
             graph,

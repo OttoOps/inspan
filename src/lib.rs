@@ -68,6 +68,7 @@ pub mod launch_line;
 pub mod launch_suggest;
 mod loose;
 pub mod loose_action;
+pub mod map_discover;
 pub mod map_preview;
 pub mod map_refresh;
 pub mod map_run;

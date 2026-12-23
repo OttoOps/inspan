@@ -471,6 +471,14 @@ impl Wf {
         Ok(None)
     }
 
+    pub(crate) fn expire_failed_answer<T: Kept>(&self, id: &JiraRef) -> Result<bool> {
+        let Some((_, raw)) = self.store.jira_answer_get(T::KIND, &id.site, &id.key)? else { return Ok(false) };
+        if serde_json::from_str::<Answer<T>>(&raw)?.read.verdict() == Verdict::Complete {
+            return Ok(false);
+        }
+        self.store.jira_answer_expire_if(T::KIND, &id.site, &id.key, &raw)
+    }
+
     fn open_stamp(&self, thread: &str) -> Result<Option<Stamp>> {
         Ok(self.store.link_get(thread)?.filter(|l| !l.closed).map(|l| l.stamp()))
     }

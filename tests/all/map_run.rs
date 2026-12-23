@@ -5,12 +5,12 @@ use inspan::config::Config;
 use inspan::fake::{jira_issue, project};
 use serde_json::{Value, json};
 
-const SITE: &str = "jira.acme.example/jira";
-const BASE: &str = "https://jira.acme.example/jira";
-const MAP: &str = "PROJ-1";
-const EIGHT: [&str; 8] = ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6", "PROJ-7", "PROJ-8", "PROJ-9"];
+pub(crate) const SITE: &str = "jira.acme.example/jira";
+pub(crate) const BASE: &str = "https://jira.acme.example/jira";
+pub(crate) const MAP: &str = "PROJ-1";
+pub(crate) const EIGHT: [&str; 8] = ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6", "PROJ-7", "PROJ-8", "PROJ-9"];
 
-fn mapped(total: usize, max_tickets: usize, proj: Value, sites: bool) -> H {
+pub(crate) fn mapped(total: usize, max_tickets: usize, proj: Value, sites: bool) -> H {
     let mut trackers = json!({ "jira": { "PROJ": proj } });
     if sites {
         trackers["sites"] = json!({ SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } });
@@ -29,7 +29,7 @@ fn mapping(total: usize, max_tickets: usize) -> H {
     mapped(total, max_tickets, json!({ "project": "p-widgets", "site": SITE }), true)
 }
 
-fn issue(key: &str, description: &str, status: &str, category: &str) -> Value {
+pub(crate) fn issue(key: &str, description: &str, status: &str, category: &str) -> Value {
     let mut issue = jira_issue(BASE, key, &format!("Ticket {key}"), status, category);
     issue["fields"]["description"] = json!(description);
     issue
@@ -44,7 +44,7 @@ fn put(h: &H, key: &str, description: &str, done: bool) {
     put_status(h, key, description, status, category);
 }
 
-fn child_text(blockers: &[&str]) -> String {
+pub(crate) fn child_text(blockers: &[&str]) -> String {
     let mut text = format!("Part of {MAP}");
     if !blockers.is_empty() {
         text.push_str(&format!("\nBlocked by: {}", blockers.join(", ")));
@@ -62,7 +62,7 @@ fn map(h: &H, children: &[&str]) {
     h.jira.put_backlinks(SITE, MAP, Vec::new());
 }
 
-fn eight(h: &H) -> [&'static str; 8] {
+pub(crate) fn eight(h: &H) -> [&'static str; 8] {
     let [a, b, c, d, e, f, g, last] = EIGHT;
     map(h, &EIGHT);
     child(h, a, &[]);
@@ -76,7 +76,7 @@ fn eight(h: &H) -> [&'static str; 8] {
     EIGHT
 }
 
-fn blockers_of(key: &str) -> Vec<&'static str> {
+pub(crate) fn blockers_of(key: &str) -> Vec<&'static str> {
     let [a, b, _, d, e, f, g, _] = EIGHT;
     match EIGHT.iter().position(|k| *k == key) {
         Some(2) => vec![a],
@@ -87,15 +87,15 @@ fn blockers_of(key: &str) -> Vec<&'static str> {
     }
 }
 
-async fn preview(h: &H, epic: &str) -> Value {
+pub(crate) async fn preview(h: &H, epic: &str) -> Value {
     result(&h.exec(&format!("async () => wf.flow.preview({{ epic: {epic:?} }})")).await)
 }
 
-async fn start(h: &H, epic: &str, membership: &Value) -> ToolOutput {
+pub(crate) async fn start(h: &H, epic: &str, membership: &Value) -> ToolOutput {
     h.exec(&format!("async () => wf.flow.start({{ epic: {epic:?}, membership: {membership} }})")).await
 }
 
-fn launched(h: &H) -> Vec<String> {
+pub(crate) fn launched(h: &H) -> Vec<String> {
     h.fake.launched().iter().map(|l| l["title"].as_str().unwrap().split(':').next().unwrap().to_string()).collect()
 }
 
@@ -120,11 +120,11 @@ async fn pick(h: &H) {
     h.app.wf.reconcile().await.unwrap();
 }
 
-fn runs(h: &H) -> Vec<Value> {
+pub(crate) fn runs(h: &H) -> Vec<Value> {
     h.app.store.flow_runs().unwrap().iter().map(|(_, data)| serde_json::from_str(data).unwrap()).collect()
 }
 
-fn keys(list: &Value) -> Vec<&str> {
+pub(crate) fn keys(list: &Value) -> Vec<&str> {
     list.as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect()
 }
 
@@ -1164,7 +1164,8 @@ async fn launch_carries_the_site_or_key_problem_into_the_ticket_without_claiming
         let launches = s.h.fake.launched();
         let brief = launches[index]["message"].as_str().unwrap();
         assert!(brief.contains(why) && brief.contains("If this is a Jira map"), "{brief}");
-        assert!(brief.contains("wf.flow.preview") && brief.contains("wf.join"), "{brief}");
+        assert!(brief.contains("wf.flow.discover") && brief.contains("wf.flow.preview"), "{brief}");
+        assert!(brief.contains("wf.join"), "{brief}");
     }
     assert_eq!(s.h.fake.launched().len(), 2);
     assert!(s.h.app.wf.cards().unwrap().is_empty());
@@ -2070,7 +2071,7 @@ async fn answer_reads(h: &H, issues: &std::collections::HashMap<&str, Value>) ->
     answer_found(h, issues, None, &[], true).await
 }
 
-async fn answer_found(
+pub(crate) async fn answer_found(
     h: &H,
     issues: &std::collections::HashMap<&str, Value>,
     reads: Option<&[&str]>,

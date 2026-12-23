@@ -24,8 +24,8 @@ use crate::harness::{HarnessError, LaunchStatus, Launched, ListThreads};
 use crate::jira::{JiraRead, JiraRef, Reason, Resolved, Verdict};
 use crate::jira_connector::Asker;
 use crate::jira_map::{
-    Blocked, Diagnostic, EdgeVia, Evidence, ExternalBlocker, JiraMapGraph, MapChild, Problem, Reading, blocks_on_links,
-    hides_links, named_blockers, names_only_parent,
+    Blocked, CandidateRead, Diagnostic, EdgeVia, Evidence, ExternalBlocker, JiraMapGraph, MapChild, Problem, Reading,
+    blocks_on_links, hides_links, named_blockers, names_only_parent,
 };
 use crate::map_preview::{
     MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, map_read_in_full, membership,
@@ -315,6 +315,7 @@ fn steady(g: &JiraMapGraph) -> JiraMapGraph {
     for c in &mut g.children {
         quiet(&mut c.read);
     }
+    g.reads.clear();
     g
 }
 
@@ -961,7 +962,8 @@ fn missing_map_reader(site: &str, key: &str) -> String {
     format!(
         "Inspan has no access to {site} for {key}. Configure a signed-in Jira CLI for that site under trackers.sites. \
          Launch and preview ask no agent to read Jira. Direct connector reads do not populate Inspan's cache. \
-         Preview can reuse answers to Inspan's own reads and searches for five minutes."
+         Preview can reuse answers to Inspan's own reads and searches for five minutes. With an approved Jira \
+         connector, the map's open board ticket can ask for them with wf.flow.discover."
     )
 }
 
@@ -1355,6 +1357,10 @@ impl Wf {
             .await;
         reads.sort_by_key(|(at, ..)| *at);
         for (_, id, read) in reads {
+            if let Some(read) = &read {
+                graph.reads.retain(|r| r.id != id);
+                graph.reads.push(CandidateRead { id: id.clone(), url: browse(&id), read: Reading::of_read(read) });
+            }
             let whole = read
                 .as_ref()
                 .is_some_and(|r| r.verdict == Verdict::Complete && r.gaps.is_empty() && r.ticket.is_some());
@@ -2008,15 +2014,14 @@ impl Wf {
         format!("{}#{}", l.child, l.binding)
     }
 
+    pub(crate) fn watches_map(&self, l: &Link, map: &JiraRef) -> bool {
+        !l.closed
+            && l.parent == BOARD
+            && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(map)
+    }
+
     fn live_map_watchers<'a>(&self, open_links: &'a [Link], map: &JiraRef) -> Vec<&'a Link> {
-        let mut out: Vec<&Link> = open_links
-            .iter()
-            .filter(|l| {
-                !l.closed
-                    && l.parent == BOARD
-                    && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(map)
-            })
-            .collect();
+        let mut out: Vec<&Link> = open_links.iter().filter(|l| self.watches_map(l, map)).collect();
         out.sort_by(|a, b| a.child.cmp(&b.child));
         out
     }
@@ -2552,11 +2557,7 @@ impl Wf {
                 crate::wf::capped(body, handle, reply_cap)
             )
         };
-        let matches_watcher = |l: &Link| {
-            !l.closed
-                && l.parent == BOARD
-                && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
-        };
+        let matches_watcher = |l: &Link| self.watches_map(l, &map);
         let start_queued: Vec<(String, String)>;
         if !reused {
             let saved = self.store.flow_run_add_map(

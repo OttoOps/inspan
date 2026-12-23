@@ -576,6 +576,9 @@ parent and a child, and the service keeps every link and message in its store.
   whole lane or an epic's
   sub-issues in dependency order. See [wf.flow](#wfflow) and
   [Flow runs](#flow-runs).
+- `wf.flow.discover({ epic, retry? })` lets a Jira map's own board ticket read
+  the map through its approved Jira connector before the first run. See
+  [Discovering a Jira map](#discovering-a-jira-map).
 - `wf.pr({event, repo, pr, head, publishing?, checks?, body?})` is how a
   worker reports its pull request: `opened`, `updated` or `ready`. Under a
   board ticket the service checks the description, records the head, or
@@ -1475,7 +1478,8 @@ the GitHub flow read for an older run can record a missing issue node ID on
 a board ticket, as every flow scan does. It also asks no agent to read for
 it. On a site the service reaches only through an agent's Jira connector, it
 uses only an answer an agent stored in the last five minutes, so without one
-the map reads as inaccessible and the preview throws.
+the map reads as inaccessible and the preview throws. The map's ticket can
+[discover the map](#discovering-a-jira-map) first to store those answers.
 
 ```js
 async () => wf.flow.preview({ epic: "PROJ-1" })
@@ -1548,6 +1552,56 @@ Jira leaves an issue the reader can no longer browse out of its search and
 its links out of other reads. When that read is complete, each child it says
 it blocks waits on it as a blocker outside the map. A child the run launched whose ticket closed while Jira
 still has it open is `stalled`, and the run never launches it again.
+
+#### Discovering a Jira map
+
+`wf.flow.discover({ epic, retry? })` reads a Jira map on behalf of the thread
+that calls it, so a map on a site the service reaches only through an agent's
+Jira connector can be previewed before it has a run
+([ADR 0115](https://github.com/OttoOps/inspan/blob/main/docs/adr/0115-discover-a-jira-map-from-its-ticket.md)).
+`epic` is the map's key or browse URL. Only the open board ticket whose issue
+is that map, on that site, may call it. Any other thread gets an error and
+nothing is asked.
+
+```js
+async () => wf.flow.discover({ epic: "https://jira.acme.example/jira/browse/PROJ-1" })
+```
+
+The service reads what it can itself. Each read or search it has no access
+for becomes a [`wf.jira.answer`](#wfjiraanswer) request to the calling thread,
+or the open request that already covers it. Discovery starts no run, launches
+no child, puts no card on the board and writes nothing to Jira. It returns:
+
+| Field | Holds |
+|---|---|
+| `status` | `waiting` while a request is open, `incomplete` when nothing is open and something failed or the map can't be read in full, or `complete`. |
+| `membershipConfirmed` | As in the preview. While it is `false`, `wf.flow.start` refuses the map. |
+| `next` | What to do now, with the call to make. |
+| `target` | `{ kind: "jiraMap", site, key, url }`. |
+| `asked` | The open requests, each with `request` and the `handle` of the message that carries it. `waitsOn` names another thread that was asked first. Its answer serves this map too, but sends this thread no message. |
+| `failed` | What was refused, failed, cut short or is only an older answer, each with `verdict`, `reason` and `why`. |
+| `read` | What was read in full. |
+
+Each entry in `asked`, `failed` and `read` has `key`, `url` and `part`: `map`,
+`backlinks` (the search for issues that name the map) or `candidate` (an issue
+that may be a child).
+
+Discovery takes several calls. The first asks for the map. The next asks for
+the backlink search and the children the map lists, and a third for any child
+only the search found. Answer the requests, then call again until `status` is
+`complete`, and call `wf.flow.preview`. For the same data the preview is the
+one a Jira CLI read gives.
+
+A failed, refused or partial answer is served for 5 minutes like any other, so
+calling again only reports it. `retry: true` asks again for those answers and
+for nothing that was read in full.
+
+An approval can take longer than the 5 minutes an answer is served for, and
+`wf.flow.start` asks no agent, so it throws then. Discover the map again and
+start with the `membership` the user approved. Discovery returns no
+`membership`, because only a preview shows the user what a new one would run.
+If the map gained or lost a child, the start throws and needs a new preview
+and approval.
 
 #### Starting a Jira map run
 
@@ -1658,7 +1712,9 @@ A map run writes nothing to GitHub: it opts nothing in and moves no Status.
 Its children each launch once: a child whose ticket closed while Jira still
 has it open stays `stalled`, and one whose launch failed stays
 `launchFailed`. The map's own board ticket is the run's watcher and holds no
-slot. The start asks no agent to read through a Jira connector. A refresh
+slot. The start asks no agent to read through a Jira connector, so
+[discover the map](#discovering-a-jira-map) again when its answers have
+expired. A refresh
 reads on behalf of the map's open board ticket, so on a site the service
 reaches only through a connector, that ticket's agent gets a
 [read request](#wfjiraanswer) for each ticket whose stored answer is over five
@@ -2152,7 +2208,8 @@ When the service has no access to a Jira site, it can ask an agent to read a
 ticket through the agent's approved Jira connector
 ([config](config.md#trackers),
 [ADR 0068](https://github.com/OttoOps/inspan/blob/main/docs/adr/0068-read-jira-through-an-approved-agent-connector.md)).
-A read made for a ticket or watcher thread stores a request, such as `jr-3`,
+A read made for a ticket or watcher thread, by a run's refresh or by
+[`wf.flow.discover`](#discovering-a-jira-map), stores a request, such as `jr-3`,
 and wakes that thread with an `[inspan reply from=inspan]` message that
 opens with `Jira read request jr-3`, names the ticket's browse URL and its
 site, and gives the call to answer with:
@@ -2196,7 +2253,9 @@ An accepted answer returns `{ status: "accepted", request, read }`, where
 `read` is the service's read of the ticket, judged as it judges a jira-cli
 read: an answer for another key is `moved`. An answer with no `self` URL is
 taken as from the request's site. The request closes, and reads of that ticket
-serve the answer for 5 minutes to any caller, in any inspan process.
+serve the answer for 5 minutes to any caller, in any inspan process. That
+includes an answer that says the read failed, until
+`wf.flow.discover` with `retry: true` asks for it again.
 
 A refused answer returns `{ status: "refused", request, reason, detail }`. It
 applies nothing, and the request stays open for a corrected answer, unless
