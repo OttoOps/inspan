@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0](https://github.com/OttoOps/inspan/compare/v1.10.0...v1.11.0) - 2026-12-23
+
+### Added
+
+- *(triage)* say what covers a sorted report
+- *(queue)* fold an empty queue to one line
+- *(triage)* list where sorted reports went
+- *(dispatch)* refine calm queue, stalls and fit
+- *(dispatch)* surface live work on calm boards
+
+### Fixed
+
+- *(triage)* name an unlinked ticket once
+- *(dispatch)* recount held and grouped work
+- *(dispatch)* keep one status, count tickets once
+
 ## [1.10.0](https://github.com/OttoOps/inspan/compare/v1.9.2...v1.10.0) - 2026-12-23
 
 ### Added
