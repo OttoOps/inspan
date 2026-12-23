@@ -945,12 +945,13 @@ point at the row or start selecting.
 
 On a touch screen, drag a report left to **Dismiss** it, or left in the
 dismissed list to **Restore** it. Drag right to **Launch** when the report
-offers Launch. The icon and name appear as you drag. Release when the action
-fills with color, or flick in that direction. To cancel, drag back until
-the color recedes and let go. Links, action buttons and selection mode keep
-their usual controls.
+offers Launch. The icon and name appear as you drag. After you drag half
+the width of the row, the color turns solid. Release there or flick in
+that direction to act sooner. To cancel, drag back until the color recedes
+and let go. Links, action buttons and selection mode keep their usual controls.
 
-Each swipe gives you **Undo** above the bottom bar, even if you switch views.
+The other rows move up when you release. Tap **Undo** above the bottom
+bar to put the report back, even if you switch views.
 The board waits at least five seconds before sending the action, longer if
 you set a longer `board.undoSecs`. Undo during that countdown prevents the
 request, including a launch. A launch stays tied to the issue you swiped.
@@ -1691,8 +1692,8 @@ it. A short pull springs back. For a reminder, open **Menu** and choose
 If your browser offers **Haptic feedback** there, turn it on to try a
 short vibration. The board remembers your choice in this browser. It
 starts off. Swipe a Triage report slowly for a light tap as the action
-appears, a stronger tap when the color fills in and a light tap when
-you release into the **Undo** countdown. Drag back to cancel and feel a
+appears, a stronger tap halfway across and a double click when you release
+into the **Undo** countdown. Drag back to cancel and feel a
 lighter tap as you retreat. A quick flick gets one tap. You can also
 feel a change of view, the point where a sheet will close, a tap on its
 handle or a successful tap on **Undo**. The first gesture after loading

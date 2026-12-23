@@ -2,11 +2,11 @@
 
 December 2026, [issue #1602](https://github.com/OttoOps/inspan/issues/1602)
 
-On a slow swipe, a light tap marks the start, a stronger tap marks the
-point where releasing will act, and a light tap marks an accepted release.
-The icon, fill and Undo countdown tell the same story without vibration.
-The last tap means the action entered the countdown. A launch can still
-be cancelled or fail.
+On a slow swipe, a light tap marks the start and a stronger tap marks
+the halfway point. Release there to feel a double click as the other
+rows move up. The icon, fill and Undo countdown convey the same changes
+without vibration. The double click means the action entered the
+countdown. A launch can still be cancelled or fail.
 
 ## What the platforms offer
 
@@ -20,8 +20,9 @@ cover start and end from API 30 and
 from API 34.
 [Android's design guidance](https://developer.android.com/develop/ui/views/haptics/haptics-principles)
 recommends matching touch feedback to visible changes, keeping frequent
-events subtle and emphasizing the target. The three taps and their
-durations are Inspan's interpretation. The guides leave the cadence open.
+events subtle and emphasizing the target. Inspan uses a half-row threshold
+and a two-part release based on phone testing. The guides leave the
+threshold distance, cadence and durations open.
 
 [Apple's guidance](https://developer.apple.com/design/human-interface-guidelines/playing-haptics)
 distinguishes a selection change, the impact of a view snapping into place
@@ -46,9 +47,9 @@ may feel stronger on some motors. The browser cannot promise that difference.
 | --- | --- | --- |
 | Touch down or ordinary movement | The person may still be scrolling | Quiet |
 | Slow swipe takes hold on an eligible Triage row | Android gesture start | 8 ms once at the first directional preview |
-| Row reaches Launch, Dismiss or Restore, or a sheet crosses its close distance | Android threshold activation, Apple snap impact | 16 ms at the release point |
+| Row travels half its width for Launch, Dismiss or Restore, or a sheet crosses its close distance | Android threshold activation, Apple snap impact | 16 ms when the action becomes ready |
 | The finger retreats at least 12 CSS pixels back past that point | Android threshold deactivation | 8 ms once |
-| Slow row swipe released while ready | Android gesture end | 8 ms once the action enters Undo |
+| Slow row swipe released while ready | Android gesture end, settling movement | 16 ms, 64 ms pause, 8 ms when the action enters Undo |
 | Fast row flick or sheet close | Gesture completion | One 16 ms cue at the threshold or on acceptance if the threshold cue was skipped |
 | One or two fingers change views | One selection change | 10 ms after navigation is accepted |
 | A tap on the handle closes a sheet | Light impact | 10 ms |
@@ -56,17 +57,21 @@ may feel stronger on some motors. The browser cannot promise that difference.
 | System cancellation, unavailable action, return to the same view, scroll, zoom, edge navigation | No new selection or result | No extra pulse |
 | Countdown, network reply or error | Asynchronous status | Quiet, with visible status and accessible announcements |
 
-The first horizontal preview must be in the first half of the 84 CSS pixel
-drag and slower than the flick speed of 0.65 CSS pixels per millisecond
-to get the light start and end taps. This gives the taps room to feel
-distinct. A flick that skips this preview gets the single full cue.
+On a phone, the original fixed 84 CSS pixel threshold put the first two
+taps too close together. The row now measures its width at touch down.
+The color, threshold tap and release decision all use half that width.
+The first horizontal preview must be within the first quarter of the row
+and slower than the flick speed of 0.65 CSS pixels per millisecond to get
+the light start and two-part release. A flick that skips this preview
+gets a single full cue.
 
 Retreat feedback uses a 12-pixel buffer and threshold changes have an
 80 ms minimum gap to limit chatter. The action itself disarms as soon
 as the finger moves back inside the release point. A new vibration request
 can cut off an earlier one, so a quick lift after crossing waits out the
-remainder of that 80 ms before the last tap. Undo is available immediately.
-New input, leaving the window or hiding the page cancels a waiting tap.
+remainder of that 80 ms before starting the double click. Undo is available
+immediately. New input, leaving the window or hiding the page cancels
+a release pattern that has yet to start.
 
 ## Browser and device checks
 
@@ -82,8 +87,9 @@ threshold, reversal, jitter, paging, taps, Undo, lack of browser support
 and refused requests. For a physical check, use a test board in Android
 Chrome and in the installed app. Open **Menu** > **Keyboard shortcuts** >
 **Touch gestures** and enable **Haptic feedback**. Slowly drag a test row
-left, pause as the red action turns solid, release and tap Undo. Compare
-the light, full and light sequence to a single quick flick. Repeat for
+left, pause as the red action turns solid halfway across, release and
+tap Undo. Compare the light start, full threshold tap and double click
+on release to a single quick flick. Repeat for
 Launch and Restore. Drag back and check that the retreat gets a tap and
 the cancelled release stays quiet. Try two-finger paging and a pinch.
 Repeat with the preference off. Check the same visual actions in Safari

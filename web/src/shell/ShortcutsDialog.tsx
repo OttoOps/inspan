@@ -134,7 +134,7 @@ export function ShortcutsDialog({ open, onClose, phone }: { open: boolean; onClo
             <dl>
               <div className="keys-row"><dt>Change views</dt><dd>Swipe across the middle. Over a Triage report, use two fingers together.</dd></div>
               <div className="keys-row"><dt>Triage a report</dt><dd>Drag left to dismiss or restore. Drag right to launch when available.</dd></div>
-              <div className="keys-row"><dt>Release</dt><dd>Let go when the action fills with color, or flick. Drag back to cancel.</dd></div>
+              <div className="keys-row"><dt>Release</dt><dd>Drag halfway until the color fills in, then release. Drag back to cancel or flick to act sooner.</dd></div>
               <div className="keys-row"><dt>Undo</dt><dd>Tap Undo above the tabs before the countdown ends.</dd></div>
               <div className="keys-row"><dt>Close a sheet</dt><dd>Tap the handle or pull it down.</dd></div>
             </dl>
