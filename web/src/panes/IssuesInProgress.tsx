@@ -1028,7 +1028,7 @@ export function IssuesInProgress() {
     if (to) focusStop(to);
   });
   const tabbed = useContext(PhoneTabsContext);
-  const runs = useRef<{ g: IssueGroup; r: IssueRow }[]>([]);
+  const runs = useRef<{ g: IssueGroup; r: IssueRow; on: boolean }[]>([]);
   const [runningOpen, setRunningOpen] = useState(false);
   const runList = useId();
   const loaded = L !== null;
@@ -1251,8 +1251,10 @@ export function IssuesInProgress() {
     if (r.quiet) setQuiet(new Map(quiet).set(g.id, true));
     bump();
   };
-  if (!still) runs.current = tabbed && by !== "state" ? L.groups.flatMap((g) => g.rows.flatMap((r) => (r.st === "run" && !r.watcher && !ctx.stalls(r) ? [{ g, r }] : []))) : [];
-  const running = runs.current;
+  const lines = tabbed && by !== "state" ? L.groups.flatMap((g) => g.rows.map((r) => ({ g, r, on: r.st === "run" && !r.watcher && !ctx.stalls(r) }))) : [];
+  if (!still) runs.current = lines.filter((x) => x.on);
+  const running = runs.current.map((was) => lines.find((x) => x.r.key === was.r.key) ?? { ...was, on: false });
+  const movingNow = running.filter((x) => x.on).length;
 
   const news = held.length ? (
     <button ref={newsRef} type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
@@ -1309,14 +1311,14 @@ export function IssuesInProgress() {
       {running.length ? (
         <div className="ix-runs" role="group" aria-label="Moving now">
           <button type="button" className="ix-running" aria-expanded={runningOpen} aria-controls={runList} onClick={() => setRunningOpen(!runningOpen)}>
-            <Mark state="run" word={`${running.length} ${running.length === 1 ? "issue" : "issues"} moving`} />
+            <Mark state="run" word={`${movingNow} ${movingNow === 1 ? "issue" : "issues"} moving`} />
             <Icon name="chevron" small />
           </button>
           <div id={runList} hidden={!runningOpen}>
-            {running.map(({ g, r }) => (
+            {running.map(({ g, r, on }) => (
               <button key={r.key} type="button" onClick={() => goTo(g, r)}>
                 <b>{taskTitle(titleOf(r.t) || r.t.label || "")}</b>
-                <span className="num">{r.t.label}</span>
+                <span className="num">{on ? r.t.label : `${r.t.label} · not moving now`}</span>
               </button>
             ))}
           </div>

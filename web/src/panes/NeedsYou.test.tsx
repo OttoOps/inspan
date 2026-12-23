@@ -1934,6 +1934,18 @@ describe("Needs you pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0 All clear clear");
   });
 
+  it("keeps the blocker and decision tallies while a refused answer waits to be read", async () => {
+    const { held, answerCard } = heldSend();
+    const { user, emit } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    const left = [card({ id: "c2", ticket: "th-2", kind: "blocker" }), card({ id: "c3", ticket: "th-3" })];
+    await emit(boardState({ rev: 2, cards: left }));
+    await away(user);
+    await act(async () => held.refuse(new ApiError("http", MOVED_REFUSAL, 404)));
+    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 to check · 1 blocker · 1 decision blocker");
+  });
+
   const REUSED_REFUSAL = 'no open board card "c1" for that decision; a newer decision has that id, so nothing was done';
   const reused = (rev: number) => boardState({ rev, cards: [card({ at: "2026-12-01T10:20:00Z", token: "tok-2", text: "Ship the docs?" })] });
 

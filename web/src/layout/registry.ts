@@ -16,7 +16,6 @@ export interface PaneSummary {
   urgency: Urgency | null;
   title?: string | undefined;
   folded?: string | undefined;
-  uncounted?: boolean | undefined;
   tallies?: readonly PaneTally[] | undefined;
   note?: string | undefined;
 }

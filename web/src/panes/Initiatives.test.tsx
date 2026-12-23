@@ -1424,8 +1424,13 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(row("later")).not.toBeVisible();
     expect(row("track:billing")).toBeVisible();
+    const count = () => Number.parseInt(screen.getByTestId("summary").textContent, 10);
+    const listed = () => [...document.querySelectorAll("tr[data-init]")].filter((el) => !el.closest("[hidden]")).length;
+    expect(count()).toBe(listed());
     await user.click(fold);
     expect(row("later")).toBeVisible();
+    expect(count()).toBe(listed());
+    expect(count()).toBe(document.querySelectorAll("tr[data-init]").length);
   });
 
   it("counts on the phone the rows it lists when none of them is active", async () => {

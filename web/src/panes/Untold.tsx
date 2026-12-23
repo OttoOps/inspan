@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardKey } from "../api/board";
 import { feedKey, type FeedGroup } from "./activity";
@@ -6,6 +6,7 @@ import type { useAskJump } from "./AskLink";
 import { LaneKey } from "./HourLanes";
 import type { HourLane, LaneItem, LaneKind } from "./lanes";
 import { useInUse } from "./liveEdge";
+import { usePaneMemory } from "./memory";
 import { ThreadLink } from "./NeedsYou";
 import type { StoryRowMeta } from "./story";
 
@@ -22,7 +23,7 @@ export function untoldOf(lanes: readonly HourLane[], recent: readonly FeedGroup[
   for (const g of recent) {
     const steps = rows.get(g.key)?.steps ?? [];
     const ends = [steps[0], steps.at(-1)];
-    for (const key of [g.key, ...g.rows.map(feedKey), ...ends.flatMap((s) => [s?.key, s?.tells])]) if (key) told.add(key);
+    for (const key of [g.key, ...g.rows.map(feedKey), ...ends.map((s) => s?.key)]) if (key) told.add(key);
     const card = g.ticket ? requests.get(g.ticket) : undefined;
     if (card) asked.add(cardKey(card));
   }
@@ -37,6 +38,7 @@ export function untoldOf(lanes: readonly HourLane[], recent: readonly FeedGroup[
 }
 
 const REFS = 3;
+const NONE_FULL: readonly LaneKind[] = [];
 
 interface UntoldProps {
   untold: readonly UntoldLane[];
@@ -46,7 +48,7 @@ interface UntoldProps {
 
 export function Untold({ untold, lanes, jump }: UntoldProps) {
   const box = useRef<HTMLLIElement>(null);
-  const [full, setFull] = useState<readonly LaneKind[]>([]);
+  const [full, setFull] = usePaneMemory("activity:untold", NONE_FULL);
   const inUse = useInUse(() => box.current);
   const held = useRef(untold);
   if (!inUse) held.current = untold;
@@ -58,7 +60,7 @@ export function Untold({ untold, lanes, jump }: UntoldProps) {
     if (card) {
       const gone = !open.has(id);
       return (
-        <button key={id} type="button" className="num" title={title} aria-label={`Answer ${text}`} aria-disabled={gone || undefined} onClick={(e) => (gone ? undefined : jump(card, e.currentTarget))}>
+        <button key={id} type="button" className="num" title={title} data-ask={card.id} data-request-key={cardKey(card)} aria-label={`Answer ${text}`} aria-disabled={gone || undefined} onClick={(e) => (gone ? undefined : jump(card, e.currentTarget))}>
           {text}
         </button>
       );

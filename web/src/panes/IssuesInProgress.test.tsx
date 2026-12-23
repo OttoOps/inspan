@@ -143,6 +143,23 @@ describe("Issues in progress pane", () => {
     expect(document.querySelectorAll(".ix-row .ix-silent[data-stalled]")).toHaveLength(2);
   });
 
+  it("stops counting an issue as moving once it stalls, without moving the open list under the pointer", async () => {
+    const at = (n: number, mins: number) => ticket(n, { repo: null, project: null, issue: null, status: "running", upAt: minsAgo(mins), lastProgressAt: minsAgo(mins), workers: [worker(`w-${n}`, { status: "running", upAt: minsAgo(mins) })] });
+    const { user, emit } = await mountPane(
+      <PhoneTabsContext.Provider value={true}>
+        <Summary />
+        <IssuesInProgress />
+      </PhoneTabsContext.Provider>,
+      boardState({ tree: [at(1, 2), at(2, 3)] }),
+    );
+    const now = () => screen.getByRole("group", { name: "Moving now" });
+    await user.click(within(now()).getByRole("button", { name: "2 issues moving" }));
+    fireEvent.pointerEnter(screen.getByRole("list", { name: "Issues in progress" }));
+    await emit(boardState({ rev: 2, tree: [at(1, 500), at(2, 3)] }));
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 stalled/);
+    expect(within(now()).getAllByRole("button").map((b) => b.textContent)).toEqual([expect.stringContaining("1 issue moving"), expect.stringMatching(/widgets#1 · not moving now$/), expect.stringMatching(/widgets#2$/)]);
+  });
+
   it("leaves the moving line off the desktop panes", async () => {
     await mount({ tree: [ticket(3, { repo: null, status: "running" })] });
     expect(screen.queryByRole("group", { name: "Moving now" })).not.toBeInTheDocument();
