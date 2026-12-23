@@ -18,6 +18,7 @@ export async function finger(page: Page) {
   const touch = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", x?: number, y?: number, second?: { x: number; y: number }) =>
     session.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined || y === undefined ? [] : [{ x, y, id: 1 }, ...(second ? [{ ...second, id: 2 }] : [])] });
   return {
+    startSwipe: (from: number, to: number, y: number) => Promise.all([touch("touchStart", from, y), touch("touchMove", to, y)]),
     down: (x: number, y: number, second?: { x: number; y: number }) => touch("touchStart", x, y, second),
     move: (x: number, y: number, second?: { x: number; y: number }) => touch("touchMove", x, y, second),
     up: () => touch("touchEnd"),

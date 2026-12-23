@@ -2,10 +2,15 @@ import { Icon } from "../layout/icons";
 import { UndoCountdown } from "../layout/UndoCountdown";
 import { useBoard, useBoardStore } from "../store/react";
 
+function reveal(action: HTMLDivElement | null) {
+  action?.scrollIntoView?.({ block: "nearest" });
+}
+
 export function SwipeUndo() {
   const store = useBoardStore();
   const swipes = useBoard(s => s.swipes);
   if (!swipes.length) return null;
+  const newest = swipes.findLast(s => "sending" in s && !s.sending);
   return (
     <div className="swipe-dock" aria-label="Triage actions" role="region">
       {swipes.map(s => "error" in s ? (
@@ -14,7 +19,7 @@ export function SwipeUndo() {
           <button type="button" aria-label="Close swipe message" onClick={() => store.cancelSwipe(s.key)}><Icon name="dismiss" /></button>
         </div>
       ) : (
-        <div className="swipe-undo" key={s.key}>
+        <div className="swipe-undo" key={s.key} ref={s === newest ? reveal : undefined}>
           <span role="status">{s.label}</span>
           {!s.sending && (
             <>

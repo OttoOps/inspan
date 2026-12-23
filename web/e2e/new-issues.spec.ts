@@ -435,8 +435,7 @@ test("dragging a title previews Dismiss, disarms on retreat and offers Undo abov
   const actions = await serveActions(page);
   await openSwipeBoard(page);
   const { item, y, touch } = await issueTouch(page, "n2");
-  await touch.down(225, y);
-  await touch.move(195, y);
+  await touch.startSwipe(225, 195, y);
   await touch.move(154, y);
   await expect(item.locator(".ni-swipe")).toHaveText("Dismiss");
   await expect(item).not.toHaveAttribute("data-ready");
@@ -452,8 +451,7 @@ test("dragging a title previews Dismiss, disarms on retreat and offers Undo abov
   await expect(item).not.toHaveAttribute("data-swipe");
   await expect(page.locator(".swipe-undo")).toHaveCount(0);
   await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
-  await touch.down(225, y);
-  await touch.move(183, y);
+  await touch.startSwipe(225, 183, y);
   await touch.move(99, y);
   await touch.up();
   const bar = page.locator(".swipe-undo");
@@ -473,8 +471,7 @@ test("a right swipe shows Launch and Undo still works after leaving Triage", asy
   const actions = await serveActions(page);
   await openSwipeBoard(page);
   const { item, y, touch } = await issueTouch(page, "n1");
-  await touch.down(94, y);
-  await touch.move(137, y);
+  await touch.startSwipe(94, 137, y);
   await touch.move(217, y);
   await expect(item.locator(".ni-swipe svg")).toBeVisible();
   await expect(item.locator(".ni-swipe")).toHaveText("Launch");
@@ -489,13 +486,43 @@ test("a right swipe shows Launch and Undo still works after leaving Triage", asy
   expect(actions).toHaveLength(0);
 });
 
+test("a burst of swipes keeps the newest Undo in reach without overwriting earlier actions", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone rows");
+  const actions = await serveActions(page);
+  const reports = Array.from({ length: 20 }, (_, i) => issue("b" + i, "acme/widgets", i + 10, { at: ago(i + 1) }));
+  const board = state({ newIssues: reports, service: { ...boardState().service, undoSecs: 30 } });
+  await holdStream(page, board);
+  await serveBoard(page, board);
+  await page.goto("#issues");
+  const touch = await finger(page);
+  const dock = page.getByRole("region", { name: "Triage actions" });
+  for (let i = 1; i <= 7; i++) {
+    const title = row(page, "b" + i).locator(".ni-t");
+    const y = await title.evaluate(el => {
+      el.scrollIntoView({ block: "start" });
+      el.closest(".ni-list")!.scrollTop -= 48;
+      return el.getBoundingClientRect().top + 10;
+    });
+    await touch.startSwipe(241, 194, y);
+    await touch.move(121, y);
+    await touch.up();
+    await expect(dock.getByRole("button")).toHaveCount(i);
+  }
+  const newest = dock.getByRole("button", { name: "Undo Dismissing widgets#17" });
+  await expect(newest).toBeInViewport({ ratio: 1 });
+  await newest.tap();
+  await expect(newest).toHaveCount(0);
+  await expect(dock.getByRole("button")).toHaveCount(6);
+  await expect(dock.getByRole("button", { name: "Undo Dismissing widgets#16" })).toBeInViewport({ ratio: 1 });
+  expect(actions).toHaveLength(0);
+});
+
 test("a failed swipe announces the report and reason after leaving Triage", async ({ page, isMobile }) => {
   test.skip(!isMobile, "phone rows");
   const actions = await serveActions(page, () => ({ ok: false, error: "No worker available" }));
   await openSwipeBoard(page);
   const { y, touch } = await issueTouch(page, "n1");
-  await touch.down(94, y);
-  await touch.move(137, y);
+  await touch.startSwipe(94, 137, y);
   await touch.move(217, y);
   await touch.up();
   await expect(page.locator(".swipe-undo")).toContainText("Launching widgets#21");
@@ -512,19 +539,16 @@ test("a short hold, cancellation and a right swipe on a review-only report all l
   const actions = await serveActions(page);
   await openSwipeBoard(page);
   const { item, y, touch } = await issueTouch(page, "n2");
-  await touch.down(222, y);
-  await touch.move(163, y);
+  await touch.startSwipe(222, 163, y);
   await expect(item.locator(".ni-swipe")).toHaveText("Dismiss");
   await page.waitForTimeout(150);
   await touch.up();
   await expect(item).not.toHaveAttribute("data-swipe");
-  await touch.down(222, y);
-  await touch.move(93, y);
+  await touch.startSwipe(222, 93, y);
   await expect(item).toHaveAttribute("data-ready");
   await touch.cancel();
   await expect(item).not.toHaveAttribute("data-ready");
-  await touch.down(96, y);
-  await touch.move(205, y);
+  await touch.startSwipe(96, 205, y);
   await touch.up();
   await expect(item).not.toHaveAttribute("data-swipe");
   await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
@@ -538,8 +562,7 @@ test("a dismissed report previews Restore and can be left dismissed", async ({ p
   await openSwipeBoard(page);
   await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issue" }).tap();
   const { item, y, touch } = await issueTouch(page, "n4");
-  await touch.down(226, y);
-  await touch.move(180, y);
+  await touch.startSwipe(226, 180, y);
   await touch.move(93, y);
   await expect(item.locator(".ni-swipe")).toHaveText("Restore");
   await touch.up();
@@ -558,8 +581,7 @@ test("a committed swipe reaches the server once, then a dismissed report can be 
   const emit = await liveStream(page, board);
   await openIssues(page, board);
   const { y, touch } = await issueTouch(page, "n3");
-  await touch.down(227, y);
-  await touch.move(157, y);
+  await touch.startSwipe(227, 157, y);
   await touch.move(83, y);
   await touch.up();
   await expect(page.locator(".swipe-undo")).toContainText("Dismissing gizmo#7");
@@ -594,8 +616,7 @@ test("adding a second finger to an armed row cancels it without changing pages",
   const actions = await serveActions(page);
   await openSwipeBoard(page);
   const { item, y, touch } = await issueTouch(page, "n2");
-  await touch.down(256, y);
-  await touch.move(155, y);
+  await touch.startSwipe(256, 155, y);
   await expect(item).toHaveAttribute("data-ready");
   await touch.down(155, y, { x: 155, y: y + 60 });
   await expect(item).not.toHaveAttribute("data-swipe");
