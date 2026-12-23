@@ -247,10 +247,12 @@ enum IntentCheck {
 }
 
 #[derive(Clone, Copy)]
-struct Pick {
+struct Pick<'a> {
     starts: bool,
     now: bool,
     stale: bool,
+    unread: bool,
+    failure: Option<&'a str>,
 }
 
 const NOT_READ: &str = "Not read from Jira since inspan started";
@@ -266,7 +268,7 @@ fn running_why(ticket: &RunTicket) -> String {
     }
 }
 
-fn queued(run: &FlowRun, pick: Pick, why: String, at: &MapBoard<'_>) -> (&'static str, String) {
+fn queued(run: &FlowRun, pick: Pick<'_>, why: String, at: &MapBoard<'_>) -> (&'static str, String) {
     match run.state {
         RunState::Paused => (RUN_READY, "Ready, but the run is paused, so it launches nothing until it resumes".into()),
         RunState::Cancelled => (RUN_READY, "Ready, but the run is cancelled, so it launches nothing".into()),
@@ -275,7 +277,10 @@ fn queued(run: &FlowRun, pick: Pick, why: String, at: &MapBoard<'_>) -> (&'stati
         }
         RunState::Active if pick.starts && pick.stale => (
             RUN_READY,
-            "Ready, but Jira answered the map from its cache, so the run waits for a fresh read of it".into(),
+            format!(
+                "Ready, but {}, so the run waits for a fresh read of it",
+                pick.failure.unwrap_or("Jira answered the map from its cache")
+            ),
         ),
         RunState::Active if pick.now => (RUN_START, "Launches at the next pick".into()),
         RunState::Active if pick.starts => match &at.cap_full {
@@ -960,7 +965,8 @@ fn same_jira_project(map: &JiraRef, site: &str, key: &str) -> bool {
 
 fn missing_map_reader(site: &str, key: &str) -> String {
     format!(
-        "Inspan has no access to {site} for {key}. Configure a signed-in Jira CLI for that site under trackers.sites. \
+        "Inspan has no access to {site} for {key}. Configure a signed-in Jira CLI for that site under trackers.sites, \
+         or name an entry of upstreams and its adapter there. \
          Launch and preview ask no agent to read Jira. Direct connector reads do not populate Inspan's cache. \
          Preview can reuse answers to Inspan's own reads and searches for five minutes. With an approved Jira \
          connector, the map's open board ticket can ask for them with wf.flow.discover."
@@ -969,10 +975,11 @@ fn missing_map_reader(site: &str, key: &str) -> String {
 
 fn map_launch_failure(map: &JiraRef, read: &Reading, trackers: &TrackersConfig) -> String {
     let (site, key) = (&map.site, &map.key);
-    let bound = trackers.bound(site).and(read.detail.as_deref());
+    if let Some(why) = trackers.bound(site).and(read.detail.as_deref()) {
+        return format!("The Jira read for {key} on {site} failed: {why}.");
+    }
     match read.reason {
         Some(Reason::NoAccess) if trackers.site_access(site).is_none() => missing_map_reader(site, key),
-        Some(Reason::NoAccess | Reason::WrongSite) if let Some(why) = bound => why.to_string(),
         Some(Reason::NoAccess | Reason::WrongSite) => {
             format!(
                 "Inspan could not use the Jira CLI for {key} on {site}. Check that its config names this site \
@@ -1038,7 +1045,7 @@ fn child_of(m: &MapMember, status: &'static str, reason: Option<&'static str>, w
     }
 }
 
-fn planned_child(run: &FlowRun, e: MapEntry, pick: Pick, ticket: Option<RunTicket>, at: &MapBoard<'_>) -> RunChild {
+fn planned_child(run: &FlowRun, e: MapEntry, pick: Pick<'_>, ticket: Option<RunTicket>, at: &MapBoard<'_>) -> RunChild {
     let id = entry_id(&e);
     let approved = run.jira.iter().any(|m| m.id() == id);
     let (status, reason, why) = match (e.status, e.reason) {
@@ -1056,6 +1063,14 @@ fn planned_child(run: &FlowRun, e: MapEntry, pick: Pick, ticket: Option<RunTicke
             let (status, why) = queued(run, pick, e.why, at);
             let reason = (why == RUN_CONFLICT_WHY).then_some("fileConflict");
             (status, reason, why)
+        }
+        (RUN_SKIPPED, Some(reason @ ("unread" | "blockerUnread")))
+            if let Some(failure) = pick.failure.filter(|_| pick.unread) =>
+        {
+            (RUN_SKIPPED, Some(reason), format!("Held because {failure}"))
+        }
+        (RUN_WAITING, reason) if let Some(failure) = pick.failure => {
+            (RUN_WAITING, reason, format!("{}; {failure}", e.why))
         }
         (status, reason) => (status, reason, e.why),
     };
@@ -1099,12 +1114,19 @@ fn left_child(m: &MapMember, map: &JiraRef, whole: bool, ticket: Option<RunTicke
     })
 }
 
-fn unread_child(run: &FlowRun, m: &MapMember, ticket: Option<RunTicket>, holds: &[JiraRef]) -> RunChild {
+fn unread_child(
+    run: &FlowRun,
+    m: &MapMember,
+    ticket: Option<RunTicket>,
+    holds: &[JiraRef],
+    failure: Option<&str>,
+) -> RunChild {
     held_child(m, ticket).unwrap_or_else(|| match run.state {
         RunState::Done => child_of(m, RUN_DONE, None, "Done in Jira".into()),
         RunState::Cancelled => {
             child_of(m, RUN_SKIPPED, Some("unread"), format!("{NOT_READ}, and a cancelled run is not read again"))
         }
+        _ if let Some(failure) = failure => child_of(m, RUN_SKIPPED, Some("unread"), format!("{NOT_READ}: {failure}")),
         _ if !holds.is_empty() => {
             let on: Vec<String> = holds.iter().map(|h| h.key.clone()).collect();
             let why = format!(
@@ -1175,10 +1197,24 @@ impl Wf {
         }
     }
 
+    pub(crate) fn note_map_failure(&self, seq: i64, map: &JiraRef, failure: Option<String>, read_at: Instant) {
+        let failure = failure.filter(|_| self.config().trackers.bound(&map.site).is_some());
+        let mut failures = self.map_failures.lock().unwrap_or_else(|e| e.into_inner());
+        if failures.get(&seq).is_some_and(|(at, _)| *at > read_at) {
+            return;
+        }
+        let old = failures.insert(seq, (read_at, failure.clone())).and_then(|(_, old)| old);
+        drop(failures);
+        if old != failure {
+            self.changed();
+        }
+    }
+
     pub(crate) fn forget_map_reads(&self, runs: &[FlowRun]) {
         let kept: HashSet<_> =
             visible_runs(runs).filter(|r| matches!(r.target, RunTarget::Map { .. })).map(|r| r.seq).collect();
         self.map_reads.lock().unwrap_or_else(|e| e.into_inner()).retain(|seq, _| kept.contains(seq));
+        self.map_failures.lock().unwrap_or_else(|e| e.into_inner()).retain(|seq, _| kept.contains(seq));
     }
 
     pub(crate) fn map_board<'a>(
@@ -1248,9 +1284,15 @@ impl Wf {
                 hold_on(&mut g.blind, &holds);
                 g
             });
+        let failures = self.map_failures.lock().unwrap_or_else(|e| e.into_inner());
+        let failure = failures.get(&run.seq).and_then(|(_, failure)| failure.clone());
+        drop(failures);
         let children = match &graph {
-            Some(g) => self.map_children(run, &map, g, at),
-            None => run.jira.iter().map(|m| unread_child(run, m, at.ticket(&m.id()), &holds)).collect(),
+            Some(g) => self.map_children(run, &map, g, at, failure.as_deref()),
+            None => {
+                let unread = |m| unread_child(run, m, at.ticket(&MapMember::id(m)), &holds, failure.as_deref());
+                run.jira.iter().map(unread).collect()
+            }
         };
         let watchers = at.tickets.iter().filter(|(id, _)| *id == map).map(|(_, t)| t.clone()).collect();
         let held = |c: &RunChild| c.ticket.as_ref().is_some_and(|t| t.blocked);
@@ -1271,9 +1313,21 @@ impl Wf {
         })
     }
 
-    fn map_children(&self, run: &FlowRun, map: &JiraRef, graph: &JiraMapGraph, at: &MapBoard<'_>) -> Vec<RunChild> {
+    fn map_children(
+        &self,
+        run: &FlowRun,
+        map: &JiraRef,
+        graph: &JiraMapGraph,
+        at: &MapBoard<'_>,
+        failure: Option<&str>,
+    ) -> Vec<RunChild> {
         let snapshot = Snapshot { runs: at.runs, open_links: at.open_links, pending: at.pending, unrouted: None };
-        let stale = root_stale(graph);
+        let unread = failure.is_some();
+        let stale = root_stale(graph) || unread;
+        let cached =
+            graph.read.detail.as_deref().filter(|_| stale && self.config().trackers.bound(&map.site).is_some());
+        let cached = cached.map(|why| format!("Jira answered the map from its cache ({why})"));
+        let failure = failure.or(cached.as_deref());
         let shared = run.state == RunState::Active && at.launching && !stale;
         let room = if shared { at.room.get() } else { 0 };
         let (plan, _) = self.plan_map_in(graph, Some(run), run.slots, room, &snapshot, at.serialize);
@@ -1304,7 +1358,7 @@ impl Wf {
                     RunChild { title: e.and_then(|e| e.title).or_else(|| m.title.clone()), ..running_child(m, t) }
                 }
                 (_, ticket, Some(e)) => {
-                    let pick = Pick { starts: starts.contains(&id), now: now.contains(&id), stale };
+                    let pick = Pick { starts: starts.contains(&id), now: now.contains(&id), stale, unread, failure };
                     planned_child(run, e, pick, ticket, at)
                 }
                 (Some(m), ticket, None) => left_child(m, map, whole, ticket),

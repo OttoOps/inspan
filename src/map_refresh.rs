@@ -994,9 +994,15 @@ impl Wf {
         let Ok(_permit) = self.map_refresh.permits.acquire().await else { return };
         let started = Instant::now();
         match tokio::time::timeout(READ_LIMIT, self.read_map(&browse(&map))).await {
-            Ok(Ok((graph, read))) if read == map => self.remember_map(seq, &graph, started.into_std()),
+            Ok(Ok((graph, read))) if read == map => {
+                self.note_map_failure(seq, &map, None, started.into_std());
+                self.remember_map(seq, &graph, started.into_std());
+            }
             Ok(Ok(_)) => tracing::warn!("flow: paused run-{seq}'s Jira map {} now reads as another issue", map.key),
-            Ok(Err(e)) => tracing::warn!("flow: reading paused run-{seq}'s Jira map {} failed: {e:#}", map.key),
+            Ok(Err(e)) => {
+                self.note_map_failure(seq, &map, Some(format!("{e:#}")), started.into_std());
+                tracing::warn!("flow: reading paused run-{seq}'s Jira map {} failed: {e:#}", map.key);
+            }
             Err(_) => tracing::warn!("flow: paused run-{seq}'s Jira map {} took over {READ_LIMIT:?} to read", map.key),
         }
     }
@@ -1107,6 +1113,7 @@ impl Wf {
                 self.recheck_missing(&mut graph, &map, &rechecked, asker, Some(started + READ_LIMIT)).await;
                 cleared =
                     held.into_iter().filter(|h| !graph.blind.iter().any(|b| ticket_ref(b) == ticket_ref(h))).collect();
+                self.note_map_failure(seq, &map, None, started.into_std());
                 self.remember_map(seq, &graph, started.into_std());
                 if root_stale(&graph) {
                     tracing::warn!("flow: run-{seq} waits for a fresh read of its Jira map {}", map.key);
@@ -1118,10 +1125,13 @@ impl Wf {
                 None
             }
             Ok(Err(e)) => {
+                self.note_map_failure(seq, &map, Some(format!("{e:#}")), started.into_std());
                 tracing::warn!("flow: run-{seq} waits for its Jira map {} to read again: {e:#}", map.key);
                 None
             }
             Err(_) => {
+                let failure = format!("the Jira map {:?} took over {READ_LIMIT:?} to read", browse(&map));
+                self.note_map_failure(seq, &map, Some(failure), started.into_std());
                 tracing::warn!("flow: run-{seq}'s Jira map {} took over {READ_LIMIT:?} to read", map.key);
                 None
             }

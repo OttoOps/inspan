@@ -99,7 +99,7 @@ pub(crate) fn launched(h: &H) -> Vec<String> {
     h.fake.launched().iter().map(|l| l["title"].as_str().unwrap().split(':').next().unwrap().to_string()).collect()
 }
 
-async fn join(h: &H, key: &str) -> String {
+pub(crate) async fn join(h: &H, key: &str) -> String {
     let all = h.fake.launched();
     let at = all
         .iter()
@@ -115,7 +115,7 @@ async fn finish(h: &H, thread: &str, key: &str) {
     h.wf(thread, "send", json!({ "kind": "handoff", "body": "merged" })).await;
 }
 
-async fn pick(h: &H) {
+pub(crate) async fn pick(h: &H) {
     h.app.wf.refresh_map_runs().await;
     h.app.wf.reconcile().await.unwrap();
 }
@@ -342,7 +342,7 @@ async fn a_paused_map_run_launches_nothing_until_it_resumes_and_a_cancelled_one_
     assert_no_github_writes(&h);
 }
 
-fn child_of<'a>(run: &'a Value, key: &str) -> &'a Value {
+pub(crate) fn child_of<'a>(run: &'a Value, key: &str) -> &'a Value {
     run["map"]["children"]
         .as_array()
         .unwrap()
@@ -351,7 +351,7 @@ fn child_of<'a>(run: &'a Value, key: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{key}: {run:#}"))
 }
 
-async fn listed(h: &H) -> Value {
+pub(crate) async fn listed(h: &H) -> Value {
     let runs = result(&h.exec("async () => wf.flow.runs()").await);
     assert_eq!(runs.as_array().unwrap().len(), 1, "{runs:#}");
     runs[0].clone()
@@ -1943,11 +1943,11 @@ async fn jira_map_start_applies_routing_conflicts_and_transient_project_lookup_r
     assert_eq!(p3["skipped"][0]["reason"], "unrouted", "{p3:#}");
 }
 
-fn entry<'a>(preview: &'a Value, list: &str, key: &str) -> &'a Value {
+pub(crate) fn entry<'a>(preview: &'a Value, list: &str, key: &str) -> &'a Value {
     preview[list].as_array().unwrap().iter().find(|e| e["key"] == key).unwrap_or_else(|| panic!("{key}: {preview:#}"))
 }
 
-async fn hand_off(h: &H, thread: &str) {
+pub(crate) async fn hand_off(h: &H, thread: &str) {
     h.wf(thread, "send", json!({ "kind": "handoff", "body": "merged" })).await;
 }
 

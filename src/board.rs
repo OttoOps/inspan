@@ -25,6 +25,7 @@ use crate::harness::{
 };
 use crate::idle::LastRun;
 use crate::issues::{NewIssueView, issue_key};
+use crate::jira_upstream::CALLS_PER_READ;
 use crate::moves::Offer;
 use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
@@ -1749,6 +1750,9 @@ impl LaunchClaim<'_> {
             }
             ClaimTarget::Jira { raw, project_id, projects, .. } => {
                 let own = Own { claim: Some(self.id), swap: None };
+                let trackers = &self.wf.config().trackers;
+                let bound = self.wf.jira_ticket(raw).is_some_and(|map| trackers.bound(&map.site).is_some());
+                let budget = if bound { budget * CALLS_PER_READ } else { budget };
                 let deadline = tokio::time::Instant::now() + budget;
                 Box::pin(self.wf.map_launch(raw, Some(project_id.as_str()), projects, own, Some(deadline))).await
             }

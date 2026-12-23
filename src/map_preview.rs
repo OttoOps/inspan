@@ -220,13 +220,19 @@ impl<'a> Index<'a> {
         if member.is_some_and(|m| m.intent.is_some()) {
             return skip("running", "Its launch is under way".to_string());
         }
-        if let Some(d) = self.problem(&id, Problem::Unreadable) {
+        let held_by = c.read.detail.as_deref().filter(|_| inputs.trackers.bound(&c.site).is_some());
+        let stale = held_by.filter(|_| c.read.verdict == Verdict::Stale);
+        if let Some(d) = self.problem(&id, Problem::Unreadable).filter(|_| stale.is_none()) {
             return skip("unread", format!("{}; preview again once Jira answers for it in full", d.detail));
         }
         if !whole(c) {
             let how = match c.read.verdict {
                 Verdict::Stale => "an older answer Jira could not refresh",
                 _ => "not complete",
+            };
+            let how = match held_by {
+                Some(why) => format!("{how} ({why})"),
+                None => how.to_string(),
             };
             let why = format!(
                 "Its read is {how}, so the preview can't trust its status or blockers; preview again once Jira answers"

@@ -22,7 +22,7 @@ use crate::store::JiraKind;
 use crate::t3::BoxFut;
 use crate::wf::Wf;
 
-const CLI_DEADLINE: Duration = Duration::from_secs(30);
+pub(crate) const CLI_DEADLINE: Duration = Duration::from_secs(30);
 pub const MAX_OUTPUT: usize = 4 << 20;
 pub const MAX_PAGE_OUTPUT: usize = 16 << 20;
 const MAX_STDERR: usize = 64 << 10;
@@ -970,7 +970,7 @@ pub(crate) enum Signing {
 pub(crate) async fn sign_in(jira: &dyn Jira, trackers: &TrackersConfig, site: &str) -> Signing {
     let Some(access) = trackers.site_access(site) else {
         return Signing::NoAccess(format!(
-            "the service has no access to {site}; add it under trackers.sites with a Jira CLI signed in to it"
+            "the service has no access to {site}; add it under trackers.sites with a Jira CLI signed in to it, or with an upstream and its adapter"
         ));
     };
     let config = access.config_path();

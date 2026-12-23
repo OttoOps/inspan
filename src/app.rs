@@ -985,6 +985,7 @@ impl App {
             },
             "store": self.store.path().display().to_string(),
             "upstreams": self.upstreams.status(),
+            "jiraSites": self.wf.bound_sites(),
             "update": self.wf.update_view(),
             "skills": self.wf.skills_view(),
             "remote": remote,

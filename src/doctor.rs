@@ -13,6 +13,7 @@ use crate::clock::{Clock, iso, minutes_since};
 use crate::config::{Config, RemoteMode};
 use crate::drift::{self, Home};
 use crate::family::model_family;
+use crate::field;
 use crate::issues::issue_key;
 use crate::platform;
 use crate::skills::Bundle;
@@ -471,6 +472,38 @@ pub fn service(health: Option<&Value>, unreachable: Option<&str>) -> Findings {
             f.problems.push(format!("service: up, but not connected to T3 ({why})"));
         }
         _ => {}
+    }
+    f
+}
+
+pub fn jira_sites(cfg: Option<&Config>, health: Option<&Value>) -> Findings {
+    let mut f = Findings::default();
+    let (Some(cfg), Some(health)) = (cfg, health) else { return f };
+    let list = |name: &str| health[name].as_array().into_iter().flatten();
+    for (site, access) in &cfg.trackers.sites {
+        let Some((upstream, adapter)) = access.bound() else { continue };
+        let at = format!("trackers.sites.{}", field::segment(site));
+        let served = list("jiraSites")
+            .find(|s| s["site"] == **site && s["upstream"] == upstream && s["adapter"] == adapter.name());
+        let Some(served) = served else {
+            f.problems.push(format!(
+                "{at}: the running service does not read this site through upstream {upstream}; restart inspan to apply the config"
+            ));
+            continue;
+        };
+        let Some(problem) = served["problem"].as_str() else {
+            f.info.push(format!("{at}: upstream {upstream} is connected and offers the tools that read this site"));
+            continue;
+        };
+        let status = list("upstreams").find(|u| u["name"] == upstream);
+        let last = status.and_then(|u| u["lastError"].as_str()).map(|e| format!(" ({e})")).unwrap_or_default();
+        match status.and_then(|u| u["state"].as_str()).filter(|_| served["reason"] == "unreachable") {
+            Some("connecting") => f.warnings.push(format!("{at}: upstream {upstream} is still connecting{last}")),
+            Some("idle") => f.warnings.push(format!(
+                "{at}: upstream {upstream} is not connected{last}; the next read of this site connects it"
+            )),
+            _ => f.problems.push(format!("{at}: {problem}{last}")),
+        }
     }
     f
 }

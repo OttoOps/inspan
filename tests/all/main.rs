@@ -48,6 +48,7 @@ mod loose_prs;
 mod map_discover;
 mod map_preview;
 mod map_run;
+mod map_upstream;
 mod mcp_http;
 mod memory;
 mod merge;
