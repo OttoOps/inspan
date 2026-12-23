@@ -960,7 +960,7 @@ class WorkProfileTests(unittest.TestCase):
         recovery = offer.index('options: ["retry", "split serially", "stop"]')
         self.assertLess(recovery, offer.index('options: ["start run", "split serially"]'))
         self.assertIn("Retry launches no children, writes nothing to Jira and grants no approval", offer)
-        self.assertIn("on every retry, call `await wf.flow.preview({ epic })`", offer)
+        self.assertIn("on every retry, discover the map, then call `await wf.flow.preview({ epic })`", offer)
         self.assertNotIn("wf.flow.start(", offer)
         self.assertIn("Ask for fresh approval on success", answer)
         retry = answer.partition("Otherwise clear")[0]
@@ -970,6 +970,24 @@ class WorkProfileTests(unittest.TestCase):
         self.assertIn("keep its gate open", retry)
         self.assertIn("explicit approval call `await wf.flow.start({ epic, membership })`", answer)
         self.assertNotIn('epic: "<key or browse URL>"', maps)
+
+    def test_jira_map_is_discovered_before_its_preview_and_again_before_a_late_start(self):
+        maps = self.flat(self.ticket, "### Jira map runs")
+        offer, answer = maps.split("2. **The answer.**")
+        self.assertIn("Call `await wf.flow.discover({ epic })`", offer)
+        self.assertIn("It starts nothing and approves nothing", offer)
+        self.assertLess(offer.index("wf.flow.discover({ epic })"), offer.index("**Successful preview.**"))
+        waiting, incomplete, complete = (offer.index(f"- `{s}`:") for s in ("waiting", "incomplete", "complete"))
+        self.assertIn("end the turn", offer[waiting:incomplete])
+        self.assertIn("then discover again", offer[waiting:incomplete])
+        self.assertIn("`waitsOn`", offer[waiting:incomplete])
+        self.assertRegex(offer[incomplete:complete], r"Only after the user's `\"retry\"`, pass `retry: true`")
+        self.assertIn("discover the map as below first, then ask for **Retry**", offer)
+        self.assertIn("with `retry: true` on its first discovery", answer.partition("For other answers")[0])
+        start = answer[answer.index('- `"start run"`'):answer.index('- `"split serially"`')]
+        self.assertLess(start.index("discover again until `complete`"), start.index("wf.flow.start("))
+        self.assertIn("for the previewed `membership` alone", start)
+        self.assertIn("return to item 1 for a new preview and approval", start)
 
     def test_jira_map_checks_the_offer_and_matching_destinations(self):
         offer = self.flat(self.ticket, "### Jira map runs").split("2. **The answer.**")[0]

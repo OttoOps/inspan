@@ -5117,8 +5117,10 @@ it lists those children in the brief and returns the full list in
 A standalone Jira ticket keeps its usual brief. If Launch cannot read the
 ticket, it still opens the ticket thread and puts the reason in both the
 brief and `epicRun.unread`. Launch cannot tell whether the ticket has
-children, so it offers no run card. For a known map, correct the read
-problem and retry `wf.flow.preview` with the original browse URL, including
+children, so it offers no run card. For a known map, the ticket reads it with
+[`wf.flow.discover`](globals.md#discovering-a-jira-map), through its approved
+Jira connector where the service has no access. Correct any read problem it
+names, then retry `wf.flow.preview` with the original browse URL, including
 the site's context path. Preview writes nothing to Jira, starts no children
 and gives no approval to start a run.
 
@@ -5263,23 +5265,30 @@ repositories, leave them on hold until you confirm their destinations.
 **Required tracker permissions.** Inspan stores no Jira token and writes nothing
 to Jira on its own.
 
-- **Jira CLI access (`trackers.sites`, required for a cold one-paste Launch):**
+- **Jira CLI access (`trackers.sites`, required for Launch to offer the run itself):**
   a cold paste into Launch reads the map before any watcher thread exists, so
-  the site needs a `trackers.sites.<site>` entry for one-paste discovery. The
+  the site needs a `trackers.sites.<site>` entry for Launch to raise the run
+  card. The
   `jira-cli` account configured in `sites.<site>.config` needs browse and view
   permission on the map and every child ticket (`<cli> issue view <KEY> --raw`),
   plus JQL search permission on the map's project
   (`<cli> issue list --project <PROJECT> ... --raw`) to find backlinks. Give
   each configured Jira site its own `login`.
-- **Agent connector access.** Launch, `wf.flow.preview` and `wf.flow.start`
-  can reuse answers less than five minutes old to Inspan's own Jira requests.
-  They open no requests. Reading Jira directly through a connector leaves
-  Inspan's cache unchanged. With a cold cache, configure the CLI above and
-  retry preview. If the configured reader fails, check its sign-in and
-  permissions for the site. Opening a ticket alone starts no refreshes.
-  An active map run can ask its watcher for the map, the backlink search
-  and each child. Use [`wf.jira.answer`](globals.md#wfjiraanswer) only for
-  the requests the watcher receives, with the same view and JQL permissions.
+- **Agent connector access (no `trackers.sites` entry needed).** Paste the
+  map's browse URL into Launch. The ticket opens without a run card, because
+  Launch asks no agent. The ticket's thread then calls
+  [`wf.flow.discover`](globals.md#discovering-a-jira-map), which asks it for
+  the map, the backlink search and each child, and answers with
+  [`wf.jira.answer`](globals.md#wfjiraanswer) through its approved connector,
+  with the same view and JQL permissions as above. Once every read is
+  complete it previews the map and asks you to approve the run in its own
+  gate. An active run asks the same thread for its refreshes.
+  Launch, `wf.flow.preview`, `wf.flow.start` and the board's **Preview run…**
+  open no requests. They reuse answers less than five minutes old to Inspan's
+  own requests, so if you approve later than that, the ticket discovers the
+  map again before it starts the run. Reading Jira directly through a
+  connector leaves Inspan's cache unchanged. If a configured CLI fails
+  instead, check its sign-in and permissions for the site.
 - **Forge delivery access:** for a GitLab-backed repository, sign `glab` in on
   the host listed under `forges` with permission to read merge requests, diffs,
   pipelines and merge them.
@@ -5364,7 +5373,8 @@ until all three finish, and `PROJ-9` waits on `PROJ-8`.
   connector-only site, a stored denial (`httpStatus: 401` or `403` submitted
   through `wf.jira.answer`) has a 5-minute freshness window before the watcher
   is asked for a fresh connector answer again, though a child's ticket closing
-  or a post-close refresh can invalidate that child's cached answer sooner.
+  or a post-close refresh can invalidate that child's cached answer sooner. The
+  watcher can also ask at once with `wf.flow.discover({ epic, retry: true })`.
 - **Partial preview or membership drift:** on an open offer card,
   **Preview run…** opens the preview dialog. When Jira answers in part
   (`membershipConfirmed: false`) or the preview fails, fix access or the map in

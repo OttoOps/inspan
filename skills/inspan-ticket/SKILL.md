@@ -649,8 +649,8 @@ ticket once its blockers are delivered in Jira and their tickets have closed.
 This thread is the map's **watcher**. It takes none of the children and
 launches no workers. On a connector-only Jira site, this thread also answers
 the service's `Jira read request` and `Jira search request` wakes with
-`wf.jira.answer` (as `inspan-workflow` says) so background refreshes keep
-advancing.
+`wf.jira.answer` (as `inspan-workflow` says) so discovery and background
+refreshes keep advancing.
 
 **Tracker approvals.** Comments, status transitions and closes on Jira follow
 the tracker's approvals: never write to Jira without the user's explicit
@@ -669,6 +669,8 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    card with a direct start. Check the destination in **Preview run…**.
    Explain any problem and the recovery choices below alongside the card.
    After correction use **Retry** for a failed preview or partial read.
+   The board asks no agent, so when its preview or start says the map could
+   not be read, discover the map as below first, then ask for **Retry**.
    For routing or other holds on a complete read, reopen **Preview run…**.
    Both refresh the preview without answering the card or waking the
    ticket. The user can choose **split serially** or tell you to stop.
@@ -684,8 +686,27 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    maps its prefix to the site. Never guess a site from a bare key.
 
    If Launch already reported a failure, begin with that reason. For a
-   new preview and on every retry, call `await wf.flow.preview({ epic })`.
-   When it throws, counts, membership and skip reasons are unknown.
+   new preview and on every retry, discover the map, then call
+   `await wf.flow.preview({ epic })`. When preview throws, counts,
+   membership and skip reasons are unknown.
+
+   **Discover.** Call `await wf.flow.discover({ epic })`. It reads the map,
+   its backlink search and children, and asks this thread for whatever the
+   service can't read. It starts nothing and approves nothing. Act on
+   `status`:
+   - `waiting`: end the turn. Each `asked` entry arrives as a
+     `Jira read request` or `Jira search request`. Answer all you have
+     together, in one `execute` call, then discover again. Expect up to three
+     rounds: the map, then its search and listed children, then children only
+     the search found. When every entry left has `waitsOn`, another thread
+     was asked and its answer won't wake this one, so use recovery below.
+   - `incomplete`: show each `failed` entry's `why`. If
+     `membershipConfirmed` is `true`, preview, and name the children in
+     `failed` that stay out of the run. Otherwise use recovery below. Only
+     after the user's `"retry"`, pass `retry: true` on the first call:
+     without it a failed or refused answer is served for five minutes.
+   - `complete`: preview in the same turn. Connector answers last five
+     minutes.
 
    - **Missing site.** If the key has no site mapping, ask for the trusted
      browse URL or a confirmed site mapping. Choosing a T3 project supplies
@@ -695,11 +716,13 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      context path. Project routing cannot fix a Jira read. Direct connector
      reads leave Inspan's cache unchanged. Launch, preview and start open
      no connector requests. They can reuse answers less than five minutes
-     old to Inspan's own requests for the map, backlink search and children.
-     Use `wf.jira.answer` only for requests you receive. With a cold cache
-     and no reader, ask for a signed-in Jira CLI under `trackers.sites` for
-     that exact site. For a configured reader, check sign-in, map and child
-     browse permissions and JQL search access before retrying.
+     old to Inspan's own requests for the map, backlink search and children,
+     which discovery makes.
+     Use `wf.jira.answer` only for requests you receive. With no approved
+     connector for the site, answer `noConnector`, then ask for the connector
+     or a signed-in Jira CLI under `trackers.sites` for that exact site. For
+     a configured reader, check sign-in, map and child browse permissions and
+     JQL search access before retrying.
    - **Incomplete membership.** When `membershipConfirmed` is `false`, show
      `missing` and explain what needs correcting before retry.
      Keep start unavailable even if the preview lists runnable children.
@@ -743,18 +766,22 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    paused run (item 3). If the board's run offer is still open, keep its
    gate open and use
    **Preview run…** for retry and approval. Otherwise clear the answered
-   gate (`await wf.gate({ clear: true })`) and repeat item 1 after correction.
+   gate (`await wf.gate({ clear: true })`) and repeat item 1 after correction,
+   with `retry: true` on its first discovery.
    Ask for fresh approval on success.
 
    For other answers clear the gate (`await wf.gate({ clear: true })`):
    - `Flow run <id> started for Jira map ...`, inspan's own message: go to
      item 3.
    - `"stop"`: finish with step 5 items 6 and 7 without changing Jira.
-   - `"start run"` on this thread's own successful preview gate: only after
+   - `"start run"` on this thread's own successful preview gate: the approval
+     can outlive the five-minute answers, so discover again until `complete`.
+     The approval holds meanwhile for the previewed `membership` alone. Only after
      explicit approval call `await wf.flow.start({ epic, membership })`,
      including the same confirmed `project` if used. If membership changed,
-     return to item 1 for a new preview and approval. On the start notice
-     go to item 3.
+     the start throws: return to item 1 for a new preview and approval. If it
+     says the map could not be read, an answer has just expired: discover and
+     start once more. On the start notice go to item 3.
    - `"split serially"`: write the split below. Keep unresolved destinations
      on hold. The split still needs approval before launching a worker.
    - `No flow run for Jira map ...`, inspan's own message: **check

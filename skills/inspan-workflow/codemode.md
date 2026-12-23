@@ -171,20 +171,31 @@ watches the run.
 
 - **Routing and permissions.** Map the Jira project key in `trackers.jira` to
   `{ project, site, terminal? }` (including any context path such as
-  `jira.acme.example/jira`). A cold one-paste start from Launch needs a
-  `trackers.sites.<site>` Jira CLI entry (`cli`, `config`, distinct `login` per
-  site) with view and JQL search permission on the map's project, because
+  `jira.acme.example/jira`). For Launch to offer the run itself, the site needs
+  a `trackers.sites.<site>` Jira CLI entry (`cli`, `config`, distinct `login`
+  per site) with view and JQL search permission on the map's project, because
   Launch reads before a watcher thread exists. On a connector-only site (no
   `trackers.sites` entry), Launch, `wf.flow.preview` and `wf.flow.start` never
   issue connector requests themselves, so a cold paste opens a plain ticket
   with an unread reason unless connector answers from the last 5 minutes are
-  already stored, and opening that plain ticket does not start connector
-  refreshes. Background `Jira read request` and `Jira search request` wakes
-  (answered with `wf.jira.answer`, needing the same view and JQL search
-  permissions) only schedule for an already-active map run's open watcher
-  thread. Inspan holds no Jira
+  already stored. That ticket then discovers the map (next item). An active
+  run's background refresh asks its open watcher thread the same way. Both
+  send `Jira read request` and `Jira search request` wakes, answered with
+  `wf.jira.answer` under the same view and JQL search permissions. Inspan
+  holds no Jira
   token and writes nothing to Jira without tracker approvals. List any GitLab
   host that delivers those tickets under `forges` and sign `glab` in there.
+- **Discovery.** `wf.flow.discover({ epic })` reads the map on behalf of the
+  calling thread, which must be the open board ticket whose issue is the map.
+  What the service can't read becomes a request to that thread. It returns
+  `status` (`waiting`, `incomplete` or `complete`), `asked`, `failed`, `read`,
+  `membershipConfirmed` and `next`, the call to make now. Answer the requests
+  and call it again until it is `complete`, then preview: the map comes first,
+  then its backlink search and listed children, then children only the search
+  found. `retry: true` asks again for failed, refused and partial answers,
+  which are otherwise served for 5 minutes. Discovery starts nothing, offers
+  nothing and approves nothing. When an approval comes after the answers
+  expired, discover again, then start with the approved `membership`.
 - **Matching map and child.** Copyable map (`PROJ-1`, Task, summary
   `Map: Roll out widgets pipeline`) and matching child (`PROJ-8`, Task, summary
   `Task G: Verify end-to-end flow`):
@@ -237,9 +248,9 @@ h2. Flow
   run resumes normal dispatch and completion after a successful refresh (on a
   connector-only site, a stored `401`/`403` denial from `wf.jira.answer` has a
   5-minute freshness window before the watcher is asked for a fresh connector
-  answer again, though a child's ticket closing or a post-close refresh can
-  invalidate that child's cached answer sooner). On partial reads or
-  membership drift, run `wf.flow.preview` again and start with the fresh
+  answer again, though a child's ticket closing, a post-close refresh or the
+  watcher's `wf.flow.discover` with `retry: true` can expire it sooner). On
+  partial reads or membership drift, run `wf.flow.preview` again and start with the fresh
   `membership`. Settle a `stalled` or `launchFailed` child with
   `wf.flow.retry({ run, child })` or `wf.flow.drop({ run, child })`, or
   transition it directly in Jira. Use `wf.flow.pause`, `wf.flow.resume` and

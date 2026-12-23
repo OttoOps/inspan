@@ -663,6 +663,17 @@ pub fn builtins() -> Vec<Entry> {
             obj(json!({}), &[]),
         ),
         builtin(
+            "wf.flow.discover",
+            "wf",
+            "Read a Jira map for the calling thread, which must be the open board ticket whose issue is the map. Whatever the service can't read itself (the map, its backlink search, each candidate child) becomes a Jira read or search request to this thread, answered with wf.jira.answer. Starts nothing, offers nothing and writes nothing to Jira. status is waiting (answer asked, then call again: later layers are asked only once the map and its search are answered), incomplete (failed says why) or complete (call wf.flow.preview). waitsOn names another thread that was asked first. retry: true asks again for every failed, refused or partial answer, which is otherwise served for 5 minutes. membershipConfirmed false means wf.flow.start would refuse the map. next says what to call.",
+            "wf.flow.discover(input: { epic: string; retry?: boolean }): Promise<{ status: \"waiting\" | \"incomplete\" | \"complete\"; membershipConfirmed: boolean; next: string; target: { kind: \"jiraMap\"; site: string; key: string; url: string }; asked: { part: \"map\" | \"backlinks\" | \"candidate\"; key: string; url: string; request: string; handle?: string; waitsOn?: string }[]; failed: { part: \"map\" | \"backlinks\" | \"candidate\"; key: string; url: string; verdict: string; reason?: string; why: string }[]; read: { part: \"map\" | \"backlinks\" | \"candidate\"; key: string; url: string; fetchedAt?: string }[] }>;",
+            obj(
+                json!({"epic": {"type": "string", "description": "the Jira map's key or browse URL"},
+                       "retry": {"type": "boolean", "description": "ask again for failed, refused and partial answers"}}),
+                &["epic"],
+            ),
+        ),
+        builtin(
             "wf.flow.preview",
             "wf",
             "Preview, changing nothing, a flow run over a lane (a graph node's track) or an epic: its open sub-issues (owner/name#N or a GitHub issue URL), or a Jira map's children (a Jira key or browse URL; returns a jiraMap preview). optIn lists the issues the run would label with flow.optIn.label; start lists those it launches at once, in queue order, up to free (the run's slots, default flow.maxTickets and at most maxActiveWork, capped by maxTicketsTotal minus the open board tickets it counts, epic watchers out, and by the free execution slots); wait lists the rest with why and on (the open blockers each waits on, or a free slot); skipped lists those left out, with reason: closed, external, running (has a ticket), cycle, skipped (on a launch card), inRun (another open run holds it), parentTicket, uncovered, unread, outside (the flow.optIn milestone filter) or epic (a lane run leaves an epic to its sub-issues; an epic run takes a nested epic's open sub-issues instead). In an epic run, parentTicket comes only from another epic's ticket. wf.flow.start plans with the same code. codeDep edges never hold an issue; fileConflict edges only with flow.serializeFileConflicts. Throws when the flow is off, the lane or epic is not in the graph, or the epic has more sub-issues than one GitHub read returns (100).",

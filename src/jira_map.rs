@@ -42,7 +42,11 @@ pub struct Reading {
 }
 
 impl Reading {
-    fn of_read(r: &JiraRead) -> Reading {
+    pub(crate) fn whole(&self) -> bool {
+        self.verdict == Verdict::Complete && self.gaps.is_empty()
+    }
+
+    pub(crate) fn of_read(r: &JiraRead) -> Reading {
         Reading {
             verdict: r.verdict,
             reason: r.reason,
@@ -116,6 +120,13 @@ pub struct MapChild {
     pub priority: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub touches: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CandidateRead {
+    pub id: JiraRef,
+    pub url: String,
+    pub read: Reading,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +208,8 @@ pub struct JiraMapGraph {
     pub unsure: Vec<JiraRef>,
     #[serde(skip)]
     pub blind: Vec<JiraRef>,
+    #[serde(skip)]
+    pub reads: Vec<CandidateRead>,
 }
 
 impl JiraMapGraph {
@@ -221,6 +234,7 @@ impl JiraMapGraph {
             diagnostics: Vec::new(),
             unsure: Vec::new(),
             blind: Vec::new(),
+            reads: Vec::new(),
         }
     }
 }
@@ -735,6 +749,7 @@ impl Wf {
                         diagnostics: b.diagnostics,
                         unsure: b.unsure,
                         blind: b.blind,
+                        reads: Vec::new(),
                     });
                 }
             },
@@ -786,9 +801,12 @@ impl Wf {
 
         let mut children = Vec::new();
         let mut members = Vec::new();
+        let mut reads = Vec::new();
         let mut missing_count = 0usize;
         for (cand, slot) in candidates.iter().zip(slots) {
             if let Some(child_read) = slot {
+                let read = Reading::of_read(&child_read);
+                reads.push(CandidateRead { id: cand.id.clone(), url: cand.url.clone(), read });
                 if let Some((child, member)) = b.judge(cand, &child_read) {
                     children.push(child);
                     members.push(member);
@@ -835,6 +853,7 @@ impl Wf {
             diagnostics: b.diagnostics,
             unsure: b.unsure,
             blind: b.blind,
+            reads,
         })
     }
 }

@@ -88,7 +88,7 @@ const EXEC_PRELUDE: &str = r#"
     launchTicket: m("launchTicket"), dispatch: m("dispatch"), cards: m("cards"), feed: m("feed"), merge: m("merge"), pr: m("pr"),
     pick: m("pick"), pickPanel: m("pickPanel"), picked: m("picked"), reviewDuplicates: m("reviewDuplicates"), pools: m("pools"), usageStats: m("usageStats"), issue: m("issue"), issueStatus: m("issueStatus"), fileIssues: m("fileIssues"), status: m("status"),
     flow: Object.freeze(Object.assign(m("flow"), {
-      next: m("flow.next"), preview: m("flow.preview"), start: m("flow.start"), runs: m("flow.runs"),
+      next: m("flow.next"), discover: m("flow.discover"), preview: m("flow.preview"), start: m("flow.start"), runs: m("flow.runs"),
       pause: m("flow.pause"), resume: m("flow.resume"), cancel: m("flow.cancel"),
       retry: m("flow.retry"), drop: m("flow.drop"),
     })),

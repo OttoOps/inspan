@@ -1680,7 +1680,8 @@ fn epic_ticket_brief(
         ),
         EpicLaunch::MapUnread(why) => format!(
             "Launch could not check for children. {why}\n\n\
-             If this is a Jira map, offer to retry wf.flow.preview with the trusted browse URL after correction \
+             If this is a Jira map, follow the skill's \"Jira map runs\" section. Read the map with \
+             wf.flow.discover and its trusted browse URL, then offer to retry wf.flow.preview after any correction \
              before proposing a serial split. Wait for approval before starting a run. For a standalone ticket, \
              follow the usual ticket procedure."
         ),

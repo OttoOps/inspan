@@ -1260,6 +1260,7 @@ impl Wf {
             "exception" => self.request_exception(me, parse(method, args)?).await,
             "exception.take" => self.take_exception(me, parse(method, args)?).await,
             "exception.cancel" => self.cancel_exception(me, parse(method, args)?).await,
+            "flow.discover" => self.map_discover(me, parse(method, args)?).await,
             "jira.answer" => self.jira_answer(me, parse(method, args)?).await,
             "issue" => self.report_issue(me, parse::<IssueArgs>(method, args)?).await,
             "send" => {

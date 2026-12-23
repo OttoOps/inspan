@@ -351,6 +351,13 @@ an answer that holds an issue from another project, or a `self` URL on another
 site or for another issue, and keeps only the search it makes of an accepted
 answer, for up to 256 maps.
 
+`wf.flow.discover` makes these requests for a Jira map before it has a run.
+Only the open board ticket whose own issue is that map on that site can call
+it, and only that thread is asked, under its current link binding. A worker, a
+ticket for another issue or for the same key on another site, and a thread
+with no open board link are refused before anything is asked. Discovery
+launches nothing, and a start still needs the `membership` of a preview.
+
 ## Open VSX
 
 The board imports color themes from [Open VSX](https://open-vsx.org) through
