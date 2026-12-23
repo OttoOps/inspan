@@ -848,7 +848,10 @@ impl Wf {
                     format!("the answer for {key} named no issue key"),
                     now,
                 ),
-                Some(answered) if !answered.eq_ignore_ascii_case(key) => {
+                Some(answered)
+                    if !answered.eq_ignore_ascii_case(key)
+                        && (by != Via::Upstream || answered_site(&issue).as_deref() == Some(site.as_str())) =>
+                {
                     self.drop_cached(&target.id);
                     let detail = format!("{site} answered {key} as {answered}; read {answered} by its own key");
                     target.inaccessible(Reason::Moved, detail)

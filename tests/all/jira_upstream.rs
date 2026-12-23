@@ -403,6 +403,24 @@ async fn a_refused_unavailable_or_unsupported_upstream_names_its_cause() {
 }
 
 #[tokio::test]
+async fn a_moved_ticket_is_named_only_when_the_bound_site_answered() {
+    let mut moved = issue(BASE, 9, "Elsewhere", "new");
+    moved["key"] = json!("OTHER-9");
+    moved["asked"] = json!("PROJ-7");
+    let mut bridge = Bridge::start(Over::Http, world(BASE, vec![moved])).await;
+    let read = bridge.read("PROJ-7").await;
+    assert_eq!((read.verdict, read.reason), (Verdict::Inaccessible, Some(Reason::Moved)), "{read:?}");
+    assert!(read.detail.unwrap().contains("read OTHER-9 by its own key"));
+    for elsewhere in ["https://jira.other.example/jira", "https://jira.acme.example", "https://"] {
+        bridge.set("self_base", json!(elsewhere));
+        let read = bridge.read("PROJ-7").await;
+        assert_eq!((read.verdict, read.reason), (Verdict::Inaccessible, Some(Reason::WrongSite)), "{read:?}");
+        let detail = read.detail.unwrap();
+        assert!(!detail.contains("OTHER-9") && detail.contains("point trackers.sites"), "{detail}");
+    }
+}
+
+#[tokio::test]
 async fn a_search_that_cannot_show_its_reach_is_never_complete() {
     let children = |n: u32| (1..=n).map(|n| issue(BASE, n, "Child", "new")).collect::<Vec<_>>();
     let mut bridge = Bridge::start(Over::Http, world(BASE, children(3))).await;
