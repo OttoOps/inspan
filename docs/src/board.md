@@ -278,7 +278,9 @@ Movement always carries a fact:
 | a tint behind a row that fades | the row just changed, in its new state's color |
 | a row slides | its place in the list changed, or a group opened or closed |
 | a row fades in | it is new |
-| the inspector grows out of a row | it shows that row |
+| the inspector slides in from the right on desktop | it shows the selected row or card |
+| a line runs up the left margin in Stacked Dispatch | a live change links the marked rows. The filled dot marks the destination |
+| matching rows and cards light up when you hover or focus one | they belong to the same ticket |
 | a drawer, sheet, dialog, menu or notice goes back the way it came | you closed it, and the board behind it is live again |
 | an opened section slides or fades back out | you folded it |
 
@@ -649,6 +651,14 @@ the same things.
   `View report`. A ticket with two open cards gets one numbered link per card,
   such as `View decision 1` and `View decision 2`. Selecting a link moves focus
   to the card, and the browser's Back returns to the row.
+
+  In Stacked Dispatch, an amber line can run up the left margin when a
+  ticket starts waiting for a decision. It plays once, when at least two
+  stops line up near that margin. A card in a later column can light up
+  without a line. Moving into a pane on the route clears the line. To find
+  the card again, hover over the ticket or focus it, or select **Decide**
+  to go straight to the card.
+
   Other rows show the latest message from the ticket or any of its workers,
   with that message's age. When a worker sent it, the worker's name, such as
   `PR 1/2:`, comes first, so a worker's note or opened pull request shows

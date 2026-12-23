@@ -250,6 +250,37 @@ test.describe("desktop", () => {
     await page.setViewportSize({ width: 1400, height: 1000 });
   });
 
+  test("the issue inspector slides from the right like its Needs you card", async ({ page }) => {
+    await open(page);
+    const row = pane(page, "issues").locator('.ix-row[data-key="th-widgets-13"] .ix-t');
+    const card = pane(page, "needs").locator('article[data-card="c1"] .nc-title');
+    for (const trigger of [card, row]) {
+      await page.evaluate(() => {
+        const observer = new MutationObserver(() => {
+          const drawer = document.querySelector(".insp");
+          if (!drawer) return;
+          observer.disconnect();
+          for (const a of drawer.getAnimations()) {
+            a.pause();
+            a.currentTime = 60;
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      await trigger.click();
+      const drawer = page.getByRole("dialog");
+      const state = await drawer.evaluate((el) => {
+        const { left, right } = el.getBoundingClientRect();
+        const clip = getComputedStyle(el).clipPath;
+        for (const a of el.getAnimations()) a.finish();
+        return { inside: left < innerWidth, entering: right > innerWidth, clip };
+      });
+      expect(state, trigger.toString()).toEqual({ inside: true, entering: true, clip: "none" });
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".insp")).toHaveCount(0);
+    }
+  });
+
   test("rolls initiatives up and inspects one", async ({ page }) => {
     await open(page);
     const init = pane(page, "initiatives");

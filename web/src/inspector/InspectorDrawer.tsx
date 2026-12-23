@@ -112,7 +112,6 @@ import { DecisionCard, FullMsgBtn } from "./DecisionPanel";
 import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
 import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, RefuseContext, Sec, T3Link, type Disclosure } from "./parts";
 import { FlowArrow, JourneyStrip, StoryTimeline } from "./StoryTrack";
-import { growFrom, settleIn } from "../layout/grow";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { LEAVING, Leaving, useLeaving } from "../layout/leaving";
@@ -1558,7 +1557,7 @@ function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {
 }
 
 export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: InspectorDrawerProps) {
-  const { current, rose, inspect, close } = useInspector();
+  const { current, fromOpener, inspect, close } = useInspector();
   const store = useBoardStore();
   const now = useNow(AGE_TICK_MS);
   const view = useDispatch(now);
@@ -1648,18 +1647,11 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
 
   useLayoutEffect(() => {
     if (!fresh || !opened) return;
-    const from = rose.current;
-    rose.current = null;
-    const isPhoneSheet = !!document.querySelector(".phone-bar");
-    if (from && dialog.current && !wasOpen.current && !dockedRef.current && !isPhoneSheet) {
-      growFrom(dialog.current, from);
-      if (body.current && !still() && typeof body.current.animate === "function") {
-        body.current.animate(
-          [{ opacity: 0, translate: "0 8px" }, { opacity: 0, offset: 0.2 }, { opacity: 1, translate: "0 0" }],
-          timing("move"),
-        );
-      }
-    } else if (from) settleIn(body.current);
+    const settle = fromOpener.current && (wasOpen.current || dockedRef.current || document.querySelector(".phone-bar"));
+    fromOpener.current = false;
+    if (settle && !still() && typeof body.current?.animate === "function") {
+      body.current.animate([{ opacity: 0, translate: "0 10px" }, { opacity: 1, translate: "0 0" }], timing("move"));
+    }
     wasOpen.current = true;
     setErr(null);
     for (const [k, v] of msgs.current) if (v.state === "error") msgs.current.delete(k);
