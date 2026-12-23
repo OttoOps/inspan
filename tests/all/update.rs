@@ -402,7 +402,11 @@ fn recorded(env: &Env) -> inspan::board_update::UpdateProgress {
 }
 
 fn board_started(env: &Env, id: &str) {
-    let p = inspan::board_update::UpdateProgress {
+    inspan::board_update::write_progress(&env.state(), &board_progress(id)).unwrap();
+}
+
+fn board_progress(id: &str) -> inspan::board_update::UpdateProgress {
+    inspan::board_update::UpdateProgress {
         id: id.into(),
         stage: inspan::board_update::UpdateStage::Started,
         from: env!("CARGO_PKG_VERSION").into(),
@@ -413,8 +417,7 @@ fn board_started(env: &Env, id: &str) {
         automatic: false,
         notes: None,
         window_start: None,
-    };
-    inspan::board_update::write_progress(&env.state(), &p).unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1035,13 +1038,15 @@ esac
             exit 1"#,
         );
         let (out, svc) = tokio::task::spawn_blocking(move || {
-            board_started(&svc.env, "selected");
-            let mut p = recorded(&svc.env);
+            let state = svc.fake().join("state");
+            let mut p = board_progress("selected");
             p.to = Some(NEW.to_owned());
             p.window_start = Some(p.at.clone());
-            inspan::board_update::write_progress(&svc.env.state(), &p).unwrap();
+            inspan::board_update::write_progress(&state, &p).unwrap();
             let args = [
                 "update",
+                "--state-dir",
+                state.to_str().unwrap(),
                 "--port",
                 &svc.port.to_string(),
                 "--version",
@@ -1056,7 +1061,8 @@ esac
         .unwrap();
         assert!(out.status.success(), "{}", text(&out));
         assert!(svc.env.dir.path().join("verified").is_file());
-        assert_eq!(recorded(&svc.env).stage, inspan::board_update::UpdateStage::Done);
+        let completed = inspan::board_update::read_progress(&svc.fake().join("state")).unwrap();
+        assert_eq!(completed.stage, inspan::board_update::UpdateStage::Done);
         assert!(svc.serves(NEW));
     }
 

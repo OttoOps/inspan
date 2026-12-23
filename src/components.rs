@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use tokio::time::{sleep, timeout};
 
 use crate::release::{self, Checked, Version};
-use crate::unridden_run::WorkerState;
 use crate::wf::Wf;
 
 pub(crate) mod drawbar;
@@ -218,7 +217,10 @@ fn owner() -> String {
 
 async fn installed_host(wf: &Wf) -> Option<Version> {
     let Some(u) = wf.updater() else { return Some(Version::current()) };
-    if !u.exe.is_file() || std::env::current_exe().is_ok_and(|here| here == u.exe) {
+    if !std::fs::symlink_metadata(&u.exe).ok()?.is_file() {
+        return None;
+    }
+    if cfg!(target_os = "linux") && std::env::current_exe().is_ok_and(|here| here == u.exe) {
         return Some(Version::current());
     }
     let report = timeout(Duration::from_secs(3), crate::upgrade::reported_version(&u.exe)).await.ok()?.ok()?;
@@ -287,7 +289,11 @@ impl Wf {
         let mut host = make(ComponentId::Inspan, installed);
         host.running = Some(Version::current().to_string());
         host.automatic = config.auto_update;
-        if host.installed != host.running {
+        if host.installed.is_none() {
+            host.block(
+                "The installed Inspan executable is missing or unreadable. Check the installation on this host.",
+            );
+        } else if host.installed != host.running {
             host.block("The running service differs from the installed copy. Finish the restart before updating.");
         } else if host.action == ComponentAction::Update {
             let available = async {
@@ -305,8 +311,8 @@ impl Wf {
         let installed = local.as_ref().and_then(|m| m.recorded_version());
         let mut worker = make(ComponentId::Sidepull, installed);
         worker.required = Some(required.clone());
-        if local.as_ref().is_some_and(|m| m.worker().state == WorkerState::Ready) {
-            worker.running.clone_from(&worker.installed);
+        if local.as_ref().is_some_and(|m| m.owns_ready_worker()) {
+            worker.running = Some(required.clone());
         }
         if worker.action == ComponentAction::Paired {
             worker.reason = Some(
