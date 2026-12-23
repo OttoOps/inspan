@@ -7,12 +7,12 @@ import { Finished, useFinishedSummary } from "./Finished";
 import { FlowQueue, useFlowShown, useFlowSummary } from "./FlowQueue";
 import { FlowRuns, useRunsShown, useRunsSummary } from "./FlowRuns";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
-import { LaunchRouting, RoutingFold, useRoutingShown, useRoutingSummary } from "./LaunchRouting";
+import { LaunchRouting, RoutingFold, useRoutingSummary } from "./LaunchRouting";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
 import { NeedsYou, useNeedsYouHold, useNeedsYouSummary } from "./NeedsYou";
 import { NewIssues, useNewIssuesSummary } from "./NewIssues";
 import { PrsInProgress, usePrsSummary } from "./PrsInProgress";
-import { ROUTING_PANE_ID } from "./routingReveal";
+import { ROUTING_PANE_ID, useRoutingShown } from "./routingReveal";
 
 export const DISPATCH_PANES: readonly PaneSpec[] = [
   {

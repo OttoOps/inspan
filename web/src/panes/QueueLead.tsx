@@ -5,11 +5,11 @@ import { onForge } from "../forge";
 import { JumpCounts, Tick, type JumpCount, type LeadTone } from "../layout/Lead";
 import { hmAt } from "../shell/time";
 import { useBoard, useBoardStore, useFlowRead } from "../store/react";
+import { activeTriage } from "../store/store";
 import { useAskJump } from "./AskLink";
 import { FLOW_OPEN, FLOW_OPEN_KEY, FLOW_OFF, focusSetting } from "./FlowQueue";
 import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useInspector } from "./inspect";
-import { useRoutingShown } from "./LaunchRouting";
 import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { safeUrl } from "./needs";
@@ -19,7 +19,7 @@ import { issueId, nodeOf } from "./queue";
 import { holdLine, lastRead, LEAD_UNCONFIRMED, leadOf, splitLine, type Lead, type LeadKind } from "./queueLead";
 import { CardGo } from "./RefChip";
 import { PRESS_ONLY, useSteady } from "./steady";
-import { useRevealRouting } from "./routingReveal";
+import { useRevealRouting, useRoutingShown } from "./routingReveal";
 import "./queue.css";
 import { land } from "./land";
 import { useQueueFold } from "./queueFold";
@@ -84,6 +84,9 @@ export function QueueLead() {
   const box = useRef<HTMLElement>(null);
   const held = useRef<HTMLElement | null>(null);
   const fold = useQueueFold(box);
+  const triage = useBoard((s) => !!activeTriage(s));
+  const hadGraph = useRef(false);
+  if (snap.data?.graph?.nodes.length) hadGraph.current = true;
 
   const flowOn = !!board?.flow;
   const fresh = flowOn ? snap.data : null;
@@ -247,9 +250,9 @@ export function QueueLead() {
     },
   ];
   const unreadEmpty = lead.kind === "error" && !!lead.stale;
-  const virgin = lead.kind === "off" && !board?.tree?.length && !!snap.data && !snap.data.graph?.nodes.length;
+  const virgin = lead.kind === "off" && !board?.tree?.length && !hadGraph.current && !!snap.data && !snap.error && !snap.data.stale && !snap.data.graph?.warnings?.length && !triage;
   const links = counts.filter((row) => row.go && !(next && row.key === "ready"));
-  const jumps = fold.folded || unreadEmpty ? [] : filter.on || lead.stale || !(next || links.length) ? counts : links;
+  const jumps = fold.folded ? [] : unreadEmpty ? links.filter((row) => row.count) : filter.on || lead.stale || !(next || links.length) ? counts : links;
   const [head, gap, tail] = next || loading ? ["", "", ""] : splitLine(lead.line);
   const hold = lead.kind === "blocked" && v && !filter.on ? holdLine(v.blocked) : "";
   const full = confirmed && lead.next?.wait?.kind === "flowFull";

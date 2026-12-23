@@ -246,14 +246,14 @@ describe("Flow queue pane", () => {
 
   describe("with nothing queued", () => {
     const bare = (over: Partial<FlowView> = {}) => queueView({ queue: [], blocked: [], skipped: [], ...over });
-    const stacked = (flow: FlowView) =>
+    const stacked = (flow: FlowView, state: Parameters<typeof flowState>[0] = {}) =>
       mountPane(
         <div className="stack">
           <QueueLead />
           <FlowQueue />
           <button type="button">Graph</button>
         </div>,
-        flowState(),
+        flowState(state),
         { flow },
       );
     const pane = () => document.querySelector<HTMLElement>(".fq-pane")!;
@@ -267,7 +267,7 @@ describe("Flow queue pane", () => {
       await stacked(bare({ running: [tk(1, "th-1"), { ...tk(2, "th-2"), uncounted: "idle" }], runs: [run("r1", "active")] }));
       await settle();
       expect(pane()).toHaveAttribute("data-folded-empty");
-      expect(pane()).toHaveTextContent("Nothing waitingNo matching issues in covered repositories.");
+      expect(pane()).toHaveTextContent("Nothing waitingMatching open issues join automatically.");
       expect(document.querySelector(".ql")).toHaveAttribute("data-empty-queue");
       expect(screen.getByRole("button", { name: "1 open run" })).toBeInTheDocument();
       fireEvent.click(screen.getByText(/^Flow 1\/2/));
@@ -281,9 +281,54 @@ describe("Flow queue pane", () => {
       fireEvent.pointerEnter(stack());
       await read(board, queueView({ queue: [issue(9)], blocked: [], skipped: [] }));
       expect(pane()).toHaveAttribute("data-folded-empty");
+      expect(document.querySelector(".fq-folded-say")).toHaveTextContent(/^Nothing was waiting$/);
+      act(() => screen.getByRole("button", { name: "Show 1 new" }).focus());
       fireEvent.click(screen.getByRole("button", { name: "Show 1 new" }));
       expect(pane()).not.toHaveAttribute("data-folded-empty");
       expect(rows("ready")).toEqual(["acme/widgets#9"]);
+      expect(document.activeElement?.closest(".fq-row")).toHaveAttribute("data-key", "acme/widgets#9");
+    });
+
+    it("keeps focus on Refresh when the first read folds the queue", async () => {
+      let answer: (v: FlowView) => void = () => undefined;
+      await mountPane(<div className="stack"><QueueLead /><FlowQueue /></div>, flowState(), { api: { flow: () => new Promise<FlowView>((ok) => { answer = ok; }) } });
+      const refresh = () => screen.getByRole("button", { name: "Refresh the flow queue from GitHub" });
+      act(() => refresh().focus());
+      await act(async () => answer(bare()));
+      expect(pane()).toHaveAttribute("data-folded-empty");
+      expect(refresh()).toHaveFocus();
+    });
+
+    it("adds no button to the bar while a press on it is down", async () => {
+      const board = await stacked(bare());
+      await settle();
+      const limits = document.querySelector(".fq-limits summary")!;
+      fireEvent.pointerEnter(stack());
+      fireEvent.pointerDown(limits);
+      await read(board, queueView());
+      expect(screen.queryByRole("button", { name: /^Show \d+ new$/ })).toBeNull();
+      fireEvent.pointerUp(window);
+      await settle();
+      expect(screen.getByRole("button", { name: "Show 6 new" })).toBeInTheDocument();
+    });
+
+    it("keeps a docked queue open while its rows are in use", async () => {
+      const board = await mountPane(<div data-pane="flow"><FlowQueue /></div>, flowState(), { flow: queueView() });
+      await settle();
+      act(() => document.querySelector<HTMLElement>(".fq-row .fq-t")!.focus());
+      await read(board, bare());
+      expect(pane()).not.toHaveAttribute("data-folded-empty");
+      expect(document.activeElement?.closest(".fq-row")).not.toBeNull();
+      act(() => (document.activeElement as HTMLElement).blur());
+      await settle();
+      await settle();
+      expect(pane()).toHaveAttribute("data-folded-empty");
+    });
+
+    it("keeps the way to Launch routing while folded", async () => {
+      await stacked(bare(), { routing: { mode: "pool", pool: "claude", strategy: "weighted", running: [], members: [{ instanceId: "claude-a" }] } });
+      await settle();
+      expect(within(pane()).getByRole("button", { name: "Routing: go to Launch routing" })).toBeInTheDocument();
     });
 
     it("unfolds on its own once the page is left, and folds again only then", async () => {
@@ -309,6 +354,35 @@ describe("Flow queue pane", () => {
       expect(pane()).toHaveTextContent("Nothing was ready at the last read.");
       expect(document.querySelector("#ql-line")).toHaveTextContent("Queue unconfirmed. It was empty at the last read.");
       expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    });
+
+    describe("on a board without a flow", () => {
+      const graph = (over: Partial<FlowView["graph"]> = {}) => ({ nodes: [], edges: [], warnings: [], ...over });
+      const off = (v: Partial<FlowView["graph"]>, state: Parameters<typeof boardState>[0] = {}) =>
+        mountPane(<QueueLead />, boardState({ flow: false, tree: [], ...state }), { flow: bare({ enabled: false, graph: graph(v) }) });
+      const virgin = () => document.querySelector(".ql")!.hasAttribute("data-virgin");
+
+      it("shows only how to begin while the board is new", async () => {
+        await off({});
+        await settle();
+        expect(virgin()).toBe(true);
+      });
+
+      it.each([
+        ["the graph has a warning", { warnings: [{ kind: "read", message: "GitHub read failed", nodes: [] }] }, {}],
+        ["DAG triage waits for you", {}, { flowTriage: { id: "t1", changes: [] } }],
+      ])("keeps the graph while %s", async (_why, v, state) => {
+        await off(v, state);
+        await settle();
+        expect(virgin()).toBe(false);
+      });
+
+      it("keeps the graph after its last issue leaves", async () => {
+        const board = await off({ nodes: [node(1, null)] });
+        await settle();
+        await read(board, bare({ enabled: false, graph: graph() }));
+        expect(virgin()).toBe(false);
+      });
     });
   });
 

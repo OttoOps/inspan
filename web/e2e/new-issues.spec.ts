@@ -1044,7 +1044,7 @@ test("a report waiting behind a hold on an empty list never covers the controls"
 });
 
 const missedTaps = (p: Locator) =>
-  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .ni-more:not([data-off]), .nf-btn, .nf-icon, .nf-mini, .ni-empty button, .st-row .ni-btn").evaluateAll(async (els) => {
+  p.locator(".ni-seg-btn, .ni-flip, .ni-chk, .ni-hd-next, .ni-more:not([data-off]), .nf-btn, .nf-icon, .nf-mini, .ni-empty button, .st-title, .st-row .ni-btn, .st-more").evaluateAll(async (els) => {
     const settling = document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime));
     await Promise.allSettled(settling.map((a) => a.finished));
     return els
@@ -1094,6 +1094,39 @@ test("a report waiting behind a touch on an empty list takes no tap from its nei
   await emit(counted({ ...open, newIssues: [...open.newIssues, issue("n10", "acme/widgets", 100, { title: "Closed while you look", at: new Date().toISOString(), disposition: "closed", reason: "closed" })] }));
   await expect(more).toBeVisible();
   expect(await missedTaps(p)).toEqual([]);
+});
+
+test("a phone opens a sorted report from anywhere on its row, and nothing runs off a narrow screen", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "Touch only");
+  const merged = { kind: "merged", ticket: "", ticketThread: "", worker: "", thread: "t-1", link: null, status: null, pr: { url: "https://github.com/acme/widgets/pull/88", number: 88, state: "merged" } };
+  const repo = "acme/a-repository-with-quite-a-long-name";
+  await serveBoard(
+    page,
+    counted(
+      state({
+        newIssues: [
+          issue("n5", "acme/gizmo", 8, { title: "Closed bug", disposition: "closed", reason: "closed", why: "Closed on GitHub.", coveredBy: [merged] }),
+          issue("n6", repo, 12345, {
+            disposition: "routed",
+            reason: "pr",
+            route: { kind: "pr", label: "PR #123456", url: `https://github.com/${repo}/pull/123456`, thread: null, link: null, id: null },
+          }),
+        ],
+      }),
+    ),
+  );
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("#issues");
+  const p = pane(page, "newIssues");
+  await expect(p.locator(".st-row")).toHaveCount(3);
+  expect(await missedTaps(p)).toEqual([]);
+  const wide = await p.locator(".st-row, .st-row *").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > innerWidth).map((el) => el.className));
+  expect(wide).toEqual([]);
+  await p.locator('.st-row[data-key="n5"] .ni-cov-b').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2] as const;
+  }).then(([x, y]) => page.touchscreen.tap(x, y));
+  await expect(page.getByRole("dialog", { name: /Closed bug/ })).toBeVisible();
 });
 
 test("the phone keeps checkboxes behind Select, and Done puts them away with the selection", async ({ page }, testInfo) => {

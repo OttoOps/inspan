@@ -156,7 +156,15 @@ describe("queue landing summary", () => {
     expect(lastRead(lastRead(held, stale, []), full, [])).toMatchObject({ stale: null, line: waits });
   });
 
+  it("stops calling a held screen empty once the read is unconfirmed", () => {
+    const stale = lead(flowView({ stale: true }));
+    expect(lastRead(lead(flowView()), stale, [])).toMatchObject({ kind: "error", line: "Queue unconfirmed. It was empty at the last read." });
+    expect(lastRead(lead(flowView({ runs: [run("r1", "active")] })), stale, [])).toMatchObject({ kind: "error" });
+    expect(lastRead(lead(flowView()), lead(flowView({ stale: true, queue: [starts(1)] })), [])).toMatchObject({ kind: "error", line: "Queue unconfirmed.", next: null });
+  });
+
   it("covers skipped work, open runs and an empty queue", () => {
+    expect(lead(flowView({ stale: true, runs: [run("r1", "active")] }))).toMatchObject({ kind: "error", line: "Queue unconfirmed. It was empty at the last read, with 1 run open." });
     expect(lead(flowView({ skipped: [issue(7)] }))).toMatchObject({ kind: "skipped", line: "Nothing is ready. The flow skipped 1 issue." });
     expect(lead(flowView({ runs: [run("r1", "active")] }))).toMatchObject({ kind: "runs", line: "Nothing is queued, and 1 run is open." });
     const empty = lead(flowView({ runs: [run("r1", "done")] }));

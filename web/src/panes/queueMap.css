@@ -107,7 +107,7 @@
 
 .stack:has(.ql[data-kind="off"]) .stack-pane[data-pane="flow"],
 .stack:has(.ql[data-virgin]) .stack-pane[data-pane="graph"],
-.ql[data-kind="off"] .ql-more [data-act="graph"] { display: none; }
+.ql[data-virgin] .ql-more [data-act="graph"] { display: none; }
 .ql[data-kind="off"] .ql-line { max-width: none; }
 .ql[data-kind="off"] .ql-tail { max-width: 72ch; margin-top: 3px; font-size: 13.5px; line-height: 19px; }
 .stack .ql[data-virgin] {
@@ -126,16 +126,7 @@
   border-bottom: 0;
   padding-bottom: 2px;
 }
-.stack:has(.fq-pane[data-folded-empty]) .ql[data-empty-queue] .ql-answer {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.stack:has(.fq-pane[data-folded-empty]) .ql[data-empty-queue] :is(.ql-item, .ql-plan, .ql-stats) { display: none; }
+.stack:has(.fq-pane[data-folded-empty]) .ql[data-empty-queue] .ql-answer { display: none; }
 .stack:has(.fq-pane[data-folded-empty]) .stack-pane[data-pane="flow"] > .pane-bar {
   position: absolute;
   width: 1px;
@@ -222,6 +213,8 @@
 .fq-folded-meta .fq-limits summary {
   white-space: nowrap;
 }
+.fq-folded-routing { display: none; }
+.stack .fq-folded-routing { display: inline-flex; border-color: transparent; }
 .fq-folded-note {
   flex: 1 0 100%;
   margin: 0;
@@ -673,9 +666,12 @@ button.qp-node:hover { background: var(--surface-hover); }
   }
   .fq-folded-meta {
     flex: 1 0 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
     margin-inline-start: 0;
   }
+  .fq-folded-meta .fq-limits summary { white-space: normal; }
+  .fq-folded-meta .fq-limits[open] { flex-basis: 100%; }
   .ql[data-kind="off"] { padding: 10px 12px; gap: 8px; }
   .stack .ql[data-virgin] { width: auto; margin: 8px 10px; padding: 14px; }
 }

@@ -708,16 +708,61 @@ describe("Triage pane", () => {
       const back = sortedOnly().dismissedIssues.map((i) => ({ ...i, dismissed: false, dismissedAt: null, disposition: "triage" as const, reason: "open" as const, github: ghOpen("acme/ledger", 3) }));
       await emit(handled({ newIssues: [...sortedOnly().newIssues, ...back], dismissedIssues: [] }));
       expect(report("n4")).toHaveAttribute("data-left");
+      expect(report("n4")).toHaveTextContent("Restored");
       expect(within(report("n4")).queryByRole("button", { name: /^Restore/ })).toBeNull();
+      expect(report("n4").querySelector(".st-title")).toHaveFocus();
     });
 
-    it("keeps a held route from sending you somewhere it no longer goes", async () => {
+    it("says a dismissed report left the list when nothing shows it was restored", async () => {
+      const { emit } = await mount(sortedOnly());
+      fireEvent.pointerEnter(paneRoot());
+      await emit(sortedOnly({ dismissedIssues: [] }));
+      expect(report("n4")).toHaveTextContent("Left the list");
+      expect(report("n4")).not.toHaveTextContent("Restored");
+    });
+
+    it("offers a report that arrives while the sorted list is held, then shows it as live", async () => {
+      const { emit } = await mount(sortedOnly());
+      fireEvent.pointerEnter(paneRoot());
+      const late = routedTo("n30", 30, { label: "PR #91", url: "https://github.com/acme/widgets/pull/91", thread: "w-30" }, "PR #91 is open.");
+      await emit(sortedOnly({ newIssues: [...sortedOnly().newIssues, late] }));
+      expect(report("n30")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 live arrival in Triage" }));
+      expect(within(report("n30")).getByText("Live")).toBeInTheDocument();
+      expect(report("n30").querySelector(".st-title")).toHaveFocus();
+      expect(within(report("n2")).queryByText("Live")).toBeNull();
+    });
+
+    it("opens the row menu on a sorted report", async () => {
+      await mount(sortedOnly());
+      fireEvent.contextMenu(report("n2").querySelector(".st-state")!, { clientX: 40, clientY: 50 });
+      expect(within(screen.getByRole("menu", { name: "Actions for widgets#22" })).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open on GitHub", "Open filing thread", "View PR #90", "Dismiss", "Copy reference"]);
+    });
+
+    it("keeps Answer on a card about an issue whose earlier pull request merged", async () => {
+      const asks = sortedOnly().newIssues.map((i) => (i.id === "n2" ? { ...i, coveredBy: [mergedCover], route: route({ kind: "card", label: "widgets#22", id: "c1" }), reason: "card" as const } : i));
+      await mount(handled({ newIssues: asks }));
+      expect(within(report("n2")).getByRole("button", { name: /^Answer the card about widgets#22/ })).toBeInTheDocument();
+      expect(report("n2")).toHaveTextContent("PR #88 merged");
+    });
+
+    it("turns a held route off once GitHub no longer finds the issue", async () => {
+      const { emit } = await mount(sortedOnly());
+      fireEvent.pointerEnter(paneRoot());
+      const lost = { since: "2026-12-01T10:00:00Z", last: "2026-12-01T10:20:00Z", reason: "identity" as const };
+      await emit(sortedOnly({ newIssues: sortedOnly().newIssues.map((i) => (i.id === "n2" ? { ...i, github: { ...i.github, stale: lost } } : i)) }));
+      expect(within(report("n2")).getByRole("link", { name: /^View PR #90 for widgets#22 on GitHub\. It changed/ })).not.toHaveAttribute("href");
+    });
+
+    it.each([null, "Newest"])("keeps a held route from sending you somewhere it no longer goes (grouped by %s)", async (by) => {
       const { user, emit } = await mount(sortedOnly());
+      if (by) await user.click(screen.getByRole("button", { name: by }));
       fireEvent.pointerEnter(paneRoot());
       await emit(sortedOnly({ newIssues: sortedOnly().newIssues.map((i) => (i.id === "n2" ? { ...i, route: route({ label: "PR #91", url: "https://github.com/acme/widgets/pull/91" }) } : i)) }));
       const old = within(report("n2")).getByRole("link", { name: /^View PR #90 for widgets#22 on GitHub\. It changed/ });
       expect(old).toHaveAttribute("aria-disabled", "true");
       expect(old).not.toHaveAttribute("href");
+      act(() => (document.activeElement as HTMLElement).blur());
       await user.unhover(paneRoot());
       fireEvent.pointerLeave(paneRoot());
       await settle();

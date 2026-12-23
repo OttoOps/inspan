@@ -1191,8 +1191,34 @@ test("shows how to begin on an empty board", async ({ page }) => {
   await expect(l.locator(".ql-stat")).toHaveCount(0);
   await expect(l.getByRole("button", { name: /^Plan work/ })).toBeVisible();
   const queue = pane(page, "flow");
-  await expect(queue.locator(".fq-folded-say")).toHaveText("Nothing waitingNo matching issues in covered repositories.");
+  await expect(queue.locator(".fq-folded-say")).toHaveText("Nothing waitingMatching open issues join automatically.");
   await expect(queue.getByRole("button", { name: "Refresh the flow queue from GitHub" })).toBeVisible();
+});
+
+test("keeps the folded queue's controls apart on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const state = flow({ queue: [], blocked: [], skipped: [], runs: [run("r1", "active", 1)] });
+  await serveQueue(page, state);
+  await page.goto("#queue");
+  const bar = pane(page, "flow").locator(".fq-folded-bar");
+  await expect(bar.getByRole("button", { name: "1 open run" })).toBeVisible();
+  Object.assign(state, { queue: [issue(1)] });
+  await bar.getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
+  await expect(bar.getByRole("button", { name: "Show 1 new" })).toBeVisible();
+  await expect(bar.locator(".fq-folded-say")).toHaveText("Nothing was waiting");
+  const apart = () =>
+    bar.locator(".fq-folded-say, .fq-folded-meta .ni-btn, .fq-limits summary").evaluateAll((els) => {
+      const at = els.filter((el) => el.getClientRects().length).map((el) => ({ name: el.textContent, r: el.getBoundingClientRect() }));
+      return at.flatMap((a, i) => [
+        ...(a.r.right > innerWidth || a.r.left < 0 ? [`${a.name} runs off the screen`] : []),
+        ...at.slice(i + 1).filter((b) => a.r.left < b.r.right - 1 && b.r.left < a.r.right - 1 && a.r.top < b.r.bottom - 1 && b.r.top < a.r.bottom - 1).map((b) => `${a.name} covers ${b.name}`),
+      ]);
+    });
+  expect(await apart()).toEqual([]);
+  await bar.locator(".fq-limits summary").click();
+  expect(await apart()).toEqual([]);
+  await bar.getByRole("button", { name: "Show 1 new" }).click();
+  await expect(pane(page, "flow").locator(".fq-row :focus")).toHaveCount(1);
 });
 
 test("tells a filter with no ready match from an empty queue", async ({ page }) => {

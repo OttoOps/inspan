@@ -51,8 +51,9 @@
   cursor: pointer;
 }
 .st-row:last-child { border-bottom: 0; }
-.st-row:hover { background: var(--surface-hover); }
-.st-row[data-live] { background: color-mix(in srgb, var(--emerald-bg) 35%, transparent); }
+.st-row:is(:hover, [data-inspected]) { background: var(--surface-hover); }
+.st-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.st-row[data-arrive] { animation: ni-arrive 4s ease-in; }
 .st-row[data-left] .st-title { color: var(--fg-2); }
 
 .st-state { align-self: start; min-width: 0; padding-top: 2px; }
@@ -83,6 +84,9 @@
 .st-ref a { color: inherit; }
 .st-ref a:hover { color: var(--fg); text-decoration: underline; }
 .st-thread { display: inline-flex; flex: 1 1 0; align-items: center; gap: 3px; min-width: 0; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.st-acts { min-width: 0; max-width: 44cqw; }
+.st-acts > * { max-width: 100%; }
 .st-left { color: var(--fg-2); font: 500 12px/18px var(--sans); }
 .st-more { margin: 8px 6px 0; }
 
@@ -120,4 +124,13 @@
 
 @media (pointer: coarse) {
   .st-row .ni-btn, .st-more, .st-start .ni-btn { min-height: 44px; }
+  .st-row { position: relative; }
+  .st-title { position: static; }
+  .st-title::after { content: ""; position: absolute; inset: 0; }
+  .st-meta :is(a, button) { pointer-events: none; }
+  .st-acts { position: relative; z-index: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-row[data-arrive] { animation: none; background-color: var(--flash); }
 }

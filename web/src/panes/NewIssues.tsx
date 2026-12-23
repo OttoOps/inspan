@@ -17,6 +17,7 @@ import type { IssueStep } from "../api/board";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
 import { Cue } from "../layout/Cue";
@@ -102,7 +103,7 @@ import {
 } from "./triageJudge";
 import { TriageLead, type LaneTo } from "./TriageLead";
 import { SortedLead, SortedTriage, TriageStart } from "./SortedTriage";
-import { sortedReports } from "./sortedTriage";
+import { sortedReports, sortedRoute } from "./sortedTriage";
 import "./newIssues.css";
 
 function storedBy(): NewBy | null {
@@ -132,6 +133,10 @@ const SHOW_HEADING: Readonly<Record<NewShow, string>> = {
 };
 const NO_ISSUES: readonly NewIssueView[] = [];
 const NO_CARDS: readonly PlacedCard[] = [];
+const NO_LOOSE: readonly JsonValue[] = [];
+const ROWS = ".ni-row, .st-row";
+const TITLES = ".ni-t, .st-title";
+const OPENERS = ".ni-row:not([data-gone]) .ni-t, .st-row:not([data-left]) .st-title";
 
 const shownEl = (el: Element | null | undefined): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -825,6 +830,8 @@ interface Held {
   dismissed: readonly NewIssueView[];
   tickets: readonly Ticket[];
   cards: readonly PlacedCard[];
+  loose: readonly JsonValue[];
+  routes: ReadonlyMap<string, RouteShape | null>;
   counts: Record<NewShow, number>;
   globalCounts: Record<NewShow, number>;
   frozen: ReadonlyMap<string, FrozenRow>;
@@ -950,7 +957,7 @@ export function NewIssues() {
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const flipFocus = useRef(false);
-  const arrivedFocus = useRef(false);
+  const arrivedFocus = useRef<string | null>(null);
   const batchFocus = useRef<"done" | "fail:dismiss" | "fail:restore" | "list" | null>(null);
   const barsRef = useRef<HTMLDivElement>(null);
   const lastBarsH = useRef(0);
@@ -999,10 +1006,9 @@ export function NewIssues() {
   const goneById = useMemo(() => new Map(gone.map((i) => [i.id, i])), [gone]);
   const nowById = dismissed ? goneById : openById;
 
-  const shapeFor = (i: NewIssueView): RouteShape | null => {
-    const r = newLabels(i).route;
-    return r ? shapeOf(r, toHop(r)) : null;
-  };
+  const shapeOn = (r: RouteView | null): RouteShape | null => (r ? shapeOf(r, toHop(r)) : null);
+  const shapeFor = (i: NewIssueView) => shapeOn(newLabels(i).route);
+  const sortedShape = (i: NewIssueView) => shapeOn(sortedRoute(i));
   const freezeRow = (i: NewIssueView): FrozenRow => ({ primary: newLabels(i).primary, route: shapeFor(i) });
   const snap = (): Held => ({
     key: shapeKey,
@@ -1011,9 +1017,11 @@ export function NewIssues() {
     dismissed: gone,
     tickets,
     cards,
+    loose: board?.loosePrs ?? NO_LOOSE,
+    routes: new Map(open.map((i) => [i.id, sortedShape(i)] as const)),
     counts,
     globalCounts,
-    frozen: new Map((groups.length ? groups.flatMap((g) => g.rows) : open).map((i) => [i.id, freezeRow(i)] as const)),
+    frozen: new Map(groups.flatMap((g) => g.rows).map((i) => [i.id, freezeRow(i)] as const)),
     flip: gone.length > 0 || dismissed,
     gone: gone.length,
     at: now,
@@ -1029,14 +1037,18 @@ export function NewIssues() {
   const tally = hold.counts;
   const globalTally = hold.globalCounts;
   const heldRows = useMemo(() => hold.groups.flatMap((g) => g.rows), [hold.groups]);
+  const clearShortcuts = !dismissed && show === "triage" && !filter.on && !heldRows.length;
   const heldIds = new Set(heldRows.map((i) => i.id));
-  const waiting = holding ? groups.flatMap((g) => g.rows.filter((i) => !heldIds.has(i.id)).map((i) => i.id)) : [];
+  const sortedIds = clearShortcuts ? new Set([...hold.open, ...hold.dismissed].map((i) => i.id)) : null;
+  const waiting = holding
+    ? [...groups.flatMap((g) => g.rows.filter((i) => !heldIds.has(i.id))), ...(sortedIds ? open.filter((i) => i.disposition !== "triage" && !sortedIds.has(i.id)) : [])].map((i) => i.id)
+    : [];
   const arrived = waiting.length;
   const waitingLive = waiting.filter((id) => liveIds.has(id));
   const waitingEntered = arrived - waitingLive.length;
   const showArrived = () => {
     held.current = snap();
-    arrivedFocus.current = true;
+    arrivedFocus.current = waiting[0] ?? null;
     bump();
   };
   const shown: ShownGroup[] = held.current.groups.map((g) => ({
@@ -1489,17 +1501,18 @@ export function NewIssues() {
               : null;
       const fallback =
         target ??
-        root.querySelector<HTMLElement>(".ni-row:not([data-gone]) .ni-t") ??
+        root.querySelector<HTMLElement>(OPENERS) ??
         root.querySelector<HTMLElement>(".ni-flip, .ni-empty button") ??
         root.querySelector<HTMLElement>('.ni-seg-btn[aria-pressed="true"]');
       fallback?.focus({ preventScroll: pointerIn });
       return;
     }
     if (arrivedFocus.current) {
-      arrivedFocus.current = false;
+      const id = arrivedFocus.current;
+      arrivedFocus.current = null;
       const listEl = root.querySelector<HTMLElement>(".ni-list");
       if (listEl) listEl.scrollTop = 0;
-      root.querySelector<HTMLElement>(".ni-row:not([data-gone]) .ni-t")?.focus();
+      (root.querySelector<HTMLElement>(`.st-row[data-key="${CSS.escape(id)}"] .st-title`) ?? root.querySelector<HTMLElement>(OPENERS))?.focus();
       return;
     }
     if (flipFocus.current) {
@@ -1511,10 +1524,10 @@ export function NewIssues() {
     const a = document.activeElement;
     if (!was || (a && a !== document.body && !(root.contains(a) && !shownEl(a)))) return;
     if (shownEl(toward.current) && !toward.current.matches("[data-off]")) return;
-    const els = [...root.querySelectorAll<HTMLElement>(".ni-row")];
+    const els = [...root.querySelectorAll<HTMLElement>(ROWS)];
     const same = els.find((r) => r.dataset.key === was.key);
     const next = same ?? els[Math.min(was.index, els.length - 1)];
-    const to = (next && (next.querySelector<HTMLElement>(".ni-t") ?? next)) ?? root.querySelector<HTMLElement>(".ni-flip, .ni-route") ?? root.querySelector<HTMLElement>('.ni-seg-btn[aria-pressed="true"]');
+    const to = (next && (next.querySelector<HTMLElement>(TITLES) ?? next)) ?? root.querySelector<HTMLElement>(".ni-flip, .ni-route") ?? root.querySelector<HTMLElement>('.ni-seg-btn[aria-pressed="true"]');
     if (to && to !== a) to.focus({ preventScroll: true });
   });
 
@@ -1526,7 +1539,7 @@ export function NewIssues() {
       const gh = safeUrl(i.url);
       const th = safeUrl(i.threadLink);
       const ref = refOf(i);
-      const opener = row.querySelector<HTMLElement>(".ni-t") ?? row;
+      const opener = row.querySelector<HTMLElement>(TITLES) ?? row;
       const r = L.route;
       const hop = r ? toHop(r) : null;
       const link = r && !hop ? routeLink(r) : null;
@@ -1567,7 +1580,7 @@ export function NewIssues() {
     },
     [board, busy, act, inspect, toHop],
   );
-  const [menuOn, menu] = useRowMenu(".ni-row", build);
+  const [menuOn, menu] = useRowMenu(ROWS, build);
   const prevShape = useRef(shapeKey);
   const regrouped = prevShape.current !== shapeKey;
   prevShape.current = shapeKey;
@@ -1600,11 +1613,11 @@ export function NewIssues() {
   const track = (e: FocusEvent<HTMLDivElement>) => {
     toward.current = null;
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
-    const row = (e.target as HTMLElement).closest<HTMLElement>(".ni-row");
-    const els = [...(pane.current?.querySelectorAll<HTMLElement>(".ni-row") ?? [])];
+    const row = (e.target as HTMLElement).closest<HTMLElement>(ROWS);
+    const els = [...(pane.current?.querySelectorAll<HTMLElement>(ROWS) ?? [])];
     if (row?.dataset.key) {
       spot.current = { key: row.dataset.key, index: els.indexOf(row) };
-      if (row.dataset.gone === undefined && e.target.matches(":focus-visible")) setActiveId(row.dataset.key);
+      if (row.matches(".ni-row:not([data-gone])") && e.target.matches(":focus-visible")) setActiveId(row.dataset.key);
     } else if (!(e.target as HTMLElement).closest(".nf-deck")) {
       spot.current = null;
     }
@@ -1720,19 +1733,18 @@ export function NewIssues() {
         ? `No ${word} reports match the filter (${globalCounts[show]} ${word} globally).`
         : `No ${word} reports.`;
 
-  const clearShortcuts = !dismissed && show === "triage" && !filter.on && !shown.some((g) => g.rows.length);
-  const reports = clearShortcuts ? sortedReports(hold.open, hold.dismissed, hold.tickets, hold.cards) : null;
+  const reports = clearShortcuts ? sortedReports(hold) : null;
   const listed = !!reports && (["look", "covered", "closed", "dismissed"] as const).some((p) => reports[p].length > 0);
   const leftWord = (i: NewIssueView): string | null => {
-    if (i.dismissed) return goneById.has(i.id) ? null : "Restored";
+    if (i.dismissed) return goneById.has(i.id) ? null : openById.has(i.id) ? "Restored" : "Left the list";
     const cur = openById.get(i.id);
     if (cur) return cur.disposition === "triage" ? "Back to triage" : null;
     return goneById.has(i.id) ? "Dismissed" : "Left the list";
   };
   const frozenRoute = (i: NewIssueView): RouteShape | null => {
-    const was = hold.frozen.get(i.id)?.route ?? null;
+    const was = hold.routes.get(i.id) ?? null;
     const cur = openById.get(i.id);
-    return isHeld && was && cur && (cur.disposition !== i.disposition || JSON.stringify(shapeFor(cur)) !== JSON.stringify(was)) ? was : null;
+    return isHeld && was && cur && (cur.disposition !== i.disposition || JSON.stringify(sortedShape(cur)) !== JSON.stringify(was)) ? was : null;
   };
 
   const activeItem = resolvedActive?.i ?? null;
@@ -2166,7 +2178,7 @@ export function NewIssues() {
           action={clearFilter}
         />
       ) : reports && listed ? (
-        <SortedTriage reports={reports} live={{ now, busy, liveIds, leftWord, frozen: frozenRoute, onAct: act, onInspect: openInspect }} />
+        <SortedTriage reports={reports} live={{ now, busy, liveIds, arriving: arriving.current, menu: menuOn, leftWord, frozen: frozenRoute, onAct: act, onInspect: openInspect }} />
       ) : reports ? (
         <TriageStart onLaunch={composer ? (from) => composer.show("launch", from) : null} />
       ) : (

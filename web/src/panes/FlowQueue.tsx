@@ -1,4 +1,4 @@
-import { createContext, Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import type { BlockedIssue } from "../api/generated/BlockedIssue";
 import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowTicket } from "../api/generated/FlowTicket";
@@ -23,7 +23,7 @@ import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { RUN_ASK, useAskJump, useRunJump } from "./AskLink";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
-import { rowIn, useFocusBack, type Back } from "./focusBack";
+import { focusFirst, rowIn, useFocusBack, type Back } from "./focusBack";
 import { usePaneMemory } from "./memory";
 import { MAP_FOCUS, occupants, type Occupant } from "./queueMap";
 import { useNodeTarget } from "./nodeTarget";
@@ -32,6 +32,7 @@ import { CalmPlate, useClearFilterAction } from "./Calm";
 import { refKey, safeUrl } from "./needs";
 import { nothingQueued, useQueueFold } from "./queueFold";
 import { land } from "./land";
+import { useRevealRouting, useRoutingShown } from "./routingReveal";
 import { PRESS_ONLY, useSteady } from "./steady";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useDispatch } from "./useDispatch";
@@ -690,6 +691,25 @@ export function FlowQueue() {
   const refreshBtn = useRef<HTMLButtonElement>(null);
   const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
   const fold = useQueueFold(pane);
+  const revealRouting = useRevealRouting();
+  const routing = useRoutingShown();
+  const focused = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const was = focused.current;
+    if (!was || was.isConnected) return;
+    focused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const joined = was.matches(".fq-folded-new") ? [rowIn(pane.current), pane.current?.querySelector<HTMLElement>(".fq-fold")] : [];
+    focusFirst(...joined, refreshBtn.current);
+  });
+  const keepFocus = {
+    onFocus: (e: FocusEvent<HTMLElement>) => {
+      focused.current = e.target.closest(".fq-row") ? null : e.target;
+    },
+    onBlur: (e: FocusEvent<HTMLElement>) => {
+      if (e.target.isConnected) focused.current = null;
+    },
+  };
   const v = useSteady(fresh);
   const errNow = !board?.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : fresh?.stale ? `${FLOW_FORGE.name} read failed. Showing the last queue.` : null;
   const err = useSteady(errNow, PRESS_ONLY);
@@ -841,7 +861,7 @@ export function FlowQueue() {
 
   if (!v || !rows) {
     return (
-      <div ref={pane} className="fq-pane" data-read={read.kind} aria-busy={!v && !snap.error ? true : undefined}>
+      <div ref={pane} className="fq-pane" data-read={read.kind} aria-busy={!v && !snap.error ? true : undefined} {...keepFocus}>
         {status}
         {ctl}
         {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
@@ -901,7 +921,7 @@ export function FlowQueue() {
   const unread = !live && !filter.on && nothingQueued(v);
 
   if (fold.folded) {
-    const why = live ? `No matching issues in covered repositories.${v.launch === "off" ? " Auto-launch is off." : ""}` : (err ?? "The last read failed.");
+    const why = !live ? (err ?? "The last read failed.") : fold.joined ? null : `Matching open issues join automatically.${v.launch === "off" ? " Auto-launch is off." : ""}`;
     return (
       <div
         ref={pane}
@@ -909,6 +929,7 @@ export function FlowQueue() {
         data-read={read.kind}
         data-folded-empty=""
         data-refreshing={read.refreshing ? "" : undefined}
+        {...keepFocus}
       >
         {status}
         <div className="fq-folded-bar" data-part="capacity">
@@ -916,8 +937,8 @@ export function FlowQueue() {
             <span className="fq-folded-ico" aria-hidden="true">
               <Icon name="queue" small />
             </span>
-            <span className="fq-folded-h">{live ? "Nothing waiting" : "Queue unconfirmed"}</span>
-            <span className="fq-folded-why">{why}</span>
+            <span className="fq-folded-h">{!live ? "Queue unconfirmed" : fold.joined ? "Nothing was waiting" : "Nothing waiting"}</span>
+            {why ? <span className="fq-folded-why">{why}</span> : null}
           </div>
           <div className="fq-folded-meta">
             {fold.joined ? (
@@ -928,6 +949,11 @@ export function FlowQueue() {
             {openRunCount ? (
               <button type="button" className="ni-btn" data-quiet="" onClick={() => land("#pane-runs-title")}>
                 {`${openRunCount} open ${openRunCount === 1 ? "run" : "runs"}`}
+              </button>
+            ) : null}
+            {routing ? (
+              <button type="button" className="ni-btn fq-folded-routing" data-quiet="" data-act="routing" aria-label="Routing: go to Launch routing" onClick={revealRouting}>
+                Routing
               </button>
             ) : null}
             <SlotDetails v={v} live={live} />
@@ -944,7 +970,7 @@ export function FlowQueue() {
 
   return (
     <WaitActs.Provider value={acts}>
-    <div ref={pane} className="fq-pane" data-read={read.kind} data-refreshing={read.refreshing ? "" : undefined}>
+    <div ref={pane} className="fq-pane" data-read={read.kind} data-refreshing={read.refreshing ? "" : undefined} {...keepFocus}>
       {status}
       {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
       <div className="fq-cap" data-part="capacity">
