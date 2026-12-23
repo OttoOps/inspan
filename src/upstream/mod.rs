@@ -3,7 +3,10 @@ pub mod client_stdio;
 pub mod config;
 #[cfg(any(test, feature = "test-faults"))]
 pub mod fake;
+pub mod grants;
 pub mod manager;
+pub mod oauth;
+mod oauth_callback;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -66,6 +69,21 @@ pub struct HttpConfig {
     pub headers: BTreeMap<String, String>,
     #[serde(default)]
     pub allow_insecure: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OauthConfig>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OauthConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_port: Option<u16>,
 }
 
 fn yes() -> bool {
@@ -101,6 +119,12 @@ pub struct UpstreamConfig {
     pub about: Option<String>,
 }
 
+impl UpstreamConfig {
+    pub fn oauth(&self) -> Option<&OauthConfig> {
+        self.http.as_ref()?.oauth.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reference {
     Literal(String),
@@ -133,10 +157,23 @@ impl std::fmt::Display for Secret {
     }
 }
 
+/// An OAuth access token for one upstream's own server.
+#[derive(Clone, Debug)]
+pub struct Access {
+    pub token: Secret,
+    pub expires_at: Option<jiff::Timestamp>,
+}
+
+impl Access {
+    pub fn expired(&self) -> bool {
+        self.expires_at.is_some_and(|at| at <= jiff::Timestamp::now())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ResolvedTransport {
     Stdio { command: PathBuf, args: Vec<String>, env: Vec<(String, Secret)>, cwd: Option<PathBuf> },
-    Http { url: Secret, headers: Vec<(String, Secret)> },
+    Http { url: Secret, headers: Vec<(String, Secret)>, access: Option<Access> },
 }
 
 #[derive(Clone, Debug)]
@@ -239,7 +276,7 @@ impl UpstreamError {
     }
 
     pub fn restarts_connection(&self) -> bool {
-        matches!(self, UpstreamError::Unavailable(_))
+        matches!(self, UpstreamError::Unavailable(_) | UpstreamError::NeedsAuth(_))
     }
 
     pub fn not_implemented(what: &str) -> UpstreamError {

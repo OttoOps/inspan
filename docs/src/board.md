@@ -6373,7 +6373,8 @@ The board is loopback-only by default. To open it from another device over
 HTTPS, expose it with Tailscale Serve or put your own HTTPS reverse proxy in
 front of `127.0.0.1:47731`, configure [`board.remote`](config.md#remote-board)
 in `config.json`, and restart `inspan`. `/mcp`, `/healthz`, `/reload`,
-`/update/ready`, `/capabilities` and `/slots` stay loopback-only.
+`/update/ready`, `/capabilities`, `/slots` and `/upstream/*` stay
+loopback-only.
 
 The `inspan-setup` skill offers remote access as its last slot. It runs
 the commands below, restarts the service and checks the result.

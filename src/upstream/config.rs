@@ -5,9 +5,9 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 
 use super::{
-    HttpConfig, MAX_ABOUT_CHARS, MAX_NAME_LEN, MAX_TIMEOUT_MS, MIN_SECRET_LEN, MIN_TIMEOUT_MS, RESERVED_JS,
-    RESERVED_NAMES, Reference, ResolvedTransport, ResolvedUpstream, SECRET_NAME_HINTS, Secret, StdioConfig, ToolFilter,
-    Transport, UpstreamConfig, UpstreamError, is_loopback_host,
+    HttpConfig, MAX_ABOUT_CHARS, MAX_NAME_LEN, MAX_TIMEOUT_MS, MIN_SECRET_LEN, MIN_TIMEOUT_MS, OauthConfig,
+    RESERVED_JS, RESERVED_NAMES, Reference, ResolvedTransport, ResolvedUpstream, SECRET_NAME_HINTS, Secret,
+    StdioConfig, ToolFilter, Transport, UpstreamConfig, UpstreamError, is_loopback_host,
 };
 use crate::field::{invalid, segment};
 use crate::platform::{executable_variants, has_separator, home_dir, is_executable};
@@ -146,6 +146,9 @@ fn check_http(h: &HttpConfig) -> Result<(), FieldError> {
         return Err(("http.url".into(), "the host must be literal; references may appear in the path or query".into()));
     }
     check_values("http.headers", &h.headers, true)?;
+    if let Some(oauth) = &h.oauth {
+        return check_oauth(h, oauth, secure || is_loopback_host(&host));
+    }
     let credentials = refs.iter().any(is_reference) || h.headers.values().any(|v| has_reference(v));
     if !secure && credentials && !is_loopback_host(&host) && !h.allow_insecure {
         return Err((
@@ -154,6 +157,52 @@ fn check_http(h: &HttpConfig) -> Result<(), FieldError> {
         ));
     }
     Ok(())
+}
+
+/// The server's URL names the resource a grant is for and is sent to the authorization server, so it holds no secret.
+fn check_oauth(h: &HttpConfig, oauth: &OauthConfig, private: bool) -> Result<(), FieldError> {
+    let fail = |field: &str, msg: &str| Err((field.to_string(), msg.to_string()));
+    no_reference("http.url", &h.url)?;
+    let Ok(url) = reqwest::Url::parse(&h.url) else {
+        return fail("http.url", "is not a valid URL");
+    };
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return fail("http.url", "must have no user name, password or fragment with http.oauth");
+    }
+    if !private {
+        return fail(
+            "http.url",
+            "http.oauth needs https://, or http:// to a loopback host; http.allow_insecure does not change that",
+        );
+    }
+    if let Some(name) = h.headers.keys().find(|n| n.eq_ignore_ascii_case("authorization")) {
+        return fail(&format!("http.headers.{name}"), "http.oauth sends this header itself; remove one of the two");
+    }
+    if let Some(id) = &oauth.client_id {
+        no_reference("http.oauth.client_id", id)?;
+        if id.is_empty() || id.chars().any(char::is_control) {
+            return fail("http.oauth.client_id", "must not be empty or hold control characters");
+        }
+    }
+    if let Some(secret) = &oauth.client_secret {
+        if sole_reference(secret).is_none() {
+            return fail("http.oauth.client_secret", "must be one reference (${env:NAME} or ${file:path})");
+        }
+        if oauth.client_id.is_none() {
+            return fail("http.oauth.client_secret", "needs http.oauth.client_id");
+        }
+    }
+    if let Some(i) = oauth.scopes.iter().position(|s| !is_scope(s)) {
+        return fail(&format!("http.oauth.scopes[{i}]"), "must be one scope, with no spaces, quotes or backslashes");
+    }
+    if oauth.callback_port == Some(0) {
+        return fail("http.oauth.callback_port", "must be between 1 and 65535; leave it out for a free port");
+    }
+    Ok(())
+}
+
+pub(super) fn is_scope(raw: &str) -> bool {
+    !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
 }
 
 fn check_values(section: &str, values: &BTreeMap<String, String>, headers: bool) -> Result<(), FieldError> {
@@ -313,7 +362,7 @@ fn open_regular_file(path: &Path, max_bytes: Option<u64>) -> std::io::Result<std
     Ok(file)
 }
 
-fn read_regular_secret_file(path: &Path, max_bytes: Option<u64>) -> std::io::Result<String> {
+pub(super) fn read_regular_secret_file(path: &Path, max_bytes: Option<u64>) -> std::io::Result<String> {
     use std::io::Read;
     let file = open_regular_file(path, max_bytes)?;
     let mut text = String::new();
@@ -577,6 +626,9 @@ pub fn configured_secrets(cfg: &UpstreamConfig) -> Vec<Secret> {
         (Transport::Stdio, Some(s), _) => collect_map(&s.env),
         (Transport::Http, _, Some(h)) => {
             collect_map(&h.headers);
+            if let Some(raw) = h.oauth.as_ref().and_then(|o| o.client_secret.as_ref()) {
+                let _ = collect_refs(raw, &mut secrets, false);
+            }
             match collect_refs(&h.url, &mut secrets, false) {
                 Some(url) => {
                     if let Ok(parsed) = reqwest::Url::parse(&url) {
@@ -641,7 +693,7 @@ pub fn resolve(cfg: &UpstreamConfig) -> Result<ResolvedUpstream, UpstreamError> 
             for s in url_credentials(&parsed) {
                 push_secret(&mut secrets, s);
             }
-            ResolvedTransport::Http { url: Secret::new(url.value), headers }
+            ResolvedTransport::Http { url: Secret::new(url.value), headers, access: None }
         }
         (t, _, _) => {
             let section = if t == Transport::Stdio { "stdio" } else { "http" };

@@ -77,6 +77,9 @@ token from that state directory, or signs in again on its own. See
   `backoff` means it failed to connect; `lastError` says why and `retryAt` says
   when it tries again. `needs_auth` means the server wants a login: run the
   command its `lastError` names, and the next call after `retryAt` reconnects.
+  With no `retryAt`, the upstream uses a
+  [browser sign-in](upstreams.md#browser-sign-in) and reconnects as soon as
+  `inspan upstream login <name>` finishes.
   `disabled` means `enabled: false` in the config. A tool
   that `allow` leaves out, or `deny` names, has no catalog entry at all.
 - **The client's tool list.** Claude Code and Antigravity load MCP servers at

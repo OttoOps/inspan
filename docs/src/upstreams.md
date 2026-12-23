@@ -48,6 +48,11 @@ connections the service started with.
 | `http.url` | required | `http://` or `https://`; references allowed in the userinfo, path and query; the host takes none |
 | `http.allow_insecure` | `false` | `true` allows credentials (any reference in the URL or headers) over `http://` to a non-loopback host |
 | `http.headers` | `{}` | values may hold references |
+| `http.oauth` | none | an object, `{}` included, turns on [browser sign-in](#browser-sign-in); needs `https://`, or `http://` to a loopback host, whatever `http.allow_insecure` says, and an `http.url` with no references, user name, password or fragment. No `Authorization` header beside it |
+| `http.oauth.client_id` | none | the id of a client you registered with the provider; without it, Inspan registers one at each sign-in |
+| `http.oauth.client_secret` | none | that client's secret, as one `${env:..}` or `${file:..}` reference; needs `client_id` |
+| `http.oauth.scopes` | `[]` | the scopes to ask for, one per entry; when empty, the ones the server asks for |
+| `http.oauth.callback_port` | a free port | the port on `127.0.0.1` that receives the browser's answer |
 | `enabled` | `true` | `false`: no global, no catalog entries, never connects |
 | `timeout_ms` | `60000` | per request, 100 to 600000 |
 | `allow`, `deny` | `["*"]`, `[]` | tool-name globs (`*`, `?`); deny wins. A denied tool is absent from the catalog and its calls throw |
@@ -150,6 +155,67 @@ before redaction runs: a tool error at 1,000 characters, and each `serverInfo`
 field that `/healthz` reports at 100 characters. A secret that straddles either
 cut keeps its leading part and no longer matches.
 
+## Browser sign-in
+
+Some hosted MCP servers take no fixed token and want you to sign in with a
+browser. Add an empty `http.oauth` section, restart the service and sign in
+once:
+
+```json
+{
+  "name": "linear",
+  "transport": "http",
+  "http": { "url": "https://mcp.linear.app/mcp", "oauth": {} }
+}
+```
+
+```sh
+inspan upstream login linear
+```
+
+The command asks the running service to start the sign-in, opens your browser
+and prints the same URL in case it doesn't open. You have 5 minutes to approve
+it. The command then prints how many tools the upstream has, and they work in
+`execute` right away. `--no-browser` prints the URL without opening it, and
+`--port` names a service on another port. The browser has to run on the same
+machine as the service, because the provider sends its answer to `127.0.0.1`.
+
+Ctrl-C cancels the sign-in and closes its port. A sign-in that you cancel or
+decline, or that fails, leaves the upstream in `needs_auth`, with the reason and
+the login command in `lastError`. If the upstream already had a working
+sign-in, it keeps using that one.
+
+`inspan upstream logout linear` deletes that upstream's saved sign-in and drops
+its connection. Other upstreams keep theirs. Inspan doesn't tell the provider,
+so if a token may have leaked, revoke Inspan's access in the provider's settings
+too. The command also deletes the saved sign-in of an upstream you have already
+removed from the config.
+
+A saved sign-in survives a restart. Inspan can't renew one yet, so when the
+provider's access token expires, the upstream goes to `needs_auth` and you sign
+in again. The same happens when the server answers 401, or answers 403 while
+Inspan connects. A 403 to one tool call fails only that call, because the
+sign-in doesn't cover that tool. To ask for more access, set
+`http.oauth.scopes`, restart the service and sign in again.
+
+While an upstream waits for a sign-in, calls to it fail at once with the login
+command and send nothing. `search` shows the command too. Before the first
+sign-in, the catalog has none of the upstream's tools. Inspan doesn't retry in
+the background, and code in `execute` or `search` can't start a sign-in or open
+a browser.
+
+The server has to follow the
+[MCP authorization spec](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization).
+It publishes protected-resource metadata (RFC 9728) that covers `http.url` and
+names an authorization server. That server publishes its own metadata (RFC 8414
+or OpenID Connect discovery) and supports PKCE with `S256`. If it doesn't
+register clients itself, register one with the provider. Pick a free port for
+`http.oauth.callback_port`, give the provider the redirect URI
+`http://127.0.0.1:<port>/callback` and set `http.oauth.client_id`. Set
+`http.oauth.client_secret` too if the provider issued a secret.
+
+[Security](#security) covers where Inspan keeps the sign-in and what it checks.
+
 ## Lifecycle
 
 Nothing connects at start-up beyond a background warm-up; each
@@ -168,7 +234,10 @@ alone, and calls into it fail at once with that message. The catalog keeps
 its last tool list and adds an entry of kind `status` that carries the message,
 so `search` shows it even for a server that never listed a tool. The first call at
 least 60 s after the last attempt starts it again, so logging in is enough to
-bring it back. Its last tool list stays in the catalog. A
+bring it back. Its last tool list stays in the catalog. An upstream with
+`http.oauth` goes to `needs_auth` when it has no usable
+[sign-in](#browser-sign-in), and only a new sign-in brings it back: no later
+call contacts the server. A
 failed call is never retried, with one exception: when an HTTP upstream answers
 404 to an established session, the client starts a new session and sends the
 call once more, so a server that acted before answering 404 acts twice. A stdio server that exits between calls is
@@ -215,6 +284,27 @@ logs an upstream's stderr at `debug` only, redacted.
   leave out the URL, but an HTTP error status adds up to 300 characters of the
   response body, redacted of tracked values only, so an upstream that echoes
   its URL can put an untracked literal from it into the error.
+- Inspan saves a [browser sign-in](#browser-sign-in) in
+  `upstream-oauth/grant-<name>.json` in the
+  [state directory](config.md#state), readable by its owner only, and never in
+  the config. The file holds the access token, any refresh token, and a client
+  secret if the provider issued one at registration. A secret you configured
+  stays in its reference. The service sends the access token only to the exact
+  `http.url` it was issued for, so a changed URL needs a new sign-in. It redacts
+  every token, authorization code, `state` value, PKCE verifier and client secret
+  of a sign-in like any other tracked value. From a provider's error it shows
+  only `error` and `error_description`, cut to 300 characters after redaction.
+- Only the `inspan` command can start a sign-in or a logout. The service refuses
+  the request when it carries a header that browsers add (`Origin` or any
+  `Sec-Fetch-*`) or lacks Inspan's own header. The provider's answer goes to a
+  listener on `127.0.0.1` that closes when the sign-in ends. The listener ignores
+  any request without that sign-in's random `state`, so a web page can't finish
+  or cancel it. Any program running as you can still ask for a sign-in, but it
+  needs your approval in the browser.
+- A sign-in follows no redirect and reads at most 64 KiB per answer. It stops
+  when the metadata or the browser's answer names a resource or issuer other than
+  the expected one, or when an endpoint doesn't use `https://`. Only an upstream
+  on loopback may name `http://` or loopback endpoints.
 - One message from an upstream (a stdio line, an HTTP body or SSE event) is
   capped at 16 MiB; a larger one fails the connection.
 - The host enforces `allow`/`deny`. A denied tool has no catalog entry and

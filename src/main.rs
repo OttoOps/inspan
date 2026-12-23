@@ -226,6 +226,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: BoardCmd,
     },
+    /// Sign in to an upstream MCP server that uses OAuth, or sign out of it
+    Upstream {
+        #[command(subcommand)]
+        cmd: UpstreamCmd,
+    },
     /// Mint GitHub App installation tokens for agents (githubApp in the config)
     GithubApp {
         #[command(subcommand)]
@@ -250,6 +255,27 @@ enum Cmd {
         remove: bool,
         #[arg(long)]
         bin: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum UpstreamCmd {
+    /// Sign in to an upstream with http.oauth in your browser; the running service keeps the sign-in
+    Login {
+        /// The upstream's name in the config
+        name: String,
+        /// Print the sign-in URL and leave opening it to you
+        #[arg(long)]
+        no_browser: bool,
+        #[command(flatten)]
+        port: PortArgs,
+    },
+    /// Delete one upstream's saved sign-in and disconnect it; other upstreams stay signed in
+    Logout {
+        /// The upstream's name in the config
+        name: String,
+        #[command(flatten)]
+        port: PortArgs,
     },
 }
 
@@ -683,6 +709,90 @@ fn run_board(cmd: BoardCmd) -> Result<ExitCode> {
             }
         }
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+async fn upstream_request(port: u16, what: &str, name: &str) -> Result<reqwest::Response> {
+    let answer = reqwest::Client::builder()
+        .no_proxy()
+        .build()?
+        .post(format!("http://127.0.0.1:{port}/upstream/{what}"))
+        .header(server::CLI_HEADER, "1")
+        .json(&json!({"name": name}))
+        .send()
+        .await
+        .with_context(|| not_serving(port))?;
+    let status = answer.status();
+    if status.is_success() {
+        return Ok(answer);
+    }
+    if status == reqwest::StatusCode::NOT_FOUND {
+        bail!(
+            "the service on 127.0.0.1:{port} is older than this inspan; restart it with `{}`",
+            platform::SERVICE.restart
+        );
+    }
+    let reply: Value = answer.json().await.unwrap_or_default();
+    match reply["error"].as_str() {
+        Some(why) => bail!("{why}"),
+        None => bail!("unexpected answer from 127.0.0.1:{port}, HTTP {status}"),
+    }
+}
+
+async fn run_upstream(cmd: UpstreamCmd) -> Result<ExitCode> {
+    match cmd {
+        UpstreamCmd::Login { name, no_browser, port } => {
+            let mut answer = upstream_request(port.port, "login", &name).await?;
+            let mut buffer: Vec<u8> = Vec::new();
+            while let Some(chunk) = answer.chunk().await.context("the service closed the connection")? {
+                buffer.extend_from_slice(&chunk);
+                while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = buffer.drain(..=end).collect();
+                    let event: Value = serde_json::from_slice(&line).context("unexpected answer from the service")?;
+                    if event["event"] == "authorize" {
+                        prompt_sign_in(&name, &event, no_browser)?;
+                    } else if event["event"] == "result" {
+                        return sign_in_result(&name, &event);
+                    }
+                }
+            }
+            bail!("the service ended the sign-in without a result; check `inspan status`");
+        }
+        UpstreamCmd::Logout { name, port } => {
+            let reply: Value = upstream_request(port.port, "logout", &name).await?.json().await?;
+            if reply["signedOut"] == true {
+                println!("Signed out of {name}.");
+            } else {
+                println!("{name} was not signed in.");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn prompt_sign_in(name: &str, event: &Value, no_browser: bool) -> Result<()> {
+    let url =
+        reqwest::Url::parse(event["url"].as_str().unwrap_or_default()).context("the service sent no sign-in URL")?;
+    if !no_browser && inspan::desktop::open_in_browser(&url) {
+        println!("Opening your browser to sign in to {name}. If it does not open, go to:");
+    } else {
+        println!("To sign in to {name}, open this URL in a browser on this machine:");
+    }
+    println!("\n{url}\n");
+    let minutes = event["expiresInSeconds"].as_u64().unwrap_or_default() / 60;
+    println!("Waiting up to {minutes} minutes. Press Ctrl-C to cancel.");
+    Ok(())
+}
+
+fn sign_in_result(name: &str, event: &Value) -> Result<ExitCode> {
+    let error = event["error"].as_str();
+    if event["ok"] != true {
+        bail!("not signed in to {name}: {}", error.unwrap_or("the service gave no reason"));
+    }
+    if let Some(why) = error {
+        bail!("signed in to {name}, but it is not ready: {why}");
+    }
+    println!("Signed in to {name}: {} tools.", event["tools"]);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1780,6 +1890,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Setup { cmd } => return run_setup(cmd).await,
         Cmd::Config { cmd } => return run_config(cmd).await,
         Cmd::Board { cmd } => return run_board(cmd),
+        Cmd::Upstream { cmd } => return run_upstream(cmd).await,
         Cmd::GithubApp { cmd } => return run_github_app(cmd).await,
         Cmd::Slots { repo, json, profile, files, no_t3, port, thread } => {
             return run_slots(repo, json, no_t3, port.port, thread, ProfilePick { profile, files }).await;

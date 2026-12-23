@@ -26,6 +26,8 @@ use crate::wf_slots::Reported;
 use crate::{mcp, web};
 
 pub const THREAD_HEADER: &str = "x-t3-thread";
+/// Only the inspan CLI sends this header. A web page can't add it to a request without a preflight, which fails here.
+pub const CLI_HEADER: &str = "x-inspan-cli";
 
 pub const PROXY_HEADERS: &[&str] = &[
     "tailscale-user-login",
@@ -325,7 +327,80 @@ async fn post_update_ready(State(app): State<Arc<App>>, body: Bytes) -> Response
     }
 }
 
+/// Refuses anything a browser sent, whatever page it came from, a local one included.
+async fn check_cli(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let headers = req.headers();
+    let from_browser =
+        headers.contains_key(header::ORIGIN) || headers.keys().any(|name| name.as_str().starts_with("sec-fetch-"));
+    if from_browser || !matches!(single_header(headers, CLI_HEADER), SingleHeader::Present("1")) {
+        return json_response(StatusCode::FORBIDDEN, json!({"error": "only the inspan command line may ask for this"}));
+    }
+    next.run(req).await
+}
+
+#[derive(serde::Deserialize)]
+struct UpstreamRequest {
+    name: String,
+}
+
+struct StopOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Answers with JSON lines: `authorize` with the URL to open, then `result`. Closing the connection cancels the sign-in.
+async fn post_upstream_login(State(app): State<Arc<App>>, body: Bytes) -> Response {
+    let Ok(UpstreamRequest { name }) = serde_json::from_slice(&body) else {
+        return json_response(StatusCode::BAD_REQUEST, json!({"error": "expected {\"name\": \"<upstream>\"}"}));
+    };
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let task = tokio::spawn(async move {
+        let mut stop = app.stopping.subscribe();
+        let prompts = tx.clone();
+        let announce = move |p: crate::upstream::oauth::Prompt| {
+            let _ = prompts.send(json!({
+                "event": "authorize", "url": p.url, "redirectUri": p.redirect_uri,
+                "expiresInSeconds": p.expires_in.as_secs(),
+            }));
+        };
+        let result = tokio::select! {
+            r = app.upstreams.login(&name, announce) => r,
+            _ = stop.wait_for(|stopping| *stopping) => Err("the service is stopping; try again once it is back".into()),
+        };
+        let _ = tx.send(match result {
+            Ok(done) => json!({
+                "event": "result", "ok": true, "state": done.state, "tools": done.tools,
+                "error": done.error.map(|e| app.redact(e)),
+            }),
+            Err(why) => json!({"event": "result", "ok": false, "error": app.redact(why)}),
+        });
+    });
+    let lines = futures_util::stream::unfold((rx, StopOnDrop(task)), |(mut rx, task)| async move {
+        let line = format!("{}\n", rx.recv().await?);
+        Some((Ok::<_, std::convert::Infallible>(Bytes::from(line)), (rx, task)))
+    });
+    let headers = [(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")];
+    (StatusCode::OK, headers, Body::from_stream(lines)).into_response()
+}
+
+async fn post_upstream_logout(State(app): State<Arc<App>>, body: Bytes) -> Response {
+    let Ok(UpstreamRequest { name }) = serde_json::from_slice(&body) else {
+        return json_response(StatusCode::BAD_REQUEST, json!({"error": "expected {\"name\": \"<upstream>\"}"}));
+    };
+    match app.upstreams.logout(&name).await {
+        Ok(had) => json_response(StatusCode::OK, json!({"signedOut": had})),
+        Err(why) => json_response(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": app.redact(why)})),
+    }
+}
+
 pub fn router(app: Arc<App>, port: u16) -> Router {
+    let cli = Router::new()
+        .route("/upstream/login", post(post_upstream_login))
+        .route("/upstream/logout", post(post_upstream_logout))
+        .route_layer(axum::middleware::from_fn(check_cli));
     let loopback = Router::new()
         .route("/mcp", post(post_mcp).get(not_allowed).delete(not_allowed))
         .route("/healthz", get(healthz))
@@ -334,6 +409,7 @@ pub fn router(app: Arc<App>, port: u16) -> Router {
         .route("/update/pair", post(post_pair_ready))
         .route("/capabilities", get(get_capabilities))
         .route("/slots", post(post_slots))
+        .merge(cli)
         .route_layer(axum::middleware::from_fn(check_loopback))
         .with_state(app.clone());
     loopback.merge(web::routes(app, port))
