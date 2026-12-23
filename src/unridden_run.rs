@@ -11,7 +11,7 @@ use tokio::sync::watch;
 
 use crate::decide::{DecideError, Decision, DecisionProvider, FixedRubric, Query, Verdict};
 use crate::typesafe::Question;
-use crate::unridden::{Installed, Manager};
+use crate::unridden::{Installed, LEGACY_WORKER, Manager, NATIVE_WORKER};
 use crate::unridden_pins::{Flavor, HardwareCapabilities, HardwareRequirement};
 use crate::usage::{ApiCall, DecisionKey};
 use crate::wf::Wf;
@@ -74,7 +74,7 @@ impl UnriddenServer {
     }
 }
 
-/// How inspan starts the Unridden worker. Every field applies at the worker's next start.
+/// How inspan starts the Sidepull worker. Every field applies at the worker's next start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnriddenRunConfig {
@@ -476,7 +476,7 @@ pub(crate) fn memory_limit() -> Option<u64> {
 }
 
 /// Refuses a start whose host-memory files can't fit under inspan's memory limit with room to run. A CPU start
-/// holds every file and the context, counted at 256 KiB a token, a little over Unridden's figure of about 0.21 MiB
+/// holds every file and the context, counted at 256 KiB a token, a little over Sidepull's figure of about 0.21 MiB
 /// for the 26B model. A GPU start holds only the shards, which the worker keeps in host memory.
 fn memory_refusal(limit: Option<u64>, spec: &LaunchSpec, device: &Device, context_tokens: u32) -> Option<String> {
     let limit = limit?;
@@ -508,6 +508,32 @@ pub(crate) fn worker_memory_refusal(limit: u64, held: u64, cpu: bool, context_to
     })
 }
 
+struct WorkerFiles {
+    executable: PathBuf,
+    manifest: PathBuf,
+    _alias: Option<(tempfile::TempDir, tempfile::NamedTempFile)>,
+}
+
+impl WorkerFiles {
+    fn for_launch(runtime: &Path, mut build: Value) -> anyhow::Result<Self> {
+        let root = runtime.join("worker");
+        if build["executable"] == NATIVE_WORKER {
+            return Ok(Self { executable: root.join(NATIVE_WORKER), manifest: root.join("build.json"), _alias: None });
+        }
+        let mut temp = tempfile::Builder::new();
+        #[cfg(unix)]
+        temp.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let dir = temp.prefix(".sidepull-").tempdir_in(&root)?;
+        let executable = dir.path().join("sidepull-worker");
+        std::fs::hard_link(root.join(LEGACY_WORKER), &executable)?;
+        anyhow::ensure!(std::fs::symlink_metadata(&executable)?.is_file(), "expected a regular Sidepull worker");
+        build["executable"] = json!(executable.strip_prefix(&root)?);
+        let mut manifest = tempfile::NamedTempFile::new_in(&root)?;
+        serde_json::to_writer(&mut manifest, &build)?;
+        Ok(Self { executable, manifest: manifest.path().into(), _alias: Some((dir, manifest)) })
+    }
+}
+
 pub(crate) enum LaunchCommand<'a> {
     Linked { exe: &'a Path, prepared: bool },
     Python,
@@ -515,25 +541,25 @@ pub(crate) enum LaunchCommand<'a> {
 
 /// The worker's command line and environment. The environment is cleared, so the worker never sees the TypeSafe
 /// key or any other secret inspan holds.
-pub(crate) fn command_line(
+fn command_line(
     spec: &LaunchSpec,
+    files: &WorkerFiles,
     device: &Device,
     cfg: &UnriddenRunConfig,
     socket: &Path,
     command: LaunchCommand<'_>,
 ) -> (Vec<String>, Vec<(String, String)>) {
     let path = |p: &Path| p.to_string_lossy().into_owned();
-    let worker = spec.runtime.join("worker");
     let mut argv = cfg.launcher.clone();
     match command {
-        LaunchCommand::Linked { exe, .. } => argv.extend([path(exe), "unridden-worker".into()]),
+        LaunchCommand::Linked { exe, .. } => argv.extend([path(exe), "sidepull-worker".into()]),
         LaunchCommand::Python => {
             argv.extend([path(&spec.python()), "-m".into(), "unridden.api.cli".into(), "serve".into()]);
         }
     }
     argv.extend(["--uds".into(), path(socket)]);
-    argv.extend(["--worker".into(), path(&worker.join("build").join("unridden-worker"))]);
-    argv.extend(["--manifest".into(), path(&worker.join("build.json"))]);
+    argv.extend(["--worker".into(), path(&files.executable)]);
+    argv.extend(["--manifest".into(), path(&files.manifest)]);
     argv.extend(["--model-path".into(), path(&spec.model_path)]);
     argv.extend(["--model-sha256".into(), spec.installed.weights.clone()]);
     for shard in &spec.shard_paths {
@@ -607,6 +633,7 @@ struct Process {
     exit: watch::Sender<Option<String>>,
     lease: Mutex<Option<std::fs::File>>,
     dir: Arc<LaunchDir>,
+    _files: WorkerFiles,
     timeout_secs: u64,
 }
 
@@ -634,7 +661,7 @@ struct State {
     current: Option<Arc<Process>>,
 }
 
-/// The one Unridden worker inspan started. Inspan stops only this process and the process group it was started
+/// The one Sidepull worker inspan started. Inspan stops only this process and the process group it was started
 /// in, and never looks for any other process by name or port.
 #[derive(Default)]
 pub struct Runtime {
@@ -1041,9 +1068,10 @@ impl Manager {
             Ok(probe) => probe,
             Err(why) => return Spawned::Refused(why),
         };
-        if let Err(why) = self.verify_worker(server, &spec.runtime, &spec.worker).await {
-            return Spawned::Refused(format!("{why:#}"));
-        }
+        let build = match self.verify_worker(server, &spec.runtime, &spec.worker).await {
+            Ok(build) => build,
+            Err(why) => return Spawned::Refused(format!("{why:#}")),
+        };
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
         let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
         let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs(server)) {
@@ -1077,6 +1105,10 @@ impl Manager {
         if self.launch_spec_for(server).as_ref() != Some(spec) {
             return Spawned::Changed;
         }
+        let files = match WorkerFiles::for_launch(&spec.runtime, build) {
+            Ok(files) => files,
+            Err(why) => return Spawned::Refused(format!("could not prepare the Sidepull worker: {why:#}")),
+        };
         let launch_id = self.runtime().launches.fetch_add(1, Ordering::Relaxed) + 1;
         self.runtime().forget_last_dir();
         let dir = match launch_dir(self.root(), launch_id) {
@@ -1089,7 +1121,7 @@ impl Manager {
             Some(exe) => LaunchCommand::Linked { exe, prepared: prepared.is_some() },
             None => LaunchCommand::Python,
         };
-        let (argv, env) = command_line(spec, &device, cfg, &socket, command);
+        let (argv, env) = command_line(spec, &files, &device, cfg, &socket, command);
         let cwd = match server {
             UnriddenServer::Linked => spec.runtime.join("worker"),
             UnriddenServer::Python => spec.runtime.join("source"),
@@ -1134,6 +1166,7 @@ impl Manager {
             exit: watch::channel(None).0,
             lease: Mutex::new(Some(lease)),
             dir,
+            _files: files,
             timeout_secs: cfg.timeout_secs,
         });
         tokio::spawn(supervise(self.clone(), process.clone(), child, log));
@@ -2066,7 +2099,7 @@ fn far_prefix(root: &Path) -> String {
     format!("{FAR}{}-", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// The folders a launch folder goes in when the Unridden folder can't hold the socket, because its path is too long
+/// The folders a launch folder goes in when the Local install folder can't hold the socket, because its path is too long
 /// or an ACL there grants other users access: the temporary folder, then `/tmp`. On macOS the temporary folder sits
 /// deep under `/private/var/folders`, often too deep for the 104 bytes macOS allows a socket path, while `/tmp` is
 /// short.
@@ -2726,7 +2759,7 @@ fn dechunk(mut rest: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 impl Wf {
-    /// Answers a board decision on the managed Unridden worker. It holds no TypeSafe config, so nothing it does
+    /// Answers a board decision on the managed Sidepull worker. It holds no TypeSafe config, so nothing it does
     /// can reach the hosted service, and it records usage with the weights digest and rubric it answered with.
     pub(crate) async fn unridden_decide(
         &self,
@@ -2944,6 +2977,40 @@ mod tests {
     }
 
     #[test]
+    fn legacy_launch_aliases_are_private_and_scoped_to_one_worker() {
+        let runtime = tempfile::tempdir().unwrap();
+        let root = runtime.path().join("worker");
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        std::fs::write(root.join(LEGACY_WORKER), b"pinned").unwrap();
+        let build = json!({"schema_version": 2, "executable": LEGACY_WORKER, "runtime_dir": "runtime"});
+        let (path, manifest) = {
+            let files = WorkerFiles::for_launch(runtime.path(), build.clone()).unwrap();
+            let mut actual: Value = serde_json::from_slice(&std::fs::read(&files.manifest).unwrap()).unwrap();
+            assert_eq!(root.join(actual["executable"].as_str().unwrap()), files.executable);
+            actual["executable"] = json!(LEGACY_WORKER);
+            assert_eq!(actual, build);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o077;
+                assert_eq!(mode(&files.manifest), 0);
+                assert_eq!(mode(files.executable.parent().unwrap()), 0);
+            }
+            (files.executable.clone(), files.manifest.clone())
+        };
+        assert!(!path.exists() && !manifest.exists());
+        assert_eq!(std::fs::read(root.join(LEGACY_WORKER)).unwrap(), b"pinned");
+    }
+
+    fn launch_files() -> WorkerFiles {
+        WorkerFiles {
+            executable: "/srv/u/runtime/r1/worker/build/sidepull-worker".into(),
+            manifest: "/srv/u/runtime/r1/worker/build.json".into(),
+            _alias: None,
+        }
+    }
+
+    #[test]
     fn the_command_line_pins_the_weights_and_clears_the_environment() {
         let spec = spec(PathBuf::from("/srv/u/models/ab-small.gguf"), Vec::new());
         let cfg = UnriddenRunConfig {
@@ -2952,14 +3019,15 @@ mod tests {
             ..UnriddenRunConfig::default()
         };
         let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) };
-        let (argv, env) = command_line(&spec, &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"), LaunchCommand::Python);
+        let (argv, env) =
+            command_line(&spec, &launch_files(), &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"), LaunchCommand::Python);
         assert_eq!(&argv[..4], ["lane", "--", "/srv/u/runtime/r1/venv/bin/python", "-m"]);
         let at = |flag: &str| argv.iter().position(|a| a == flag).map(|i| argv[i + 1].as_str());
         assert_eq!(at("--model-sha256"), Some("ab".repeat(32).as_str()));
         assert_eq!(at("--uds"), Some("/srv/u/run/x/api.sock"));
         assert_eq!(at("--context"), Some("4096"));
         assert_eq!(at("--threads"), Some("2"));
-        assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/unridden-worker"));
+        assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/sidepull-worker"));
         assert_eq!(at("--log-level"), Some("warning"));
         assert!(!argv.contains(&"--prepared-activity".to_string()));
         assert!(argv.contains(&"--gpu".to_string()));
@@ -2971,13 +3039,25 @@ mod tests {
         assert_eq!(get("PYTHONNOUSERSITE"), Some("1"));
         assert_eq!(get("PYTHONDONTWRITEBYTECODE"), Some("1"));
         assert!(env.iter().all(|(k, _)| !k.contains("TYPESAFE") && !k.contains("INSPAN")));
-        let (cpu_argv, cpu_env) =
-            command_line(&spec, &Device::Cpu, &UnriddenRunConfig::default(), Path::new("/s"), LaunchCommand::Python);
+        let (cpu_argv, cpu_env) = command_line(
+            &spec,
+            &launch_files(),
+            &Device::Cpu,
+            &UnriddenRunConfig::default(),
+            Path::new("/s"),
+            LaunchCommand::Python,
+        );
         assert!(!cpu_argv.contains(&"--gpu".to_string()));
         assert_eq!(cpu_env.iter().find(|(k, _)| k == "CUDA_VISIBLE_DEVICES").unwrap().1, "");
         let metal = LaunchSpec { installed: Installed { flavor: Flavor::Metal, ..spec.installed.clone() }, ..spec };
-        let (metal_argv, metal_env) =
-            command_line(&metal, &Device::Metal, &UnriddenRunConfig::default(), Path::new("/s"), LaunchCommand::Python);
+        let (metal_argv, metal_env) = command_line(
+            &metal,
+            &launch_files(),
+            &Device::Metal,
+            &UnriddenRunConfig::default(),
+            Path::new("/s"),
+            LaunchCommand::Python,
+        );
         assert!(metal_argv.contains(&"--gpu".to_string()), "the Metal bundle runs on the CPU without --gpu");
         assert!(metal_env.iter().all(|(k, _)| !k.starts_with("CUDA_")));
         assert!(!metal_argv.iter().any(|a| a == "--shard"), "a single-file model passes no shard");
@@ -2998,15 +3078,16 @@ mod tests {
         for prepared in [false, true] {
             let (argv, env) = command_line(
                 &spec,
+                &launch_files(),
                 &gpu,
                 &cfg,
                 Path::new("/srv/u/run/x/api.sock"),
                 LaunchCommand::Linked { exe, prepared },
             );
-            assert_eq!(&argv[..4], ["lane", "--", "/usr/local/bin/inspan", "unridden-worker"]);
+            assert_eq!(&argv[..4], ["lane", "--", "/usr/local/bin/inspan", "sidepull-worker"]);
             let at = |flag: &str| argv.iter().position(|a| a == flag).map(|i| argv[i + 1].as_str());
             assert_eq!(at("--uds"), Some("/srv/u/run/x/api.sock"));
-            assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/unridden-worker"));
+            assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/sidepull-worker"));
             assert_eq!(at("--manifest"), Some("/srv/u/runtime/r1/worker/build.json"));
             assert_eq!(at("--model-path"), Some("/srv/u/models/ab-small.gguf"));
             assert_eq!(at("--model-sha256"), Some("ab".repeat(32).as_str()));
@@ -3024,6 +3105,7 @@ mod tests {
         }
         let (cpu_argv, cpu_env) = command_line(
             &spec,
+            &launch_files(),
             &Device::Cpu,
             &UnriddenRunConfig::default(),
             Path::new("/s"),
@@ -3085,8 +3167,14 @@ mod tests {
         for device in
             [Device::Cpu, Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) }, Device::Metal]
         {
-            let (argv, _) =
-                command_line(&spec, &device, &UnriddenRunConfig::default(), Path::new("/s"), LaunchCommand::Python);
+            let (argv, _) = command_line(
+                &spec,
+                &launch_files(),
+                &device,
+                &UnriddenRunConfig::default(),
+                Path::new("/s"),
+                LaunchCommand::Python,
+            );
             let shards: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--shard").map(|w| w[1].as_str()).collect();
             assert_eq!(shards, ["/srv/u/models/cd-engram.gguf_file", "/srv/u/models/ef-x.gguf"], "{device:?}");
             let at = |flag: &str| argv.iter().position(|a| a == flag);

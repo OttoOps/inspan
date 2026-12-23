@@ -211,15 +211,22 @@ pub(crate) const DUO_API: &str = "local-duo-unridden-v1";
 pub(crate) const RUST_ONLY: &str = "0.10.3";
 
 fn build_json(release: &str) -> String {
-    json!({ "release": release, "executable_sha256": sha(b"elf") }).to_string()
+    json!({
+        "schema_version": 2,
+        "executable": "build/unridden-worker",
+        "release": release,
+        "executable_sha256": sha(b"elf"),
+    })
+    .to_string()
 }
 
 fn worker_bundle(build: &str, exe: Option<&[u8]>) -> Vec<u8> {
+    let manifest: Value = serde_json::from_str(build).unwrap();
     let mut files: Vec<(&str, &[u8], bool)> =
         vec![("build.json", build.as_bytes(), false), ("runtime/libggml.so", b"so", false)];
     let mut top = vec!["build.json", "runtime"];
     if let Some(exe) = exe {
-        files.push(("build/unridden-worker", exe, true));
+        files.push((manifest["executable"].as_str().unwrap(), exe, true));
         top.push("build");
     }
     tarball(&files, &top)
@@ -725,7 +732,7 @@ async fn a_failed_runtime_upgrade_keeps_the_runtime_that_worked() {
     assert!(status.runtime.is_some() && status.builds_runtime, "a new worker flavor rebuilds the runtime: {status:?}");
     let job = f.install("small").await;
     assert_eq!(job.stage, JobStage::Failed);
-    assert!(job.error.as_deref().unwrap().contains("no unridden-worker executable"), "{job:?}");
+    assert!(job.error.as_deref().unwrap().contains("no executable Sidepull worker"), "{job:?}");
     assert_eq!(f.runtimes(), working, "the failed runtime folder is removed and the old one kept");
     assert_eq!(f.h.app.wf.unridden_installed().unwrap().flavor, Flavor::Cpu);
 }
@@ -2743,7 +2750,7 @@ async fn a_worker_bundle_without_an_executable_worker_installs_nothing() {
     let job = f.install("small").await;
     let why = job.error.unwrap_or_default();
     assert_eq!(job.stage, JobStage::Failed, "{why}");
-    assert!(why.contains("has no unridden-worker executable"), "{why}");
+    assert!(why.contains("has no executable Sidepull worker"), "{why}");
     assert!(f.runtimes().is_empty());
     assert!(f.h.app.wf.unridden_installed().is_none());
 }

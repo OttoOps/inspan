@@ -1072,7 +1072,8 @@ impl Manager {
             UnriddenServer::Linked => worker_runs(&dir),
             UnriddenServer::Python => {
                 rt.source.as_deref() == Some(self.manifest.python.source.sha256.as_str())
-                    && WORKER_FILES.iter().chain(&PYTHON_FILES).all(|f| dir.join(f).is_file())
+                    && worker_files(&dir, Path::is_file)
+                    && PYTHON_FILES.iter().all(|f| dir.join(f).is_file())
             }
         };
         (ready && self.pinned_for(&rt, server) && !dir.join(REJECTED).exists()).then_some(rt)
@@ -2093,14 +2094,13 @@ impl Manager {
                 }
                 let file = files.get(&worker.sha256).ok_or_else(|| anyhow!("{} was not downloaded", worker.id))?;
                 untar(job, file, &dir.join("worker"), 0).await?;
-                if !dir.join(WORKER_FILES[0]).is_file() {
+                if !dir.join(WORKER_MANIFEST).is_file() {
                     return Err(anyhow!("the worker bundle has no build.json, so nothing was installed").into());
                 }
                 if !worker_runs(dir) {
-                    return Err(anyhow!(
-                        "the worker bundle has no unridden-worker executable, so nothing was installed"
-                    )
-                    .into());
+                    return Err(
+                        anyhow!("the bundle has no executable Sidepull worker, so nothing was installed").into()
+                    );
                 }
                 Ok(())
             }
@@ -2113,15 +2113,19 @@ impl Manager {
                     let file = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
                     untar(job, file, &dir.join(into), strip).await?;
                 }
-                for (want, what) in RUNTIME_FILES.into_iter().zip([
-                    "the Sidepull source has no uv.lock",
-                    "the uv archive has no uv executable",
-                    "the worker bundle has no build.json",
-                    "the worker bundle has no unridden-worker executable",
-                ]) {
+                for (want, what) in [
+                    ("source/uv.lock", "the Sidepull source has no uv.lock"),
+                    ("uv/uv", "the uv archive has no uv executable"),
+                    (WORKER_MANIFEST, "the worker bundle has no build.json"),
+                ] {
                     if !dir.join(want).is_file() {
                         return Err(anyhow!("{what}, so nothing was installed").into());
                     }
+                }
+                if !worker_files(dir, Path::is_file) {
+                    return Err(
+                        anyhow!("the bundle has no executable Sidepull worker, so nothing was installed").into()
+                    );
                 }
                 job.update(|v| v.stage = JobStage::Installing);
                 let staging = self.root.join(STAGING).join(job.view().id);
@@ -2130,7 +2134,7 @@ impl Manager {
         }
     }
 
-    /// Installs Python and the runtime's dependencies with the pinned uv, from the hashes in Unridden's own
+    /// Installs Python and the runtime's dependencies with the pinned uv, from the hashes in Sidepull's own
     /// uv.lock, into the runtime folder. It builds nothing from source and reads no uv config.
     async fn provision(&self, job: &Job, dir: &Path, staging: &Path) -> Result<(), Stop> {
         let home = staging.join("home");
@@ -2665,13 +2669,19 @@ fn hexish(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-const WORKER_FILES: [&str; 2] = ["worker/build.json", "worker/build/unridden-worker"];
+const WORKER_MANIFEST: &str = "worker/build.json";
+pub(crate) const NATIVE_WORKER: &str = "build/sidepull-worker";
+pub(crate) const LEGACY_WORKER: &str = "build/unridden-worker";
+const PYTHON_FILES: [&str; 3] = ["source/uv.lock", "uv/uv", "venv/bin/python"];
+
+fn worker_files(dir: &Path, check: fn(&Path) -> bool) -> bool {
+    dir.join(WORKER_MANIFEST).is_file()
+        && [NATIVE_WORKER, LEGACY_WORKER].iter().any(|path| check(&dir.join("worker").join(path)))
+}
 
 fn worker_runs(dir: &Path) -> bool {
-    dir.join(WORKER_FILES[0]).is_file() && crate::platform::is_executable(&dir.join(WORKER_FILES[1]))
+    worker_files(dir, crate::platform::is_executable)
 }
-const PYTHON_FILES: [&str; 3] = ["source/uv.lock", "uv/uv", "venv/bin/python"];
-const RUNTIME_FILES: [&str; 4] = ["source/uv.lock", "uv/uv", "worker/build.json", "worker/build/unridden-worker"];
 
 fn job_id(name: &str) -> bool {
     name.len() == 24 && hexish(name)

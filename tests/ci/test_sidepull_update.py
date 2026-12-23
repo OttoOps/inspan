@@ -37,9 +37,9 @@ def published(version: str, **extra: object) -> dict[str, Any]:
     }
 
 
-def worker(path: Path, **fields: object) -> str:
+def worker(path: Path, binary: str = "sidepull-worker", **fields: object) -> str:
     data = {
-        "build/unridden-worker": b"worker",
+        f"build/{binary}": b"worker",
         "runtime/libworker": b"library",
     }
     metadata = {
@@ -50,7 +50,7 @@ def worker(path: Path, **fields: object) -> str:
         "execution_mode": "full",
         "generated_tokens": 0,
         "callbacks_enabled": False,
-        "executable": "build/unridden-worker",
+        "executable": f"build/{binary}",
         "executable_sha256": hashlib.sha256(b"worker").hexdigest(),
         "runtime_dir": "runtime",
         "runtime_sha256": {"libworker": hashlib.sha256(b"library").hexdigest()},
@@ -168,11 +168,44 @@ class SidepullReleases(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no verified build"):
                 artifacts.attest(Path("worker"), "c" * 64, "0.9.0", "a" * 40)
 
+    def test_worker_filenames_match_the_archive_and_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "worker.tar.gz"
+            for binary, other in [
+                ("unridden-worker", "sidepull-worker"),
+                ("sidepull-worker", "unridden-worker"),
+            ]:
+                manifest = worker(path, binary)
+                self.assertEqual(
+                    artifacts.worker(path, "linux-x64", "cpu", binary), manifest
+                )
+                with self.assertRaisesRegex(ValueError, "changed executable"):
+                    artifacts.worker(path, "linux-x64", "cpu", other)
+                worker(path, binary, executable=f"build/{other}")
+                with self.assertRaisesRegex(ValueError, "changed executable"):
+                    artifacts.worker(path, "linux-x64", "cpu", binary)
+
+    def test_an_incomplete_rename_cannot_fall_back_to_legacy_assets(self) -> None:
+        assets = {
+            f"unridden-worker-1.0.2-{os}-{flavor}.tar.gz": "a" * 64
+            for os, flavor in artifacts.FLAVORS
+        }
+        self.assertEqual(artifacts.worker_name(assets, "1.0.2"), "unridden-worker")
+        assets["sidepull-worker-1.0.2-linux-x64-cpu.tar.gz"] = ""
+        self.assertEqual(artifacts.worker_name(assets, "1.0.2"), "sidepull-worker")
+        current = json.loads((ROOT / updates.PINS).read_bytes())
+        updates.validate(current)
+        updates.validate({**current, "worker_name": "sidepull-worker"})
+        with self.assertRaisesRegex(ValueError, "invalid Sidepull worker"):
+            updates.validate({**current, "worker_name": "unknown"})
+
     def test_artifact_integrity_and_worker_behavior_are_independent_gates(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "worker.tar.gz"
             manifest = worker(path)
-            self.assertEqual(artifacts.worker(path, "linux-x64", "cpu"), manifest)
+            self.assertEqual(
+                artifacts.worker(path, "linux-x64", "cpu", "sidepull-worker"), manifest
+            )
             changes: list[dict[str, object]] = [
                 {"backend": "metal"},
                 {"prepared_capability": "changed"},
@@ -183,7 +216,7 @@ class SidepullReleases(unittest.TestCase):
             for override in changes:
                 worker(path, **override)
                 with self.assertRaises(ValueError):
-                    artifacts.worker(path, "linux-x64", "cpu")
+                    artifacts.worker(path, "linux-x64", "cpu", "sidepull-worker")
             checksum = Path(d) / "SHA256SUMS"
             checksum.write_text(("0" * 64 + "  file\n") * 2)
             with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -295,6 +328,7 @@ def bundles(directory: Path, version: str) -> str:
         cuda = flavor.startswith("cuda")
         worker(
             directory / name,
+            "unridden-worker",
             platform=platform,
             backend="cuda" if cuda else flavor,
             cuda_architectures="80;86;89;90;100;120" if cuda else None,

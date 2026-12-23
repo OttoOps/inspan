@@ -2257,11 +2257,17 @@ the machine that runs inspan. It starts one worker process for the active
 model, talks to it over a Unix socket that only your user can open, and stops
 only that process. On linked Unix builds with the default
 `decisions.unridden.server: "linked"`, inspan starts every installed model
-through `inspan unridden-worker` (its linked Rust server over the native worker
+through `inspan sidepull-worker` (its linked Rust server over the native worker
 binary) with no Python environment. On builds without the linked provider or
 when `decisions.unridden.server` is `"python"`, inspan runs the legacy Sidepull
 0.6.1 Python server (`venv/bin/python -m unridden.api.cli serve`). Either path
 serves Sidepull's v1 decision API, never its experimental snapshot routes.
+The native process appears as `sidepull-worker` even for the pinned 0.6.1
+bundle. If your launcher checks the hidden command name, allow
+`inspan sidepull-worker` before upgrading. Inspan still accepts the old
+`inspan unridden-worker` spelling for existing callers. Keep the existing
+configuration keys, model IDs and install folder.
+
 Settings shows the worker and starts, stops, unloads and tests it under
 [Local model (Sidepull)](board.md#local-model-sidepull),
 and the [worker routes](board.md#sidepull-worker) do the same for scripts.
@@ -2386,7 +2392,7 @@ the worker's next start:
 
 | Key | Default | Does |
 |---|---|---|
-| `server` | `linked` | Which server runs over the native worker: `linked` (inspan's linked Rust `inspan unridden-worker`, requiring no Python) or `python` (the legacy Sidepull 0.6.1 Python server). Builds without the linked provider (`--no-default-features` or Windows) always use `python` and log a warning if `linked` is set explicitly. A worker still running on the other server shows as unavailable in Settings, and the next start or question replaces it. When the new server's runtime needs **Repair runtime**, the next start or question stops the worker instead. A change during an install fails the install and replaces nothing. |
+| `server` | `linked` | Which server runs over the native worker: `linked` (inspan's linked Rust `inspan sidepull-worker`, requiring no Python) or `python` (the legacy Sidepull 0.6.1 Python server). Builds without the linked provider (`--no-default-features` or Windows) always use `python` and log a warning if `linked` is set explicitly. A worker still running on the other server shows as unavailable in Settings, and the next start or question replaces it. When the new server's runtime needs **Repair runtime**, the next start or question stops the worker instead. A change during an install fails the install and replaces nothing. |
 | `preparedActivity` | `false` | Opt into the rubric-first activity prompt on the `linked` server path with a compatible Glimmer worker. See [Prepared activity](#prepared-activity). |
 | `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists for a CUDA worker, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
@@ -2436,7 +2442,7 @@ the Rust library, and a Glimmer worker advertising `rubric-prefix-v1`. The
 standard Linux and Apple Silicon builds include this support. Set
 `decisions.unridden.preparedActivity` to `true` and start the installed Glimmer
 worker. Gemma, Ask, reply checks and workers without that capability still run
-through `inspan unridden-worker` on the `linked` path, serving ordinary v1
+through `inspan sidepull-worker` on the `linked` path, serving ordinary v1
 decisions with no activity route and no capability requirement. A worker that
 advertises the capability and starts in prepared mode, but fails to confirm it
 at startup, is rejected.
