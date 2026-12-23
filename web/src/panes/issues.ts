@@ -16,11 +16,14 @@ export interface BrokenPr {
   word: string;
 }
 
-function brokenWord(pr: LivePr): string | null {
+export function brokenWord(pr: LivePr): string | null {
   if (SHUT_PR.has(prState(pr))) return null;
   const v = prVerdict(pr);
-  if (v === "checksFailing" || v === "failing" || pr.readiness?.checks === "failing") return "CI failing";
-  return v === "conflict" ? "in conflict" : v === "changes" ? "to change" : null;
+  const r = pr.readiness;
+  if (v === "changes") return "to change";
+  if (v === "checksFailing" || v === "failing") return "CI failing";
+  if (v !== "draft" && !r?.isDraft && r?.checks === "failing") return "CI failing";
+  return v === "conflict" ? "in conflict" : null;
 }
 
 export function brokenPrs(t: Ticket): BrokenPr[] {
@@ -98,7 +101,8 @@ export function trimWords(text: string, maxChars: number): string {
 export interface AutoOpen {
   projects?: ReadonlyMap<string, { state: string; sig?: { holds: number } | null }> | null;
   narrow?: boolean;
-  head?: number;
+  headOf?: (id: string, open: boolean) => number;
+  quietOpen?: (id: string) => boolean;
   explained?: (r: IssueRow) => boolean;
   chosen?: ReadonlyMap<string, boolean>;
 }
@@ -106,26 +110,28 @@ export interface AutoOpen {
 const OPEN_GAP = 6;
 const SPARE = 8;
 
-export function autoOpenGroups(groups: readonly IssueGroup[], roomPx: number, { projects, narrow = false, head = 32, explained = () => false, chosen }: AutoOpen = {}): ReadonlySet<string> {
+export function autoOpenGroups(groups: readonly IssueGroup[], roomPx: number, { projects, narrow = false, headOf = () => 32, quietOpen = () => false, explained = () => false, chosen }: AutoOpen = {}): ReadonlySet<string> {
   const open = new Set<string>();
   for (const g of groups) if (chosen?.get(g.id) ?? g.attention) open.add(g.id);
   if (roomPx <= 0 || !groups.length) return open;
+  const line = Math.max(30, Math.min(...groups.map((g) => headOf(g.id, false))));
   const rowHeight = (r: IssueRow): number => {
     const title = titleOf(r.t) || r.t.label;
     const pill = r.cards.length > 0 || (r.t.workers ?? []).filter((w) => !w.done).length > 1 || !!r.t.progress?.of || !!troubleOf(r);
     const cause = r.st === "fail" || r.st === "pause" || r.st === "wait" || explained(r);
     if (narrow) return 56 + (title.length > 32 ? 20 : 0) + (pill ? 24 : 0) + (cause ? 36 : 0);
-    return Math.max(30, head) + (cause ? 38 : 0);
+    return line + (cause ? 38 : 0);
   };
   const rowsHeight = (g: IssueGroup) => {
-    const shown = g.items.reduce((h, x) => h + (x.sub ? 22 : x.r.quiet ? 0 : rowHeight(x.r)), 0);
+    const shown = g.items.reduce((h, x) => h + (x.sub ? 22 : x.r.quiet && !quietOpen(g.id) ? 0 : rowHeight(x.r)), 0);
     return shown + (g.items.some((x) => !x.sub && x.r.quiet) ? 32 : 0);
   };
   const heights = new Map(groups.map((g) => [g.id, rowsHeight(g)]));
   const fits = (ids: ReadonlySet<string>) => {
     const gaps = groups.filter((g, i) => i > 0 && (ids.has(g.id) || ids.has(groups[i - 1]!.id))).length;
     const rows = [...ids].reduce((h, id) => h + (heights.get(id) ?? 0), 0);
-    return groups.length * head + rows + gaps * OPEN_GAP + SPARE <= roomPx;
+    const heads = groups.reduce((h, g) => h + headOf(g.id, ids.has(g.id)), 0);
+    return heads + rows + gaps * OPEN_GAP + SPARE <= roomPx;
   };
 
   const tierOf = (g: IssueGroup): number => {
@@ -143,17 +149,27 @@ export function autoOpenGroups(groups: readonly IssueGroup[], roomPx: number, { 
   return open;
 }
 
-export function ticketFeedNote(
-  thread: string | null | undefined,
-  feed: readonly { ticket?: string | null; head?: string | null; kind?: string | null }[] | undefined,
-): string {
-  if (!thread || !feed?.length) return "";
-  for (const entry of feed) {
-    if (entry.ticket !== thread || entry.kind !== "note" || !entry.head) continue;
-    const text = untok(tidy(entry.head));
-    if (text) return text;
+export interface LastNote {
+  text: string;
+  by: string | null;
+}
+
+export function lastNote(
+  t: Ticket,
+  feed: readonly { ticket?: string | null; label?: string | null; head?: string | null; kind?: string | null; iso?: string | null }[] = [],
+): LastNote | null {
+  const own = [t.latest, t.last].flatMap((x) => (x ? [{ ...x, by: x === t.latest ? noteBy(t) : null }] : []));
+  const heard = feed.filter((x) => !!t.thread && x.ticket === t.thread).map((x) => ({ ...x, by: x.label && x.label !== t.label ? workerName({ label: x.label }, t) : null }));
+  let best: LastNote | null = null;
+  let at = -Infinity;
+  for (const x of [...own, ...heard]) {
+    const text = x.kind === "note" ? untok(tidy(x.head ?? "")) : "";
+    const when = Date.parse(x.iso ?? "") || 0;
+    if (!text || when <= at) continue;
+    at = when;
+    best = { text, by: x.by };
   }
-  return "";
+  return best;
 }
 
 export type TixBy = "initiative" | "state" | "repo";

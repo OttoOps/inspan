@@ -34,6 +34,7 @@ import {
   inheritedStatus,
   issueLayout,
   joinTag,
+  lastNote,
   markOf,
   noteBy,
   noteOf,
@@ -42,7 +43,6 @@ import {
   rowAt,
   runningAt,
   stateWord,
-  ticketFeedNote,
   ticketPill,
   TIX_BY,
   TIX_BY_WORD,
@@ -59,7 +59,7 @@ import {
   type RowDeco,
   type TixBy,
 } from "./issues";
-import { GONE_MS, pinStyle, useHeldHeights, useLiveEdge, type HeldHeights } from "./liveEdge";
+import { GONE_MS, pinStyle, useHeldHeights, useInUse, useLiveEdge, type HeldHeights } from "./liveEdge";
 import { Checks, Fact, Journey, Story, StoryToggle } from "./Journey";
 import { prChecks, silentAt, stageWord, ticketStage } from "./journey";
 import { Glyph, Mark, type MarkState } from "./Mark";
@@ -69,7 +69,7 @@ import { askedPr } from "./decisionFacts";
 import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
-import { prNumIn, prRefIn, routeOf } from "./prs";
+import { prNumIn, prRefIn, routeOf, type LivePr } from "./prs";
 import { taskTitle } from "./glanceBrief";
 import { groupSignature, ISSUE_PROGRESS, projectsOf, slotsText, statusText, type Project } from "./projects";
 import { ProgressMeter } from "./ProgressMeter";
@@ -341,7 +341,26 @@ function Worker({
   );
 }
 
-const PR_TROUBLE = new Set(["failing", "CI failing", "conflict"]);
+const PR_TROUBLE = new Set(["failing", "CI failing", "conflict", "changes"]);
+const BROKEN_SHOWN = 2;
+const BROKEN_CHIP: Readonly<Record<string, string>> = { "CI failing": "CI failing", "in conflict": "conflict", "to change": "changes" };
+
+function brokenChip(pr: LivePr, broken: string): PrChip {
+  const chip = prChip(pr)!;
+  const word = BROKEN_CHIP[broken]!;
+  return PR_TROUBLE.has(chip.word) ? chip : { ...chip, mark: "alert", word, said: word };
+}
+
+type Heads = ReadonlyMap<string, readonly [shut: number, open: number]>;
+const NO_HEADS: Heads = new Map();
+
+interface Room {
+  px: number;
+  narrow: boolean;
+  told: boolean;
+  big: boolean;
+  heads: Heads;
+}
 const STOPPED: ReadonlySet<string> = new Set(["fail", "pause", "wait"]);
 
 function samePill(chip: PrChip, pill: [MarkState, string] | null): boolean {
@@ -371,14 +390,16 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const project = d?.watcher ? ctx.projects?.get(d.gid) : null;
   const shared = title && project && title.replace(/^Epic:\s*/i, "").toLowerCase() === project.short.toLowerCase();
   const word = stateWord(t, st);
-  const open = (from: HTMLElement, worker: string | null = null) => {
-    if (target) inspect({ ...target, worker }, from);
+  const open = (from: HTMLElement, worker: string | null = null, pr?: string) => {
+    if (target) inspect({ ...target, worker, ...(pr && { pr }) }, from);
   };
   const tlink = safeUrl(t.link);
   const run = d?.run ?? null;
   const own = noteOf(t);
-  const note = own || (st === "idle" ? ticketFeedNote(t.thread, ctx.feed) : "");
-  const by = own ? noteBy(t) : null;
+  const heard = st === "idle" ? lastNote(t, ctx.feed) : null;
+  const note = own || (heard?.text ?? "");
+  const by = own ? noteBy(t) : (heard?.by ?? null);
+  const cause = st === "idle" ? heard : note ? { text: note, by } : null;
   const act = activityOf(t);
   const first = cards[0];
   const workers = (
@@ -395,12 +416,10 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const quietFor = sinceMins(t, ctx.now);
   const silent = silentAt(stage, st, quietFor, cards);
   const stalledSilent = silent && st !== "wait" && quietFor !== null && quietFor >= ctx.stallMins;
-  const trouble = !!chip && PR_TROUBLE.has(chip.word);
   const live = wv.all.filter((w) => !w.done);
-  const failing = brokenPrs(t).flatMap(({ pr, w }) => {
-    const c = pr.url !== t.pr?.url ? prChip(pr) : null;
-    return c && PR_TROUBLE.has(c.word) ? [{ w, c }] : [];
-  });
+  const broken = brokenPrs(t).map(({ pr, w, word }) => ({ w, c: brokenChip(pr, word) }));
+  const trouble = broken.some(({ c }) => c.pr.url === t.pr?.url);
+  const more = broken.length - BROKEN_SHOWN;
   const checks = prChecks(chip?.pr);
   const flip = () => ctx.flipStory(r.key, label);
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -479,7 +498,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
               Step {route.step}/{route.of}
             </span>
           ) : null}
-          {pill ? <Mark state={pill[0]} word={pill[1]} pill /> : null}
+          {pill && !(pill[0] === "alert" && broken.length) ? <Mark state={pill[0]} word={pill[1]} pill /> : null}
           {r.snoozed.length && pill?.[1] !== "Snoozed" ? <Mark state="wait" word="Snoozed" pill /> : null}
           {act ? (
             <span className="ix-activity" data-activity={act.code} title={`Current activity: ${act.label}`}>
@@ -491,16 +510,16 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
               {tag}
             </span>
           ) : null}
-          {chip && trouble ? (
-            <span className="ix-tp">
-              <PrLink chip={chip} t={t} owner={label} withState onInspect={target ? (from) => open(from) : null} />
-            </span>
-          ) : null}
-          {failing.slice(0, 2).map(({ w, c }) => (
+          {broken.slice(0, BROKEN_SHOWN).map(({ w, c }) => (
             <span key={c.pr.url} className="ix-tp">
-              <PrLink chip={c} t={t} owner={w ? workerName(w, t) : label} withState onInspect={target ? (from) => open(from, w?.thread ?? w?.label ?? null) : null} />
+              <PrLink chip={c} t={t} owner={w ? workerName(w, t) : label} withState onInspect={target ? (from) => open(from, w?.thread ?? w?.label ?? null, c.pr.url) : null} />
             </span>
           ))}
+          {more > 0 ? (
+            <button type="button" className="ix-more num" aria-label={`Inspect ${label}: ${more} more pull ${more === 1 ? "request" : "requests"} to fix`} title={broken.slice(BROKEN_SHOWN).map(({ c }) => `${prRefIn(c.pr, t)} ${c.word}`).join(", ")} onClick={(e) => open(e.currentTarget)}>
+              +{more}
+            </button>
+          ) : null}
           {d?.holds ? (
             <span className="ix-holds num" title={`${label} holds ${d.holds[0]} issues directly and ${d.holds[1]} in all`}>
               Holds {d.holds[0]}/{d.holds[1]}
@@ -546,9 +565,9 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
         </span>
       </span>
       <StoryToggle className="ix-open" open={sopen} id={sid} name={label} onToggle={flip} />
-      {note && (STOPPED.has(st) || (silent && st === "idle")) && !sopen ? (
-        <span className={`ix-cause s-${st}`} title={by ? `${by}: ${note}` : note}>
-          {trimWords(note, 110)}
+      {cause && (STOPPED.has(st) || (silent && st === "idle")) && !sopen ? (
+        <span className={`ix-cause s-${st}`} title={cause.by ? `${cause.by}: ${cause.text}` : cause.text}>
+          {trimWords(cause.text, 110)}
         </span>
       ) : null}
       <Story id={sid} open={sopen}>
@@ -895,7 +914,7 @@ export function IssuesInProgress() {
   const [err, setErr] = usePaneMemory<string | null>("issues:error", null);
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
-  const [room, setRoom] = useState({ px: 0, head: 32, narrow: false, told: false });
+  const [room, setRoom] = useState<Room>({ px: 0, narrow: false, told: false, big: false, heads: NO_HEADS });
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
@@ -904,7 +923,9 @@ export function IssuesInProgress() {
   const { slot, extra, below, newsRef } = useSlotRoom(pane, !edge.live);
   const prior = useRef<Seen[] | null>(null);
   const wasOpen = useRef(new Map<string, boolean>());
-  const over = useRef(false);
+  const inUse = useInUse(() => pane.current?.closest<HTMLElement>(".pane") ?? pane.current);
+  const wasBig = useRef(false);
+  const measuredAt = useRef(0);
   const shownL = useRef<IssueLayout | null>(null);
   const gone = useRef(new Map<string, Stand>());
   const known = useRef<Set<string> | null>(null);
@@ -1083,10 +1104,19 @@ export function IssuesInProgress() {
       const px = Math.max(0, body.clientHeight - used);
       const narrow = body.clientWidth <= 560;
       const told = !!body.closest(".bench-dock")?.querySelector('.pane[data-pane="initiatives"]:not([data-folded]) .ini-inv');
-      const shut = [...(pane.current?.querySelectorAll<HTMLElement>('.ix-hd[aria-expanded="false"]') ?? [])].map((h) => h.offsetHeight);
+      const big = !!body.closest(".pane[data-maximized]");
+      const wide = body.clientWidth;
+      const seen = [...(pane.current?.querySelectorAll<HTMLElement>("[data-group] > .ix-hd") ?? [])].map((h) => [h.parentElement!.dataset.group!, h.getAttribute("aria-expanded") === "true" ? 1 : 0, h.offsetHeight] as const);
       setRoom((was) => {
-        const head = shut.length ? Math.max(30, ...shut) : was.head;
-        return was.px === px && was.head === head && was.narrow === narrow && was.told === told ? was : { px, head, narrow, told };
+        const heads = new Map(measuredAt.current === wide ? was.heads : NO_HEADS);
+        measuredAt.current = wide;
+        for (const [id, at, h] of seen) {
+          const pair: [number, number] = [...(heads.get(id) ?? [0, 0])];
+          pair[at] = h;
+          heads.set(id, pair);
+        }
+        const same = was.px === px && was.narrow === narrow && was.told === told && was.big === big;
+        return same && String([...was.heads]) === String([...heads]) ? was : { px, narrow, told, big, heads };
       });
     };
     measure();
@@ -1122,19 +1152,27 @@ export function IssuesInProgress() {
 
   const feed = view ? feedOf(view.board) : [];
   const explained = (r: IssueRow) =>
-    !room.told && r.st === "idle" && silentAt(ticketStage(r.t), r.st, sinceMins(r.t, now), r.cards) && !!(noteOf(r.t) || ticketFeedNote(r.t.thread, feed));
+    !room.told && r.st === "idle" && silentAt(ticketStage(r.t), r.st, sinceMins(r.t, now), r.cards) && !!lastNote(r.t, feed);
   const chosenOf = (g: IssueGroup): boolean | undefined => {
     const o = folds.get(`${by}:${g.id}`);
     return o && o.att === g.attention && o.cards.every((k) => L.live.has(k)) ? o.open : undefined;
   };
   const chosen = new Map(
     L.groups.flatMap((g) => {
-      const open = chosenOf(g) ?? (g.rows.some((r) => sopen.has(r.key)) || undefined);
+      const open = chosenOf(g) ?? (quiet.get(g.id) === true || g.rows.some((r) => sopen.has(r.key)) || undefined);
       return open === undefined ? [] : [[g.id, open] as const];
     }),
   );
-  const autoOpen = by === "initiative" ? autoOpenGroups(L.groups, room.px, { projects, narrow: room.narrow, head: room.head, explained, chosen }) : null;
-  const heldOpen = still || !edge.live || ((over.current || !!spot.current) && document.hasFocus());
+  const headOf = (id: string, open: boolean) => {
+    const [shut, wide] = room.heads.get(id) ?? [0, 0];
+    return (open ? wide || shut : shut || wide) || 32;
+  };
+  const autoOpen = by === "initiative" ? autoOpenGroups(L.groups, room.px, { projects, narrow: room.narrow, headOf, quietOpen: (id) => quiet.get(id) === true, explained, chosen }) : null;
+  if (wasBig.current !== room.big) {
+    wasBig.current = room.big;
+    wasOpen.current.clear();
+  }
+  const heldOpen = still || !edge.live || inUse;
   const isOpen = (g: IssueGroup) => {
     const o = chosenOf(g);
     if (o !== undefined) return o;
@@ -1247,12 +1285,6 @@ export function IssuesInProgress() {
       data-news-below={below ? "" : undefined}
       onFocus={track}
       onBlur={untrack}
-      onPointerEnter={() => {
-        over.current = true;
-      }}
-      onPointerLeave={() => {
-        over.current = false;
-      }}
     >
       <p className="sr" role="status" aria-live="polite">
         {said}

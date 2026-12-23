@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode, useRef } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HOLD_FREE, IDLE_MS, TOUCH_MS, useHeldHeights, useLiveEdge, usePaneHold } from "./liveEdge";
+import { HOLD_FREE, IDLE_MS, TOUCH_MS, useHeldHeights, useInUse, useLiveEdge, usePaneHold } from "./liveEdge";
 
 function blurWindow() {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -43,6 +43,63 @@ function Feed() {
     </>
   );
 }
+
+function Framed() {
+  const body = useRef<HTMLDivElement>(null);
+  const inUse = useInUse(() => body.current?.closest<HTMLElement>(".pane") ?? null);
+  return (
+    <>
+      <section className="pane" data-testid="frame">
+        <button type="button">Maximize</button>
+        <div ref={body}>
+          <button type="button">In the pane</button>
+        </div>
+      </section>
+      <button type="button">Elsewhere</button>
+      <p data-testid="use">{String(inUse)}</p>
+    </>
+  );
+}
+
+describe("useInUse", () => {
+  const use = () => screen.getByTestId("use");
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("counts the pointer and focus anywhere in the pane's frame, its own controls included", () => {
+    render(<Framed />);
+    expect(use()).toHaveTextContent("false");
+    fireEvent.pointerEnter(screen.getByTestId("frame"));
+    expect(use()).toHaveTextContent("true");
+    fireEvent.pointerLeave(screen.getByTestId("frame"));
+    expect(use()).toHaveTextContent("false");
+    act(() => screen.getByRole("button", { name: "Maximize" }).focus());
+    expect(use()).toHaveTextContent("true");
+    act(() => screen.getByRole("button", { name: "In the pane" }).focus());
+    expect(use()).toHaveTextContent("true");
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
+    act(() => vi.advanceTimersByTime(1));
+    expect(use()).toHaveTextContent("false");
+  });
+
+  it("lets go when the window loses focus and holds again when the pointer moves in the pane", () => {
+    render(<Framed />);
+    fireEvent.pointerEnter(screen.getByTestId("frame"));
+    expect(use()).toHaveTextContent("true");
+    blurWindow();
+    expect(use()).toHaveTextContent("false");
+    focusWindow();
+    expect(use()).toHaveTextContent("false");
+    fireEvent.pointerMove(screen.getByRole("button", { name: "In the pane" }), { pointerType: "mouse" });
+    expect(use()).toHaveTextContent("true");
+  });
+});
 
 describe("useLiveEdge", () => {
   afterEach(() => {

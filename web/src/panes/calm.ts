@@ -6,6 +6,7 @@ import { changeNum } from "../forge";
 import { hmAt } from "../shell/time";
 import { doneTickets, feedOf, settledItems } from "./activity";
 import type { Attention } from "./attention";
+import { brokenWord } from "./issues";
 import { livePr, prVerdict } from "./prs";
 import { issueId, WAIT_WORD, waitSentence } from "./queue";
 import { nextUp, runHeld, startOrder } from "./queueLead";
@@ -74,29 +75,33 @@ function queueItemStatus({ wait: w }: FlowIssue): QueueWaitStatus {
   return { text: WAIT_WORD[w.kind], tone: ready ? "ready" : "hold", detail: waitSentence(w) };
 }
 
+const readable = (flow: FlowView | null): flow is FlowView => !!flow && flow.enabled && !flow.stale;
+
+const queuedItem = (i: FlowIssue): QueuedItem => ({ id: issueId(i), ref: i.label, title: taskTitle(i.title), url: i.url, status: queueItemStatus(i) });
+
+function previewOf(items: readonly QueuedItem[]): QueuePreview | null {
+  const named = items.map((x) => (items.some((y) => y !== x && y.ref === x.ref) ? { ...x, ref: x.id } : x));
+  const [next, ...following] = named;
+  if (!next) return null;
+  const same = following.length > 0 && named.every((x) => x.status.text === next.status.text && x.status.detail === next.status.detail);
+  return { next, following, sharedStatus: same ? next.status : null };
+}
+
 function queuePreviewOf(flow: FlowView | null): QueuePreview | null {
-  if (!flow || !flow.enabled || flow.stale) return null;
+  if (!readable(flow)) return null;
   const first = nextUp(flow);
   if (!first) return null;
-  const toItem = (i: FlowIssue): QueuedItem => ({
-    id: issueId(i),
-    ref: i.label,
-    title: taskTitle(i.title),
-    url: i.url,
-    status: queueItemStatus(i),
+  const rest = startOrder(flow.queue).filter((i) => i !== first && !runHeld(i));
+  return previewOf([first, ...rest.slice(0, 2)].map(queuedItem));
+}
+
+export function heldQueue(was: QueuePreview, flow: FlowView | null): QueuePreview {
+  const gone: QueueWaitStatus = { text: readable(flow) ? "Left the queue" : "", tone: "hold" };
+  const items = [was.next, ...was.following].map((x) => {
+    const live = readable(flow) ? flow.queue.find((i) => issueId(i) === x.id) : undefined;
+    return { ...x, status: live ? queueItemStatus(live) : gone };
   });
-  const next = toItem(first);
-  const following = startOrder(flow.queue)
-    .filter((i) => i !== first && !runHeld(i))
-    .slice(0, 2)
-    .map(toItem);
-  const all = [next, ...following];
-  const sharedStatus =
-    following.length > 0 &&
-    all.every((x) => x.status.text === next.status.text && x.status.detail === next.status.detail)
-      ? next.status
-      : null;
-  return { next, following, sharedStatus };
+  return previewOf(items) ?? was;
 }
 
 export interface SlotSummary {
@@ -154,10 +159,9 @@ function collectOpenPrs(open: readonly Ticket[]) {
         : v === "ready" || v === "queued"
           ? 1
           : 0;
-  const record = (url: string, verdict: string, checks: string | null | undefined) => {
-    const effective = checks === "failing" ? "checksFailing" : verdict;
+  const record = (url: string, verdict: string) => {
     const prev = seen.get(url);
-    if (!prev || rank(effective) > rank(prev)) seen.set(url, effective);
+    if (!prev || rank(verdict) > rank(prev)) seen.set(url, verdict);
   };
   for (const t of open) {
     const prs = [t.pr, ...(t.workers ?? []).flatMap((w) => [w.pr, ...(w.otherPrs ?? [])])];
@@ -166,7 +170,8 @@ function collectOpenPrs(open: readonly Ticket[]) {
       if (!pr) continue;
       const st = (pr.state || "open").toLowerCase();
       if (st === "merged" || st === "closed") continue;
-      record(pr.url, prVerdict(pr), pr.readiness?.checks);
+      const verdict = prVerdict(pr);
+      record(pr.url, !BROKEN[verdict] && brokenWord(pr) ? "checksFailing" : verdict);
       const repo = /([^/]+)\/(?:-\/)?(?:pull|merge_requests|pull-requests)\/\d/.exec(pr.url)?.[1] ?? (t.repo ?? "").split("/").at(-1) ?? "";
       names.set(pr.url, `${repo}${changeNum(pr)}`);
     }

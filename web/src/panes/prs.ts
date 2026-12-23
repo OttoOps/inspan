@@ -288,9 +288,15 @@ export function sharedParts(rows: readonly PrRow[]): ReadonlyMap<string, string>
     same.set(k, [...(same.get(k) ?? []), r]);
   }
   return new Map(
-    [...same.values()].flatMap((list) =>
-      list.length > 1 ? list.map((r) => [r.key, prPart(r) || (r.pr ? changeNum(r.pr) : "")] as const) : [],
-    ),
+    [...same.values()].flatMap((list) => {
+      if (list.length < 2) return [];
+      const parts = list.map(prPart);
+      return list.map((r, i) => {
+        const part = parts[i]!;
+        const num = r.pr && (!part || parts.indexOf(part) !== parts.lastIndexOf(part)) ? prNumIn(r.pr, r.t) : "";
+        return [r.key, [part, num].filter(Boolean).join(" · ")] as const;
+      });
+    }),
   );
 }
 

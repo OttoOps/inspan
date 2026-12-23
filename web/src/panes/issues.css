@@ -140,6 +140,10 @@
 .ix-row[data-open] { background: var(--surface-2); }
 .ix-crew { display: inline-flex; align-items: center; gap: 3px; color: var(--fg-2); font: 600 12px/16px var(--sans); }
 .ix-crew > svg { color: var(--blue-text); }
+.ix-more { padding: 1px 6px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fail); font: 600 12px/16px var(--sans); cursor: pointer; }
+.ix-more:hover { background: var(--surface-hover); }
+.ix-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (pointer: coarse) { .ix-more { min-width: 44px; min-height: 44px; margin-block: -14px; } }
 .story .ix-note { white-space: normal; overflow: visible; color: var(--fg); }
 .story .ix-side { flex: 0 1 auto; flex-wrap: wrap; gap: 4px 6px; }
 .story .ix-act.icon-btn { height: 24px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--r-md); color: var(--fg); font-weight: 600; }
@@ -278,6 +282,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 @container pane (max-width: 560px) {
   .ix-hd, .ix-hd[aria-expanded="true"] { display: flex; flex-wrap: wrap; gap: 1px 8px; }
   .ix-hd > .ix-hd-s { flex: 0 0 14px; }
+  .ix-hd .ix-hd-t { white-space: normal; overflow-wrap: anywhere; }
   .ix-hd > .ix-hd-l { flex: 1 1 auto; max-width: calc(100% - 44px); padding-inline-start: 0; }
   .ix-hd > .ix-hd-m { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ix-hd > .ix-counts { flex: 0 1 auto; margin-inline-start: auto; }

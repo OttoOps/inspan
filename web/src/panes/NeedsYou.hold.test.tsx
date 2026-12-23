@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey } from "../api/board";
+import type { FlowIssue } from "../api/generated/FlowIssue";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { WorkbenchContext } from "../layout/context";
 import { WorkbenchController } from "../layout/controller";
-import { boardState, card } from "../test/fixtures";
+import { boardState, card, flowView } from "../test/fixtures";
 import { mountPane, NOW } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
 import { GONE_MS, GUARD_MS, IDLE_MS, TOUCH_MS } from "./liveEdge";
@@ -54,6 +55,29 @@ describe("Needs you live updates", () => {
     expect(document.activeElement).toBe(screen.getAllByRole("article")[0]);
     expect(item("c3")).toHaveAttribute("data-arrive");
     expect(screen.queryByRole("button", { name: /new .*in Needs you/ })).toBeNull();
+  });
+
+  it("keeps the queued issue under the pointer when the queue changes, then shows the new order once the pointer leaves", async () => {
+    const queued = (number: number): FlowIssue => ({ repo: "acme/widgets", number, label: `widgets#${number}`, url: `https://github.com/acme/widgets/issues/${number}`, title: `Issue ${number}`, priority: null, milestone: null, createdAt: `2026-12-01T09:0${number}:00Z`, parent: null, unblockedBy: [], wait: { kind: "starts", actor: "work", hold: "none", next: "a slot frees up", targets: [] } });
+    let queue = [queued(1), queued(2)];
+    const flow = vi.fn(async () => flowView({ launch: "auto", queue }));
+    const { store } = await mountPane(<NeedsYou />, boardState({ flow: true, cards: [] }), { api: { flow } });
+    await act(() => store.refreshFlow());
+    const lead = () => screen.getAllByRole("button", { name: /^Inspect widgets#/ }).map((b) => b.getAttribute("aria-label"));
+    const first = screen.getByRole("button", { name: "Inspect widgets#1: Issue 1, Starts next" });
+    fireEvent.pointerEnter(document.querySelector(".nc-hold")!);
+    act(() => first.focus());
+    queue = [queued(3), queued(2)];
+    await act(() => store.refreshFlow());
+    expect(first).toBeInTheDocument();
+    expect(first).toHaveFocus();
+    expect(lead()[0]).toBe("Inspect widgets#1: Issue 1, Left the queue");
+    act(() => first.blur());
+    fireEvent.pointerLeave(document.querySelector(".nc-hold")!);
+    await wait(0);
+    await wait(IDLE_MS);
+    expect(lead()[0]).toMatch(/^Inspect widgets#[23]: /);
+    expect(screen.queryByText("Left the queue")).toBeNull();
   });
 
   it("holds a thread's answer on a card until the pane is idle, so cards do not grow under the pointer", async () => {

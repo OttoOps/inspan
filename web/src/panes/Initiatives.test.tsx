@@ -1794,6 +1794,23 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(r.querySelector(".ini-why")).toHaveAttribute("title", "Cause unknown.\nwidgets#13, silent 25h, no worker. No note.\nwidgets#12, silent 49h, no worker. Last note: Bulk write refused on widgets#410. Retry with a smaller batch.");
   });
 
+  it("names the workers of a silent ticket and who left its last note, and never quotes a pull request event", async () => {
+    const tree = [
+      ticket(12, {
+        title: "Reindex search on deploy",
+        lastProgressAt: minsAgo(49 * 60),
+        latest: { kind: "event", head: "PR #81 opened", at: "09:00", iso: minsAgo(48 * 60), role: "worker", label: "widgets#12 PR 1/2", thread: "w-1" },
+        last: { kind: "note", head: "Waiting for the shard map", at: "08:00", iso: minsAgo(50 * 60) },
+        workers: [worker("w-1", { label: "widgets#12 PR 1/2", status: "idle", upAt: minsAgo(49 * 60) }), worker("w-2", { label: "widgets#12 PR 2/2", status: "idle", upAt: minsAgo(49 * 60) })],
+      }),
+    ];
+    const feed = [{ handle: "n1", label: "widgets#12 PR 2/2", ticket: "th-12", head: "Shard map is missing a region", kind: "note", iso: minsAgo(49 * 60) }];
+    await mount({ tree, feed })();
+    const why = row("repo:acme/widgets").querySelector(".ini-why")!;
+    expect(why).toHaveTextContent("widgets#12: Shard map is missing a region");
+    expect(why).toHaveAttribute("title", "Cause unknown.\nwidgets#12, silent 49h, worker PR 1/2, PR 2/2. Last note from PR 2/2: Shard map is missing a region");
+  });
+
   it("quotes a real note, never a gate that was dismissed", async () => {
     const gate = { handle: "g1", kind: "gate", head: "Ship now?", iso: minsAgo(25 * 60), at: "09:00", dismissed: true };
     const tree = [

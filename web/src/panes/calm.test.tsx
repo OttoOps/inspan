@@ -6,7 +6,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import { PaneNavContext } from "../layout/nav";
 import { boardState, card } from "../test/fixtures";
 import { attentionOf } from "./attention";
-import { calmSummary, isBoardVirgin } from "./calm";
+import { calmSummary, heldQueue, isBoardVirgin } from "./calm";
 import { NeedsCalm, NeedsSingleAside } from "./Calm";
 import { InspectProvider, useInspector } from "./inspect";
 
@@ -44,7 +44,45 @@ function virginBoard(overrides: Partial<BoardState> = {}): BoardState {
   });
 }
 
+const queuedIssue = (repo: string, number: number, kind = "starts") => ({
+  repo,
+  number,
+  label: `${repo.split("/")[1]}#${number}`,
+  url: `https://github.com/${repo}/issues/${number}`,
+  title: `Issue ${number}`,
+  priority: null,
+  milestone: null,
+  createdAt: `2026-12-22T16:00:0${number % 10}Z`,
+  parent: null,
+  unblockedBy: [],
+  wait: { kind, actor: "work", hold: "none", next: "a slot frees up", targets: [] },
+});
+const queueOf = (...queue: ReturnType<typeof queuedIssue>[]) => ({ enabled: true, launch: "auto", capacity: { free: 1 }, queue }) as unknown as FlowView;
+const lineOf = (flow: FlowView) => calmSummary(boardState({ flow: true }), flow, attentionOf([], NOW), NOW).flowReady!;
+
 describe("calm board model", () => {
+  it("names the owner when two queued issues share a repository name and number", () => {
+    const line = lineOf(queueOf(queuedIssue("acme/api", 1), queuedIssue("globex/api", 1), queuedIssue("acme/web", 2)));
+    expect([line.next, ...line.following].map((x) => x.ref)).toEqual(["acme/api#1", "globex/api#1", "web#2"]);
+  });
+
+  it("keeps the queue line in place while it is held and says which issue left", () => {
+    const was = lineOf(queueOf(queuedIssue("acme/api", 1), queuedIssue("acme/api", 2), queuedIssue("acme/api", 3)));
+    const now = heldQueue(was, queueOf(queuedIssue("acme/api", 4), queuedIssue("acme/api", 3), queuedIssue("acme/api", 2, "flowFull")));
+    expect([now.next, ...now.following].map((x) => [x.ref, x.status.text])).toEqual([
+      ["api#1", "Left the queue"],
+      ["api#2", "Flow limit full"],
+      ["api#3", "Starts next"],
+    ]);
+    expect(now.sharedStatus).toBeNull();
+    const unread = heldQueue(was, null);
+    expect([unread.next, ...unread.following].map((x) => [x.ref, x.status.text])).toEqual([
+      ["api#1", ""],
+      ["api#2", ""],
+      ["api#3", ""],
+    ]);
+  });
+
   it("recognizes a truly empty first-time board even with a partial flow object", () => {
     expect(isBoardVirgin(virginBoard(), {} as FlowView)).toBe(true);
     expect(isBoardVirgin(boardState(), null)).toBe(false);

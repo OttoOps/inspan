@@ -138,7 +138,7 @@ test("gives each project the same status and reason in every view of one board",
   for (const [id, said] of Object.entries(dispatch)) expect.soft(said, id).toEqual({ status: expect.stringMatching(/\S/), why: id === ONLY_WAITING ? "" : expect.stringMatching(/\S/) });
   expect(dispatch[FAILED_BESIDE_RUNNING]?.status).toBe("Blocked");
   expect(dispatch[ONLY_WAITING]?.status).toBe("Waiting");
-  expect(dispatch[STALLED]).toEqual({ status: "Stalled 6h", why: "Cause unknown. jobs#500, silent 6h. No note. jobs#501, silent 6h, no worker. No note." });
+  expect(dispatch[STALLED]).toEqual({ status: "Stalled 6h", why: "Cause unknown. jobs#500, silent 6h, worker PR 1/1. No note. jobs#501, silent 6h, no worker. No note." });
   await expect(page.locator('[data-pane="initiatives"]').getByText("jobs#500 (6h), jobs#501 (6h)")).toBeVisible();
   dispatch[STALLED]!.why = "No progress in 6h. Cause unknown.";
 

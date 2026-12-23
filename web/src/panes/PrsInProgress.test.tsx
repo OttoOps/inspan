@@ -826,6 +826,18 @@ describe("PRs in progress pane", () => {
       expect(mergedBtn).toHaveTextContent(/^Merged$/);
     });
 
+    it("adds the number when two pull requests of one ticket share a part", async () => {
+      const step = { n: 1, of: 2 };
+      const split = ticket(101, {
+        title: "Split the write path",
+        progress: { of: 2 },
+        workers: [worker("w-1", { step, upAt: minsAgo(9), pr: pr(150, { verdict: "open" }), otherPrs: [pr(151, { verdict: "open" })] }), worker("w-2", { step: { n: 2, of: 2 }, upAt: minsAgo(5), pr: pr(153, { verdict: "open" }) })],
+      });
+      await mount({ tree: [split] });
+      const parts = [150, 151, 153].map((n) => document.querySelector(`[data-key="${url(n)}"] .pr-part`)?.textContent?.replace("\u2514", "").trim());
+      expect(parts).toEqual(["Step 1/2 \u00b7 #150", "Step 1/2 \u00b7 #151", "Step 2/2"]);
+    });
+
     it("never joins two standalone pull requests that share a number and a title", async () => {
       const alone = { source: "standalone", thread: null, threadLink: null, threadTitle: null, issue: null, issueRef: null, issueTitle: null, title: "Bump dependencies", verdict: "draft", readiness: undefined };
       await mount({ tree: [], loosePrs: [loose(9, alone), loose(9, { ...alone, url: "https://github.com/acme/gizmo/pull/9" })] });
