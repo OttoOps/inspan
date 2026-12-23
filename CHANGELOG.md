@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0](https://github.com/OttoOps/inspan/compare/v1.9.2...v1.10.0) - 2026-12-23
+
+### Added
+
+- let owners time or cancel a restart
+- offer Drawbar with separate host consent
+- wait for Local before finishing an update
+- stage a pinned worker beside live Local
+- show component versions and check releases
+- *(inspector)* show what a ticket needs next
+
+### Fixed
+
+- check staged workers against the host probe
+- report a missing Inspan installation
+- protect pending Local health checks
+- verify managed Inspan release identity
+- keep Local starting through pair validation
+- *(inspector)* count open PRs of finished workers
+- *(needs)* keep phone row facts apart
+
+### Other
+
+- explain component updates and recovery
+- prepare and gate paired Sidepull upgrades
+- compile one Sidepull release manifest
+- exercise live and deferred pair cutovers
+- prove offline staging and worker identity
+- propose component ownership in ADR 0109
+- pin component replay and recovery criteria
+- reproduce the Sidepull upgrade gap
+
 ## [1.9.2](https://github.com/OttoOps/inspan/compare/v1.9.1...v1.9.2) - 2026-12-23
 
 ### Fixed
