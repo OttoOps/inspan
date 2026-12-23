@@ -1487,8 +1487,8 @@ Each answer is a JSON object as text, or that text under `result` in the
 tool's structured content. A tool whose input schema lacks one of these
 arguments, or requires another, isn't called.
 
-Each call has 30 seconds, as a CLI call does, or the upstream's `timeout_ms`
-when that is shorter.
+Each call has 30 seconds, as a CLI call does, which includes any connecting and
+sign-in renewal. A shorter `timeout_ms` on the upstream still applies.
 
 A read makes both calls. mcp-atlassian leaves out an empty field and a field it
 couldn't read alike, so the `jira_search` call checks that a missing

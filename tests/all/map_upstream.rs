@@ -179,6 +179,60 @@ async fn a_refresh_through_an_upstream_frees_a_dependent_only_on_a_whole_read_of
 }
 
 #[tokio::test]
+async fn a_failed_read_names_the_upstream_for_a_child_last_read_in_part_or_missing_from_the_map() {
+    let mut bridge = mapping(Over::Http, json!({})).await;
+    let [.., g, h] = EIGHT;
+    let whole = bridge.world.clone();
+    let p = preview(&bridge.h, MAP).await;
+    result(&start(&bridge.h, MAP, &p["membership"]).await);
+    let errored = "the jira_get_issue tool of upstream atlassian answered with an error";
+    let link = json!([{"type": {"name": "Relates", "inward": "relates to", "outward": "relates to"},
+        "inwardIssue": {"key": "OTHER-1", "fields": {"summary": "Other", "status": {"name": "To Do", "statusCategory": {"key": "new"}}}}}]);
+    let partly = |mut ticket: Value| {
+        ticket["left_out"] = json!("issuelinks");
+        ticket["fields"]["issuelinks"] = link.clone();
+        ticket
+    };
+
+    bridge.put(g, partly(ticket(g, &child_text(&blockers_of(g)), "To Do", "new")));
+    let missing = preview(&bridge.h, MAP).await["missing"].to_string();
+    assert!(missing.contains("upstream atlassian left out subtasks or links"), "{missing}");
+    bridge.set("errors", json!({g: "boom"}));
+    let missing = preview(&bridge.h, MAP).await["missing"].to_string();
+    assert!(missing.contains(errored) && !missing.contains("Jira's answer left"), "{missing}");
+
+    bridge.world = whole;
+    let list: Vec<String> = EIGHT.iter().filter(|k| **k != h).map(|k| format!("* {k}")).collect();
+    let text = format!("h2. Children\n{}\n", list.join("\n"));
+    bridge.set("errors", Value::Null);
+    bridge.put(h, ticket(h, "Moved to another map", "To Do", "new"));
+    bridge.put(MAP, partly(ticket(MAP, &text, "To Do", "new")));
+    pick(&bridge.h).await;
+    let why = child_of(&listed(&bridge.h).await, h)["why"].as_str().unwrap().to_string();
+    assert!(why.starts_with("Missing from the last read of PROJ-1") && !why.contains("upstream"), "{why}");
+    bridge.set("errors", json!({"jira_get_issue": "boom"}));
+    pick(&bridge.h).await;
+    let why = child_of(&listed(&bridge.h).await, h)["why"].as_str().unwrap().to_string();
+    assert!(why.starts_with("Missing from the last read of PROJ-1") && why.contains(errored), "{why}");
+}
+
+#[tokio::test]
+async fn a_read_gives_up_after_30_seconds_and_leaves_restarts_to_the_upstreams_own_limit() {
+    let mut bridge = mapping(Over::Http, json!({"timeout_ms": 60_000})).await;
+    preview(&bridge.h, MAP).await;
+    bridge.set("delays", json!({MAP: 45_000}));
+    tokio::time::pause();
+    for _ in 0..4 {
+        let at = tokio::time::Instant::now();
+        let read = preview(&bridge.h, MAP).await["read"].clone();
+        assert_eq!(read["detail"], "upstream atlassian did not answer jira_get_issue in 30 seconds", "{read}");
+        assert!(at.elapsed() < Duration::from_secs(31), "{:?}", at.elapsed());
+    }
+    let status = bridge.h.app.health()["upstreams"][0].clone();
+    assert_eq!((&status["state"], &status["lastError"]), (&json!("ready"), &Value::Null), "{status}");
+}
+
+#[tokio::test]
 async fn a_restart_with_the_upstream_down_holds_the_run_and_says_why() {
     let mut bridge = mapping(Over::Http, json!({})).await;
     let [a, b, c, ..] = EIGHT;
@@ -343,6 +397,11 @@ async fn doctor_names_what_keeps_a_bound_site_from_being_read() {
         (json!({"missing_tool": "jira_search"}), json!({}), "offers no jira_search tool"),
         (json!({"dropped_arguments": {"jira_get_issue": "expand"}}), json!({}), "not a supported version"),
         (json!({}), json!({"allow": ["jira_get_issue"]}), "leave out jira_search"),
+        (
+            json!({}),
+            json!({"allow": ["jira_get_issue"], "http": {"url": "http://127.0.0.1:9/mcp"}}),
+            "leave out jira_search",
+        ),
         (json!({}), json!({"enabled": false}), "is not running; enable it and restart inspan"),
         (json!({}), json!({"http": {"url": "http://127.0.0.1:9/mcp"}}), "upstream atlassian is unavailable ("),
     ] {

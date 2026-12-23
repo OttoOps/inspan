@@ -1,4 +1,5 @@
 use serde_json::{Map, Value, json};
+use tokio::time::{Instant, timeout_at};
 
 use crate::board::jira_origin;
 use crate::config::JiraAdapter;
@@ -306,18 +307,19 @@ impl<'a> Bridge<'a> {
 
     async fn call(&self, tool: &str, args: Value, key: &str) -> Result<Value, Held> {
         let upstreams = &self.wf.upstreams;
-        let def = match tokio::time::timeout(CLI_DEADLINE, upstreams.tool(self.name, tool)).await {
-            Ok(found) => found.map_err(|e| self.failed(tool, key, &e))?,
-            Err(_) => {
-                let secs = CLI_DEADLINE.as_secs();
-                let detail = format!("upstream {} did not connect in {secs} seconds", self.name);
-                return Err(Held::No(Reason::Unreachable, detail));
-            }
-        };
+        let until = Instant::now() + CLI_DEADLINE;
+        let found = timeout_at(until, upstreams.tool(self.name, tool)).await.map_err(|_| self.late(tool))?;
+        let def = found.map_err(|e| self.failed(tool, key, &e))?;
         if !takes(&def.input_schema, &args) {
             return Err(self.unsupported(tool));
         }
-        let answer = upstreams.call_within(self.name, tool, args, CLI_DEADLINE).await;
+        // The call outlives this wait, so only the upstream's own timeout_ms counts toward restarting it.
+        let sent = {
+            let (upstreams, name, tool) = (upstreams.clone(), self.name.to_string(), tool.to_string());
+            tokio::spawn(async move { upstreams.call(&name, &tool, args).await })
+        };
+        let answer = timeout_at(until, sent).await.map_err(|_| self.late(tool))?;
+        let answer = answer.unwrap_or_else(|e| Err(UpstreamError::Unavailable(e.to_string())));
         let answer = answer.map_err(|e| self.failed(tool, key, &e))?;
         let text = match &answer {
             Value::String(text) => text,
@@ -334,15 +336,26 @@ impl<'a> Bridge<'a> {
         }
     }
 
+    fn late(&self, tool: &str) -> Held {
+        let (name, secs) = (self.name, CLI_DEADLINE.as_secs());
+        let what = match self.wf.upstreams.connecting(name) {
+            true => "connect".to_string(),
+            false => format!("answer {tool}"),
+        };
+        Held::No(Reason::Unreachable, format!("upstream {name} did not {what} in {secs} seconds"))
+    }
+
     fn problem(&self) -> Option<(Reason, String)> {
-        [(GET_ISSUE, issue_args("")), (SEARCH, search_args("", ""))].into_iter().find_map(|(tool, args)| {
+        let tools = [(GET_ISSUE, issue_args("")), (SEARCH, search_args("", ""))];
+        let problems = tools.into_iter().filter_map(|(tool, args)| {
             let held = match self.wf.upstreams.peek(self.name, tool) {
                 Ok(def) if takes(&def.input_schema, &args) => return None,
                 Ok(_) => self.unsupported(tool),
                 Err(e) => self.failed(tool, "", &e),
             };
             held.why()
-        })
+        });
+        problems.min_by_key(|(reason, _)| *reason != Reason::NoAccess)
     }
 
     fn unsupported(&self, tool: &str) -> Held {

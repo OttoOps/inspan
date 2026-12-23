@@ -149,15 +149,16 @@ trimmed); `$${` is a literal `${`. Put each secret, whole, inside a reference.
 An `Authorization`, `Proxy-Authorization` or `Cookie` header, or any header or
 env name containing `TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `PASSWD`, `AUTH`,
 `COOKIE` or `CREDENTIAL`, whose value holds no reference is a config error. An
-env value of `true` or `false` is a setting, so it needs no reference and is
-never redacted. A literal under any other name is accepted. The service resolves references at
+env value of `true` or `false` is a setting, so it needs no reference. A
+literal under any other name is accepted. The service resolves references at
 every connect, so it picks up a rotated file on the next reconnect.
 
 For redaction the service tracks each resolved reference, the whole resolved
 value of any env var or header that holds a reference, a URL's password, and
 the values of query parameters whose name looks like a secret (`?api_key=`).
 Literal text beside a reference is redacted only as part of that whole value,
-so it can appear unredacted on its own. Every tracked value of 4 or more bytes
+so it can appear unredacted on its own. A value that is only `true` or `false`
+is never tracked, wherever it comes from. Every tracked value of 4 or more bytes
 is redacted (`[redacted]`) from tool results before they enter the sandbox, and
 from errors and output, including its JSON-escaped form. Two fields are cut
 before redaction runs: a tool error at 1,000 characters, and each `serverInfo`

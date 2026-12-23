@@ -17,19 +17,19 @@ Launch previews a map before the launch goes out, and a person waits on it. A
 CLI read of a ticket is one call. A bound read is two, because the second
 checks what the first left out. Children are read 8 at a time in both.
 
-We timed mcp-atlassian 0.24.11 over stdio against public Jira sites:
+We timed mcp-atlassian 0.24.11 over stdio against three public Jira sites, on
+different runs:
 
-| Site | Children | Time after connecting |
+| Site | Children | Launch took |
 |---|---|---|
-| Data Center | 5 | 2.2 seconds |
-| Cloud | 7 | 4.5 seconds |
-| Data Center, from a cloud machine | 28 | 2.4 seconds |
-| The same map, from a desktop | 28 | 6.1 seconds |
+| Data Center | 5 | 2.2 to 3.9 seconds |
+| Cloud | 7 | 3.8 to 4.5 seconds |
+| Data Center | 28 | 2.4 to 10.2 seconds |
 
-The connection adds 0.6 to 4.1 seconds, but the service connects its upstreams
-when it starts, so a launch rarely pays that. A small Cloud map comes close to
-the 6-second limit, and from the desktop the larger map loses its last
-children, so Launch offers no run.
+The connection adds 0.6 to 4.3 seconds, but the service connects its upstreams
+when it starts, so a launch rarely pays that. On its slower runs the 28-child
+map can't be read in 6 seconds. It loses its last children, and Launch offers no
+run.
 
 ## Considered options
 
@@ -42,8 +42,8 @@ children, so Launch offers no run.
 ## Decision
 
 Chosen option 1. A bound map has 12 seconds, which matches its two calls per
-read. At the slowest speed we measured for the larger map, that covers about 60
-children.
+read. That covered the 28-child map on its slowest run, with less than 2 seconds
+to spare.
 
 When the limit passes, Launch says it timed out waiting for the upstream by
 name, or while the upstream was still connecting. Children already read stay

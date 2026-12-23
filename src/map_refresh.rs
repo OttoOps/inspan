@@ -19,6 +19,10 @@ const READ_LIMIT: Duration = Duration::from_secs(10 * 60);
 const MAX_AGE: Duration = Duration::from_secs(30 * 60);
 const MAPS_AT_ONCE: usize = 4;
 
+fn took_too_long(map: &JiraRef) -> String {
+    format!("the Jira map {:?} took over {READ_LIMIT:?} to read", browse(map))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedRefresh {
@@ -1003,7 +1007,10 @@ impl Wf {
                 self.note_map_failure(seq, &map, Some(format!("{e:#}")), started.into_std());
                 tracing::warn!("flow: reading paused run-{seq}'s Jira map {} failed: {e:#}", map.key);
             }
-            Err(_) => tracing::warn!("flow: paused run-{seq}'s Jira map {} took over {READ_LIMIT:?} to read", map.key),
+            Err(_) => {
+                self.note_map_failure(seq, &map, Some(took_too_long(&map)), started.into_std());
+                tracing::warn!("flow: paused run-{seq}'s Jira map {} took over {READ_LIMIT:?} to read", map.key);
+            }
         }
     }
 
@@ -1130,8 +1137,7 @@ impl Wf {
                 None
             }
             Err(_) => {
-                let failure = format!("the Jira map {:?} took over {READ_LIMIT:?} to read", browse(&map));
-                self.note_map_failure(seq, &map, Some(failure), started.into_std());
+                self.note_map_failure(seq, &map, Some(took_too_long(&map)), started.into_std());
                 tracing::warn!("flow: run-{seq}'s Jira map {} took over {READ_LIMIT:?} to read", map.key);
                 None
             }

@@ -896,25 +896,15 @@ impl Inner {
         self.listed(idx, ns, tool)
     }
 
-    async fn call(
-        self: &Arc<Inner>,
-        ns: &str,
-        tool: &str,
-        args: Value,
-        most: Option<Duration>,
-    ) -> Result<Value, UpstreamError> {
+    async fn call(self: &Arc<Inner>, ns: &str, tool: &str, args: Value) -> Result<Value, UpstreamError> {
         let (idx, conn) = self.ready(ns, tool).await?;
         let (slot, name) = (&self.slots[idx], qualified(ns, tool));
-        let limit = Duration::from_millis(slot.config.timeout_ms);
-        let (limit, wait) = match most.filter(|most| *most < limit) {
-            Some(most) => (most, most),
-            None => (limit, limit + BACKSTOP_GRACE),
-        };
+        let limit = Duration::from_millis(slot.config.timeout_ms) + BACKSTOP_GRACE;
         let send = |conn: Conn| {
             let (args, name) = (args.clone(), &name);
             async move {
-                tokio::time::timeout(wait, conn.call(tool, args)).await.unwrap_or_else(|_| {
-                    Err(UpstreamError::Timeout(format!("{name}: timed out after {} ms", limit.as_millis())))
+                tokio::time::timeout(limit, conn.call(tool, args)).await.unwrap_or_else(|_| {
+                    Err(UpstreamError::Timeout(format!("{name}: timed out after {} ms", slot.config.timeout_ms)))
                 })
             }
         };
@@ -1270,17 +1260,7 @@ impl UpstreamManager {
     }
 
     pub async fn call(&self, ns: &str, tool: &str, args: Value) -> Result<Value, UpstreamError> {
-        self.inner.call(ns, tool, args, None).await
-    }
-
-    pub(crate) async fn call_within(
-        &self,
-        ns: &str,
-        tool: &str,
-        args: Value,
-        most: Duration,
-    ) -> Result<Value, UpstreamError> {
-        self.inner.call(ns, tool, args, Some(most)).await
+        self.inner.call(ns, tool, args).await
     }
 
     pub async fn tool(&self, ns: &str, tool: &str) -> Result<ToolDef, UpstreamError> {

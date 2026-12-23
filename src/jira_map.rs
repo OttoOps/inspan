@@ -491,7 +491,7 @@ impl<'a> Builder<'a> {
         self.candidates.push(Candidate { id, url, found: vec![how] });
     }
 
-    fn judge(&mut self, cand: &Candidate, read: &JiraRead) -> Option<(MapChild, Member)> {
+    fn judge(&mut self, cand: &Candidate, read: &JiraRead, bound: bool) -> Option<(MapChild, Member)> {
         self.verdict = worse(self.verdict, soundness(read.verdict, &read.gaps));
         if hides_links(read) {
             push(&mut self.blind, cand.id.clone());
@@ -499,7 +499,7 @@ impl<'a> Builder<'a> {
         let unreadable = || {
             let gaps = read.gaps.iter().map(|g| format!("{} {}", g.field, g.why.word())).collect::<Vec<_>>();
             let why = match &read.detail {
-                Some(detail) if read.verdict != Verdict::Stale => detail.clone(),
+                Some(detail) if bound || read.verdict != Verdict::Stale => detail.clone(),
                 _ => format!("Jira's answer left {}", gaps.join(", ")),
             };
             format!("{} could not be read in full: {why}", cand.id.key)
@@ -811,11 +811,13 @@ impl Wf {
         let mut members = Vec::new();
         let mut reads = Vec::new();
         let mut missing_count = 0usize;
+        let config = self.config();
         for (cand, slot) in candidates.iter().zip(slots) {
             if let Some(child_read) = slot {
                 let read = Reading::of_read(&child_read);
                 reads.push(CandidateRead { id: cand.id.clone(), url: cand.url.clone(), read });
-                if let Some((child, member)) = b.judge(cand, &child_read) {
+                let bound = config.trackers.bound(&cand.id.site).is_some();
+                if let Some((child, member)) = b.judge(cand, &child_read, bound) {
                     children.push(child);
                     members.push(member);
                 }
