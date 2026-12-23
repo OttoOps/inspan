@@ -72,18 +72,25 @@ impl Rig {
         self.up.call("acme", "echo", json!({"a": 1})).await
     }
 
-    /// Signed in, with a refresh token and access that has just expired. Later tokens last an hour.
+    /// Signed in, with a refresh token and access that has just expired. Later tokens last an hour. On a slow machine
+    /// the access can run out during the sign-in, so that one is thrown away and the next lasts longer.
     async fn expired() -> Rig {
-        let rig = Rig::new().await;
-        rig.expire().await;
-        rig
+        for lifetime in [1, 3, 9] {
+            let rig = Rig::new().await;
+            rig.server.change(|s| s.token = json!({"expires_in": lifetime}));
+            let state = rig.login().await.unwrap().state;
+            if (state, rig.server.refreshes()) == (UpstreamState::Ready, 0) {
+                rig.server.change(|s| s.token = json!({}));
+                tokio::time::sleep(Duration::from_millis(lifetime * 1000 + 100)).await;
+                return rig;
+            }
+        }
+        panic!("no access outlived its own sign-in");
     }
 
-    async fn expire(&self) {
-        self.server.change(|s| s.token = json!({"expires_in": 1}));
-        assert_eq!(self.login().await.unwrap().state, UpstreamState::Ready);
-        self.server.change(|s| s.token = json!({}));
-        tokio::time::sleep(Duration::from_millis(1100)).await;
+    /// Makes the saved access expired for a manager that has not read it yet.
+    fn expire_saved(&self) {
+        self.edit_grant(json!({"expiresAt": "2020-01-01T00:00:00Z"}));
     }
 
     /// Changes fields of the saved grant, as another version or a person could.
@@ -466,10 +473,9 @@ async fn concurrent_calls_on_expired_access_share_one_refresh() {
 #[tokio::test]
 async fn a_rotated_refresh_token_works_after_each_restart() {
     let rig = Rig::expired().await;
-    rig.server.change(|s| s.token = json!({"expires_in": 1}));
     rig.echo().await.unwrap();
     for refreshes in 2..4 {
-        tokio::time::sleep(Duration::from_millis(1100)).await;
+        rig.expire_saved();
         rig.restarted().call("acme", "echo", json!({})).await.unwrap();
         assert_eq!(rig.server.refreshes(), refreshes);
     }
@@ -681,16 +687,16 @@ async fn a_late_answer_to_a_refused_token_does_not_bring_it_back() {
 #[tokio::test]
 async fn a_refusal_stops_a_refresh_that_waits_for_its_turn() {
     let rig = Rig::signed_in().await;
-    rig.server.change(|s| (s.dead_tokens, s.token) = (true, json!({"expires_in": 1})));
+    rig.server.change(|s| (s.dead_tokens, s.token) = (true, json!({"expires_in": 2})));
     rig.server.revoke();
     let refused = rig.start_refresh(Duration::from_millis(200)).await;
-    rig.server.change(|s| s.mcp_delay = Duration::from_millis(2500));
+    rig.server.change(|s| s.mcp_delay = Duration::from_millis(3500));
     let sent = rig.server.count("POST /mcp");
     while rig.server.count("POST /mcp") == sent {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let turn = GrantStore::under(rig.dir.path()).turn("acme").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
     let waiting = rig.start_echo();
     refused.await.unwrap().unwrap_err();
     assert!(!waiting.is_finished());
@@ -719,11 +725,11 @@ async fn tokens_that_are_born_expired_get_no_refresh_loop() {
 async fn a_logout_during_a_refresh_stays_a_logout() {
     for elsewhere in [false, true] {
         let rig = Rig::expired().await;
-        let call = rig.start_refresh(Duration::from_millis(400)).await;
+        let call = rig.start_refresh(Duration::from_millis(1500)).await;
         let started = std::time::Instant::now();
         let up = if elsewhere { rig.restarted() } else { rig.up.clone() };
         assert_eq!(up.logout("acme").await, Ok(true));
-        assert!(started.elapsed() < Duration::from_millis(200), "the logout waited for the refresh");
+        assert!(started.elapsed() < Duration::from_secs(1), "the logout waited for the refresh");
         assert!(!rig.grant_path().exists());
         let e = call.await.unwrap().unwrap_err();
         let why = if elsewhere { "not signed in" } else { "sign-in changed" };
@@ -739,7 +745,7 @@ async fn a_logout_during_a_refresh_stays_a_logout() {
 async fn a_login_during_a_refresh_wins() {
     for elsewhere in [false, true] {
         let rig = Rig::expired().await;
-        let call = rig.start_refresh(Duration::from_millis(600)).await;
+        let call = rig.start_refresh(Duration::from_secs(2)).await;
         let up = if elsewhere { rig.restarted() } else { rig.up.clone() };
         assert_eq!(login(&up, "acme", &rig.server).await.unwrap().state, UpstreamState::Ready);
         let grant = rig.grant();
@@ -778,7 +784,7 @@ async fn two_processes_share_one_refresh() {
 #[tokio::test]
 async fn a_call_in_flight_outlives_a_refresh() {
     let rig = Rig::signed_in().await;
-    rig.server.change(|s| s.mcp_delay = Duration::from_millis(700));
+    rig.server.change(|s| s.mcp_delay = Duration::from_secs(2));
     let calls = rig.server.accepted("tools/call");
     let slow = rig.start_echo();
     while rig.server.accepted("tools/call") == calls {
@@ -814,13 +820,13 @@ async fn a_session_that_ends_with_the_access_is_opened_again() {
 async fn a_refresh_keeps_what_its_answer_omits() {
     let rig = Rig::expired().await;
     let old = rig.grant();
-    rig.server.change(|s| (s.no_rotation, s.token) = (true, json!({"scope": null, "expires_in": 1})));
+    rig.server.change(|s| (s.no_rotation, s.token) = (true, json!({"scope": null})));
     rig.echo().await.unwrap();
     let new = rig.grant();
     assert_ne!(new["accessToken"], old["accessToken"]);
     assert_eq!((&new["refreshToken"], &new["scope"]), (&old["refreshToken"], &old["scope"]));
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    rig.echo().await.unwrap();
+    rig.expire_saved();
+    rig.restarted().call("acme", "echo", json!({})).await.unwrap();
     assert_eq!(rig.server.refreshes(), 2);
 }
 
@@ -849,7 +855,6 @@ async fn a_refresh_goes_only_where_the_sign_in_may() {
 async fn a_client_authenticates_its_refreshes() {
     const SECRET: &str = "configured/secret+77aa";
     unsafe { std::env::set_var("UPOAUTH_REFRESH_SECRET", SECRET) };
-    let past = json!({"expiresAt": "2020-01-01T00:00:00Z"});
     for method in ["client_secret_basic", "client_secret_post"] {
         let methods = json!({"token_endpoint_auth_methods_supported": [method]});
         let oauth = json!({"client_id": "acme-inspan", "client_secret": "${env:UPOAUTH_REFRESH_SECRET}"});
@@ -857,7 +862,7 @@ async fn a_client_authenticates_its_refreshes() {
         rig.server.client("acme-inspan", method, SECRET);
         rig.server.change(|s| s.issuer = methods.clone());
         rig.login().await.unwrap();
-        rig.edit_grant(past.clone());
+        rig.expire_saved();
         let with = |oauth: Value| manager(rig.dir.path(), vec![entry("acme", &rig.server.url(), oauth)]);
         rig.assert_parked(&with(json!({"client_id": "another"})), "http.oauth.client_id changed").await;
         rig.assert_parked(&with(json!({"client_id": "acme-inspan"})), "client secret this sign-in used is gone").await;
@@ -868,7 +873,7 @@ async fn a_client_authenticates_its_refreshes() {
         let rig = Rig::new().await;
         rig.server.change(|s| s.issuer = methods);
         rig.login().await.unwrap();
-        rig.edit_grant(past.clone());
+        rig.expire_saved();
         let configured =
             manager(rig.dir.path(), vec![entry("acme", &rig.server.url(), json!({"client_id": "another"}))]);
         rig.assert_parked(&configured, "http.oauth.client_id changed").await;
