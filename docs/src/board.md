@@ -36,6 +36,9 @@ Under the bar, one telemetry line shows the connection, the capacity
 summary, what waits, where the next ticket launch goes, as
 [Launch routing](#launch-routing) describes, and the
 [filter bar](#filtering-the-page) with search. Below 1180 px the line wraps.
+When that takes a line more, as when "Stale" joins it on a phone, the capacity
+summary shortens to "23 issues · room for 7" and then to "23 issues", if that
+saves the line, so the page below stays under your finger.
 
 Above 1180 px, a status item that would make the line taller, as when a live
 update adds one, makes the status items give up detail instead, so the panes

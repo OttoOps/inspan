@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { FakeLayouts, holdStream, pane, phoneSection, pinFonts, sectionSheet, serveBoard, showEveryDecision } from "./board";
+import { FakeLayouts, holdStream, liveStream, pane, phoneSection, pinFonts, sectionSheet, serveBoard, showEveryDecision } from "./board";
 import { asksFor, loadBoard, loadFlow, loadTree, MERGE_LEDGER, URGENT } from "./load";
 
 type Counts = Record<string, number>;
@@ -267,4 +267,42 @@ test("says how many workers run and how many issues are in progress and how many
   if (!isMobile) await expect(pane(page, "issues").locator(".pane-count")).toHaveText(String(slotsUsed));
   await cap.click();
   await expect(page.getByRole("group", { name: "Capacity details" }).getByRole("heading").first()).toHaveText(`You can launch ${slotsFree} more issues`);
+});
+
+test("keeps the phone's status line one line when the board goes stale, in any font", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "the desktop line gives up other parts first");
+  await page.clock.setFixedTime(new Date());
+  await pinFonts(page);
+  await serveBoard(page, BOARD);
+  const push = await liveStream(page, BOARD);
+  let down = false;
+  await page.route(/\/api\/flow$/, (route) => route.fulfill(down ? { status: 502, json: { error: "GitHub is down" } } : { status: 200, json: loadFlow() }));
+  await page.goto("./#queue");
+  const line = page.locator(".tele");
+  const cap = page.getByRole("button", { name: /^Capacity:/ });
+  await expect(cap).toBeVisible();
+
+  const heights = async () => {
+    const out: Record<string, number> = {};
+    for (const spacing of [0, 0.4, 0.8])
+      for (const width of [320, 360, 390, 430]) {
+        await page.evaluate((px) => {
+          const wider = new CSSStyleSheet();
+          wider.replaceSync(`.tele, .tele * { letter-spacing: ${px}px !important; }`);
+          document.adoptedStyleSheets = [wider];
+        }, spacing);
+        await page.setViewportSize({ width, height: 844 });
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        out[`${width} +${spacing}`] = (await line.boundingBox())!.height;
+      }
+    return out;
+  };
+
+  const fresh = await heights();
+  expect(new Set(Object.values(fresh)).size).toBe(1);
+  down = true;
+  await push({ ...BOARD, rev: BOARD.rev + 1 });
+  await expect(line.getByText("Stale", { exact: true })).toBeVisible();
+  expect(await heights()).toEqual(fresh);
+  await expect(cap).toHaveAccessibleName(/ issues in progress · room for \d+$/);
 });
