@@ -595,7 +595,7 @@ export function PrsInProgress() {
           onClick={() => setMode(f)}
         >
           {FILTER_WORD[f]}
-          {f === mode || (f === "merged" && counts.merged === 0) || (f === "all" && counts.all === counts[mode]) ? null : <span className="pr-seg-n num">{counts[f]}</span>}
+          {f === mode || (f === "merged" && counts.merged === 0) || ([f, mode].includes("all") && counts[f] === counts[mode]) ? null : <span className="pr-seg-n num">{counts[f]}</span>}
         </button>
       ))}
     </div>
@@ -728,7 +728,7 @@ export function usePrsSummary(): PaneSummary {
     const v = shownPrs(view, mode);
     const n = view.filter.count(v.counts[mode], v.totalPrs);
     const pick = mode === "active" ? (v.active.length ? "" : "None active") : FILTER_WORD[mode];
-    const crew = mode === "merged" || !v.workers ? "" : `${workerCount(v.workers)} building`;
+    const crew = { tone: "working", n: v.workers, word: v.workers === 1 ? "worker building" : "workers building" } as const;
     if (mode === "merged") return { count: n, text: pick, urgency: null };
     const broken = v.active.filter((r) => r.pr && r.s.kind === "blocked");
     const every = (words: readonly string[]) => broken.every((r) => words.includes(r.s.word));
@@ -736,6 +736,6 @@ export function usePrsSummary(): PaneSummary {
       { tone: "blocker", n: broken.length, word: every(["CI failing", "failing"]) ? "failing" : every(["conflict"]) ? "in conflict" : "to fix" },
       { tone: "gate", n: v.gates, word: v.gates === 1 ? "needs you" : "need you" },
     ], pick);
-    return crew ? { ...told, folded: crew } : told;
+    return v.workers ? { ...told, folded: crew } : told;
   }, [view, mode]);
 }

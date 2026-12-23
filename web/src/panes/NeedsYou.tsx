@@ -2959,15 +2959,11 @@ export function useNeedsYouSummary(): PaneSummary {
     const blockers = cards.filter(isFail).length;
     if (blockers > 0 || refused > 0) {
       const asks = cards.length - blockers;
-      const told = tallied(
-        count,
-        [
-          { tone: "blocker", n: blockers, word: blockers === 1 ? "blocker" : "blockers" },
-          { tone: "gate", n: asks, word: asks === 1 ? "decision" : "decisions" },
-        ],
-        refused ? `${refused} to check` : "",
-      );
-      return { ...told, urgency: "blocker" };
+      return tallied(count, [
+        { tone: "blocker", n: refused, word: "to check" },
+        { tone: "blocker", n: blockers, word: blockers === 1 ? "blocker" : "blockers" },
+        { tone: "gate", n: asks, word: asks === 1 ? "decision" : "decisions" },
+      ]);
     }
     if (cards.length > 0) return { count, text: "Waiting", urgency: "gate" };
     if (a.due.length > 0) return { count, text: "None match", urgency: null };

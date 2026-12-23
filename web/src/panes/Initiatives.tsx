@@ -1132,7 +1132,7 @@ export function useInitiativesSummary(): PaneSummary {
   return useMemo(() => {
     if (!shown) return { count: null, text: "Loading", urgency: null };
     const folds = portfolio && !glance && !restOpen && !shown.filter.on && shown.rows.some((x) => x.current);
-    const counted = (x: InitRow) => (portfolio ? !folds || x.current : !x.foot);
+    const counted = (x: InitRow) => (portfolio ? !folds || x.current || x.foot : !x.foot);
     const listed = shown.rows.filter(counted);
     const total = shown.all.filter(counted).length;
     const count = shown.filter.count(listed.length, total);
@@ -1141,7 +1141,7 @@ export function useInitiativesSummary(): PaneSummary {
     const marks = (mark: string) => listed.filter((x) => markOf(x) === mark).length;
     const told = new Set(listed.filter((x) => markOf(x) === "fail" || markOf(x) === "pause").map((x) => x.id));
     const untold = shown.inv.filter((x) => !told.has(x.init)).length;
-    const folded = untold ? `${untold} to investigate` : undefined;
+    const folded = untold ? ({ tone: "look", n: untold, word: "to investigate" } as const) : undefined;
     if (!listed.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };
     const needing = marks("need");
     return {

@@ -33,7 +33,7 @@ function TestOverview({ children }: { children: ReactNode }) {
 
 function Summary() {
   const s = useInitiativesSummary();
-  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text} ${s.urgency ?? ""}${s.folded ? ` (folded: ${s.folded})` : ""}`}</p>;
+  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text} ${s.urgency ?? ""}${s.folded ? ` (folded: ${s.folded.n} ${s.folded.word})` : ""}`}</p>;
 }
 
 const mount = (...args: Parameters<typeof boardState>) => (opts: { flow?: FlowView } = {}) =>
@@ -1431,6 +1431,23 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(row("later")).toBeVisible();
     expect(count()).toBe(listed());
     expect(count()).toBe(document.querySelectorAll("tr[data-init]").length);
+  });
+
+  it("counts the phone's Standalone row while the idle ones stay folded", async () => {
+    const alone = ticket(91, { issue: null, repo: null, project: null, status: "failed" });
+    await mountPane(
+      <PhoneTabsContext.Provider value={true}>
+        <Summary />
+        <Initiatives />
+      </PhoneTabsContext.Provider>,
+      boardState({ flow: true, tree: [...tree, alone] }),
+      { flow: queuedFlow([billing, rollup("later", { name: "Later", progress: { ...noProgress, waiting: 1, graphWaiting: ["acme/widgets#80"] } })]) },
+    );
+    expect(row("ad_hoc")).toBeVisible();
+    expect(row("later")).not.toBeVisible();
+    const listed = [...document.querySelectorAll("tr[data-init]")].filter((el) => !el.closest("[hidden]"));
+    expect(Number.parseInt(screen.getByTestId("summary").textContent, 10)).toBe(listed.length);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/1 blocked/);
   });
 
   it("counts on the phone the rows it lists when none of them is active", async () => {

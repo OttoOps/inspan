@@ -4,7 +4,7 @@ import type { IconName } from "./icons";
 export type Urgency = "blocker" | "gate" | "clear";
 
 export interface PaneTally {
-  tone: "blocker" | "gate" | "stalled";
+  tone: "blocker" | "gate" | "stalled" | "working" | "look";
   n: number;
   word: string;
   parts?: string | undefined;
@@ -15,7 +15,7 @@ export interface PaneSummary {
   text: string;
   urgency: Urgency | null;
   title?: string | undefined;
-  folded?: string | undefined;
+  folded?: PaneTally | undefined;
   tallies?: readonly PaneTally[] | undefined;
   note?: string | undefined;
 }

@@ -148,7 +148,7 @@ for (const [by, epic] of [
     ] as const;
     const oriented = async (id: string, title: string, count: string, words: readonly string[]) => {
       const bar = pane(page, id).locator(".pane-bar");
-      await expect(bar.locator(".pane-title-text")).toHaveText(title);
+      await expect(bar.getByRole("heading")).toHaveAccessibleName(title);
       await expect(bar.locator(".pane-count")).toHaveText(count);
       await expect.poll(() => bar.locator(".pane-signal, .pane-summary-text").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? el.textContent))).toEqual(words);
     };
@@ -160,7 +160,7 @@ for (const [by, epic] of [
     await expect(seg).toHaveText(["Active3", "Merged", "All3"]);
     await pane(page, "prs").getByRole("button", { name: /^All,/ }).click();
     await oriented("prs", "PRs in progress", "3", ["2 need you", "All"]);
-    await expect(seg).toHaveText(["Active3", "Merged", "All"]);
+    await expect(seg).toHaveText(["Active", "Merged", "All"]);
     await pane(page, "prs").getByRole("button", { name: /^Active,/ }).click();
     await oriented("prs", "PRs in progress", "3", ["2 need you"]);
     const home = epic ? `epic:${epic}` : "repo:acme/catalog";

@@ -656,7 +656,7 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
     const counts = await hero.locator(".pg-summary button").allTextContents();
     expect(counts.reduce((n, text) => n + parseInt(text), 0)).toBe(included?.startsWith("Current") ? current : 8);
     await expect(hero).toContainText("Board stale");
-    await expect(page.locator(isMobile ? "#phone-tab-initiatives > .num" : '[data-pane="initiatives"] .pane-count')).toHaveText(isMobile ? String(current) : "8");
+    await expect(page.locator(isMobile ? "#phone-tab-initiatives > .num" : '[data-pane="initiatives"] .pane-count')).toHaveText(isMobile ? String(current + 1) : "8");
   };
   await check(5, 2, 5, 6);
   await expect(page.locator("tfoot tr[data-init]")).toContainText("Standalone");
@@ -676,8 +676,9 @@ test("the same mixed portfolio follows live worker recovery, closure and search 
   await hero.getByRole("button", { name: "5 workers running" }).click();
   await expect(page.getByRole("list", { name: "Running workers" }).getByRole("button")).toHaveCount(5);
   if (isMobile) {
-    await phoneSection(page, "Initiatives, 4");
+    await phoneSection(page, "Initiatives, 5");
     await expect(page.locator("#vtab-dispatch")).toHaveAccessibleName(/^Dispatch, Initiatives/);
+    await expect(page.locator("tfoot tr[data-init]")).toContainText("Standalone");
     await expect(page.locator("tbody tr[data-init]")).toHaveCount(7);
     await expect(page.locator("tbody tr[data-init]").last()).toContainText("Released");
     await showGlance(page);

@@ -10,14 +10,14 @@ describe("SummaryView", () => {
     expect(container.querySelector(".pane-summary-text")).toBeNull();
   });
 
-  it("adds the words meant for a folded pane only while it is folded", () => {
-    const summary = { count: 3, text: "2 need you", urgency: "gate" as const, folded: "1 to investigate" };
-    const open = render(<SummaryView summary={summary} />);
-    expect(open.container.querySelector(".pane-signal-word")).toHaveTextContent(/^2 need you$/);
-    const folded = render(<SummaryView summary={summary} folded />);
-    expect(folded.container.querySelector(".pane-signal-word")).toHaveTextContent(/^2 need you · 1 to investigate$/);
-    const quiet = render(<SummaryView summary={{ count: 3, text: "", urgency: null, folded: "1 to investigate" }} folded />);
-    expect(quiet.container.querySelector(".pane-summary-text")).toHaveTextContent(/^1 to investigate$/);
+  it("adds the mark meant for a folded pane only while it is folded", () => {
+    const look = { tone: "look", n: 1, word: "to investigate" } as const;
+    const summary = { ...tallied(3, [{ tone: "gate", n: 2, word: "need you" }]), folded: look };
+    const said = (at: HTMLElement) => [...at.querySelectorAll("[data-tally]")].map((el) => el.getAttribute("aria-label"));
+    expect(said(render(<SummaryView summary={summary} />).container)).toEqual(["2 need you"]);
+    expect(said(render(<SummaryView summary={summary} folded />).container)).toEqual(["2 need you", "1 to investigate"]);
+    const quiet = render(<SummaryView summary={{ count: 0, text: "None active", urgency: null, folded: look }} folded />);
+    expect(quiet.container.querySelector(".pane-summary")).toHaveTextContent(/^0None active1to investigate$/);
   });
 
   it("leaves a quiet count neutral for a gate, and red for a blocker", () => {
