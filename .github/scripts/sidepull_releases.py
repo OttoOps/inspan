@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REVIEWS = Path(__file__).with_name("sidepull_reviews.json")
 ACCEPTED = Path(__file__).with_name("sidepull_accepted.json")
 COMPILER = "rust/src/compiler.rs"
+EVIDENCE = re.compile(r"docs/(?:[a-z0-9-]+/)*[a-z0-9.-]+\.md")
 CHANGED = "Review changed prompt compiler and Glimmer calibration before adoption"
 
 
@@ -67,7 +68,7 @@ def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def accepted() -> Profile | None:
     """The one release a code owner accepted despite its changed prompt compiler."""
-    entry = json.loads(ACCEPTED.read_bytes(), object_pairs_hook=unique)
+    entry = json.loads(ACCEPTED.read_text(encoding="utf-8"), object_pairs_hook=unique)
     if entry is None:
         return None
     names = [field.name for field in fields(Profile)]
@@ -84,8 +85,10 @@ def accepted() -> Profile | None:
     require(HASH.fullmatch(profile.compiler), "expected the compiler's SHA-256")
     evidence = (ROOT / profile.evidence).resolve()
     require(
-        evidence.is_relative_to(ROOT) and evidence.is_file(),
-        "expected evidence to name a file in this repository",
+        EVIDENCE.fullmatch(profile.evidence)
+        and evidence.is_relative_to(ROOT)
+        and evidence.is_file(),
+        "expected evidence to name a page under docs/ in this repository",
     )
     return profile
 

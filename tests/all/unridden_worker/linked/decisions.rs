@@ -86,7 +86,7 @@ struct Setup {
     flavor: String,
     device: String,
     context_tokens: u32,
-    threads: Option<u32>,
+    threads: usize,
 }
 
 /// One answered example. `outcome` is what Inspan would act on, and `reason` why it wouldn't act.
@@ -139,7 +139,7 @@ impl std::fmt::Display for Report {
             self.unchanged_errors
         )?;
         writeln!(f, "Within {NEAR} of a limit: {:?}", self.near)?;
-        writeln!(f, "Largest change in a score: {:.4}", self.largest_move)
+        writeln!(f, "Largest change in a probability: {:.4}", self.largest_move)
     }
 }
 
@@ -164,6 +164,10 @@ fn limits(group: &str) -> Scores {
     if group == "ask" { ask_local::LIMITS } else { activity::LIMITS }
 }
 
+fn every_limit() -> BTreeMap<String, Scores> {
+    ["ask", "activity"].map(|group| (group.to_string(), limits(group))).into()
+}
+
 fn example<'e>(cases: &'e Examples, key: &str) -> Option<&'e Example> {
     let (group, id) = key.split_once('/')?;
     let group = match group {
@@ -178,8 +182,9 @@ fn compare(cases: &Examples, old: &Record, new: &Record) -> Result<Report, Strin
     if old.setup != new.setup {
         return Err(format!("the records have different setups:\n{:#?}\n{:#?}", old.setup, new.setup));
     }
-    if old.setup.examples != digest_of(cases) || old.setup.questions != digest_of(&questions()) {
-        return Err("the records answer other examples or questions than this build's".into());
+    let Setup { examples, questions: asked, limits: used, .. } = &old.setup;
+    if (examples, asked, used) != (&digest_of(cases), &digest_of(&questions()), &every_limit()) {
+        return Err("the records have other examples, questions or limits than this build".into());
     }
     let asked = |r: &Record| r.answers.iter().map(|(key, s)| (key.clone(), s.len())).collect::<BTreeMap<_, _>>();
     if asked(old) != asked(new) || asked(old).values().any(|n| *n == 0) {
@@ -296,13 +301,13 @@ async fn record(wf: &Wf, commit: &str, cases: &Examples, passes: usize) -> Recor
         setup: Setup {
             examples: digest_of(cases),
             questions: digest_of(&questions()),
-            limits: ["ask", "activity"].map(|group| (group.to_string(), limits(group))).into(),
+            limits: every_limit(),
             model: installed.api_model,
             weights: installed.weights,
             flavor: installed.flavor.as_str().into(),
             device: worker.device.unwrap(),
             context_tokens: worker.limits.unwrap().context_tokens,
-            threads: wf.unridden_run_config().threads,
+            threads: wf.unridden_run_config().worker_threads(),
         },
         answers,
     }
@@ -540,13 +545,13 @@ fn written() -> (Examples, Record) {
         setup: Setup {
             examples: digest_of(&cases),
             questions: digest_of(&questions()),
-            limits: ["ask", "activity"].map(|group| (group.to_string(), limits(group))).into(),
+            limits: every_limit(),
             model: "m".into(),
             weights: "w".into(),
             flavor: "cpu".into(),
             device: "the CPU".into(),
             context_tokens: 2048,
-            threads: None,
+            threads: 2,
         },
         answers: ask.chain(activity).collect(),
     };
@@ -598,15 +603,19 @@ fn records_of_different_setups_or_examples_are_refused() {
         |r| r.setup.device = "GPU 0".into(),
         |r| r.setup.flavor = "cuda13".into(),
         |r| r.setup.context_tokens = 4096,
-        |r| r.setup.threads = Some(8),
+        |r| r.setup.threads = 8,
         |r| r.setup.limits.get_mut("ask").unwrap().confidence = 0.7,
     ];
     for change in setups {
         assert!(refused(&change).0.contains("different setups"));
     }
-    let stale: [Change; 2] = [|r| r.setup.examples = "x".into(), |r| r.setup.questions = "x".into()];
+    let stale: [Change; 3] = [
+        |r| r.setup.examples = "x".into(),
+        |r| r.setup.questions = "x".into(),
+        |r| r.setup.limits.get_mut("activity").unwrap().margin = 0.2,
+    ];
     for change in stale {
-        assert!(refused(&change).1.unwrap_err().contains("other examples or questions"));
+        assert!(refused(&change).1.unwrap_err().contains("other examples, questions or limits"));
     }
     let gaps: [Change; 4] = [
         |r| drop(r.answers.remove("ask/weather")),

@@ -71,7 +71,7 @@ accepted.
 | `commit` | The full commit its tag names |
 | `sums` | The SHA-256 of its `SHA256SUMS` file |
 | `compiler` | The output of `git show v1.2.3:rust/src/compiler.rs \| sha256sum` in a Sidepull clone, without the file name |
-| `evidence` | The path of the review in this repository |
+| `evidence` | The path of the page with the review, such as `docs/src/unridden-checks.md` |
 
 The release scan passes that one release and holds every other one that changed
 the prompt compiler. [ADR 0114](https://github.com/OttoOps/inspan/blob/main/docs/adr/0114-accept-a-changed-sidepull-prompt-by-its-exact-profile.md)
