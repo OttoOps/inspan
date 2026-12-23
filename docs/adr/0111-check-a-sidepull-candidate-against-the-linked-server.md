@@ -16,8 +16,8 @@ only for the Python server's release. Extends
 `sidepull.yml` compares new Sidepull releases with the linked pin. It blocked
 any release without a source archive, `pyproject.toml`, `uv.lock` or the Python
 API. Only the Python server uses those, and ADR 0110 froze that server at
-0.6.1. Every release after 0.9.0 was blocked for files the linked server never
-reads, and nothing in a workflow checked the frozen files
+0.6.1. Every release it evaluated after 0.9.0 was blocked for files the linked
+server never reads, and no workflow checked the frozen files
 ([#1557](https://github.com/OttoOps/inspan/issues/1557)).
 
 The 0.6.1 source archive can't pass the check a worker passes. That release's
