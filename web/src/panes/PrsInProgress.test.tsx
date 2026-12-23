@@ -163,6 +163,16 @@ describe("PRs in progress pane", () => {
     expect(rowKeys(document.querySelector(".pr-list")!).sort()).toEqual([url(80), url(81), "pr:https://github.com/acme/gizmo/pull/90", "pr:https://github.com/acme/ledger/pull/95", "w:w-12c"].sort());
   });
 
+  it("gives no number to a filter that shows the same pull requests as the one picked", async () => {
+    const { user } = await mount({ tree: [ticket(12, { pr: pr(81) }), ticket(13, { pr: pr(82) })] });
+    const n = (name: RegExp) => screen.getByRole("button", { name }).querySelector(".pr-seg-n");
+    expect(n(/^All,/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^All,/ }));
+    expect(n(/^Active,/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Merged,/ }));
+    expect([n(/^Active,/)!.textContent, n(/^All,/)!.textContent]).toEqual(["2", "2"]);
+  });
+
   it("says when a filter is empty", async () => {
     const { user } = await mount({ tree: [ticket(12, { pr: pr(81) })] });
     await user.click(screen.getByRole("button", { name: "Merged, 0 pull requests" }));

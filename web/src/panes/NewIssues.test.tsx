@@ -582,6 +582,15 @@ describe("Triage pane", () => {
     const shown = () => [...document.querySelectorAll<HTMLElement>(".ni-row")].map((r) => r.dataset.key);
     const seg = (name: RegExp) => within(screen.getByRole("group", { name: "Triage views" })).getByRole("button", { name });
 
+    it("gives no number to a view that shows the same reports as the one picked", async () => {
+      const { user } = await mount(boardState({ newIssues: [newIssue("n1"), newIssue("n2", "acme/widgets", 22)] }));
+      expect(seg(/^All/).querySelector(".ni-seg-n")).toBeNull();
+      await user.click(seg(/^All/));
+      expect(seg(/^To triage/).querySelector(".ni-seg-n")).toBeNull();
+      await user.click(seg(/^Closed/));
+      expect(seg(/^To triage/).querySelector(".ni-seg-n")).toHaveTextContent(/^2$/);
+    });
+
     it("counts only triage decisions, isolates Unverified, Routed and Closed, and aligns actions", async () => {
       const { user } = await mount(handled());
       expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to triage");

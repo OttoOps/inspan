@@ -212,6 +212,32 @@ test("keeps the filters, every tally and the first rows whole at common desktop 
   }
 });
 
+test("keeps every count on a pull request pane folded to a rail, its building workers too", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone folds no pane");
+  const tree = loadTree();
+  for (const t of tree) if (["ledger#102", "themes#121"].includes(t.label)) Object.assign(t, { pr: null, workers: t.workers.map(({ pr: _, ...w }) => w) });
+  await open(page, loadBoard(ASKS, tree));
+  const prs = pane(page, "prs");
+  await expect(prs.locator('[data-tally="working"]')).toHaveCount(0);
+  await prs.getByRole("button", { name: "Collapse PRs in progress" }).click();
+  await expect(prs).toHaveAttribute("data-folded", "width");
+  await expect(prs.getByRole("heading", { name: "PRs in progress" })).toBeAttached();
+  for (const height of [700, 800, 1000]) {
+    await page.setViewportSize({ width: 1440, height });
+    const whole = () =>
+      prs.evaluate((el) => {
+        const room = el.getBoundingClientRect();
+        return [...el.querySelectorAll(".pane-count, [data-tally]")]
+          .filter((x) => {
+            const at = x.getBoundingClientRect();
+            return at.width > 0 && at.left >= room.left && at.right <= room.right && at.bottom <= room.bottom;
+          })
+          .map((x) => x.getAttribute("title") ?? x.textContent);
+      });
+    await expect.poll(whole, { message: `at ${height}` }).toEqual(["15", "1 failing", "3 need you", "2 workers building"]);
+  }
+});
+
 test("gives the phone the numbers the desktop headers give", async ({ page, isMobile }) => {
   test.skip(isMobile, "one page shows both layouts");
   await page.setViewportSize({ width: 1440, height: 1000 });

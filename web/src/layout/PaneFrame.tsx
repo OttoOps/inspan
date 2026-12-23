@@ -13,7 +13,7 @@ const KEEP_SCROLL = "[data-keep-scroll]";
 const scrolls = (el: HTMLElement) => getComputedStyle(el).overflowY !== "visible";
 const offsetIn = (el: HTMLElement, body: HTMLElement) => el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
 
-const SIGNAL: Record<Urgency | PaneTally["tone"], IconName> = { blocker: "blocker", gate: "gate", clear: "clear", stalled: "pause" };
+const SIGNAL: Record<Urgency | PaneTally["tone"], IconName> = { blocker: "blocker", gate: "gate", clear: "clear", stalled: "pause", working: "resume", look: "search" };
 
 export function TallyMarks({ tallies }: { tallies: readonly PaneTally[] }) {
   return tallies.map(({ tone, n, word, parts }) => (
@@ -27,9 +27,7 @@ export function TallyMarks({ tallies }: { tallies: readonly PaneTally[] }) {
 
 export function SummaryView({ summary: given, folded = false, quietCount = false }: { summary: PaneSummary; folded?: boolean; quietCount?: boolean }) {
   const tallies = given.tallies?.length ? given.tallies : null;
-  const beside = tallies ? given.note ?? "" : given.text;
-  const text = folded && given.folded ? [beside, given.folded].filter(Boolean).join(" · ") : beside;
-  const summary = { ...given, text };
+  const summary = { ...given, text: tallies ? given.note ?? "" : given.text };
   return (
     <p className="pane-summary">
       {summary.count !== null ? (
@@ -48,6 +46,7 @@ export function SummaryView({ summary: given, folded = false, quietCount = false
           {summary.text}
         </span>
       ) : null}
+      {folded && given.folded ? <TallyMarks tallies={[given.folded]} /> : null}
     </p>
   );
 }
@@ -161,9 +160,9 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
     >
       <header className="pane-bar">
         {spec.id === FOCUS_PANE && !folded ? <BackToOverview /> : null}
-        <h2 className="pane-title" id={headingId}>
+        <h2 className="pane-title" id={headingId} aria-label={spec.title} title={folded === "width" ? spec.title : undefined}>
           <Icon name={spec.icon} />
-          <span className="pane-title-text">{spec.title}</span>
+          <span className="pane-title-text">{folded === "width" ? spec.short ?? spec.title : spec.title}</span>
         </h2>
         <SummaryView summary={summary} folded={folded !== null} quietCount={spec.quietCount} />
         <div className="pane-slot" />
