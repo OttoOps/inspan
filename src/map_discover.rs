@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -128,8 +128,8 @@ fn next_step(status: Progress, confirmed: bool, d: &Discovery, graph: &JiraMapGr
             let mut lines = Vec::new();
             if d.asked.iter().any(|a| a.waits_on.is_none()) {
                 lines.push(format!(
-                    "Answer each request in asked with wf.jira.answer as its wake says, then call {again}; a map's \
-                     children are asked for only once the map and its backlink search are answered."
+                    "Answer each request in asked that has no waitsOn with wf.jira.answer as its wake says, then call \
+                     {again}; a map's children are asked for only once the map and its backlink search are answered."
                 ));
             }
             let others: Vec<String> = d
@@ -152,8 +152,8 @@ fn next_step(status: Progress, confirmed: bool, d: &Discovery, graph: &JiraMapGr
             let mut lines = Vec::new();
             if !d.failed.is_empty() {
                 lines.push(format!(
-                    "Fix what failed names, then {retry} asks for it again; without retry a stored failure is served \
-                     for 5 minutes."
+                    "Fix what failed names, then {retry} asks for it again; without retry a failed connector answer \
+                     is served for 5 minutes."
                 ));
             }
             if !graph.gaps.is_empty() {
@@ -166,7 +166,10 @@ fn next_step(status: Progress, confirmed: bool, d: &Discovery, graph: &JiraMapGr
                 lines.push(format!("Some reads did not finish; {again} reads the map again."));
             }
             lines.push(match confirmed {
-                true => format!("{preview} works now, and leaves out the children that failed names."),
+                true => format!(
+                    "{preview} works now. A start approves the children in failed too, and holds each one until Jira \
+                     answers for it in full."
+                ),
                 false => "Until then wf.flow.start refuses the map.".to_string(),
             });
             lines.join(" ")
@@ -187,11 +190,11 @@ impl Wf {
         };
         let binding = self.map_ticket_binding(me, &target)?;
         let me = me.to_string();
-        self.detached("Jira map discovery", move |wf| async move {
-            let found = wf.discover_map(&target, Asker { thread: &me, binding: Some(binding) }, args.retry).await?;
-            Ok(serde_json::to_value(found)?)
-        })
-        .await
+        let wf = self.me.upgrade().ok_or_else(|| anyhow!("Jira map discovery: the service is shutting down"))?;
+        let found = tokio::spawn(async move {
+            wf.discover_map(&target, Asker { thread: &me, binding: Some(binding) }, args.retry).await
+        });
+        Ok(serde_json::to_value(found.await??)?)
     }
 
     fn map_ticket_binding(&self, me: &str, target: &Target) -> Result<i64> {
@@ -227,9 +230,18 @@ impl Wf {
         Ok(expired)
     }
 
+    fn request_ended(&self, target: &Target, graph: &JiraMapGraph) -> Result<bool> {
+        for request in steps(target, graph).iter().filter_map(|s| s.read.request.as_deref()) {
+            if self.store.jira_request_get(request)?.is_none() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     async fn discover_map(&self, target: &Target, asker: Asker<'_>, retry: bool) -> Result<Discovery> {
         let mut graph = self.read_map_asking(target, asker).await?;
-        if retry && self.expire_failed(target, &graph)? {
+        if (retry && self.expire_failed(target, &graph)?) || self.request_ended(target, &graph)? {
             graph = self.read_map_asking(target, asker).await?;
         }
         let mut found = Discovery {

@@ -670,7 +670,8 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    Explain any problem and the recovery choices below alongside the card.
    After correction use **Retry** for a failed preview or partial read.
    The board asks no agent, so when its preview or start says the map could
-   not be read, discover the map as below first, then ask for **Retry**.
+   not be read, discover the map as below first, with `retry: true` once the
+   user has corrected what failed. Then ask for **Retry**.
    For routing or other holds on a complete read, reopen **Preview run…**.
    Both refresh the preview without answering the card or waking the
    ticket. The user can choose **split serially** or tell you to stop.
@@ -702,7 +703,8 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      was asked and its answer won't wake this one, so use recovery below.
    - `incomplete`: show each `failed` entry's `why`. If
      `membershipConfirmed` is `true`, preview, and name the children in
-     `failed` that stay out of the run. Otherwise use recovery below. Only
+     `failed`: a run approves them too, but holds each one until Jira answers
+     for it in full. Otherwise use recovery below. Only
      after the user's `"retry"`, pass `retry: true` on the first call:
      without it a failed or refused answer is served for five minutes.
    - `complete`: preview in the same turn. Connector answers last five
@@ -764,7 +766,7 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
 2. **The answer.** On a `"retry"` reply (typed or selected), recheck
    `await wf.flow.runs()` and `await wf.cards()` first. Watch an active or
    paused run (item 3). If the board's run offer is still open, keep its
-   gate open and use
+   gate open, discover with `retry: true` and use
    **Preview run…** for retry and approval. Otherwise clear the answered
    gate (`await wf.gate({ clear: true })`) and repeat item 1 after correction,
    with `retry: true` on its first discovery.
