@@ -3062,11 +3062,24 @@ async fn a_server_its_release_cannot_serve_is_refused_and_settings_names_the_oth
 #[cfg(all(unix, feature = "unridden"))]
 #[tokio::test]
 async fn a_refusal_names_the_other_server_only_when_it_runs_on_the_selected_device() {
-    for (device, named) in [("auto", true), ("0", false), ("1", true)] {
+    type Change = fn(&mut Manifest);
+    let only_python_has_a_gpu_worker: Change = |m| {
+        m.linked.workers.retain(|w| w.flavor == Flavor::Cpu);
+        m.python.runtime.workers.retain(|w| w.flavor == Flavor::Cuda12);
+        m.python.runtime.cuda_archs.push((10, 0));
+    };
+    let cases: [(&str, Change, bool); 4] = [
+        ("auto", |_| {}, true),
+        ("0", |_| {}, false),
+        ("1", |_| {}, true),
+        ("cpu", only_python_has_a_gpu_worker, true),
+    ];
+    for (device, change, named) in cases {
         let mut f = Fixture::with(on_device(device)).await;
         let mut manifest = f.rust_only();
         manifest.linked.glibc = Some((2, 41));
         manifest.linked.cuda_archs.push((10, 0));
+        change(&mut manifest);
         f.adopt(manifest);
         f.host.set(|p| {
             p.driver = Some((570, 1));
