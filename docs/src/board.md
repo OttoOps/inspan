@@ -68,11 +68,12 @@ room for 1". On a phone the line starts at the issues, and the bar at the bottom
 of the screen counts the workers running.
 
 - **workers running** counts the running workers under open tickets.
-- **issues in progress** is the tickets open on the board, the number the
-  Issues in progress pane shows. Launches still waiting to join count, and epic
-  watchers do not.
+- **issues in progress** is the open tickets the board lists, the number the
+  Issues in progress pane shows with no filter on. An epic's watcher is on that
+  list too.
 - **room for** is how many more issues you can launch before the board reaches
-  the [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`.
+  the [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`. Launches still
+  waiting to join use that room, and epic watchers do not.
 
 Click or tap the summary, or press Enter or Space on it, for its details. They
 open with how many more issues you can launch, such as "You can launch 7 more
@@ -205,12 +206,17 @@ The header counts the rows the pane lists, then one tally per state that needs
 a look, each with its own mark, color and words: red `1 blocked`, `1 failing`
 or `1 in conflict`, amber `4 need you` and violet `2 stalled`. Each tally
 equals the number of rows in the pane that carry that mark, and a row counts in
-one tally only. A state with no rows has no tally, so a pane with nothing to
-flag shows its count alone. `need you` means the same everywhere: an open
+one tally only. When a pane holds broken rows of more than one kind, its red
+tally adds them up as `2 to fix`, and pointing at it in Issues in progress says
+which: `1 blocked, 1 failed`. A state with no rows has no tally, so a pane with
+nothing to flag shows its count alone. An issue counts as stalled once it has
+been silent past the stall threshold with nothing to explain it: not while it
+waits on checks, a snoozed card or a card on its way out, nor when T3 Code cannot
+confirm its state. `need you` means the same everywhere: an open
 decision of yours. Needs you splits its own count into blockers and decisions
 when it holds both. PRs in progress counts pull requests only. The workers
-still building one show on their own rows, and in the header of a folded pane as
-`2 workers building`. Its Active,
+still building one show on their own rows, and in the header of a pane folded to
+its title bar as `2 workers building`. Its Active,
 Merged and All buttons give the count of the other lists, and no number where
 it would repeat the one shown. As a pane gets
 narrower, its tallies drop their words from the last one back and keep the mark
@@ -219,7 +225,8 @@ Workspace sidebar count the same way. The phone's Initiatives list
 folds the ones with no active work into one line, such as
 `15 with no active work · 4 blocked`. In Dispatch, Initiatives lists the
 blocked ones first, since the cards in Needs you already name what waits on
-you. The phone's Issues section opens with up to two lines of **Moving** work.
+you. The phone's Issues section opens with up to two lines of **Moving** work, which
+leave out an issue that has stalled.
 Tap one to go to its ticket. A folded pane's header also says what its hidden body would
 have shown and no tally counts, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. When more initiatives sit below the
@@ -1132,7 +1139,8 @@ latest update says something failed. It is left out while the board is offline o
 not know. When nothing changed,
 the view says so. What a lane counts that has no row of its own ends the hour's
 rows on one line, such as `3 more waiting` with a link to answer each, so the
-lanes and the rows add up. Below are the activity feed and the finished tickets:
+lanes and the rows add up. It names three and opens the rest from its `+2`. The
+line keeps its places while you use it. Below are the activity feed and the finished tickets:
 
 - **Activity.** Notes and events from tickets, the latest `board.feed` (50)
   of them, under the ticket and worker that sent them. Runs from the same

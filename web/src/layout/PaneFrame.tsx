@@ -16,8 +16,8 @@ const offsetIn = (el: HTMLElement, body: HTMLElement) => el.getBoundingClientRec
 const SIGNAL: Record<Urgency | PaneTally["tone"], IconName> = { blocker: "blocker", gate: "gate", clear: "clear", stalled: "pause" };
 
 export function TallyMarks({ tallies }: { tallies: readonly PaneTally[] }) {
-  return tallies.map(({ tone, n, word }) => (
-    <span key={`${tone}:${word}`} className={`pane-signal is-${tone}`} data-tally={tone} role="img" aria-label={`${n} ${word}`} title={`${n} ${word}`}>
+  return tallies.map(({ tone, n, word, parts }) => (
+    <span key={`${tone}:${word}`} className={`pane-signal is-${tone}`} data-tally={tone} role="img" aria-label={`${n} ${word}${parts ? `: ${parts}` : ""}`} title={`${n} ${word}${parts ? `: ${parts}` : ""}`}>
       <Icon name={SIGNAL[tone]} small />
       <span className="num">{n}</span>
       <span className="pane-signal-word">{word}</span>

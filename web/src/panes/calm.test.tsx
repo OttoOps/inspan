@@ -94,6 +94,13 @@ describe("calm board model", () => {
     expect(heldSummary(triage, at(null), null).nextAction).toMatchObject({ kind: "triage", count: 0, label: "Triage 0 reports" });
   });
 
+  it("says pull requests passed CI only when every ready one has passing checks", () => {
+    const passing = { checks: "passing" };
+    const moving = (...prs: ReturnType<typeof pr>[]) => calmSummary(boardState({ tree: prs.map((p, i) => ticket(i + 1, { pr: p })) }), null, attentionOf([], NOW), NOW).moving;
+    expect(moving(pr(7, { verdict: "ready", readiness: passing }))).toMatchObject({ prsReady: 1, prsPassed: true });
+    expect(moving(pr(7, { verdict: "ready", readiness: passing }), pr(8, { state: "queued", verdict: "queued" }))).toMatchObject({ prsReady: 2, prsPassed: false });
+  });
+
   it("counts a broken pull request a ticket holds beside its first one", () => {
     const url = "https://github.com/acme/api/pull/8";
     const tree = [ticket(7, { pr: pr(7, { verdict: "ready" }), otherPrs: [pr(8, { url, verdict: "checksFailing" })] })];

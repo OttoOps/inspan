@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { cardThread } from "../api/board";
 import { useBoardFilter } from "../filter/FilterProvider";
@@ -29,8 +29,8 @@ import { age, plain } from "./needs";
 import { useSense } from "./sense";
 import { buildActivityStory, ticketForFeed, transitionText, type GapNote, type StoryRowMeta } from "./story";
 import { hasFailed, ticketsOf, type Ticket } from "./tickets";
-import { HourLanes, LaneKey } from "./HourLanes";
-import type { HourLane, LaneItem, LaneKind } from "./lanes";
+import { HourLanes } from "./HourLanes";
+import { Untold, untoldOf } from "./Untold";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { isBoardVirgin, offlineStamp } from "./calm";
@@ -160,10 +160,7 @@ function Row({ g, meta, tickets, now, open, onFlip, arrive, fresh, latest, lit, 
   const shownAnyway = !!request || broken || meta.tone === "done" || !!meta.liveNote;
   const verb = lead || request || inline || shownAnyway || move ? null : since ?? eventVerb(event) ?? (quiet ? said : null);
   const showLineAtRest = shownAnyway || (quiet && !verb);
-  const hasPath = meta.steps.length >= 2;
-  const firstStep = meta.steps[0];
-  const lastStep = meta.steps[meta.steps.length - 1];
-  const pathText = hasPath && firstStep && lastStep ? transitionText(firstStep, lastStep) : null;
+  const pathText = meta.steps.length >= 2 ? transitionText(meta.steps) : null;
   const line = <Line f={f} sub={sub} from={ticket || g.label || "board"} lead={lead} event={event} rest={showLineAtRest} />;
   const short = names?.[title];
   const displayRef = move?.item ?? ticket;
@@ -388,12 +385,8 @@ export function Activity() {
   const cut = visible.findIndex((g) => !isFresh(g, since));
   const busyLanes = story.lanes.filter((l) => l.items.length);
   const recent = cut < 0 ? visible : visible.slice(0, cut);
-  const told = new Set(recent.flatMap((g) => [g.key, ...g.rows.map(feedKey), story.rows.get(g.key)?.steps.at(-1)?.key ?? ""]));
-  const shows = (l: HourLane, it: LaneItem) => told.has(l.kind === "done" ? (it.note ?? `hist:${it.id.slice("merge:".length)}`) : (it.row ?? ""));
-  const untold = busyLanes.flatMap((l) => {
-    const items = l.items.filter((it) => !shows(l, it));
-    return items.length ? [{ kind: l.kind, word: l.label.toLowerCase(), items, more: items.length < l.items.length }] : [];
-  });
+  const untold = untoldOf(busyLanes, recent, story.rows, requests);
+  const more = <Untold key="af-also" untold={untold} lanes={story.lanes} jump={jump} />;
   if (!steady || headed.current === null) headed.current = board ? visible.length > 0 || busyLanes.length > 0 : null;
   const showHead = headed.current;
 
@@ -424,6 +417,7 @@ export function Activity() {
           {n} new
         </button>
       ) : null}
+      {visible.length || routine.length ? null : <Untold untold={untold} lanes={story.lanes} jump={jump} alone />}
       {visible.length || routine.length ? (
         <ol
           ref={edge.ref}
@@ -433,40 +427,39 @@ export function Activity() {
           {...edge.props}
         >
           {story.topSilence ? <GapRow id="af-gap-top" gap={story.topSilence} /> : null}
-          {visible.map((g, i) => {
+          {visible.flatMap((g, i) => {
             const meta = story.rows.get(g.key)!;
             const atCut = i > 0 && i === cut;
-            return (
-              <Fragment key={g.key}>
-                {i === cut ? <Untold lanes={untold} jump={jump} /> : null}
-                {atCut ? (
-                  <li className="af-then" data-key="af-then">
-                    <span>Earlier</span>
-                    {meta.gapBefore ? <span className="af-then-gap num">{meta.gapBefore.label}</span> : null}
-                  </li>
-                ) : meta.gapBefore ? (
-                  <GapRow id={`af-gap-${g.key}`} gap={meta.gapBefore} />
-                ) : null}
-                <Row
-                  g={g}
-                  meta={meta}
-                  request={g.ticket ? requests.get(g.ticket) : undefined}
-                  jump={jump}
-                  tickets={tickets}
-                  now={now}
-                  open={g.rows.some((r) => openSet.has(feedKey(r)))}
-                  onFlip={flip}
-                  arrive={arriving.has(g.key)}
-                  fresh={meta.fresh}
-                  latest={i === 0}
-                  lit={scrubTicket !== null && meta.ticket === scrubTicket}
-                  onHoverTicket={setHoveredTicket}
-                  isDone={!!meta.ticket && doneThreads.has(meta.ticket)}
-                />
-              </Fragment>
-            );
+            return [
+              i === cut ? more : null,
+              atCut ? (
+                <li key={`then:${g.key}`} className="af-then" data-key="af-then">
+                  <span>Earlier</span>
+                  {meta.gapBefore ? <span className="af-then-gap num">{meta.gapBefore.label}</span> : null}
+                </li>
+              ) : meta.gapBefore ? (
+                <GapRow key={`gap:${g.key}`} id={`af-gap-${g.key}`} gap={meta.gapBefore} />
+              ) : null,
+              <Row
+                key={g.key}
+                g={g}
+                meta={meta}
+                request={g.ticket ? requests.get(g.ticket) : undefined}
+                jump={jump}
+                tickets={tickets}
+                now={now}
+                open={g.rows.some((r) => openSet.has(feedKey(r)))}
+                onFlip={flip}
+                arrive={arriving.has(g.key)}
+                fresh={meta.fresh}
+                latest={i === 0}
+                lit={scrubTicket !== null && meta.ticket === scrubTicket}
+                onHoverTicket={setHoveredTicket}
+                isDone={!!meta.ticket && doneThreads.has(meta.ticket)}
+              />,
+            ];
           })}
-          {cut < 0 && visible.length ? <Untold lanes={untold} jump={jump} /> : null}
+          {cut < 0 ? more : null}
           {routine.length ? (
             <li className="af-log" data-key="af-log">
               <button
@@ -526,40 +519,6 @@ export function Activity() {
         />
       )}
     </div>
-  );
-}
-
-const UNTOLD_REFS = 3;
-
-function Untold({ lanes, jump }: { lanes: readonly { kind: LaneKind; word: string; items: readonly LaneItem[]; more: boolean }[]; jump: ReturnType<typeof useAskJump> }) {
-  if (!lanes.length) return null;
-  return (
-    <li className="af-also" data-key="af-also">
-      {lanes.map(({ kind, word, items, more }) => (
-        <span key={kind} className="af-also-k" data-kind={kind}>
-          <LaneKey kind={kind} />
-          <b className="num">{`${items.length} ${more ? "more " : ""}${word}`}</b>
-          {items.slice(0, UNTOLD_REFS).map((it) => {
-            const ref = it.ref || it.title;
-            const ask = it.card;
-            return ask ? (
-              <button key={it.id} type="button" className="num" title={it.title} aria-label={`Answer ${ref}`} onClick={(e) => jump(ask, e.currentTarget)}>
-                {ref}
-              </button>
-            ) : it.href ? (
-              <a key={it.id} className="num" href={it.href} target="_blank" rel="noopener noreferrer" title={it.title}>
-                {ref}
-              </a>
-            ) : (
-              <span key={it.id} className="num" title={it.title}>
-                {ref}
-              </span>
-            );
-          })}
-          {items.length > UNTOLD_REFS ? <span className="num">{`+${items.length - UNTOLD_REFS}`}</span> : null}
-        </span>
-      ))}
-    </li>
   );
 }
 

@@ -51,14 +51,14 @@ function Readings() {
   const source = useDispatch(useNow(AGE_TICK_MS));
   if (!source) return null;
   const all = [...projectsOf(source).values()];
-  const blocked = all.filter(x => x.state === "blocked" && !x.asks.length).length;
+  const blocked = all.filter(x => x.state === "blocked" && !x.asks.some(({ card }) => isFail(card))).length;
   const stalled = all.filter(x => x.state === "stalled").length;
   const running = source.board.capacity.activeRunningWorkers;
   const due = source.d.attention.due.length;
   const blockers = source.d.attention.due.filter(isFail).length;
   const asks = due - blockers;
   return (
-    <div className="phone-readings" role="group" aria-label="Whole board" aria-description="Blockers and decisions waiting for you, initiatives blocked with nothing asked of you or stalled, workers running">
+    <div className="phone-readings" role="group" aria-label="Whole board" aria-description="Blockers and decisions waiting for you, initiatives blocked with no blocker waiting for you or stalled, workers running">
       {blockers ? <Reading icon="blocker" tone="blocked" n={blockers} word={blockers === 1 ? "blocker" : "blockers"} /> : null}
       {asks || !blockers ? <Reading icon={asks ? "gate" : "clear"} tone={asks ? "due" : "clear"} n={asks} word={!blockers ? "due" : asks === 1 ? "decision" : "decisions"} /> : null}
       {blocked ? <Reading icon="blocker" tone="blocked" n={blocked} word={stalled ? "blocked" : initiatives(blocked, "blocked")} /> : null}

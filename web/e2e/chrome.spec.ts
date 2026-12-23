@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { boardState, contrast, fromMenu, gateCards, holdStream, menuItem, pickLayout, serveBoard, watchCsp } from "./board";
+import { loadTree } from "./load";
 
 const SERVICE = {
   version: "0.35.0",
@@ -227,7 +228,7 @@ test("the update and skills popovers sit over the strip and panes", async ({ pag
 
 test("the capacity line counts workers and open issues and opens its details from the keyboard", async ({ page, isMobile }) => {
   const pool = "organizationManagedCodingAssistantFallbackPoolWithAVeryLongName";
-  await open(page, {}, state({ ...ROUTING, pool }));
+  await open(page, {}, { ...state({ ...ROUTING, pool }), tree: loadTree().slice(0, 2) });
   const cap = page.getByRole("button", { name: /^Capacity:/ });
   await expect(cap).toHaveAccessibleName("Capacity: 3 workers running · 2 issues in progress · cap full");
   await expect(cap).toHaveAccessibleDescription("Capacity: 3 of 4 execution slots used, 3 workers running, ticket cap full at 2 of 2 open tickets");

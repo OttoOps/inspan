@@ -1208,8 +1208,10 @@ for (const [where, width, pinned] of [["on a narrow screen", 320, null], ["in a 
   const bar = pane(page, "flow").locator(".fq-folded-bar");
   await expect(bar.getByRole("button", { name: "1 open run" })).toBeVisible();
   if (pinned) await pane(page, "flow").evaluate((el, w) => { el.style.width = w; }, pinned);
+  const refresh = bar.getByRole("button", { name: "Refresh the flow queue from GitHub" });
+  await refresh.focus();
   Object.assign(state, { queue: [issue(1)] });
-  await bar.getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
+  await refresh.click();
   await expect(bar.getByRole("button", { name: "Show 1 new" })).toBeVisible();
   await expect(bar.locator(".fq-folded-say")).toHaveText("Nothing was waiting");
   const apart = () =>

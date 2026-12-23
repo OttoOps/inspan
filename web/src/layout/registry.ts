@@ -7,6 +7,7 @@ export interface PaneTally {
   tone: "blocker" | "gate" | "stalled";
   n: number;
   word: string;
+  parts?: string | undefined;
 }
 
 export interface PaneSummary {

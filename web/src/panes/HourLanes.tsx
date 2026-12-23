@@ -265,7 +265,7 @@ export function HourLanes({ story, since, now, full, sound, steady, sig, activeT
             <Mark state="done" word="Nothing failing now" />
           </span>
         ) : null}
-        {lanes.length && story.headlineTone !== "done" ? null : (
+        {lanes.length && story.headlineTone !== "done" && !(full && story.changed) ? null : (
           <span className="hl-sub num" data-tone={lanes.length ? undefined : story.headlineTone}>
             {full && story.changed ? story.headline.replace(/^\d+/, "$&+") : story.headline}
           </span>

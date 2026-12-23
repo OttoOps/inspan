@@ -1,4 +1,5 @@
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { expectedWait, unread } from "./initiatives";
 import type { MarkState } from "./Mark";
 import { livePr, prVerdict, type PrRow } from "./prs";
 import { ownState, sinceMins, type Ticket, type TicketRow, type TreePr } from "./tickets";
@@ -40,7 +41,8 @@ export function silentAt(at: number, state: string, mins: number | null, cards: 
   return limit !== undefined && mins !== null && !cards.length && PACED.has(state) && mins > limit;
 }
 
-export function stalledIn({ t, st, cards }: Pick<TicketRow, "t" | "st" | "cards">, now: number, stallMins: number): boolean {
+export function stalledIn({ t, st, cards, pending, snoozed, watcher }: Pick<TicketRow, "t" | "st" | "cards" | "pending" | "snoozed" | "watcher">, now: number, stallMins: number): boolean {
+  if (watcher || pending.length || snoozed.length || unread(t) || expectedWait(t)) return false;
   const quiet = sinceMins(t, now);
   return st !== "wait" && quiet !== null && quiet >= stallMins && silentAt(ticketStage(t), st, quiet, cards);
 }

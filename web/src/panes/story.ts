@@ -166,11 +166,13 @@ export function stepStage(f: FeedEntry, sub: string): string {
   return "Updated";
 }
 
-export function transitionText(first: StoryStep, last: StoryStep): string {
+export function transitionText(steps: readonly StoryStep[]): string {
+  const [first, last] = [steps[0], steps.at(-1)];
+  if (!first || !last) return "";
   const span = first.iso ? age(first.iso, last.at) : "";
   const took = span === "now" ? "<1m" : span;
   if (first.label === last.label) {
-    return took ? `${last.label} for ${took}` : last.label;
+    return took ? `${last.label} ${steps.every((s) => s.label === last.label) ? "for" : "again after"} ${took}` : last.label;
   }
   return took ? `${first.label} → ${last.label} in ${took}` : `${first.label} → ${last.label}`;
 }

@@ -1032,7 +1032,7 @@ export function FlowQueue() {
             col={{
               id: "blocked",
               title: "Waiting on other work",
-              mark: "alert",
+              mark: "wait",
               share: blocker && primary[0] ? (
                 <>
                   {release}{" "}

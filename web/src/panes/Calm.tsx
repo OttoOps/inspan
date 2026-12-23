@@ -440,7 +440,7 @@ export function NeedsCalm({
                 <StatusChip state="fail" text={moving.broken} onClick={() => reveal("prs")} />
               ) : null}
               {moving.prsReady > 0 ? (
-                <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR" : "PRs"} passed CI`} onClick={() => reveal("prs")} />
+                <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR" : "PRs"} ${moving.prsPassed ? "passed CI" : "ready"}`} onClick={() => reveal("prs")} />
               ) : null}
               {moving.ciRunning > 0 ? (
                 <StatusChip state="pr-review" text={`${moving.ciRunning} in CI`} onClick={() => reveal("prs")} />
@@ -501,7 +501,7 @@ export function NeedsCalm({
             ) : null}
             {moving.prsReady > 0 ? (
               <span className="cm-extra">
-                <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR" : "PRs"} passed CI`} onClick={() => reveal("prs")} />
+                <StatusChip state="pr-green" text={`${moving.prsReady} ${moving.prsReady === 1 ? "PR" : "PRs"} ${moving.prsPassed ? "passed CI" : "ready"}`} onClick={() => reveal("prs")} />
               </span>
             ) : moving.ciRunning > 0 ? (
               <span className="cm-extra">

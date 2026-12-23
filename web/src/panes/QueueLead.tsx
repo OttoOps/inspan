@@ -240,7 +240,7 @@ export function QueueLead() {
       word: "waiting",
       tail: "on other work",
       label: `${lead.waitingShown} waiting on other work, go to the list`,
-      tone: waiting ? "blocked" : "waiting",
+      tone: "waiting",
       go: goWaiting,
     },
     {

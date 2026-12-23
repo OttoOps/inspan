@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
@@ -160,6 +160,68 @@ describe("Activity pane", () => {
     expect([...also.querySelectorAll("b")].map((x) => x.textContent)).toEqual(["1 more merged", "1 more started"]);
     expect(also).toHaveTextContent("widgets#82");
     expect(also).not.toHaveTextContent("#81");
+  });
+
+  const HOUR = { status: "complete", windowMins: 60, from: minsAgo(60), asOf: minsAgo(0), recordedSince: minsAgo(240), observedThrough: minsAgo(0), staleAfter: minsAgo(-30), error: null, gaps: [], truncated: false };
+  const landed = (mins: number) => ({
+    ...HOUR,
+    merges: { total: 1, shown: 1 },
+    starts: { total: 0, shown: 0 },
+    events: [
+      {
+        id: "merge:81",
+        kind: "merge",
+        observedAt: minsAgo(mins),
+        mergedAt: minsAgo(mins),
+        pr: { forge: "github", repo: "acme/widgets", number: 81, reference: "acme/widgets#81", url: "https://github.com/acme/widgets/pull/81" },
+        tickets: [{ thread: "th-9", missing: false, label: "widgets#9", issue: "acme/widgets#9", part: null, initiative: null, done: false }],
+        repo: "acme/widgets",
+        project: null,
+      },
+    ],
+  });
+  const also = () => document.querySelector<HTMLElement>(".af-also");
+  const ask = (id: string, thread: string, mins: number) => card({ id, ticket: thread, kind: "question", at: minsAgo(mins) });
+
+  it("does not repeat a merge that a row's path already names", async () => {
+    await mount({ ...feed(ev("m1", "widgets#9", "th-9", "wrote the notes", 2)), history: landed(8) } as unknown as BoardState);
+    expect(rows()[0]!.querySelector(".af-trans")).toHaveTextContent("Merged #81 → Updated in 6m");
+    expect(screen.getByRole("button", { name: "Merged, 1" })).toBeInTheDocument();
+    expect(also()).toBeNull();
+  });
+
+  it("links every open question of a ticket that has more than one", async () => {
+    await mount({ ...feed(ev("m1", "widgets#9", "th-9", "asked twice", 2)), cards: [ask("q1", "th-9", 3), ask("q2", "th-9", 4)] });
+    expect(also()).toHaveTextContent("2 waiting");
+    expect(screen.getAllByRole("button", { name: "Answer widgets#9" })).toHaveLength(2);
+  });
+
+  it("names what the lanes count when the feed has no row at all", async () => {
+    const tree = [ticket(12), ticket(9)];
+    await mount({ ...boardState({ tree, cards: [ask("q1", "th-12", 3)], feed: [] }), history: landed(8) } as unknown as BoardState);
+    expect([...also()!.querySelectorAll("b")].map((x) => x.textContent)).toEqual(["1 merged", "1 waiting"]);
+    expect(screen.getByText("No updates in the feed.")).toBeInTheDocument();
+  });
+
+  it("opens the refs behind the count and keeps an answer in place while it is under focus", async () => {
+    const tree = [1, 2, 3, 4, 5].map((n) => ticket(n));
+    const cards = [1, 2, 3, 4, 5].map((n) => ask(`q${n}`, `th-${n}`, n));
+    const { emit } = await mount(boardState({ tree, cards, feed: [] }));
+    const answers = () => screen.queryAllByRole("button", { name: /^Answer widgets#/ });
+    expect(answers()).toHaveLength(3);
+    const more = screen.getByRole("button", { name: "Show 2 more waiting" });
+    fireEvent.click(more);
+    expect(answers()).toHaveLength(5);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    const first = screen.getByRole("button", { name: "Answer widgets#1" });
+    act(() => first.focus());
+    await emit(boardState({ tree, cards: cards.slice(1), feed: [] }));
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute("aria-disabled", "true");
+    expect(answers()).toHaveLength(5);
+    act(() => first.blur());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6000)));
+    expect(answers()).toHaveLength(4);
   });
 
   it("keeps the impact of a failure visible in the latest update", async () => {
@@ -352,7 +414,7 @@ describe("Activity pane", () => {
     const ask = card({ id: "q1", ticket: "th-9", kind: "question", at: minsAgo(3) });
     const { emit } = await mount(boardState({ tree: [ticket(9)], cards: [ask], feed: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Waiting, 1" }));
-    const answer = screen.getByRole("button", { name: "Answer widgets#9" });
+    const answer = within(document.querySelector<HTMLElement>(".hl")!).getByRole("button", { name: "Answer widgets#9" });
     act(() => answer.focus());
     await emit(boardState({ tree: [ticket(9)], feed: [] }));
     expect(answer).toHaveFocus();

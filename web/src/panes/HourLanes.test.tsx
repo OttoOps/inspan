@@ -16,7 +16,7 @@ const LABEL: Record<LaneKind, string> = { fail: "Broken", done: "Merged", need: 
 const ask = (n: number, mins = n): LaneItem => {
   const c: PlacedCard = card({ id: `c${n}`, ticket: `th-${n}`, kind: "gate", at: minsAgo(mins) });
   const at = Date.parse(minsAgo(mins));
-  return { id: `card:c${n}`, at, from: at, began: "question", ticket: `th-${n}`, row: null, title: `Ask ${n}`, ref: `widgets#${n}`, href: null, said: `question, ${mins}m ago`, card: c, pr: null, note: null };
+  return { id: `card:c${n}`, at, from: at, began: "question", ticket: `th-${n}`, row: null, title: `Ask ${n}`, ref: `widgets#${n}`, href: null, said: `question, ${mins}m ago`, card: c, pr: null, note: null, told: [] };
 };
 
 function storyOf(lanes: Lanes): ActivityStoryModel {
