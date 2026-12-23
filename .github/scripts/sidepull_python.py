@@ -20,6 +20,7 @@ from sidepull_artifacts import (
 from sidepull_releases import digests
 
 PINS = Path("src/sidepull_python.json")
+BUILDER = "OttoOps/unridden"
 SERVER = {"pyproject.toml", "unridden/api/app.py", "uv.lock"}
 
 
@@ -49,7 +50,9 @@ def check(directory: Path, pins: dict[str, Any], release: dict[str, Any]) -> Non
     )
     directory.mkdir(parents=True, exist_ok=True)
     check_source(directory, pins, digests(release))
-    found = verify(directory, version, pins["commit"], pins["checksums_sha256"])
+    found = verify(
+        directory, version, pins["commit"], pins["checksums_sha256"], BUILDER
+    )
     require(len(pins["workers"]) == len(found["workers"]), "worker coverage changed")
     for pinned, worker in zip(pins["workers"], found["workers"]):
         require(

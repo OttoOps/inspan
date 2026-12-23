@@ -60,20 +60,22 @@ def download(url: str, path: Path) -> None:
         partial.replace(path)
 
 
-def attest(path: Path, expected: str, version: str, commit: str) -> None:
+def attest(
+    path: Path, expected: str, version: str, commit: str, builder: str = REPO
+) -> None:
     options = [
         "gh",
         "attestation",
         "verify",
         str(path),
         "--repo",
-        REPO,
+        builder,
         "--source-ref",
         f"refs/tags/v{version}",
         "--source-digest",
         commit,
         "--signer-workflow",
-        f"{REPO}/.github/workflows/release.yml",
+        f"{builder}/.github/workflows/release.yml",
         "--format",
         "json",
     ]
@@ -86,7 +88,7 @@ def attest(path: Path, expected: str, version: str, commit: str) -> None:
             bundle = Path(temp) / "bundle.jsonl"
             bundle.write_text("".join(json.dumps(r["bundle"]) + "\n" for r in records))
             options.extend(["--bundle", str(bundle)])
-        proof = subprocess.run(options, check=True, capture_output=True, timeout=150)
+        proof = subprocess.run(options, check=True, stdout=subprocess.PIPE, timeout=150)
         require(json.loads(proof.stdout), f"no verified build for {path.name}")
     print(
         f"Verified release workflow, tag and source commit for {path.name}", flush=True
@@ -192,7 +194,7 @@ def sums(path: Path) -> dict[str, str]:
 
 
 def verify(
-    directory: Path, version: str, commit: str, checksums: str
+    directory: Path, version: str, commit: str, checksums: str, builder: str = REPO
 ) -> dict[str, Any]:
     require(STABLE.fullmatch(version), "expected a stable release")
     require(re.fullmatch("[0-9a-f]{40}", commit), "expected an exact Git commit")
@@ -209,7 +211,7 @@ def verify(
         archive = directory / name
         download(f"{base}/{name}", archive)
         require(sha(archive) == listed[name], f"checksum failed for {name}")
-        attest(archive, listed[name], version, commit)
+        attest(archive, listed[name], version, commit, builder)
         return archive, {"size": archive.stat().st_size, "sha256": listed[name]}
 
     workers: list[dict[str, Any]] = []
