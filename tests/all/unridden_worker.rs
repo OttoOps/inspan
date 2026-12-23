@@ -1265,6 +1265,12 @@ mod linked {
         std::fs::rename(changed, file).unwrap();
     }
 
+    fn link_elsewhere(file: &std::path::Path) {
+        let moved = file.with_extension("moved");
+        std::fs::rename(file, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, file).unwrap();
+    }
+
     fn updated_host(f: &Fixture) -> Arc<inspan::unridden::Manager> {
         Arc::new(
             inspan::unridden::Manager::with(f.root(), f.manifest.clone(), f.host.clone())
@@ -1276,11 +1282,13 @@ mod linked {
     async fn a_worker_that_fails_its_file_check_is_repaired_without_fetching_the_model() {
         let l = checked_local().await;
         let f = &l.f;
-        for (file, what) in [("build/unridden-worker", "executable"), ("build.json", "build metadata")] {
+        let files = [("build/unridden-worker", "executable"), ("build.json", "build metadata")];
+        let changes = [tamper as fn(&std::path::Path), link_elsewhere];
+        for (change, (file, what)) in changes.into_iter().flat_map(|c| files.map(|f| (c, f))) {
             ready(&l).await;
             f.manager.stop_worker().await;
             let old = f.runtimes();
-            tamper(&worker_file(f, &old[0], file));
+            change(&worker_file(f, &old[0], file));
             assert!(!f.manager.status().await.builds_runtime, "nothing has checked the {what} yet");
 
             let failed = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
@@ -1333,6 +1341,40 @@ mod linked {
             f.manager.stop_worker().await;
         }
         f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn a_rejection_is_reported_without_an_active_model_or_a_readable_reason() {
+        let l = checked_local().await;
+        let f = &l.f;
+        assert_eq!(f.install("large").await.stage, JobStage::Done);
+        let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+        tamper(&runtime.join("worker/build/unridden-worker"));
+        let why = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await.reason;
+        f.manager.stop_worker().await;
+        let status = f.manager.remove_model("small").await.unwrap();
+        assert!(status.active.is_none() && status.builds_runtime, "{status:?}");
+        assert_eq!(f.manager.worker().reason, why);
+        std::fs::write(runtime.join("rejected"), b"").unwrap();
+        let generic = f.manager.worker().reason.unwrap();
+        assert!(generic.contains("failed its file check") && generic.contains("Repair runtime"), "{generic}");
+    }
+
+    #[tokio::test]
+    async fn a_rejection_that_cannot_be_recorded_does_not_point_to_a_missing_repair() {
+        use std::os::unix::fs::PermissionsExt;
+        let l = checked_local().await;
+        let f = &l.f;
+        let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+        tamper(&runtime.join("worker/build/unridden-worker"));
+        let cfg = f.h.app.wf.unridden_run_config();
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let why = f.manager.start_worker(&cfg).await.reason.unwrap();
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(why.contains("could not mark") && !why.contains("Repair runtime"), "{why}");
+        assert!(!f.manager.status().await.builds_runtime);
+        assert!(f.manager.start_worker(&cfg).await.reason.unwrap().contains("Repair runtime"));
+        assert!(f.manager.status().await.builds_runtime);
     }
 
     #[tokio::test]

@@ -34,6 +34,7 @@ const STAGING: &str = "staging";
 const RUN: &str = "run";
 const WORKER: &str = "worker";
 const REJECTED: &str = "rejected";
+const REPAIR: &str = "Choose Repair runtime in Settings to rebuild it and keep your models.";
 const MIB: u64 = 1024 * 1024;
 const ARCHIVE_ROOM: u64 = 3;
 const PYTHON_ROOM: u64 = 512 * MIB;
@@ -1045,11 +1046,14 @@ impl Manager {
         ready.then_some(rt)
     }
 
-    /// Why the runtime the active model runs on failed its file check, until an install replaces it.
+    /// Why the runtime the installed models share failed its file check, until an install replaces it.
     pub(crate) fn rejection(&self) -> Option<String> {
         let rec = self.read_record();
-        rec.active?;
-        std::fs::read_to_string(self.runtime_dir(&rec.runtime?.dir).join(REJECTED)).ok()
+        let marker = self.runtime_dir(&rec.runtime?.dir).join(REJECTED);
+        (!rec.models.is_empty() && marker.exists()).then(|| {
+            let why = std::fs::read_to_string(marker).ok().filter(|why| !why.is_empty());
+            why.unwrap_or_else(|| format!("the worker failed its file check. {REPAIR}"))
+        })
     }
 
     fn publishes(&self, platform: &str, server: UnriddenServer) -> bool {
