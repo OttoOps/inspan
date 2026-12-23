@@ -344,12 +344,15 @@ for (const theme of THEMES) {
     }
   });
 
-  test(`the shortcuts dialog meets AA in ${theme}`, async ({ page }) => {
+  test(`the shortcuts dialog meets AA in ${theme}`, async ({ page, isMobile }) => {
     await open(page, { theme });
     await fromMenu(page, "Keyboard shortcuts");
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(dialog).toBeVisible();
-    for (const t of [dialog.locator("h2"), dialog.locator("dt").first(), dialog.locator("dd").first(), dialog.locator(".keys-switch")]) {
+    const switches = dialog.locator(".keys-switch");
+    const haptics = isMobile && await page.evaluate(() => typeof navigator.vibrate === "function");
+    await expect(switches).toHaveText(haptics ? ["Single-key shortcuts", "Haptic feedback"] : ["Single-key shortcuts"]);
+    for (const t of [dialog.locator("h2"), dialog.locator("dt").first(), dialog.locator("dd").first(), ...await switches.all()]) {
       expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
     }
     await page.keyboard.press("Escape");
