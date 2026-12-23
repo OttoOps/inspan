@@ -69,6 +69,7 @@ test("explains how to approve or deny a process exception before opening its rev
   await expect(review).toBeVisible();
   await expect(review).toHaveAccessibleDescription("Approve once or deny");
   await expect(review.getByText("Approve once or deny")).toBeVisible();
+  await expect(tile.getByRole("button", { name: /full message/i })).toHaveCount(0);
   await expect(tile.getByRole("button", { name: /^(Approve once|Deny|Dismiss)$/ })).toHaveCount(0);
   const action = await tile.getByText(scope.action).boundingBox();
   expect(action!.y + action!.height).toBeLessThanOrEqual((await review.boundingBox())!.y);
