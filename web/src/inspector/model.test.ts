@@ -357,7 +357,7 @@ describe("ticketRoute & ticketNextGates", () => {
       ["paused", "need", "Paused by you - resume to continue", true],
       ["cifail:https://github.com/acme/widgets/pull/10", "fail", "#10 needs its checks fixed", false],
       ["dirty:https://github.com/acme/widgets/pull/10", "fail", "#10 has merge conflicts", false],
-      ["rc:https://github.com/acme/widgets/pull/10", "run", "#10 waiting on reviewer re-review", false],
+      ["rc:https://github.com/acme/widgets/pull/10", "fail", "#10 has changes requested", false],
       ["draft:https://github.com/acme/widgets/pull/10", "run", "#10 is still a draft", false],
       ["ci:https://github.com/acme/widgets/pull/11", "run", "#11 still in CI", false],
       ["behind:https://github.com/acme/widgets/pull/11", "run", "#11 is behind base", false],
@@ -385,19 +385,16 @@ describe("ticketRoute & ticketNextGates", () => {
       { key: "rc:https://github.com/acme/widgets/pull/810", tone: "fail", text: "2 requested changes to fix, then a re-review" },
     ]);
 
-    const answeredRcRaw = ticket(121, {
-      status: "running",
-      pr: makePr(811, {
-        isDraft: false,
-        checks: "passing",
-        mergeStateStatus: "BLOCKED",
-        reviewDecision: "CHANGES_REQUESTED",
-      }),
-    });
-    const answeredRcD = dispatchOf(boardState({ tree: [answeredRcRaw] }).tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
-    expect(ticketNextGates(answeredRcD.tickets[0]!, [], false, null)).toMatchObject([
-      { key: "rc:https://github.com/acme/widgets/pull/811", tone: "run", text: "#811 waiting on reviewer re-review" },
-    ]);
+    const rcGate = (read: Record<string, unknown>) => {
+      const rcRaw = ticket(121, {
+        status: "running",
+        pr: makePr(811, { isDraft: false, checks: "passing", mergeStateStatus: "BLOCKED", reviewDecision: "CHANGES_REQUESTED", ...read }),
+      });
+      const rcD = dispatchOf(boardState({ tree: [rcRaw] }).tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+      return ticketNextGates(rcD.tickets[0]!, [], false, null).map((g) => [g.tone, g.text]);
+    };
+    expect(rcGate({ requestedChanges: { total: 0, items: [] } })).toEqual([["run", "#811 waiting on reviewer re-review"]]);
+    expect(rcGate({})).toEqual([["fail", "#811 has changes requested"]]);
 
     const stuckBoard = boardState({ tree: [ticket(13, { thread: null, joined: false, status: "stuck", workers: [], pr: null })] });
     const stuckD = dispatchOf(stuckBoard.tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
@@ -406,6 +403,30 @@ describe("ticketRoute & ticketNextGates", () => {
     const doneBoard = boardState({ tree: [ticket(14, { done: true, status: "done", workers: [], pr: null })] });
     const doneD = dispatchOf(doneBoard.tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
     expect(ticketNextGates(doneD.tickets[0]!, [], false, null)).toMatchObject([{ key: "settle", tone: "need", text: "Ready for you to settle", owner: true }]);
+  });
+
+  it("counts an open pull request of a finished worker", () => {
+    const pull = (n: number, reviewDecision: string, mergeStateStatus = "CLEAN") => ({
+      url: `https://github.com/acme/widgets/pull/${n}`,
+      number: n,
+      state: "open",
+      readiness: { isDraft: false, checks: "passing", reviewDecision, mergeStateStatus },
+    });
+    const worker = (n: number, done: boolean, pr: unknown) => ({ thread: `w-${n}`, label: `w${n}`, status: done ? "done" : "running", done, pr });
+    const routeOf = (...workers: unknown[]) => {
+      const board = boardState({ tree: [ticket(20, { status: "running", workers, pr: null } as never)] });
+      const fx = new FlowIndex(null);
+      const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW });
+      const ctx = ctxOf(board, fx, d, NOW);
+      const t = d.tickets[0]!;
+      return ticketRoute(t, [], false, ticketStory(t, [], false, ctx), null, null, null, ctx);
+    };
+    const both = routeOf(worker(1, false, pull(30, "APPROVED")), worker(2, true, pull(31, "REVIEW_REQUIRED", "BLOCKED")));
+    expect(both.stage).toBe(3);
+    expect(both.stops[2]?.proven).toBe(false);
+    expect(both.waitingOn.map((g) => g.text)).toEqual(["#31 waiting for review approval"]);
+    expect(routeOf(worker(1, true, pull(30, "APPROVED"))).waitingOn.map((g) => g.text)).toEqual(["Ready for the merge gate"]);
+    expect(routeOf(worker(1, true, { ...pull(30, "APPROVED"), state: "merged" })).waitingOn.map((g) => g.key)).toEqual(["idle-build"]);
   });
 
   it("names the limit that holds a queued issue and its own place in the queue", () => {

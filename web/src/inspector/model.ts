@@ -1209,18 +1209,15 @@ export function prRef(p: LivePr, t: Ticket): string {
   return repo && !`/${ticketRepo(t)}`.endsWith(`/${repo}`) ? prNumIn(p, t) : changeNum(p);
 }
 
-const prsOf = (t: Ticket, workers: readonly TreeWorker[]) => [...workers, t].flatMap((x) => [x.pr, ...(x.otherPrs ?? [])]).flatMap((p) => livePr(p) ?? []);
-
-const allPrs = (t: Ticket) => prsOf(t, t.workers ?? []);
+const allPrs = (t: Ticket) => [...(t.workers ?? []), t].flatMap((x) => [x.pr, ...(x.otherPrs ?? [])]).flatMap((p) => livePr(p) ?? []);
 
 const SHUT_PRS: ReadonlySet<string> = new Set(["merged", "closed"]);
 
 export function openTicketPrs(t: Ticket, fw: Worker | null, pickedUrl?: string | null): LivePr[] {
   const picked = pickedUrl ? livePr(pickedPr(t, pickedUrl)) : null;
   const focused = fw ? livePr(fw.pr) : null;
-  const active = (t.workers ?? []).filter((w) => !w.done);
   const seen = new Set<string>();
-  return [picked, focused, ...prsOf(t, active)].filter((p): p is LivePr => {
+  return [picked, focused, ...allPrs(t)].filter((p): p is LivePr => {
     if (!p || seen.has(p.url) || SHUT_PRS.has(prState(p))) return false;
     seen.add(p.url);
     return true;
@@ -1241,9 +1238,10 @@ function prGates(p: LivePr, t: Ticket, alone: boolean): NextGate[] {
   if (r.checks === "failing") add("cifail", "fail", `${ref} needs its checks fixed`);
   if (r.mergeStateStatus === "DIRTY") add("dirty", "fail", `${ref} has merge conflicts`);
   if (r.reviewDecision === "CHANGES_REQUESTED") {
-    const open = requestedChanges(p)?.total ?? 0;
+    const open = requestedChanges(p)?.total;
     if (open) add("rc", "fail", `${alone ? "" : `${ref}: `}${open} requested ${open === 1 ? "change" : "changes"} to fix, then a re-review`);
-    else add("rc", "run", `${ref} waiting on reviewer re-review`);
+    else if ((r as RcReadiness).requestedChanges?.total === 0) add("rc", "run", `${ref} waiting on reviewer re-review`);
+    else add("rc", "fail", `${ref} has changes requested`);
   }
   if (r.isDraft) add("draft", "run", `${ref} is still a draft`);
   if (r.checks === "pending") add("ci", "run", `${ref} still in CI`);
@@ -1273,8 +1271,10 @@ export function ticketNextGates(t: Ticket, cards: readonly PlacedCard[], settled
         : { key: "join", tone: "run", text: "Waiting for the ticket thread to join" },
     ];
   }
-  if (stage > 1) return openPrs.length ? [{ key: "merge-ready", tone: "done", text: "Ready for the merge gate" }] : [];
-  if (!(t.workers ?? []).some((w) => !w.done)) return [{ key: "idle-build", tone: "idle", text: "Waiting for a worker to open a PR" }];
+  const building = (t.workers ?? []).some((w) => !w.done);
+  if (openPrs.length && (stage > 1 || !building)) return [{ key: "merge-ready", tone: "done", text: "Ready for the merge gate" }];
+  if (stage > 1) return [];
+  if (!building) return [{ key: "idle-build", tone: "idle", text: "Waiting for a worker to open a PR" }];
   const planned = t.plan?.prs;
   const none = openPrs[0] ? `${prRef(openPrs[0], t)} ready, worker still building` : "Worker building - no PR open yet";
   return [{ key: openPrs.length ? "building" : "build", tone: "run", text: planned ? `${openedPrs(t)} of ${planned} PRs opened` : none }];
