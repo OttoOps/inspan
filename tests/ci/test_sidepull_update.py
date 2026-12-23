@@ -37,7 +37,7 @@ def published(version: str, **extra: object) -> dict[str, Any]:
     }
 
 
-def worker(path: Path, binary: str = "sidepull-worker", **fields: object) -> str:
+def worker(path: Path, binary: str = "sidepull-worker", /, **fields: object) -> str:
     data = {
         f"build/{binary}": b"worker",
         "runtime/libworker": b"library",
