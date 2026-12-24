@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0](https://github.com/OttoOps/inspan/compare/v1.18.0...v1.19.0) - 2026-12-24
+
+### Added
+
+- run Jira maps through a bound upstream
+
+### Fixed
+
+- say why more bound Jira map reads failed
+- take true and false as upstream settings
+
+### Other
+
+- run public Jira maps through mcp-atlassian
+- set up a Jira map with an upstream
+
 ## [1.18.0](https://github.com/OttoOps/inspan/compare/v1.17.0...v1.18.0) - 2026-12-23
 
 ### Added
