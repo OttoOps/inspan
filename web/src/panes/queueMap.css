@@ -353,9 +353,13 @@ span.qm-launch {
 }
 .qm-cell[aria-pressed="true"] {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+.qm-cell[aria-pressed="true"]:not(.s-need, .s-alert, .s-fail, .s-pr-green) {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+}
+.qm-cell[data-ci="pending"] .mark-w { color: var(--review); }
+.qm-cell[data-ci="failing"] .mark-w { color: var(--fail); }
 .qm-cell .mark {
   grid-column: 1 / -1;
   font: 650 11px/14px var(--mono);
