@@ -111,6 +111,11 @@ and later runs pass. Broken Python pins fail every run until they are fixed.
 GitHub can start a scheduled run hours late. See
 [ADR 0111](https://github.com/OttoOps/inspan/blob/main/docs/adr/0111-check-a-sidepull-candidate-against-the-linked-server.md).
 
+### Text on the board
+
+[Board text](board-text.md) says how each part of the board shows Markdown, and
+which helper to use when you add one.
+
 ### Board browser checks
 
 Playwright runs the built board in Chromium against fixture responses.
