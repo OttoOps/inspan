@@ -77,11 +77,13 @@ of the screen counts the workers running.
   list too.
 - **room for** is how many more issues you can launch before the board reaches
   the [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`. Launches still
-  waiting to join use that room, and epic watchers do not.
+  waiting to join use that room, and epic watchers do not. With flow on,
+  the summary says "7 below ticket cap" so you can tell this room apart
+  from free flow slots. The flow can be full while the board has room.
 
 Click or tap the summary, or press Enter or Space on it, for its details. They
-open with how many more issues you can launch, such as "You can launch 7 more
-issues", then who uses the [execution slots](config.md#execution-slots): a
+open with the room under the ticket cap, such as "Room for 7 more tickets",
+then who uses the [execution slots](config.md#execution-slots): a
 ticket takes one per unpaused worker, launching workers included, and at least
 one, so 23 issues can use 24 slots. A paused ticket, an
 [idle](config.md#idle-tickets) one or an epic watcher takes none.
