@@ -167,7 +167,7 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   return (
     <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details" {...exit}>
       <div className="lead">
-        <h2 className="lead-h">{room ? `You can launch ${room} more ${room === 1 ? "issue" : "issues"}` : "No room for a new issue"}</h2>
+        <h2 className="lead-h">{room ? `Room for ${room} more ${room === 1 ? "ticket" : "tickets"}` : "No room for a new issue"}</h2>
         {capFull ? <p className="lead-s">The ticket cap is full, so new launches are refused.</p> : execFull ? <p className="lead-s">Every slot is in use, so the flow starts nothing by itself.</p> : null}
         {cap ? <p className="lead-s">{flowLine(cap, fv.launch)}</p> : null}
         {fv && (failed || fv.stale === true) ? (
@@ -337,7 +337,8 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
           </span>{" "}
           {s.issues} {s.issues === 1 ? "issue" : "issues"} <span className="t-verb">in progress</span>{" "}
           <span className={s.full.length ? "t-room t-full" : "t-room"}>
-            {s.full.includes("ticket") ? "· cap full" : s.full.length ? "· slots full" : `· room for ${s.open.free}`}
+            {s.full.includes("ticket") ? "· cap full" : s.full.length ? "· slots full"
+              : board.flow ? `· ${s.open.free} below ticket cap` : `· room for ${s.open.free}`}
           </span>
         </span>
         <Icon name="chevron" small />

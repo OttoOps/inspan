@@ -144,7 +144,8 @@ describe("Telemetry strip", () => {
     });
     await user.click(slots());
     const pop = within(details() as HTMLElement);
-    expect(pop.getByRole("heading", { name: "You can launch 2 more issues" })).toBeVisible();
+    expect(slots()).toHaveAccessibleName(/2 issues in progress · 2 below ticket cap$/);
+    expect(pop.getByRole("heading", { name: "Room for 2 more tickets" })).toBeVisible();
     expect(pop.getByText("The flow is full. The next issue starts when a flow slot frees up.")).toBeVisible();
     const use = pop.getByRole("region", { name: "Who is using the slots" });
     expect(within(use).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["1 needs you", "2 running", "1 other"]);
