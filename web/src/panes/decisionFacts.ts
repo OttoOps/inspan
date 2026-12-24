@@ -18,6 +18,7 @@ export interface Verdict {
   mark: MarkState | "unknown";
   word: string;
   ready: boolean;
+  ci?: "pending" | "failing";
 }
 
 export interface Facts {
@@ -74,7 +75,7 @@ export function mergeChecks(pr: LivePr | null, head: string | null, offline = fa
   if (moved(pr, head)) out.push({ sign: "fail", word: `New commits since ${head?.slice(0, 7)}` });
   if (r?.checks === "passing") out.push({ sign: pass, word: offline ? "Checks passed" : "Checks pass" });
   else if (r?.checks === "failing") out.push({ sign: "fail", word: "Checks failing" });
-  else if (r?.checks === "pending") out.push({ sign: "run", word: "Checks running" });
+  else if (r?.checks === "pending") out.push(offline ? { sign: "plain", word: "Checks were running" } : { sign: "run", word: "Checks running" });
   else unknown.push("checks");
   const merge = r?.mergeStateStatus ?? "";
   if (["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(merge)) out.push({ sign: pass, word: "No conflicts" });
@@ -99,7 +100,10 @@ function mergeVerdict(pr: LivePr | null, head: string | null): Verdict {
   if (said === "ready" && checks !== "failing" && checks !== "pending" && checks !== "passing") return NO_CHECKS;
   const v = said === "ready" && checks === "failing" ? "checksFailing" : said === "ready" && checks === "pending" ? "checksPending" : said;
   const known = MERGE_WORD[v];
-  if (known) return { mark: v === "merged" ? "pr-merged" : (PR_KIND[v]?.[1] ?? "pr-open"), word: known, ready: v === "ready" };
+  if (known) {
+    const ci = v === "checksPending" ? "pending" : v === "checksFailing" || v === "failing" ? "failing" : undefined;
+    return { mark: v === "merged" ? "pr-merged" : (PR_KIND[v]?.[1] ?? "pr-open"), word: known, ready: v === "ready", ci };
+  }
   if (pr.readiness?.reviewDecision === "REVIEW_REQUIRED") return { mark: "pr-review", word: "Needs a review", ready: false };
   if (pr.readiness?.mergeStateStatus === "BLOCKED") return { mark: "alert", word: "Merge blocked", ready: false };
   return NOT_KNOWN;
@@ -128,6 +132,10 @@ export function factsOf(card: PlacedCard, url: string | null, tree: readonly Jso
     const checks = mergeChecks(pr, head, offline);
     if (offline && verdict.ready) {
       const word = snapshotAt ? `Was ready at ${snapshotAt}` : "Last reported ready";
+      return { verdict: { mark: "unknown", word, ready: false }, checks };
+    }
+    if (offline && verdict.ci === "pending") {
+      const word = snapshotAt ? `Checks pending at ${snapshotAt}` : "Checks were pending";
       return { verdict: { mark: "unknown", word, ready: false }, checks };
     }
     return { verdict, checks };

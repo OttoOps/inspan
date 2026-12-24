@@ -21,13 +21,18 @@ function Unknown() {
 
 type Tree = readonly JsonValue[];
 
+export function useDecisionSnapshot() {
+  const at = useBoard(s => s.connection === "live" ? undefined : s.boardAt);
+  return typeof at === "number" ? hmAt(at) : at;
+}
+
 export function useDecisionFacts(card: PlacedCard, url: string | null, tree: Tree): Facts;
 export function useDecisionFacts(card: PlacedCard | null, url: string | null, tree: Tree | null | undefined): Facts | null;
 export function useDecisionFacts(card: PlacedCard | null, url: string | null, tree: Tree | null | undefined) {
-  const snapshot = useBoard(s => s.connection === "live" ? undefined : s.boardAt);
+  const snapshot = useDecisionSnapshot();
   return useMemo(() => {
     if (!card || !tree) return null;
-    return factsOf(card, url, tree, typeof snapshot === "number" ? hmAt(snapshot) : snapshot);
+    return factsOf(card, url, tree, snapshot);
   }, [card, url, tree, snapshot]);
 }
 

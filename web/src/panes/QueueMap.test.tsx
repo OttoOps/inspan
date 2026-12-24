@@ -120,7 +120,7 @@ describe("Queue map", () => {
     const { user, inspected } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow });
     const slots = screen.getByRole("group", { name: "Tickets occupying flow slots" });
     expect(within(slots).getAllByRole("button")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: /View the decision for acme\/widgets#2/ })).toHaveAttribute("data-ask", "c1");
+    expect(screen.getByRole("button", { name: "View the decision for PR acme/widgets#81 in Needs you" })).toHaveAttribute("data-ask", "c1");
     await user.click(within(slots).getByRole("button", { name: /Show acme\/widgets#1/ }));
     await user.click(screen.getByRole("button", { name: "Ticket 1" }));
     expect(inspected.at(-1)).toMatchObject({ kind: "ticket", key: "th-1" });
@@ -173,15 +173,23 @@ describe("Queue map", () => {
       tree: [ticket(1), ticket(2, { pr: pr(152, { verdict: "ready", head, readiness: { checks, mergeStateStatus: "CLEAN" } }) }), ticket(3, { paused: true })],
     });
     const { emit } = await mountPane(<QueueLead />, update(1, "pending"), { flow });
-    expect(screen.getByRole("button", { name: /Show acme\/widgets#2/ })).toHaveTextContent("Merge #152");
+    const slot = screen.getByRole("button", { name: /Show acme\/widgets#2/ });
+    expect(slot).toHaveTextContent("CI… #152");
+    expect(slot).toHaveAccessibleName(/PR acme\/widgets#152, Checks still running/);
+    const link = screen.getByRole("button", { name: "View the decision for PR acme/widgets#152 in Needs you" });
+    expect(link).toHaveTextContent("View the decision for PR acme/widgets#152");
+    expect(link).toHaveAttribute("data-ask", gate.id);
     const status = () => document.querySelector(".qm-sig");
     expect(status()).toHaveTextContent("Checks still running");
     await emit(update(2, "failing"));
     expect(status()).toHaveTextContent("Checks failing");
+    expect(slot).toHaveTextContent("Fails #152");
     await emit(update(3, "passing"));
     expect(status()).toHaveTextContent("Ready to merge");
+    expect(slot).toHaveTextContent("Ready #152");
     await emit(update(4, "passing", "afa00ee"));
     expect(status()).toHaveTextContent("Changed since it asked");
+    expect(slot).toHaveTextContent("PR #152");
     expect(document.querySelector(".qm-info .ask-link")).toHaveAttribute("data-ask", gate.id);
   });
 
@@ -197,7 +205,7 @@ describe("Queue map", () => {
     expect(within(row).getByRole("button", { name: /Inspect widgets#4/ })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^Dependencies/ })).toHaveLength(1);
     const live = (n: number) => [...document.querySelectorAll(`.fq-row[data-key="${id(n)}"] .fq-live`)].map((el) => el.textContent);
-    expect(live(5)).toEqual(["Merge #81"]);
+    expect(live(5)).toEqual(["PR #81"]);
     expect(live(6)).toEqual([]);
   });
 
