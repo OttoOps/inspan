@@ -17,8 +17,10 @@ export const REF_TOK_CUT = new RegExp(TOK_CUT_SRC);
 function tokId(kind = "", raw = "", cut = "", lost?: string[]): string {
   const id = raw.trim();
   if (kind !== "ticket" && kind !== "worker") return id;
-  if (lost) lost.push(...hrefs(mdInline(id + cut, false, cut !== "", lost), false));
-  const said = plain(id + cut);
+  const text = unmarkAction(id + cut);
+  const line = mdInline(text, false, cutShort(text), lost);
+  lost?.push(...hrefs(line, false));
+  const said = mdPlain(oneLine(line));
   return (cut && said.endsWith(cut) ? said.slice(0, -cut.length) : said).trim() || id;
 }
 
@@ -64,6 +66,7 @@ export function safeUrl(u: string | null | undefined): string | null {
   return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
 }
 
+const CUT_END = /(\.\.\.|…)[*_`~]*$/;
 const CUT_LINE = /(?:\.\.\.|…)[*_`~]*$/;
 const CUT_DOTS = /(?:\.\.\.|…)(?=[*_`~]*$)/;
 const CUT_URL = /…|\.\.\.$/;
@@ -109,7 +112,7 @@ interface Dest {
   drop: number;
 }
 
-const destUrl = (raw: string) => raw.trim().replace(/^<([^>]*)>?$/, "$1").replace(/(\.\.\.|…)[*_`~]*$/, "$1");
+const destUrl = (raw: string) => raw.trim().replace(CUT_END, "$1").replace(/^<([^>]*)>?(\.\.\.|…)?$/, "$1$2");
 
 function destAt(s: string, from: number): Dest | null {
   const rest = s.slice(from, from + 2 * DEST_MAX);
@@ -133,10 +136,8 @@ function destAt(s: string, from: number): Dest | null {
   return { href: null, url: destUrl(rest.slice(1, end)), end: from + end - cut, drop: -1 };
 }
 
-const EM_DEST = String.raw`\]\((?:[^\s()]|\([^\s()]{0,500}\)){1,2000}\)`;
-const EM_STAR = String.raw`(?<![\w*/\\])\*(?=[^\s*.,;:!?)\]/\\])((?:${EM_DEST}|(?!${EM_DEST})[^*\n\x60]|\x60[^\x60\n]{0,200}\x60|\*\*[^*\n]{1,200}\*\*){1,300}?)(?<=[^\s(\[])\*(?![\w*]|[./-]\w)`;
-const EM_BAR = String.raw`(?<![\w*/\\.-])_(?=[^\s_.,;:!?)\]/\\])((?:${EM_DEST}|(?!${EM_DEST})[^_\n\x60]|\x60[^\x60\n]{0,200}\x60|(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])|__[^_\n]{1,200}__){1,300}?)(?<=[^\s(\[])_(?![\w(]|[./-]\w)`;
-const EM_CUTS_DEST = /\]\((?:[^\s()]|\([^\s()]{0,500}\)){0,2000}(?:\([^\s()]{0,500})?(?<!\.\.\.|…)$/;
+const EM_STAR = String.raw`(?<![\w*/\\])\*(?=[^\s*.,;:!?)\]/\\])((?:[^*\n\x60]|\x60[^\x60\n]{0,200}\x60|\*\*[^*\n]{1,200}\*\*){1,300}?)(?<=[^\s(\[])\*(?![\w*]|[./-]\w)`;
+const EM_BAR = String.raw`(?<![\w*/\\.-])_(?=[^\s_.,;:!?)\]/\\])((?:[^_\n\x60]|\x60[^\x60\n]{0,200}\x60|(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])|__[^_\n]{1,200}__){1,300}?)(?<=[^\s(\[])_(?![\w(]|[./-]\w)`;
 const EM = new RegExp(`${EM_STAR}|${EM_BAR}`, "uy");
 const STRONG = /(?:(?<!\/)|(?=\*\*\w))\*\*(?=\S)(?!\/\*)(.{0,1000}?\S)\*\*(?!\*)/y;
 const BAR = String.raw`(?<![\w/\\.-])__(?=[^\s_])(.{0,1000}?[^\s_])__(?![\w(]|[./-]\w)`;
@@ -147,11 +148,34 @@ const SPECIAL = /[`[\]*_<!h]/g;
 
 const NOT_EM = String.raw`\x60[^\x60\n]*\x60|\[\[[^[\]\n]*(?:\[[^[\]\n]*\][^[\]\n]*)*\]\]|https?:\/\/\S+`;
 
-const unbar = (t: string) => t.replace(new RegExp(`${NOT_EM}|${BAR}`, "g"), (all, bold?: string) => (bold === undefined ? all : `**${bold}**`));
-
-export function unslant(text: string): string {
-  return unbar(text).replace(new RegExp(`${NOT_EM}|${EM_STAR}|${EM_BAR}`, "gu"), (all, star?: string, bar?: string) => star ?? bar ?? all);
+function maskDests(s: string): string {
+  let out = "";
+  let from = 0;
+  for (let i = s.indexOf("]("); i >= 0; i = s.indexOf("](", Math.max(i + 1, from))) {
+    const dest = destAt(s, i + 1);
+    if (!dest) continue;
+    const span = s.slice(i + 2, dest.end).replace(CUT_END, "").replace(/\)$/, "");
+    out += s.slice(from, i + 2) + "x".repeat(span.length);
+    from = i + 2 + span.length;
+  }
+  return (out + s.slice(from)).replace(/<(https?:\/\/[^\s<>]{1,4096})>/g, (_, url: string) => `<${"x".repeat(url.length)}>`);
 }
+
+function remark(s: string, forms: string, len: number, mark: string): string {
+  let out = "";
+  let from = 0;
+  for (const m of maskDests(s).matchAll(new RegExp(`${NOT_EM}|${forms}`, "gu"))) {
+    if ((m[1] ?? m[2]) === undefined) continue;
+    const end = m.index + m[0].length;
+    out += s.slice(from, m.index) + mark + s.slice(m.index + len, end - len) + mark;
+    from = end;
+  }
+  return out + s.slice(from);
+}
+
+const unbar = (text: string): string => remark(text, BAR, 2, "**");
+
+export const unslant = (text: string): string => remark(unbar(text), `${EM_STAR}|${EM_BAR}`, 1, "");
 
 function unstray(t: string, cut: boolean, after: boolean, before: boolean): string {
   const lead = after ? t.replace(cut ? /^[*_]{1,3}(?![\w*])/ : /^(?:\*{2,3}|_{2,3})(?![\w*])/, "") : t;
@@ -170,9 +194,8 @@ function unstray(t: string, cut: boolean, after: boolean, before: boolean): stri
   return open.replace(/(^|[\s("'“‘[])(?:\*|__?)(?=[\p{L}\p{N}"“'(])(?=[^*_]*$)/u, "$1");
 }
 
-function isPower(s: string, i: number, m: RegExpExecArray): boolean {
-  const t = m[1] ?? "";
-  return /\w/.test(s[i - 1] ?? "") && (/\s\*\*/.test(t) || (/\w/.test(s[i + m[0].length] ?? "") && /^\d|\s/.test(t)));
+function isPower(s: string, i: number, t: string): boolean {
+  return /\w/.test(s[i - 1] ?? "") && (/\s\*\*/.test(t) || (/\w/.test(s[i + t.length + 4] ?? "") && /^\d|\s/.test(t)));
 }
 
 export function mdInline(s: string, inLabel = false, tail = false, lost?: string[]): Line {
@@ -197,6 +220,13 @@ export function mdInline(s: string, inLabel = false, tail = false, lost?: string
     re.lastIndex = i;
     return re.exec(s);
   };
+  let masked: string | null = null;
+  const within = (re: RegExp, i: number, mark: number) => {
+    masked ??= maskDests(s);
+    re.lastIndex = i;
+    const m = re.exec(masked);
+    return m && s.slice(i + mark, i + m[0].length - mark);
+  };
   const drops = new Set<number>();
   let i = 0;
   while (i < s.length) {
@@ -212,13 +242,13 @@ export function mdInline(s: string, inLabel = false, tail = false, lost?: string
       continue;
     }
     const ch = s[i] ?? "";
-    const ends = (m: RegExpExecArray) => tail && /^(?:(?:\.\.\.|…)[*_`~]*)?$/.test(s.slice(i + m[0].length, i + m[0].length + 40));
+    const ends = (len: number) => tail && /^(?:(?:\.\.\.|…)[*_`~]*)?$/.test(s.slice(i + len, i + len + 40));
     let m: RegExpExecArray | null;
     if (ch === "`") {
       if ((m = at(CODE, i))) {
         const code = (m[2] ?? "").replace(/^ (.*\S.*) $/, "$1");
         const inside: string[] = [];
-        const k = tokAt(code, ends(m), lost && inside);
+        const k = tokAt(code, ends(m[0].length), lost && inside);
         if (k?.len !== code.length) push({ t: "code", s: code });
         else {
           lost?.push(...inside);
@@ -292,15 +322,19 @@ export function mdInline(s: string, inLabel = false, tail = false, lost?: string
         continue;
       }
     }
-    if ((ch === "*" && (m = at(STRONG, i)) && !isPower(s, i, m)) || (ch === "_" && (m = at(STRONG_BAR, i)))) {
-      push({ t: "b", kids: mdInline(m[1] ?? "", inLabel, ends(m), lost) });
-      i += m[0].length;
-      continue;
-    }
-    if ((ch === "*" || ch === "_") && (m = at(EM, i)) && !EM_CUTS_DEST.test(m[1] ?? m[2] ?? "")) {
-      push({ t: "i", kids: mdInline(m[1] ?? m[2] ?? "", inLabel, ends(m), lost) });
-      i += m[0].length;
-      continue;
+    if (ch === "*" || ch === "_") {
+      const bold = within(ch === "*" ? STRONG : STRONG_BAR, i, 2);
+      if (bold !== null && !(ch === "*" && isPower(s, i, bold))) {
+        push({ t: "b", kids: mdInline(bold, inLabel, ends(bold.length + 4), lost) });
+        i += bold.length + 4;
+        continue;
+      }
+      const slant = within(EM, i, 1);
+      if (slant !== null) {
+        push({ t: "i", kids: mdInline(slant, inLabel, ends(slant.length + 2), lost) });
+        i += slant.length + 2;
+        continue;
+      }
     }
     if (!inLabel && ch === "<" && (m = at(HREF_AT, i))) {
       push({ t: "a", href: m[1] ?? "", kids: [], bare: true });
@@ -347,7 +381,7 @@ export function mdLine(text: string): Line {
 
 function hrefs(inl: Line, bare: boolean): string[] {
   return inl.flatMap((n) => {
-    if (n.t === "a") return bare || !n.bare ? [n.href] : [];
+    if (n.t === "a") return bare || (!n.bare && n.kids.length) ? [n.href] : [];
     return n.t === "b" || n.t === "i" ? hrefs(n.kids, bare) : [];
   });
 }
