@@ -1128,17 +1128,17 @@ esac
     PATH=/usr/bin:/bin
     sed -e "s/@PREVIOUS@/${10}/" -e "s/@BINARY@/$(sha256sum "$0" | cut -d' ' -f1)/" \
       "$4/unridden/staged.json" > "$4/unridden/paired-update.json"
+    mkdir -p "$4/unridden/runtime/0.0.1-cpu-@STAGED@"
     exit ;;
   serve) PATH=/usr/bin:/bin sed -i "@AFTER@" "$6/unridden/paired-update.json" ;;
 esac
 case "$1" in"#
-            .replace("@AFTER@", after_restart);
+            .replace("@AFTER@", after_restart)
+            .replace("@STAGED@", STAGED_RUNTIME);
         STUB.replacen("case \"$1\" in", &staged, 1)
     }
 
-    fn offer_handoff(svc: &Service) {
-        write_gh(&svc.env, "exit 0");
-        let root = local_is_active(svc);
+    fn offer_handoff(root: &Path) {
         let settings = serde_json::to_vec(&inspan::unridden_run::UnriddenRunConfig::default()).unwrap();
         let original: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("install.json")).unwrap()).unwrap();
@@ -1149,10 +1149,7 @@ case "$1" in"#
             "previous": env!("CARGO_PKG_VERSION"),
             "previousHash": "@PREVIOUS@",
             "original": original,
-            "replacement": {
-                "version": "0.0.1", "commit": "next", "flavor": "cpu", "dir": "0.0.1-cpu-0123456789abcdef01234567",
-                "server": "linked", "source": "", "uv": "", "worker": "f".repeat(64),
-            },
+            "replacement": fake_runtime(STAGED_RUNTIME),
             "settings": hex(&settings),
             "healthTimeoutSecs": 1,
             "active": false,
@@ -1163,7 +1160,8 @@ case "$1" in"#
 
     async fn updated_with_local(after_restart: &str) -> (Output, Service, Vec<u8>) {
         let svc = installed(&stages_local(after_restart), None).await;
-        offer_handoff(&svc);
+        write_gh(&svc.env, "exit 0");
+        offer_handoff(&local_is_active(&svc));
         let before = std::fs::read(&svc.env.bin).unwrap();
         let (out, svc) = tokio::task::spawn_blocking(move || (update_here(&svc), svc)).await.unwrap();
         (out, svc, before)
@@ -1184,6 +1182,47 @@ case "$1" in"#
 
     const OLD_RUNTIME: &str = "0123456789abcdef01234567";
     const NEW_RUNTIME: &str = "76543210fedcba9876543210";
+    const STAGED_RUNTIME: &str = "89abcdef0123456789abcdef";
+    const HANDOFF: &str = "paired-update.json";
+    const LOCAL_CHECK: &str = concat!("local-check-", env!("CARGO_PKG_VERSION"), ".json");
+    /// What a release with its own file for the check does to the handoff when it finds Local stopped.
+    const LOCAL_STOPPED: &str =
+        r#"s/prepared/deferred/; s/\"hostStays\":false,//; s/\"active\":false/&,\"hostStays\":true/"#;
+
+    fn fake_runtime(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "version": "0.0.1", "commit": "next", "flavor": "cpu", "dir": format!("0.0.1-cpu-{id}"),
+            "server": "linked", "source": "", "uv": "", "worker": "f".repeat(64),
+        })
+    }
+
+    fn read_json(path: &Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// What the update to this release left: its runtime in use, with `check` as the phase and file of its first
+    /// decision check, and the runtime that answered before it.
+    fn earlier_update(env: &Env, check: Option<(&str, &str)>) -> PathBuf {
+        let root = env.state().join("unridden");
+        for id in [OLD_RUNTIME, NEW_RUNTIME] {
+            std::fs::create_dir_all(root.join("runtime").join(format!("0.0.1-cpu-{id}"))).unwrap();
+        }
+        let record = |id| serde_json::json!({ "runtime": fake_runtime(id), "models": {}, "active": "small" });
+        std::fs::write(root.join("install.json"), record(NEW_RUNTIME).to_string()).unwrap();
+        if let Some((phase, file)) = check {
+            let pair = serde_json::json!({
+                "id": "earlier", "binary": "b", "target": env!("CARGO_PKG_VERSION"), "previous": "0.0.0",
+                "previousHash": "p", "original": record(OLD_RUNTIME), "settings": "s", "healthTimeoutSecs": 1,
+                "active": false, "phase": phase, "replacement": fake_runtime(NEW_RUNTIME),
+            });
+            std::fs::write(root.join(file), pair.to_string()).unwrap();
+        }
+        root
+    }
+
+    fn runtime_in_use(root: &Path) -> serde_json::Value {
+        read_json(&root.join("install.json"))["runtime"].clone()
+    }
 
     fn runtime_ids(env: &Env) -> Vec<String> {
         let runtimes = std::fs::read_dir(env.state().join("unridden/runtime")).unwrap();
@@ -1194,31 +1233,10 @@ case "$1" in"#
         ids
     }
 
-    async fn go_back_with_local(pending: Option<&str>) -> (Output, Env) {
+    async fn go_back_with_local(check: Option<(&str, &str)>) -> (Output, Env) {
         let (env, _releases) = publishing("0.0.1", BEFORE_PAIRS).await;
         write_gh(&env, "exit 0");
-        let root = env.state().join("unridden");
-        std::fs::create_dir_all(&root).unwrap();
-        let runtime = |id: &str| {
-            let dir = format!("0.0.1-cpu-{id}");
-            std::fs::create_dir_all(root.join("runtime").join(&dir)).unwrap();
-            serde_json::json!({
-                "version": "0.0.1", "commit": "next", "flavor": "cpu", "dir": dir, "server": "linked", "source": "",
-                "uv": "", "worker": "f".repeat(64),
-            })
-        };
-        let new = runtime(NEW_RUNTIME);
-        let original = serde_json::json!({ "runtime": runtime(OLD_RUNTIME), "models": {}, "active": "small" });
-        let record = serde_json::json!({ "runtime": new, "models": {}, "active": "small" });
-        std::fs::write(root.join("install.json"), record.to_string()).unwrap();
-        if let Some(phase) = pending {
-            let pair = serde_json::json!({
-                "id": "earlier", "binary": "b", "target": env!("CARGO_PKG_VERSION"), "previous": "0.0.0",
-                "previousHash": "p", "original": original, "settings": "s", "healthTimeoutSecs": 1, "active": false,
-                "phase": phase, "replacement": new,
-            });
-            std::fs::write(root.join("paired-update.json"), pair.to_string()).unwrap();
-        }
+        earlier_update(&env, check);
         let args = ["update", "--no-restart", "--port", "9", "--version", "v0.0.1"];
         let out = tokio::task::block_in_place(|| env.inspan(&args));
         (out, env)
@@ -1226,30 +1244,110 @@ case "$1" in"#
 
     #[tokio::test(flavor = "multi_thread")]
     async fn going_back_to_a_release_that_cannot_prepare_local_still_installs_it() {
-        for pending in [None, Some("healthy")] {
-            let (out, env) = go_back_with_local(pending).await;
+        for check in [None, Some(("healthy", HANDOFF))] {
+            let (out, env) = go_back_with_local(check).await;
             let t = text(&out);
             assert!(out.status.success(), "{t}");
             assert!(t.contains("choose Repair runtime in Settings"), "{t}");
             assert_eq!(std::fs::read_to_string(&env.bin).unwrap(), BEFORE_PAIRS);
-            assert!(!env.state().join("unridden/paired-update.json").exists());
+            assert!(!env.state().join("unridden").join(HANDOFF).exists());
             assert_eq!(runtime_ids(&env), [NEW_RUNTIME]);
         }
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn going_back_waits_for_a_pending_local_check() {
-        let (out, env) = go_back_with_local(Some("deferred")).await;
-        let t = text(&out);
-        assert!(!out.status.success(), "{t}");
-        assert!(t.contains("complete its pending health check"), "{t}");
-        assert!(env.state().join("unridden/paired-update.json").exists());
-        assert_eq!(runtime_ids(&env), [OLD_RUNTIME, NEW_RUNTIME]);
-        assert_ne!(std::fs::read(&env.bin).unwrap(), BEFORE_PAIRS.as_bytes());
+    async fn going_back_while_a_local_check_waits_leaves_the_runtime_that_last_answered_in_use() {
+        for file in [HANDOFF, LOCAL_CHECK] {
+            let (out, env) = go_back_with_local(Some(("deferred", file))).await;
+            assert!(out.status.success(), "{file}: {}", text(&out));
+            assert_eq!(std::fs::read_to_string(&env.bin).unwrap(), BEFORE_PAIRS);
+            let root = env.state().join("unridden");
+            assert_eq!(runtime_in_use(&root), fake_runtime(OLD_RUNTIME), "{file}");
+            assert!(root.join(LOCAL_CHECK).exists() && !root.join(HANDOFF).exists(), "{file}");
+            assert_eq!(runtime_ids(&env), [OLD_RUNTIME, NEW_RUNTIME], "the service still runs the release before");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_stopped_local_keeps_the_previous_inspan_until_its_first_decision() {
+    async fn an_update_waits_for_a_local_check_that_runs() {
+        for file in [HANDOFF, LOCAL_CHECK] {
+            let (out, env) = go_back_with_local(Some(("testing", file))).await;
+            let t = text(&out);
+            assert!(!out.status.success(), "{t}");
+            assert!(t.contains("Update again when the check finishes"), "{t}");
+            let root = env.state().join("unridden");
+            assert_eq!(read_json(&root.join(file))["phase"], "testing");
+            assert_eq!(runtime_in_use(&root), fake_runtime(NEW_RUNTIME));
+            assert_eq!(runtime_ids(&env), [OLD_RUNTIME, NEW_RUNTIME]);
+            assert_ne!(std::fs::read(&env.bin).unwrap(), BEFORE_PAIRS.as_bytes());
+        }
+    }
+
+    async fn with_a_waiting_check(script: &str, auto_update: bool) -> (Service, Releases, PathBuf) {
+        let (svc, releases) = self_updating_service(Some("exit 0"), NEW, script).await;
+        let root = earlier_update(&svc.env, Some(("deferred", LOCAL_CHECK)));
+        offer_handoff(&root);
+        svc.start_with(auto_update);
+        (svc, releases, root)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_update_installs_while_a_local_check_waits() {
+        for route in ["terminal", "board", "automatic"] {
+            let automatic = route == "automatic";
+            let (svc, _releases, root) = with_a_waiting_check(&stages_local(LOCAL_STOPPED), automatic).await;
+            if automatic {
+                svc.until_stage(UpdateStage::Done).await;
+            } else {
+                let port = svc.port.to_string();
+                let mut args = vec!["update", "--port", &port];
+                if route == "board" {
+                    board_started(&svc.env, "b1");
+                    args.extend(["--progress", "b1"]);
+                }
+                let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
+                assert!(out.status.success(), "{route}: {}", text(&out));
+                assert!(text(&out).contains("Its next start checks the new worker"), "{route}: {}", text(&out));
+            }
+            assert_eq!(healthz(svc.port).as_deref(), Some(NEW), "{route}");
+            assert_eq!(runtime_in_use(&root), fake_runtime(OLD_RUNTIME), "{route}: the last one that answered");
+            assert_eq!(read_json(&root.join(HANDOFF))["original"]["runtime"], fake_runtime(OLD_RUNTIME), "{route}");
+            assert_eq!(runtime_ids(&svc.env), [OLD_RUNTIME, STAGED_RUNTIME], "{route}");
+            assert!(!root.join(LOCAL_CHECK).exists(), "{route}: the next release has a check of its own");
+            assert!(!svc.env.bin.with_file_name("inspan.old").exists(), "{route}: only Local can still go back");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_that_stages_nothing_leaves_the_waiting_check_as_it_was() {
+        let (svc, _releases, root) = with_a_waiting_check(STUB, false).await;
+        let before = (std::fs::read(&svc.env.bin).unwrap(), read_json(&root.join(LOCAL_CHECK)));
+        let args = ["update", "--port", &svc.port.to_string()];
+        let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
+        assert!(!out.status.success(), "{}", text(&out));
+        assert!(text(&out).contains("did not stage a worker"), "{}", text(&out));
+        assert!((std::fs::read(&svc.env.bin).unwrap(), read_json(&root.join(LOCAL_CHECK))) == before);
+        assert_eq!(runtime_in_use(&root), fake_runtime(NEW_RUNTIME));
+        assert_eq!(runtime_ids(&svc.env), [OLD_RUNTIME, NEW_RUNTIME]);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_that_rolls_back_leaves_the_runtime_that_last_answered() {
+        let (svc, _releases, root) = with_a_waiting_check(&stages_local("s/prepared/testing/"), false).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        let args = ["update", "--port", &svc.port.to_string()];
+        let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
+        assert!(!out.status.success(), "{}", text(&out));
+        assert!(text(&out).contains("timed out checking the new Local worker"), "{}", text(&out));
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+        assert_eq!(runtime_in_use(&root), fake_runtime(OLD_RUNTIME));
+        assert!(runtime_ids(&svc.env).contains(&OLD_RUNTIME.to_string()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_release_without_its_own_local_check_keeps_the_previous_inspan_until_its_first_decision() {
         let (out, svc, _) = updated_with_local("s/prepared/deferred/").await;
         let t = text(&out);
         assert!(out.status.success(), "{t}");
@@ -1838,6 +1936,12 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
     }
 
     async fn self_updating_with(gh: Option<&str>, version: &str, script: &str) -> (Service, Releases) {
+        let (svc, releases) = self_updating_service(gh, version, script).await;
+        svc.start_with(true);
+        (svc, releases)
+    }
+
+    async fn self_updating_service(gh: Option<&str>, version: &str, script: &str) -> (Service, Releases) {
         let (env, releases) = publishing(version, script).await;
         if let Some(attestation) = gh {
             write_gh(&env, attestation);
@@ -1873,13 +1977,16 @@ done
 "#
             ),
         );
-        svc.configure(serde_json::json!({"autoUpdate": true, "cpuBudgetMs": 60000}));
-        svc.restart();
-        svc.expect_started();
         (svc, releases)
     }
 
     impl Service {
+        fn start_with(&self, auto_update: bool) {
+            self.configure(serde_json::json!({"autoUpdate": auto_update, "cpuBudgetMs": 60000}));
+            self.restart();
+            self.expect_started();
+        }
+
         fn configure(&self, config: serde_json::Value) {
             std::fs::write(self.env.dir.path().join("config.json"), config.to_string()).unwrap();
         }

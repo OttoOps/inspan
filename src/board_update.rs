@@ -698,6 +698,7 @@ impl Wf {
                     wf.drain.release();
                     if let Some(local) = wf.unridden() {
                         local.clear_unused_runtimes().await;
+                        local.resume_check();
                     }
                     wf.update_watch.store(false, Ordering::Release);
                     let again = wf.update_progress();

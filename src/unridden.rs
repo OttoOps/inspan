@@ -2525,6 +2525,7 @@ impl Manager {
             let Some(_folder) = self.try_lock().await? else {
                 return Err(Refused::Busy);
             };
+            self.not_switching()?;
             if !self.deferred_pair() {
                 self.changing_models()?;
             }

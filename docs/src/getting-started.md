@@ -278,8 +278,9 @@ waits for `/healthz` to report the new version.
 If the service stops or does not report it within 45 seconds, `inspan update`
 puts the old binary back, restarts the service on it, and exits non-zero. Once
 the new version serves and any required Local decision succeeds, it deletes
-`inspan.old`. If Local was stopped, the updater keeps the fallback until
-the next requested start passes that check.
+`inspan.old`. If Local was stopped, no decision is required. Its next requested
+start checks the new worker, and a failure there
+[changes only Local](components.md#why-sidepull-can-be-newer-than-the-required-version).
 
 When Inspan installed the workflow skills, `inspan update` runs the new
 binary's `inspan skills update` after it installs the binary and before it

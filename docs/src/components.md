@@ -69,18 +69,29 @@ files differ from the pinned ones, it builds a new runtime instead of reusing
 that one. An incompatible model or
 missing artifact stops the update. With no active model it skips this step.
 Going back to an older release that has no such step skips it too. Repair
-the runtime there if Local doesn't start.
+the runtime there if Local doesn't start. An older release that does have it
+can still ask you to finish its check before you update again.
 
 - **Local was running.** The new worker must answer a local test decision.
   A failed check restores the previous runtime and Inspan executable.
   Stopping Local before it answers leaves the check for its next start, and
-  so does another worker that still holds the installation.
+  so does another worker that still holds the installation. Keep `inspan.old`
+  until that check succeeds or you update Inspan again.
 - **Local was stopped.** It stays stopped. The first requested start checks
-  the new worker. Keep `inspan.old` until that succeeds. Finish the check
-  before changing models or installing another Inspan release. If you changed
-  `decisions.unridden.server` first and the staged worker can't serve the new
-  server, Inspan names the value to restore before you start Local. Removing
-  all Local files explicitly discards the pending worker check.
+  the new worker. If the check fails, only Local goes back to its previous
+  runtime. Inspan stays on the new release, and **Decisions & provider** says
+  whether to start Local again or choose **Repair runtime**. Finish the check
+  before changing models. If you changed `decisions.unridden.server` first and
+  the staged worker can't serve the new server, Inspan names the value to
+  restore before you start Local. Removing all Local files explicitly discards
+  the pending worker check.
+- **You update Inspan again before Local starts.** The update goes ahead from
+  the board, `inspan update` or automatic updates. It replaces the worker that
+  was never checked and keeps the runtime that last answered, however many
+  updates pass before you start Local. If the update fails or you cancel it,
+  the earlier check still waits. While a check is running, another update waits
+  or asks you to try again. Local can't start while the update switches
+  releases.
 - **The update has ended.** Both runtimes stay on disk until the check is
   decided. After a successful, cancelled or failed update, Inspan deletes the
   one it no longer uses. A runtime that a running worker may use stays until
@@ -104,7 +115,7 @@ don't change.
 - **Local was running when Inspan was replaced.** The new worker starts once it
   is ready and must answer a local test decision.
 - **Local was stopped.** It stays stopped, and the first requested start checks
-  the new worker. Do this before you install another Inspan release.
+  the new worker.
 - **There is no local installation or no active model.** Nothing is downloaded.
 - **The download fails.** Inspan tries again after a minute, then less often, up
   to an hour apart. **Start** in Settings tries at once. A retry resumes the
