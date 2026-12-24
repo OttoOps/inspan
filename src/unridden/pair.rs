@@ -11,6 +11,7 @@ const HERE: &str = env!("CARGO_PKG_VERSION");
 const CHECK_PREFIX: &str = "local-check-";
 const CHECK_SUFFIX: &str = ".json";
 const HEALTH_MARGIN_SECS: u64 = 60;
+const SWITCHING: &str = "Inspan is switching to another release. Start Local once the service runs it.";
 const CHECKING: &str = "Local is checking or restoring the previous installation. Try again when it finishes.";
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -93,13 +94,6 @@ impl Pair {
 
     fn remove(&self, root: &Path) -> Result<()> {
         remove_if_there(&self.path(root))
-    }
-
-    /// Moves the check into its own file and leaves the updater a receipt.
-    fn split_check(&self, root: &Path) -> Result<()> {
-        let check = self.clone().set_apart();
-        check.save(root)?;
-        Pair { apart: false, ..check }.save(root)
     }
 
     fn save(&self, root: &Path) -> Result<()> {
@@ -371,6 +365,8 @@ impl Manager {
         staged
     }
 
+    /// Puts the staged runtime in use. When only Local waits for the check, the updater gets its receipt last, because
+    /// it deletes the previous executable once it reads one.
     async fn activate_pair(&self, pair: &mut Pair) -> Result<()> {
         ensure!(hash(&std::env::current_exe()?).await? == pair.binary, "the staged host changed");
         let cfg = self.worker_config();
@@ -391,15 +387,19 @@ impl Manager {
         self.verify_worker(server, &self.runtime_dir(&rt.dir), &rt.worker).await?;
         let pin = next.active.as_deref().and_then(|id| self.manifest.model(id)).context("missing active model")?;
         ensure!(self.model_ready(&next, pin), "weights changed after staging");
-        let local_was_stopped = pair.phase == Phase::Prepared && !pair.active && !pair.host_stays;
-        pair.phase = if pair.active { Phase::Testing } else { Phase::Deferred };
+        let local_was_stopped =
+            matches!(pair.phase, Phase::Prepared | Phase::Testing) && !pair.active && !pair.host_stays;
         if local_was_stopped {
-            pair.split_check(&self.root)?;
-        } else {
-            pair.save(&self.root)?;
+            Pair { phase: Phase::Deferred, ..pair.clone().set_apart() }.save(&self.root)?;
         }
+        pair.phase = if pair.active || local_was_stopped { Phase::Testing } else { Phase::Deferred };
+        pair.save(&self.root)?;
         if now != next {
             ensure!(self.write_record_on(&next, Some(&cfg))?.is_none(), "configuration changed during cutover");
+        }
+        if local_was_stopped {
+            pair.phase = Phase::Deferred;
+            Pair { host_stays: true, ..pair.clone() }.save(&self.root)?;
         }
         Ok(())
     }
@@ -536,12 +536,14 @@ impl Manager {
             return Ok(false);
         }
         let _held = self.try_lock().await?.context("Local is busy. Retry when it finishes.")?;
+        match self.not_switching() {
+            Ok(()) => {}
+            Err(Refused::Busy) => bail!(SWITCHING),
+            Err(e) => bail!("{e}"),
+        }
         let Some(mut pair) = Pair::mine(&self.root)? else { return Ok(false) };
         let now = self.load_record()?;
-        ensure!(
-            now == pair.next() || now != pair.original,
-            "Inspan is switching to another release. Start Local once the service runs it."
-        );
+        ensure!(now == pair.next() || now != pair.original, SWITCHING);
         ensure!(pair.phase == Phase::Deferred && now == pair.next(), "Local changed before the first start");
         pair.active = true;
         pair.phase = Phase::Testing;
@@ -702,7 +704,8 @@ async fn set_check_aside(dir: &Path) -> Result<()> {
     let Some(pair) = Pair::mine(dir)? else { return Ok(()) };
     pair.not_running()?;
     if pair.phase == Phase::Deferred && !pair.host_stays {
-        std::fs::rename(dir.join(PAIR), check_path(dir, HERE)).context("setting the pending Local check aside")?;
+        pair.set_apart().save(dir).context("setting the pending Local check aside")?;
+        remove_if_there(&dir.join(PAIR))?;
     }
     Ok(())
 }
@@ -804,8 +807,7 @@ impl crate::wf::Wf {
             pair.original == m.load_record()? && pair.settings == settings(&m.worker_config())?,
             "Local changed during staging"
         );
-        let deciding = m.testing_pair() && m.owns_ready_worker();
-        if m.busy() || deciding || m.worker().state == WorkerState::Starting {
+        if m.busy() || m.testing_pair() || m.worker().state == WorkerState::Starting {
             self.drain.release();
             return Ok(MayRestart::Wait);
         }

@@ -50,8 +50,9 @@ Choose option 4.
 - **The check has its own file.** `local-check-<version>.json` in the Sidepull
   folder holds the check of that release. `paired-update.json` stays the
   handoff between the updater and the next release. When Local was stopped, the
-  new release writes the check first and then sets `hostStays: true` in the
-  handoff. From then on the handoff only tells the updater that it can finish.
+  new release writes the check, then Local's record, and sets `hostStays: true`
+  in the handoff last. From then on the handoff only tells the updater that it
+  can finish.
 - **The next update starts from the runtime that last answered.** Right before
   it replaces the executable, the updater writes that record back and names it
   as the original in the handoff, for any number of updates in a row. The
@@ -59,8 +60,8 @@ Choose option 4.
 - **A failed or cancelled update leaves the check as it was.** The check's file
   stays until the next release serves. If this release comes back, its service
   switches to the unchecked runtime again and Local's next start checks it.
-- **A running check still refuses an update.** In turn, Local can't start
-  between the change of record and the new service. When a check passes or fails
+- **A running check still refuses an update.** In turn, Local can't start once
+  the update is ready to switch releases. When a check passes or fails
   while a newer update is being staged, that update starts from the runtime the
   check left in use.
 - **`inspan.old` goes when the new service answers**, as in an update without

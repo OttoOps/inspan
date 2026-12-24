@@ -1073,19 +1073,12 @@ impl Manager {
             cfg = self.worker_config();
             retried = true;
         };
-        if !matches!(spawned, Spawned::Started(_)) && self.checking_pair() {
-            let broken = match &spawned {
-                Spawned::Refused(_) => true,
-                Spawned::Missing => self.built_for(cfg.effective_server()),
-                _ => false,
-            };
-            if broken {
-                let m = self.clone();
-                tokio::spawn(async move { m.check_pair(false).await });
-            } else {
-                self.postpone_pair().await;
-            }
-        }
+        let broken = match &spawned {
+            Spawned::Refused(_) => true,
+            Spawned::Missing => self.built_for(cfg.effective_server()),
+            _ => false,
+        };
+        let undecided = !matches!(spawned, Spawned::Started(_)) && self.checking_pair();
         match spawned {
             Spawned::Started(p) => {
                 self.runtime().set(|s| {
@@ -1102,6 +1095,12 @@ impl Manager {
                 tracing::warn!("the Sidepull worker did not start: {why}");
                 self.runtime().set(|s| s.phase = Phase::Failed(why));
             }
+        }
+        if undecided && broken {
+            let m = self.clone();
+            tokio::spawn(async move { m.check_pair(false).await });
+        } else if undecided {
+            self.postpone_pair().await;
         }
     }
 
