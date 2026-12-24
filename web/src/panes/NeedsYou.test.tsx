@@ -308,6 +308,25 @@ describe("Needs you pane", () => {
     expect(api.answerCard).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["*prod*", "prod", true],
+    ["__init__", "init", true],
+    ["[the job](https://acme.example/job)", "the job (https://acme.example/job)", true],
+    ["staging at build 284", "staging at build 284", false],
+  ])("shows an owner the exact scope %s they approve", async (target, shown, written) => {
+    const item = exceptionCard("loose");
+    item.exception!.scope = { kind: "process", action: `Restart ${target}`, target, reason: "The window closes soon." };
+    const { user } = await mount(boardState({ cards: [item] }));
+    await user.click(screen.getByRole("button", { name: "Review exception" }));
+    const modal = within(screen.getByRole("dialog"));
+    expect(modal.getByText(`Restart ${shown}`)).toBeVisible();
+    expect(modal.getByText("Target").nextElementSibling).toHaveTextContent(shown);
+    if (written) {
+      expect(modal.getByText("Action as written").nextElementSibling?.textContent).toBe(`Restart ${target}`);
+      expect(modal.getByText("Target as written").nextElementSibling?.textContent).toBe(target);
+    } else expect(modal.queryByText(/as written$/)).toBeNull();
+  });
+
   const githubPush = () => exceptionCard("loose", {
     exception: {
       thread: "worker", project: "widgets", request: "push-1", expiresAt: "2026-12-01T11:30:00Z",
@@ -738,6 +757,21 @@ describe("Needs you pane", () => {
     );
     await user.click(within(screen.getByRole("article")).getByRole("button", { name: "More for c1 widgets#12" }));
     expect(screen.getByRole("menuitem", { name: "Review PR #152 for c1 widgets#12" })).toBeInTheDocument();
+  });
+
+  it("offers no link from More when the text's only PR link is cut short", async () => {
+    const { user } = await mount(boardState({ cards: [card({ options: ["ok"], text: 'reply "ok", here: https://github.com/acme/widgets/pull/15...' })] }));
+    await user.click(within(screen.getByRole("article")).getByRole("button", { name: "More for c1 widgets#12" }));
+    expect(screen.getByRole("menuitem", { name: "Full message for c1 widgets#12" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Review PR/ })).toBeNull();
+  });
+
+  it("names answers with the same words apart and sends the one that was picked", async () => {
+    const options = ["[Deploy](https://a.example)", "[Deploy](https://b.example)"];
+    const { user } = await mount(boardState({ cards: [card({ options, text: "Which one?" })] }));
+    await user.click(screen.getByRole("button", { name: "Deploy (https://b.example), reply to c1 widgets#12" }));
+    expect(screen.getByRole("article")).toHaveTextContent("Sending “Deploy (https://b.example)” to widgets#12");
+    expect(screen.getByRole("button", { name: "Undo reply “Deploy (https://b.example)” to c1" })).toBeInTheDocument();
   });
 
   it("keeps a gate's own PR when it says merge next to an issue number", async () => {

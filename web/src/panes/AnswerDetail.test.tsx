@@ -43,3 +43,27 @@ it("drops an answer's tip and its Send box for good when the drawer around them 
   rerender(page(false));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("shows an option's Markdown as words in its tip and its Send box", () => {
+  const options = ["Ship **now** on `main`", "[Deploy](https://a.example)", "[Deploy](https://b.example)"];
+  const shown = ["Ship now on main", "Deploy (https://a.example)", "Deploy (https://b.example)"];
+  function Answers() {
+    const detail = useAnswerDetail({ options, why: { ...WHY, why: [null, null, null] }, live: true, confirmName: () => "Send it", announce: () => {}, home: () => null, onSend: () => {} });
+    return (
+      <>
+        {options.map((o, i) => <button key={o} type="button" className="nc-clamp" {...detail.handlers(o)} onClick={(e) => detail.click(e, o)}>{`Answer ${i}`}</button>)}
+        {detail.layer}
+      </>
+    );
+  }
+  render(<Answers />);
+  for (const [i, said] of shown.entries()) {
+    const answer = screen.getByRole("button", { name: `Answer ${i}` });
+    fireEvent.pointerEnter(answer, { pointerType: "mouse" });
+    expect(document.querySelector(".nc-tip-opt")).toHaveTextContent(said);
+    fireEvent.pointerDown(answer, { pointerType: "touch" });
+    fireEvent.click(answer, { detail: 1 });
+    expect(screen.getByRole("dialog", { name: "Send it" }).querySelector(".nc-ok-opt")).toHaveTextContent(said);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  }
+});

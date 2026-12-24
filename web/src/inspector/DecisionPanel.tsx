@@ -15,6 +15,7 @@ import { useInspector } from "../panes/inspect";
 import {
   age,
   answerable,
+  answerText,
   cardName,
   cardOptions,
   choiceMeanings,
@@ -120,8 +121,8 @@ export function FullMsgBtn({ c }: { c: PlacedCard }) {
   );
 }
 
-function choiceWord(word: string) {
-  return /^(retry|drop|merge|hold)$/.test(word) ? word[0]!.toUpperCase() + word.slice(1) : optText(word);
+function choiceWord(word: string, options: readonly string[]) {
+  return /^(retry|drop|merge|hold)$/.test(word) ? word[0]!.toUpperCase() + word.slice(1) : optText(word, options);
 }
 
 export interface DecisionCardProps {
@@ -191,7 +192,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
   const fates = options.map((o) => fateOf(c, o));
   const forked = new Set(fates).size > 1;
   const optionLabel = (o: string) =>
-    isFail(c) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(ask.ask) ? "Drop ticket" : choiceWord(o);
+    isFail(c) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(ask.ask) ? "Drop ticket" : choiceWord(o, c.options);
 
   const optWhys = useAnswerWhy(options, c.text, stale ? null : c.handle, store.readMessage);
   const start = (kind: "answer" | "dismiss", text: string) => {
@@ -205,7 +206,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
     if (!pending) return;
     refocus.current = "undo";
     const secs = `${undoSecs} ${undoSecs === 1 ? "second" : "seconds"}`;
-    const doing = kind === "dismiss" ? `Dismissing ${c.id}` : `Sending ${quote(text)} to ${who}`;
+    const doing = kind === "dismiss" ? `Dismissing ${c.id}` : `Sending ${quote(answerText(c, text))} to ${who}`;
     say(`${doing} in ${secs}. Undo to cancel.`);
   };
 
@@ -227,7 +228,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
     options,
     why: optWhys,
     live: !waiting && !stale,
-    confirmName: (o) => `Send ${optText(o)} to ${name}`,
+    confirmName: (o) => `Send ${optText(o, c.options)} to ${name}`,
     announce: say,
     home: () => root.current,
     onSend: (o) => start("answer", o),
@@ -236,12 +237,13 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
   const ageText = age(c.at, ctx.now) || c.atLocal;
   const tone = k.mark === "fail" ? "fail" : k.mark === "idle" ? "quiet" : "need";
   const sent = send?.phase === "sent";
+  const said = send ? answerText(c, send.text) : "";
   const what = !send
     ? ""
     : send.kind === "dismiss"
       ? `${sent ? "Dismissed" : "Dismissing"} ${c.id}`
-      : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
-  const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${c.id}` : `reply ${quote(send.text)} to ${c.id}`;
+      : `${sent ? "Sent" : "Sending"} ${quote(said)} to ${who}`;
+  const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${c.id}` : `reply ${quote(said)} to ${c.id}`;
 
   const vague = decision.pre === "Your call on " && !!asked;
   const useChangeTarget = !review && !vague && decision.sure && decision.change && !!decision.target;
@@ -342,7 +344,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
               const readyMain = fate === "main" && facts.verdict.ready && !blocked;
               if (opensThread(c, o) && link) {
                 return (
-                  <ThreadLink key={o} href={link} label={`${optText(o)}, ${name}`} className="insp-ans" opt={optNo(c, o)} detail={detail.handlers(o)}>
+                  <ThreadLink key={o} href={link} label={`${optText(o, c.options)}, ${name}`} className="insp-ans" opt={optNo(c, o)} detail={detail.handlers(o)}>
                     <span className="nc-opt-text">{optionLabel(o)}</span>
                   </ThreadLink>
                 );

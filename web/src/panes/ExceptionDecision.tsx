@@ -33,6 +33,10 @@ export function ReviewException({ request, disabled, onReview, inspector = false
   );
 }
 
+function AsWritten({ name, text }: { name: string; text: string }) {
+  return plainWithUrls(text) === text ? null : <><dt>{name} as written</dt><dd dir="auto"><code>{text}</code></dd></>;
+}
+
 interface Props {
   card: PlacedCard;
   request: ExceptionCard;
@@ -89,7 +93,13 @@ export function ExceptionDecision({ card, request, now, blocked }: Props) {
               </>
             ) : null}
           </>
-        ) : <><dt>Target</dt><dd dir="auto">{plainWithUrls(scope.target)}</dd></>}
+        ) : (
+          <>
+            <AsWritten name="Action" text={scope.action} />
+            <dt>Target</dt><dd dir="auto">{plainWithUrls(scope.target)}</dd>
+            <AsWritten name="Target" text={scope.target} />
+          </>
+        )}
         <dt>Why now</dt>
         <dd dir="auto">{plainWithUrls(scope.reason)}</dd>
         <dt>Expires</dt>

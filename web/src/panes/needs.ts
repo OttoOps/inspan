@@ -102,8 +102,10 @@ function hold(raw: string, put: (held: Held) => string, code = false): string {
 
 export function tidy(raw: string): string {
   const held: Held[] = [];
-  let t = hold(raw, (x) => `\uE002${held.push(x) - 1}\uE003`).replace(/\s*Publishing:.*$/s, "");
+  const put = (x: Held) => `\uE002${held.push(x) - 1}\uE003`;
+  let t = hold(raw, put).replace(/\s*Publishing:.*$/s, "");
   t = t.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)[^\s,;)]*/g, "#$1");
+  t = t.replace(/https?:\/\/[^\s<>\uE000-\uE003]*[^\s<>\uE000-\uE003.…]/g, (u) => put({ source: u, plain: u }));
   t = t.replace(/\b(?=[0-9a-f]*[a-f])([0-9a-f]{7})[0-9a-f]{1,33}\b/g, "$1");
   t = t.replace(/((?:\b(?:head|commit|from|at|sha)\s+|\()\d{7})\d{1,33}\b/gi, "$1");
   t = t.replace(/(#\d+),? \1\b/g, "$1").replace(/\s+/g, " ").trim();
@@ -295,7 +297,7 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl"> & Pa
   return {
     ask: done(namePrs(tidy(typed), prs, issues, mrs).replace(/\bPR #(\d+)\b/g, owned).replace(/\bMR !(\d+) on GitLab\b/g, ownedMr)),
     detail: done(detail),
-    link: cands.map(whole).find((l) => l) ?? (pr ? linkOf(pr) : null) ?? cands.find((l) => l) ?? null,
+    link: cands.map(whole).find((l) => l) ?? (pr ? linkOf(pr) : null),
   };
 }
 
@@ -352,7 +354,14 @@ export const replyable = (card: Pick<PlacedCard, "ticket" | "openIssue">) => !!(
 
 export const dismissable = (card: Pick<PlacedCard, "escalation" | "exception">) => !card.exception && (!card.escalation || card.escalation.recovered);
 
-export const optText = (option: string) => plain(option) || option;
+const optForms = (option: string) => [plain(option), plainWithUrls(option), option];
+
+export function optText(option: string, options: readonly string[] = []): string {
+  const taken = new Set(options.filter((o) => o !== option).flatMap(optForms).map((s) => s.toLowerCase()));
+  return optForms(option).find((s) => s && !taken.has(s.toLowerCase())) ?? option;
+}
+
+export const answerText = (card: Pick<PlacedCard, "options">, text: string) => (card.options.includes(text) ? optText(text, card.options) : text);
 
 export const optNo = (card: Pick<PlacedCard, "options">, option: string) => card.options.indexOf(option) + 1;
 

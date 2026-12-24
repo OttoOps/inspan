@@ -5,6 +5,7 @@ import { Leaving } from "../layout/leaving";
 import { useMenuDismiss } from "../shell/RowMenu";
 import { focusVisible, tapped } from "./BottleneckBadge";
 import { askAt, gateBody, gateParts, mdPlain, mdTooBig, optWhy, plain } from "./markdown";
+import { optText } from "./needs";
 
 const GAP = 6;
 const EDGE = 8;
@@ -363,7 +364,7 @@ export function useAnswerDetail({ options, why: answers, live, confirmName, anno
               onContextMenu={stop}
             >
               <span className="nc-tip-opt" aria-hidden="true">
-                {tip.o}
+                {optText(tip.o, options)}
               </span>
               {tipWhy ? (
                 <span className="nc-tip-why" id={tipId}>
@@ -388,7 +389,7 @@ export function useAnswerDetail({ options, why: answers, live, confirmName, anno
               onKeyDown={askKeys}
             >
               <div id={okId} className="nc-ok-text">
-                <p className="nc-ok-opt">{ask.o}</p>
+                <p className="nc-ok-opt">{optText(ask.o, options)}</p>
                 {askWhy ? <p className="nc-ok-why">{askWhy}</p> : null}
                 {askNote ? (
                   <p className="nc-ok-why" role="status">
