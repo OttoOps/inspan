@@ -30,6 +30,9 @@ These rules hold for every contract but Source:
   exception stays Approval there too.
 - HTML, strikethrough and backslash escapes aren't part of any contract and
   show as written.
+- A bare URL inside bold or italics ends at the first closing mark, as on
+  GitHub, so a `*` or `_` in it can drop out. `<https://...>` and
+  `[label](url)` keep every character.
 
 `store/plainFields.ts` makes titles, reasons and error messages Plain once,
 when a board snapshot, a flow read or an action's reply arrives.
