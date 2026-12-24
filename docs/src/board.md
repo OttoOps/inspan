@@ -3339,10 +3339,13 @@ environment is not passed on, because a `systemd-run` argument is readable by
 every local user; the provenance check uses `gh`'s own login and the
 [GitHub App](github-app.md) instead. When the service had such a token, the
 job gets a hidden `--strict-provenance` flag, and when neither of those can run
-the check, the board update stops before it installs anything and asks for a
-terminal `inspan update`, rather than skip the check. An
-[automatic update](#automatic-updates) always gets the flag. On Windows the
-task runs with the user's own environment, as the service task does. An
+the check, the board update stops before it installs anything, rather than skip
+the check. An [automatic update](#automatic-updates) and an update chosen in
+Settings always get the flag. A second hidden flag, `--token-withheld`, tells
+the job that the service kept a token back, so the error asks for a terminal
+`inspan update`, which can use that token. On Windows the task runs with the
+user's own environment, as the service task does, so it never gets the second
+flag. An
 `INSPAN_RELEASES_URL` the update would refuse is refused by the route first,
 so it never reaches the job's arguments. On Windows the board must
 be on the port the `inspan` task serves (`INSPAN_PORT`, or 47731). A service started with `--port 0`

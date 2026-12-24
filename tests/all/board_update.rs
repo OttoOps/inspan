@@ -153,6 +153,9 @@ async fn an_owner_request_starts_exactly_one_detached_update() {
         ["update", "--port", &PORT.to_string(), "--state-dir", &dir, "--progress", id].map(String::from).to_vec();
     if ["GH_TOKEN", "GITHUB_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())) {
         want.push("--strict-provenance".into());
+        if !cfg!(windows) {
+            want.push("--token-withheld".into());
+        }
     }
     assert_eq!(jobs[0].args, want);
     assert_eq!(shown(&s).await["stage"], "started");
