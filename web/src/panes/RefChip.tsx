@@ -107,14 +107,14 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
           type="button"
           tabIndex={tab}
           className="ref-btn"
-          aria-label={`Show the ${optText(o)} answer on ${name}`}
-          title={`Show the ${optText(o)} answer on ${name}`}
+          aria-label={`Show the ${optText(o, c.options)} answer on ${name}`}
+          title={`Show the ${optText(o, c.options)} answer on ${name}`}
           onClick={(e) => {
             e.stopPropagation();
             go(c, (tile) => tile.querySelector<HTMLElement>(`[data-opt="${optNo(c, o)}"]`)?.focus());
           }}
         >
-          {optText(o)}
+          {optText(o, c.options)}
         </button>
       ))}
       {replyable(c) ? (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { card } from "../test/fixtures";
+import { card, exceptionCard } from "../test/fixtures";
 import { freshCards, freshNote, notifyHint, notifyOptions, notifyTitle, notifyWord, seenMark, shouldNotify, withSeen } from "./notify";
 
 describe("freshCards", () => {
@@ -40,6 +40,11 @@ describe("notification text", () => {
     expect(notifyTitle(card({ id: "c7", kind: "gate", label: "widgets#12" }))).toBe("widgets#12 gate (c7)");
     expect(notifyTitle(card({ id: "c7", kind: "blocker", label: null }))).toBe("blocker (c7)");
     expect(notifyOptions(card({ id: "c7", text: "**ACTION NEEDED:** Merge `#81`?" }))).toEqual({ body: "Merge #81?", tag: "inspan-c7", icon: "/icon-192.png" });
+  });
+
+  it("keeps a one-time exception's URLs in view", () => {
+    const item = exceptionCard("t1", { id: "c8", text: "Allow once? Deploy · [production](https://acme.example/prod)" });
+    expect(notifyOptions(item).body).toBe("Allow once? Deploy · production (https://acme.example/prod)");
   });
 
   it("words the button for each permission", () => {

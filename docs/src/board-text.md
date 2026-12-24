@@ -28,6 +28,11 @@ These rules hold for every contract but Source:
 - Tooltips, `aria-label`, `aria-description`, live regions, notifications and
   button labels are Plain, because none of them can hold a link. A one-time
   exception stays Approval there too.
+- The board rewrites some lines before it shows them, to shorten commit hashes
+  and name pull requests. The tables below mark these lines as shortened.
+  Their links, ref chips and code that holds marks stay. Their bold, italics
+  and other code show as plain words. The full message and an expanded update
+  show the formatting.
 - HTML, strikethrough and backslash escapes aren't part of any contract and
   show as written.
 - A bare URL inside bold or italics ends at the first closing mark, as on
@@ -56,14 +61,16 @@ reads those marks as Markdown and drops them.
 
 | Text | Contract |
 | --- | --- |
-| Card headline, request and note (`panes/NeedsYou.tsx`) | Inline |
+| Card headline (`panes/NeedsYou.tsx`) | Inline |
+| Card request and note | Inline, shortened |
 | Card headline, when it is the ticket's title | Plain |
 | Card tooltip, card label, announcements and the group's shared cause | Plain |
-| Answer buttons, menu entries, reply and Discuss labels | Plain |
+| Answer buttons, menu entries, reply and Discuss labels | Plain. Answers that read the same show their URLs, or their source when those match too. |
 | Clarifying question on a reply | Plain |
 | A question you asked | Plain |
 | The answer to it | Inline |
 | One-time exception (`panes/ExceptionDecision.tsx`) | Approval |
+| Its action and target as written, when Approval changes them | Source |
 | Snooze line and the condition it waits for | Plain |
 | Split plan (`panes/SplitSummary.tsx`) | Inline |
 | Answer details (`panes/AnswerDetail.tsx`) | Plain |
@@ -73,11 +80,12 @@ reads those marks as Markdown and drops them.
 
 | Text | Contract |
 | --- | --- |
-| Heading, decision, evidence and what each answer does (`panes/FullMessage.tsx`) | Inline |
+| Heading and what each answer does (`panes/FullMessage.tsx`) | Inline |
+| Decision and evidence | Inline, or Inline shortened when they come from the card's request |
 | Message body | Blocks |
 | A body over 64,000 characters or 2,000 lines | Source, with ref tokens as ids |
 | Why a message could not load | Plain |
-| Why a loose pull request needs you | Plain |
+| Why a loose pull request needs you | Inline |
 
 ### Work in progress
 
@@ -105,7 +113,8 @@ reads those marks as Markdown and drops them.
 
 | Text | Contract |
 | --- | --- |
-| Update line (`panes/Activity.tsx`) | Inline |
+| Update line (`panes/Activity.tsx`) | Inline, shortened |
+| Expanded update | Inline |
 | Update tooltip, ticket title and board moves | Plain |
 | Finished and settled titles, and questions (`panes/Finished.tsx`) | Plain |
 | Answers | Blocks |
@@ -114,10 +123,10 @@ reads those marks as Markdown and drops them.
 
 | Text | Contract |
 | --- | --- |
-| Decision: reason and context (`inspector/DecisionPanel.tsx`) | Inline |
+| Decision: reason and context (`inspector/DecisionPanel.tsx`) | Inline, shortened |
 | Decision: question, answers and errors | Plain |
 | Decision: one-time exception | Approval |
-| Story of a ticket (`inspector/StoryTrack.tsx`) | Inline |
+| Story of a ticket (`inspector/StoryTrack.tsx`) | Inline, shortened |
 | Latest message (`inspector/InspectorDrawer.tsx`) | Blocks |
 | Note on a new issue (`inspector/IssuePanels.tsx`) | Blocks |
 | Titles, notes, blockers, related work and warnings | Plain |
@@ -138,7 +147,7 @@ reads those marks as Markdown and drops them.
 
 | Text | Contract |
 | --- | --- |
-| Browser notifications (`shell/notify.ts`) | Plain |
+| Browser notifications (`shell/notify.ts`) | Plain, or Approval for a one-time exception |
 | Update, restart and service notices (`shell/ServicePops.tsx`, `shell/AutoUpdateOffer.tsx`) | Plain |
 | Capacity and connection popovers (`shell/Telemetry.tsx`) | Plain |
 | Tabs, menus, toasts and shortcuts (`shell/`, `layout/`) | Plain |

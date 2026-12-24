@@ -346,7 +346,7 @@ function FullMessage({
     options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && (said[i] || pair?.meanings[i])) &&
     askCovered(untok(act), options);
 
-  const fullLink = (full.link && !cutAt(act, full.link.href) ? full.link : null) ?? ask.link ?? full.link;
+  const fullLink = (full.link && !cutAt(act, full.link.href) ? full.link : null) ?? ask.link;
   const here = fullLink && safeUrl(fullLink.href) ? fullLink : null;
   const shownAsk = parts.ask ? askNorm(parts.ask.map(mdPlain).join(" ")) : rows ? "" : askNorm(full.ask || "");
   const tileSaid = tile.said && !shownAsk.includes(askNorm(tile.said)) && !(ok && within(card.text, shown)) ? tile.said : "";
@@ -595,8 +595,8 @@ function FullMessage({
                         return (
                           <div className="nc-dlg-opt fm-opt" data-fate={fate} data-case={readyMain ? "ready" : undefined} key={o}>
                             {opensThread(card, o) && link ? (
-                              <ThreadLink href={link} label={`${optText(o)}, ${name}`} className="nc-btn nc-answer fm-ans">
-                                <span className="nc-opt-text">{optText(o)}</span>
+                              <ThreadLink href={link} label={`${optText(o, card.options)}, ${name}`} className="nc-btn nc-answer fm-ans">
+                                <span className="nc-opt-text">{optText(o, card.options)}</span>
                               </ThreadLink>
                             ) : (
                               <button
@@ -605,14 +605,14 @@ function FullMessage({
                                 data-answer={o}
                                 data-fate={fate}
                                 data-case={readyMain ? "ready" : undefined}
-                                aria-label={`${optText(o)}, reply to ${name}`}
+                                aria-label={`${optText(o, card.options)}, reply to ${name}`}
                                 aria-disabled={blocked ? "true" : undefined}
                                 onClick={() => {
                                   if (!blocked) onAnswer(optNo(card, o), o);
                                 }}
                               >
                                 {forked && fate ? <FateGlyph fate={fate} /> : null}
-                                <span className="nc-opt-text">{dropWord ? "Drop ticket" : optText(o)}</span>
+                                <span className="nc-opt-text">{dropWord ? "Drop ticket" : optText(o, card.options)}</span>
                               </button>
                             )}
                             {w || parts.subs[i]?.length ? (

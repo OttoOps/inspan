@@ -10,11 +10,11 @@ import { fakeApi } from "../shell/harness";
 import { CORPUS, leaks, MARKUP } from "../test/corpus";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, card } from "../test/fixtures";
-import { updatePreview } from "./activity";
+import { feedHead, updatePreview } from "./activity";
 import { taskTitle } from "./glanceBrief";
 import { mdBlocks, mdLine, mdPlain, plainWithUrls, type Inline, unslant } from "./markdown";
 import { Markdown } from "./Markdown";
-import { optText, parseAsk, plain, safeUrl, tidy } from "./needs";
+import { answerText, optText, parseAsk, plain, safeUrl, tidy } from "./needs";
 import { statusReason } from "../voice/dictation";
 import { testLine as keyTest, keyLine } from "../settings/typesafeKey";
 import { testLine, workerLine } from "../settings/unridden";
@@ -230,4 +230,34 @@ it("leaves an approval's scope, a split plan and the board's ids alone", () => {
   const scope = { kind: "process", action: "Run `rm -rf build`", target: "[x](https://acme.example)", reason: "**now**" };
   const state = { cards: [{ ...card(), exception: { scope }, plan: { prs: [{ title: "Fix [the export](https://acme.example)", worker: { warning: "Use `high`" } }] } }] } as unknown as BoardState;
   expect(plainFields(structuredClone(state))).toEqual(state);
+});
+
+it.each([
+  ["See <https://ci.example/runs/abcdef123456> now", "https://ci.example/runs/abcdef123456"],
+  ["See https://ci.example/runs/abcdef123456, then merge", "https://ci.example/runs/abcdef123456"],
+  ["See [](https://ci.example/runs/abcdef123456)", "https://ci.example/runs/abcdef123456"],
+  ["See https://ci.example/runs/1234567890?at=abcdef123456.", "https://ci.example/runs/1234567890?at=abcdef123456"],
+  ["https://ci.example/runs/abcdef123456 failed", "https://ci.example/runs/abcdef123456"],
+])("links a shortened line to the whole URL, case %#", (source, href) => {
+  const hrefs = (text: string) => [...mounted(<RefText text={text} />).querySelectorAll("a")].map((a) => a.getAttribute("href"));
+  expect(hrefs(feedHead(source, ""))).toEqual([href]);
+  expect(hrefs(updatePreview(feedHead(`${source} ${"The export job is ready. ".repeat(8)}`, ""), true))).toEqual([href]);
+  expect(hrefs(parseAsk(card({ text: source, label: null }), true).ask)).toEqual([href]);
+});
+
+it("still shortens a commit hash and names a pull request next to a URL", () => {
+  expect(tidy("Pushed abcdef1234567 to https://github.com/acme/widgets/pull/81 and https://ci.example/abcdef1234567")).toBe("Pushed abcdef1 to #81 and https://ci.example/abcdef1234567");
+});
+
+it.each([
+  [["[Deploy](https://a.example)", "[Deploy](https://b.example)", "Hold"], ["Deploy (https://a.example)", "Deploy (https://b.example)", "Hold"]],
+  [["[Deploy](https://a.example)", "deploy"], ["Deploy (https://a.example)", "deploy"]],
+  [["**Deploy**", "Deploy"], ["**Deploy**", "Deploy"]],
+  [["[Deploy](https://a.example)", "Deploy (https://a.example)", "[Deploy](https://b.example)"], ["[Deploy](https://a.example)", "Deploy (https://a.example)", "Deploy (https://b.example)"]],
+  [["**Ship** it", "Hold"], ["Ship it", "Hold"]],
+])("keeps answers apart when their words match, case %#", (options, shown) => {
+  expect(options.map((o) => optText(o, options))).toEqual(shown);
+  expect(new Set(shown.map((s) => s.toLowerCase())).size).toBe(options.length);
+  expect(options.map((o) => answerText({ options }, o))).toEqual(shown);
+  expect(answerText({ options }, "my **own** words")).toBe("my **own** words");
 });

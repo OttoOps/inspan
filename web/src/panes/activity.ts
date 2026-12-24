@@ -119,7 +119,7 @@ export function feedHead(head: string | null | undefined, sub: string): string {
   let t = tidy(head ?? "");
   const pr = /PR \d+\/\d+/.exec(sub);
   if (pr) t = t.replace(new RegExp(`^${pr[0].replace("/", "\\/")}\\s+`), "");
-  return /^[a-z]+(?:\s|:|,|$)/.test(t) ? (t[0] ?? "").toUpperCase() + t.slice(1) : t;
+  return /^(?!https?:)[a-z]+(?:\s|:|,|$)/.test(t) ? (t[0] ?? "").toUpperCase() + t.slice(1) : t;
 }
 
 export function movedNote(f: FeedEntry) {

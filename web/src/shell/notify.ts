@@ -1,4 +1,5 @@
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { plainWithUrls } from "../panes/markdown";
 import { FAIL_KINDS, plain } from "../panes/needs";
 
 export type NotifyCard = Pick<PlacedCard, "id" | "at" | "kind" | "label" | "text">;
@@ -28,8 +29,8 @@ export function notifyTitle(c: Pick<PlacedCard, "id" | "kind" | "label">): strin
   return `${c.label ? `${c.label} ` : ""}${c.kind} (${c.id})`;
 }
 
-export function notifyOptions(c: Pick<PlacedCard, "id" | "text">): NotificationOptions {
-  return { body: plain(c.text), tag: `inspan-${c.id}`, icon: NOTIFY_ICON };
+export function notifyOptions(c: Pick<PlacedCard, "id" | "text" | "exception">): NotificationOptions {
+  return { body: c.exception ? plainWithUrls(c.text) : plain(c.text), tag: `inspan-${c.id}`, icon: NOTIFY_ICON };
 }
 
 export function notifyWord(permission: Permission, unsupported: boolean): string {

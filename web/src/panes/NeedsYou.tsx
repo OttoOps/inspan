@@ -21,7 +21,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import { rawLabel } from "../store/plainFields";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, reviewChoices, decisionNote, decisionOf, decisionSource, dismissable, optNo, optText, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, type Ask } from "./needs";
+import { age, answerable, answerText, bottleneckOf, cardName, cardOptions, choiceMeanings, reviewChoices, decisionNote, decisionOf, decisionSource, dismissable, optNo, optText, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { plainWithUrls, splitLabel } from "./markdown";
@@ -893,7 +893,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     options,
     why: optWhys,
     live: !waiting && !stale,
-    confirmName: (o) => `Send ${quote(optText(o))} to ${who}?`,
+    confirmName: (o) => `Send ${quote(optText(o, card.options))} to ${who}?`,
     announce,
     home: () => root.current,
     onSend: (o) => start("answer", o),
@@ -991,7 +991,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     });
     if (root.current?.contains(document.activeElement) || document.activeElement === document.body) refocus.current = "undo";
     const secs = `${undoSecs} ${undoSecs === 1 ? "second" : "seconds"}`;
-    const doing = kind === "dismiss" ? `Dismissing ${card.id}` : kind === "discuss" ? `Asking ${who} ${quote(text)}` : `Sending ${quote(text)} to ${who}`;
+    const doing = kind === "dismiss" ? `Dismissing ${card.id}` : kind === "discuss" ? `Asking ${who} ${quote(text)}` : `Sending ${quote(answerText(card, text))} to ${who}`;
     announce(`${doing} in ${secs}. Undo to cancel.`);
   };
 
@@ -1192,6 +1192,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const threadName = `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`;
   const review = ask.link && safeUrl(ask.link.href) ? ask.link : null;
   const sent = send?.phase === "sent";
+  const said = send ? answerText(card, send.text) : "";
   const what = !send
     ? ""
     : send.kind === "dismiss"
@@ -1199,16 +1200,16 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       : send.kind === "discuss"
         ? `${sent ? "Asked" : "Asking"} ${who} ${quote(send.text)}`
         : card.loosePr
-          ? `${sent ? "Started" : "Starting"} ${quote(send.text)} for ${card.loosePr.repo}#${card.loosePr.number}`
-          : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
-  const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${card.id}` : `${send.kind === "discuss" ? "question" : "reply"} ${quote(send.text)} to ${card.id}`;
+          ? `${sent ? "Started" : "Starting"} ${quote(said)} for ${card.loosePr.repo}#${card.loosePr.number}`
+          : `${sent ? "Sent" : "Sending"} ${quote(said)} to ${who}`;
+  const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${card.id}` : `${send.kind === "discuss" ? "question" : "reply"} ${quote(said)} to ${card.id}`;
 
   const fullLabel = fullMessageLabel(card);
   const items: MenuItem[] = [
     ...over.map((o): MenuItem =>
       opensThread(card, o) && link
-        ? { key: `opt:${o}`, label: optText(o), icon: "open", aria: `${optText(o)}, ${name}`, href: link }
-        : { key: `opt:${o}`, label: optText(o), icon: "reply", aria: `${optText(o)}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
+        ? { key: `opt:${o}`, label: optText(o, card.options), icon: "open", aria: `${optText(o, card.options)}, ${name}`, href: link }
+        : { key: `opt:${o}`, label: optText(o, card.options), icon: "reply", aria: `${optText(o, card.options)}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
     ),
     ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: runAria(card.run, card.label), disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun(runTarget(card.run), from, runOpts(card)) }] : []),
     { key: "full", label: fullLabel, icon: "message", aria: `${fullLabel} for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
@@ -1238,7 +1239,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const lift = !!verdict && !card.run?.epic;
   const fates = verdict ? options.map((o) => fateOf(card, o)) : [];
   const forked = new Set(fates).size > 1;
-  const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : optText(o);
+  const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : optText(o, card.options);
   const head = context !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
   const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
   const parent = brief && tkey?.repo && typeof card.repo === "string"
@@ -1394,8 +1395,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             <span className="nc-opts">
               {options.map((o, i) =>
                 opensThread(card, o) && link ? (
-                  <ThreadLink key={o} href={link} label={`${optText(o)}, ${name}`} className={answerClass(i)} opt={optNo(card, o)} detail={detail.handlers(o)}>
-                    <span className="nc-opt-text">{optText(o)}</span>
+                  <ThreadLink key={o} href={link} label={`${optText(o, card.options)}, ${name}`} className={answerClass(i)} opt={optNo(card, o)} detail={detail.handlers(o)}>
+                    <span className="nc-opt-text">{optText(o, card.options)}</span>
                   </ThreadLink>
                 ) : (
                 <button
@@ -1639,7 +1640,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       {clarify && !stale && !waiting ? (
         <div className="nc-clarify" role="group" aria-label={`Check your reply to ${who}`}>
           <p className="nc-clarify-text">{clarify.prompt}</p>
-          {clarify.suggest && options.includes(clarify.suggest) ? <p className="nc-clarify-text">{`It may mean ${quote(optText(clarify.suggest))}: press that button on the card to choose it.`}</p> : null}
+          {clarify.suggest && options.includes(clarify.suggest) ? <p className="nc-clarify-text">{`It may mean ${quote(optText(clarify.suggest, card.options))}: press that button on the card to choose it.`}</p> : null}
           <div className="nc-clarify-acts">
             <button type="button" className="nc-btn nc-answer" onClick={() => start("answer", clarify.text, clarify.check)}>
               {card.openIssue ? "Launch with my reply" : "Send as my answer"}
