@@ -1,0 +1,522 @@
+{
+  "cases": [
+    {
+      "name": "plain words",
+      "source": "Merge the export job first.",
+      "plain": "Merge the export job first.",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "link",
+      "source": "Review [PR 81](https://github.com/acme/widgets/pull/81) today",
+      "plain": "Review PR 81 today",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link alone",
+      "source": "[PR 81](https://github.com/acme/widgets/pull/81)",
+      "plain": "PR 81",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "two links",
+      "source": "See [one](https://github.com/acme/widgets/pull/81) and [two](https://acme.example/two).",
+      "plain": "See one and two.",
+      "links": [
+        "https://github.com/acme/widgets/pull/81",
+        "https://acme.example/two"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link with a title",
+      "source": "See [PR 81](https://github.com/acme/widgets/pull/81 \"Export job\") now",
+      "plain": "See PR 81 now",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link in angle brackets",
+      "source": "See [PR 81](<https://github.com/acme/widgets/pull/81>) now",
+      "plain": "See PR 81 now",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link with parentheses in the URL",
+      "source": "Read [the note](https://acme.example/wiki/Export_(job)) first",
+      "plain": "Read the note first",
+      "links": [
+        "https://acme.example/wiki/Export_(job)"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link with brackets in the label",
+      "source": "Read [the [export] note](https://github.com/acme/widgets/pull/81) first",
+      "plain": "Read the [export] note first",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link with code in the label",
+      "source": "Read [`export.rs`](https://github.com/acme/widgets/pull/81) first",
+      "plain": "Read export.rs first",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link with bold in the label",
+      "source": "Read [**export** notes](https://github.com/acme/widgets/pull/81) first",
+      "plain": "Read export notes first",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "bold link",
+      "source": "Read **[the note](https://github.com/acme/widgets/pull/81)** first",
+      "plain": "Read the note first",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link with an underscore URL",
+      "source": "Read [notes](https://acme.example/a_b_c/d_e) first",
+      "plain": "Read notes first",
+      "links": [
+        "https://acme.example/a_b_c/d_e"
+      ],
+      "refs": []
+    },
+    {
+      "name": "image",
+      "source": "Look: ![the chart](https://acme.example/chart.png) here",
+      "plain": "Look: the chart here",
+      "links": [
+        "https://acme.example/chart.png"
+      ],
+      "refs": []
+    },
+    {
+      "name": "autolink",
+      "source": "Open <https://github.com/acme/widgets/pull/81> now",
+      "plain": "Open https://github.com/acme/widgets/pull/81 now",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "bare URL",
+      "source": "Open https://github.com/acme/widgets/pull/81, then merge",
+      "plain": "Open https://github.com/acme/widgets/pull/81, then merge",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "long link",
+      "source": "Read [the setup guide](https://github.com/acme/widgets/blob/main/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/setup.md) first",
+      "plain": "Read the setup guide first",
+      "links": [
+        "https://github.com/acme/widgets/blob/main/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/docs/guide/setup.md"
+      ],
+      "refs": []
+    },
+    {
+      "name": "link cut in the URL",
+      "source": "Read [the setup guide](https://github.com/acme/widgets/blob/ma...",
+      "plain": "Read the setup guide...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "link cut in the URL with an ellipsis",
+      "source": "Read [the setup guide](https://github.com/acme/widgets/blob/ma…",
+      "plain": "Read the setup guide…",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "link cut after the label",
+      "source": "Read [the setup guide]...",
+      "plain": "Read the setup guide...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "link cut in the label",
+      "source": "Read [the setup gui...",
+      "plain": "Read the setup gui...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "link cut before its closing parenthesis",
+      "source": "Read [the setup guide](https://github.com/acme/widgets/pull/81...",
+      "plain": "Read the setup guide...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "cut URL kept inside a whole link",
+      "source": "Read [the setup guide](https://github.com/acme/wid...) first",
+      "plain": "Read the setup guide first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "cut bold link",
+      "source": "Read **[the setup guide](https://github.com/acme/wid...",
+      "plain": "Read the setup guide...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "bare URL cut short",
+      "source": "Open https://github.com/acme/widgets/pu...",
+      "plain": "Open ...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "script URL",
+      "source": "Run [the check](javascript:alert(1)) now",
+      "plain": "Run the check now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "mixed case script URL",
+      "source": "Run [the check](JaVaScRiPt:alert(1)) now",
+      "plain": "Run the check now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "data URL",
+      "source": "Open [the page](data:text/html,<b>hi</b>) now",
+      "plain": "Open the page now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "file URL",
+      "source": "Open [the file](file:///etc/hosts) now",
+      "plain": "Open the file now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "vbscript URL",
+      "source": "Open [the page](vbscript:msgbox) now",
+      "plain": "Open the page now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "relative URL",
+      "source": "Read [the docs](/docs/setup.md) now",
+      "plain": "Read the docs now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "protocol-relative URL",
+      "source": "Read [the docs](//acme.example/docs) now",
+      "plain": "Read the docs now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "script URL in angle brackets",
+      "source": "Run [the check](<javascript:alert(1)>) now",
+      "plain": "Run the check now",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "bold",
+      "source": "This is **ready** to merge",
+      "plain": "This is ready to merge",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "bold with underscores",
+      "source": "This is __ready__ to merge",
+      "plain": "This is ready to merge",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "italic",
+      "source": "This is *ready* to merge",
+      "plain": "This is ready to merge",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "italic with underscores",
+      "source": "This is _ready_ to merge",
+      "plain": "This is ready to merge",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "bold italic",
+      "source": "This is ***ready*** to merge",
+      "plain": "This is ready to merge",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "italic in bold",
+      "source": "This is **really *ready* now** to merge",
+      "plain": "This is really ready now to merge",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "bold cut short",
+      "source": "This is **ready to mer...",
+      "plain": "This is ready to mer...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "italic cut short",
+      "source": "This is *ready to mer...",
+      "plain": "This is ready to mer...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "bold that never closes",
+      "source": "This is **ready to merge",
+      "plain": "This is ready to merge",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "names with underscores",
+      "source": "Set snake_case_name and __init__.py in src/a_b.rs",
+      "plain": "Set snake_case_name and __init__.py in src/a_b.rs",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "products and globs",
+      "source": "Check 2 * 3 * 4 and src/*.rs and 2**10",
+      "plain": "Check 2 * 3 * 4 and src/*.rs and 2**10",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "code",
+      "source": "Run `cargo test` first",
+      "plain": "Run cargo test first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "code with a backtick",
+      "source": "Run ``a ` b`` first",
+      "plain": "Run a ` b first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "code with bold inside",
+      "source": "Set `**kwargs` first",
+      "plain": "Set **kwargs first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "bold code",
+      "source": "Run **`cargo test`** first",
+      "plain": "Run cargo test first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "code cut short",
+      "source": "Run `cargo te...",
+      "plain": "Run cargo te...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "code that never closes",
+      "source": "Run `cargo test first",
+      "plain": "Run cargo test first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "label with no URL",
+      "source": "Pick [one] or [two] (both work)",
+      "plain": "Pick [one] or [two] (both work)",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "link that never closes",
+      "source": "Read [the guide](https://github.com/acme/widgets/pull/81 first",
+      "plain": "Read the guide first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "link with a space in the URL",
+      "source": "Read [the guide](https://acme.example/a b) first",
+      "plain": "Read the guide b first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "URL with no opening bracket",
+      "source": "Read the guide](https://github.com/acme/widgets/pull/81) first",
+      "plain": "Read the guide first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "empty label",
+      "source": "Read [](https://github.com/acme/widgets/pull/81) first",
+      "plain": "Read https://github.com/acme/widgets/pull/81 first",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "nested links",
+      "source": "Read [a [b](https://github.com/acme/widgets/pull/81) c](https://github.com/acme/widgets/pull/81) first",
+      "plain": "Read a b c first",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "stray brackets",
+      "source": "a ] b [ c ]( d",
+      "plain": "a ] b [ c ]( d",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "ref token",
+      "source": "Merge [[pr:acme/widgets#81]] first",
+      "plain": "Merge acme/widgets#81 first",
+      "links": [],
+      "refs": [
+        "acme/widgets#81"
+      ]
+    },
+    {
+      "name": "two ref tokens",
+      "source": "[[ticket:acme/widgets#12]] waits on [[worker:widgets#12 PR 2/4]]",
+      "plain": "acme/widgets#12 waits on widgets#12 PR 2/4",
+      "links": [],
+      "refs": [
+        "acme/widgets#12",
+        "widgets#12 PR 2/4"
+      ]
+    },
+    {
+      "name": "bold ref token",
+      "source": "Merge **[[pr:acme/widgets#81]]** first",
+      "plain": "Merge acme/widgets#81 first",
+      "links": [],
+      "refs": [
+        "acme/widgets#81"
+      ]
+    },
+    {
+      "name": "ref token in code",
+      "source": "Merge `[[pr:acme/widgets#81]]` first",
+      "plain": "Merge acme/widgets#81 first",
+      "links": [],
+      "refs": [
+        "acme/widgets#81"
+      ]
+    },
+    {
+      "name": "ref token in a link label",
+      "source": "Merge [[[pr:widgets#81]]](https://github.com/acme/widgets/pull/81) first",
+      "plain": "Merge widgets#81 first",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": []
+    },
+    {
+      "name": "ref token beside a link",
+      "source": "Merge [[pr:acme/widgets#81]] ([notes](https://github.com/acme/widgets/pull/81))",
+      "plain": "Merge acme/widgets#81 (notes)",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": [
+        "acme/widgets#81"
+      ]
+    },
+    {
+      "name": "ref token cut short",
+      "source": "Merge [[pr:acme/wid...",
+      "plain": "Merge acme/wid...",
+      "links": [],
+      "refs": [
+        "acme/wid"
+      ]
+    },
+    {
+      "name": "ref token missing a bracket",
+      "source": "Merge [[pr:acme/widgets#81] first",
+      "plain": "Merge acme/widgets#81 first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "ref token that never closes",
+      "source": "Merge [[pr:acme/widgets#81 first",
+      "plain": "Merge acme/widgets#81 first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "everything at once",
+      "source": "**Merge** [[pr:acme/widgets#81]] with `cargo test`, *then* read [the guide](https://github.com/acme/widgets/pull/81) and [skip](javascript:void(0))",
+      "plain": "Merge acme/widgets#81 with cargo test, then read the guide and skip",
+      "links": [
+        "https://github.com/acme/widgets/pull/81"
+      ],
+      "refs": [
+        "acme/widgets#81"
+      ]
+    }
+  ]
+}
