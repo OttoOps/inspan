@@ -172,7 +172,7 @@ describe("Queue map", () => {
       ...state, rev, cards: [gate],
       tree: [ticket(1), ticket(2, { pr: pr(152, { verdict: "ready", head, readiness: { checks, mergeStateStatus: "CLEAN" } }) }), ticket(3, { paused: true })],
     });
-    const { emit } = await mountPane(<QueueLead />, update(1, "pending"), { flow });
+    const { emit, sources } = await mountPane(<QueueLead />, update(1, "pending"), { flow });
     const slot = screen.getByRole("button", { name: /Show acme\/widgets#2/ });
     expect(slot).toHaveTextContent("In CI #152");
     expect(slot).toHaveAttribute("data-ci", "pending");
@@ -196,6 +196,12 @@ describe("Queue map", () => {
     expect(status()).toHaveTextContent("Changed since it asked");
     expect(slot).toHaveTextContent("PR #152");
     expect(document.querySelector(".qm-info .ask-link")).toHaveAttribute("data-ask", gate.id);
+    await emit(update(5, "passing"));
+    await act(async () => sources.last().fail());
+    expect(status()).toHaveTextContent(/Was ready at \d\d:\d\d/);
+    expect(status()?.querySelector(".qm-sig-age")).toHaveTextContent("reported 10m ago");
+    expect(slot).toHaveTextContent("PR #152");
+    expect(slot).not.toHaveTextContent("Ready");
   });
 
   it("says the next issue once, in its queue row, and shows what each blocker is doing", async () => {

@@ -42,6 +42,17 @@ describe("decision facts", () => {
     expect(factsOf(gate, url, running, "17:24").verdict).toEqual({ mark: "unknown", word: "Checks pending at 17:24", ready: false });
   });
 
+  it("keeps a failed check visible without suggesting that the board is still watching", () => {
+    const readiness = { checks: "failing", mergeStateStatus: "BEHIND", reviewDecision: "REVIEW_REQUIRED" };
+    const tree = [ticket(12, { pr: pr(81, { verdict: "checksFailing", readiness }) })];
+    const { verdict, checks } = factsOf(gate, url, tree, "17:24");
+    expect(verdict).toMatchObject({ word: "Checks failing at 17:24", mark: "alert", ready: false, ci: "failing" });
+    expect(checks[0]).toEqual({ sign: "fail", word: "Checks failed" });
+    expect(checks.some(c => c.sign === "pass" || c.sign === "run")).toBe(false);
+    expect(factsOf(gate, url, tree, null).verdict.word).toBe("Last checks failed");
+    expect(factsOf(gate, url, tree).verdict.word).toBe("Checks failing");
+  });
+
   it("trusts the live checks over a card that says they are green", () => {
     const { verdict, checks } = facts({ verdict: "checksPending", readiness: { checks: "pending", mergeStateStatus: "BLOCKED" } });
     expect(gate.text).toContain("Checks are green");

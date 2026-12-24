@@ -394,6 +394,7 @@ span.qm-launch {
 }
 .qm-unnamed { display: flex; align-items: center; border-style: dashed; cursor: default; font: 600 11px/14px var(--mono); }
 .qm-unnamed:hover { background: var(--surface); border-color: var(--border); }
+.qm-unnamed:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .qm-opens {
   flex: 0 0 auto;
   display: flex;

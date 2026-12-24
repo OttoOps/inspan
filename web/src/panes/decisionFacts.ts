@@ -74,17 +74,17 @@ export function mergeChecks(pr: LivePr | null, head: string | null, offline = fa
   const unknown: string[] = [];
   if (moved(pr, head)) out.push({ sign: "fail", word: `New commits since ${head?.slice(0, 7)}` });
   if (r?.checks === "passing") out.push({ sign: pass, word: offline ? "Checks passed" : "Checks pass" });
-  else if (r?.checks === "failing") out.push({ sign: "fail", word: "Checks failing" });
+  else if (r?.checks === "failing") out.push({ sign: "fail", word: offline ? "Checks failed" : "Checks failing" });
   else if (r?.checks === "pending") out.push(offline ? { sign: "plain", word: "Checks were running" } : { sign: "run", word: "Checks running" });
   else unknown.push("checks");
   const merge = r?.mergeStateStatus ?? "";
   if (["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(merge)) out.push({ sign: pass, word: "No conflicts" });
   else if (merge === "DIRTY") out.push({ sign: "fail", word: "Has conflicts" });
-  else if (merge === "BEHIND") out.push({ sign: "run", word: "Behind its base" });
+  else if (merge === "BEHIND") out.push(offline ? { sign: "plain", word: "Was behind its base" } : { sign: "run", word: "Behind its base" });
   else unknown.push("conflicts");
   if (r?.reviewDecision === "APPROVED") out.push({ sign: pass, word: "Approved" });
   else if (r?.reviewDecision === "CHANGES_REQUESTED") out.push({ sign: "fail", word: "Changes requested" });
-  else if (r?.reviewDecision === "REVIEW_REQUIRED") out.push({ sign: "run", word: "Needs a review" });
+  else if (r?.reviewDecision === "REVIEW_REQUIRED") out.push(offline ? { sign: "plain", word: "Review required" } : { sign: "run", word: "Needs a review" });
   else unknown.push("review");
   unknown.push("size");
   const last = unknown.pop();
@@ -137,6 +137,10 @@ export function factsOf(card: PlacedCard, url: string | null, tree: readonly Jso
     if (offline && verdict.ci === "pending") {
       const word = snapshotAt ? `Checks pending at ${snapshotAt}` : "Checks were pending";
       return { verdict: { mark: "unknown", word, ready: false }, checks };
+    }
+    if (offline && verdict.ci === "failing") {
+      const word = snapshotAt ? `Checks failing at ${snapshotAt}` : "Last checks failed";
+      return { verdict: { ...verdict, word }, checks };
     }
     return { verdict, checks };
   }
