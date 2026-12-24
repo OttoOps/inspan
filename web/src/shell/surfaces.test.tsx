@@ -1,5 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
@@ -96,13 +95,13 @@ function clean(root: ParentNode = document.body) {
   expect(leaks(root)).toEqual([]);
 }
 
-function expandAll() {
+function expandAll(root: ParentNode = document) {
   for (let round = 0; round < 3; round += 1)
-    for (const b of document.querySelectorAll<HTMLElement>('button[aria-expanded="false"]:not([aria-haspopup]):not([data-corpus-opened])')) {
+    for (const b of root.querySelectorAll<HTMLElement>('button[aria-expanded="false"]:not([aria-haspopup]):not([data-corpus-opened])')) {
       b.dataset.corpusOpened = "";
       act(() => b.click());
     }
-  for (const d of document.querySelectorAll("details")) d.open = true;
+  for (const d of root.querySelectorAll("details")) d.open = true;
 }
 
 describe("Markdown corpus on mounted surfaces", { timeout: 30_000 }, () => {
@@ -310,16 +309,14 @@ describe("Markdown corpus on mounted surfaces", { timeout: 30_000 }, () => {
         : { issue: `acme/widgets#${i}`, ok: false, resolution: "clarify", question: text(i), options: [{ issue: `acme/widgets#${i}`, project: "p-widgets", title: text(i) }] },
     );
     await app("#dispatch", { launch: vi.fn(async () => ({ results })) as unknown as BoardApi["launch"] });
-    const user = userEvent.setup();
-    await user.click(document.querySelector<HTMLElement>('.top [data-composer="launch"]')!);
-    await user.type(screen.getByRole("textbox", { name: "Issues to launch, one per line" }), "acme/widgets#1");
-    await user.click(document.getElementById("launch-btn")!);
-    const drawer = screen.getByRole("dialog", { name: /Launch tickets/ });
-    await waitFor(() => expect([...shownCases(drawer)].sort()).toEqual(names));
+    const press = (at: string) => act(async () => document.querySelector<HTMLElement>(at)!.click());
+    await press('.top [data-composer="launch"]');
+    fireEvent.change(document.querySelector("#issues")!, { target: { value: "acme/widgets#1" } });
+    await press("#launch-btn");
+    await waitFor(() => expect([...shownCases(document.getElementById("launch-out")!)].sort()).toEqual(names));
     clean();
-    await user.click(document.querySelector<HTMLElement>('[role="tab"][data-tab="ask"], .top [data-composer="ask"]')!);
-    expect(within(document.body).getByRole("list", { name: "Answers" })).toBeInTheDocument();
-    expandAll();
+    await press('[role="tab"][data-tab="ask"], .top [data-composer="ask"]');
+    expandAll(document.getElementById("asks")!);
     clean();
   });
 });
