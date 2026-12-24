@@ -435,6 +435,9 @@ impl UpdateJob {
         if automatic || crate::github_app::token_in_env() {
             args.push("--strict-provenance".to_string());
         }
+        if crate::upgrade::update_loses_token() {
+            args.push("--token-withheld".to_string());
+        }
         let mut env: Vec<(String, String)> = PASSED_ENV
             .iter()
             .filter_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()).map(|v| (k.to_string(), v)))

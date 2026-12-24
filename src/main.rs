@@ -144,6 +144,9 @@ enum Cmd {
         /// Fail rather than skip the provenance check when gh cannot run it
         #[arg(long, hide = true, requires = "progress")]
         strict_provenance: bool,
+        /// The board's service has a GitHub token that this update did not get
+        #[arg(long, hide = true, requires = "progress")]
+        token_withheld: bool,
         #[command(flatten)]
         port: PortArgs,
         #[command(flatten)]
@@ -1874,7 +1877,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 raw / 4
             );
         }
-        Cmd::Update { check, tag, no_restart, progress, strict_provenance, port, state } => {
+        Cmd::Update { check, tag, no_restart, progress, strict_provenance, token_withheld, port, state } => {
             let state_dir = state_dir(&state);
             upgrade::run(upgrade::Opts {
                 check,
@@ -1883,6 +1886,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 restart: !no_restart,
                 progress: progress.map(|id| inspan::board_update::Reporter::new(state_dir.clone(), id)),
                 strict_provenance,
+                token_withheld,
                 state_dir,
             })
             .await?;

@@ -770,8 +770,8 @@ pub(crate) async fn retire_replaced_check(state: &Path) -> Result<()> {
 pub(crate) async fn stage(state: &Path, old: &Path, new: &Path, version: &str) -> Result<String> {
     let dir = state.join(FOLDER);
     set_check_aside(&dir).await?;
-    drop(Manager::new(dir.clone()).try_lock().await?.ok_or_else(installing)?);
     let previous_hash = hash(old).await?;
+    drop(Manager::new(dir.clone()).try_lock().await?.ok_or_else(installing)?);
     let run = tokio::process::Command::new(new)
         .args(["component-worker", "prepare", "--state-dir"])
         .arg(state)

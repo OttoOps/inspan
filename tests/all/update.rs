@@ -1075,7 +1075,8 @@ esac
         inspan::fake::write_executable(&svc.env.path().join("gh"), "#!/bin/sh\nexit 1\n");
         let (out, svc) = tokio::task::spawn_blocking(move || {
             board_started(&svc.env, "b1");
-            let args = ["update", "--port", &svc.port.to_string(), "--progress", "b1", "--strict-provenance"];
+            let port = svc.port.to_string();
+            let args = ["update", "--port", &port, "--progress", "b1", "--strict-provenance", "--token-withheld"];
             (svc.env.inspan(&args), svc)
         })
         .await
@@ -1083,7 +1084,8 @@ esac
         assert!(!out.status.success(), "{}", text(&out));
         let p = recorded(&svc.env);
         assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
-        assert!(p.error.as_deref().unwrap_or_default().contains("the provenance check cannot run"), "{p:?}");
+        let error = p.error.as_deref().unwrap_or_default();
+        assert!(error.contains("the provenance check cannot run") && error.contains("GH_TOKEN"), "{p:?}");
         assert!(std::fs::read(&svc.env.bin).unwrap() == before);
         assert!(svc.serves(env!("CARGO_PKG_VERSION")));
     }
@@ -1357,15 +1359,29 @@ case "$1" in"#
     #[tokio::test(flavor = "multi_thread")]
     async fn a_board_update_without_a_provenance_check_names_a_step_only_when_the_terminal_needs_one() {
         let svc = installed(STUB, None).await;
-        fake_gh(&svc.env, r#"unknown command "attestation" for "gh""#);
-        assert_eq!(refused_on_the_board(&svc, &["--strict-provenance"]).next_step, None);
+        let (strict, withheld) = (["--strict-provenance"], ["--strict-provenance", "--token-withheld"]);
+        let no_step = |p: inspan::board_update::UpdateProgress, says: &str| {
+            assert_eq!(p.next_step, None, "{p:?}");
+            assert!(p.error.as_deref().unwrap_or_default().contains(says), "{p:?}");
+            p.error.unwrap_or_default().contains("GH_TOKEN")
+        };
+        let no_login = || inspan::fake::write_executable(&svc.env.path().join("gh"), "#!/bin/sh\nexit 1\n");
+        let old_gh = || fake_gh(&svc.env, r#"unknown command "attestation" for "gh""#);
+
+        old_gh();
+        assert!(!no_step(refused_on_the_board(&svc, &strict), "upgrade gh, or run `inspan update` in a terminal"));
+        no_login();
+        assert!(!no_step(refused_on_the_board(&svc, &strict), "gh auth login, or run `inspan update` in a terminal"));
+
         earlier_update(&svc.env, None);
-        let old = refused_on_the_board(&svc, &["--strict-provenance"]);
+        for flags in [&strict[..], &[]] {
+            let login = refused_on_the_board(&svc, flags);
+            assert_eq!(login.next_step.as_deref(), Some("Install gh and run gh auth login, then update again."));
+        }
+        assert!(no_step(refused_on_the_board(&svc, &withheld), "run `inspan update` in a terminal"));
+        old_gh();
+        let old = refused_on_the_board(&svc, &withheld);
         assert_eq!(old.next_step.as_deref(), Some("Upgrade gh, then update again."));
-        inspan::fake::write_executable(&svc.env.path().join("gh"), "#!/bin/sh\nexit 1\n");
-        assert_eq!(refused_on_the_board(&svc, &["--strict-provenance"]).next_step, None, "a terminal may have a token");
-        let login = refused_on_the_board(&svc, &[]);
-        assert_eq!(login.next_step.as_deref(), Some("Install gh and run gh auth login, then update again."));
     }
 
     #[tokio::test(flavor = "multi_thread")]

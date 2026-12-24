@@ -16,7 +16,7 @@ use crate::{drift, platform, skills, steps};
 const HEALTH_WAIT: Duration = Duration::from_secs(45);
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(300);
 const LOCK_PATIENCE: Duration = Duration::from_secs(3);
-const FROM_SOURCE: &str = "Pull the checkout and run deploy/install.sh --from-source.";
+const FROM_SOURCE: &str = "Run deploy/install.sh --from-source from an up-to-date checkout.";
 const SKILLS_WAIT: Duration = Duration::from_secs(60);
 const READY_PATIENCE: Duration = Duration::from_secs(60);
 const GH_WAIT: Duration = Duration::from_secs(30);
@@ -29,6 +29,7 @@ pub struct Opts {
     pub state_dir: PathBuf,
     pub progress: Option<Reporter>,
     pub strict_provenance: bool,
+    pub token_withheld: bool,
 }
 
 pub const DEFAULT_PORT: u16 = 47731;
@@ -201,7 +202,7 @@ const AUTH_TOKEN: [&str; 4] = ["auth", "token", "--hostname", "github.com"];
 
 /// Whether this process has a GitHub token that the detached update won't get. On Windows the
 /// update runs as a scheduled task, with the same user environment as the service's own task.
-fn update_loses_token() -> bool {
+pub(crate) fn update_loses_token() -> bool {
     !cfg!(windows) && crate::github_app::token_in_env()
 }
 
@@ -221,26 +222,26 @@ impl NoCheck {
         }
     }
 
-    fn refused(self, board: bool, local: bool) -> anyhow::Error {
+    fn refused(self, token_withheld: bool, local: bool) -> anyhow::Error {
+        let (missing, fix) = self.missing();
         let next_step = match self {
-            NoCheck::Login if board => {
+            NoCheck::Login if token_withheld => {
                 return anyhow!(
                     "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
                      and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
                     platform::BIN
                 );
             }
-            NoCheck::Command if board && !local => {
+            _ if !local => {
                 return anyhow!(
-                    "gh has no attestation command (it came in gh 2.49.0), so the provenance check cannot run; \
-                     upgrade gh, or run `{} update` in a terminal",
+                    "{missing}, so the provenance check cannot run; {fix}, or run `{} update` in a terminal",
                     platform::BIN
                 );
             }
             NoCheck::Login => "Install gh and run gh auth login, then update again.",
             NoCheck::Command => "Upgrade gh, then update again.",
         };
-        refusal(format!("{}, so this release's build provenance cannot be checked", self.missing().0), next_step)
+        refusal(format!("{missing}, so this release's build provenance cannot be checked"), next_step)
     }
 
     fn missing(self) -> (&'static str, &'static str) {
@@ -2252,7 +2253,7 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
             return leave_unverified(o, p, &want, &missing.unattended());
         }
         if require_release {
-            return Err(missing.refused(o.strict_provenance, local));
+            return Err(missing.refused(o.token_withheld, local));
         }
         println!("{}", missing.skipped());
     }
@@ -2749,6 +2750,7 @@ mod tests {
             state_dir: state.path().to_path_buf(),
             progress: None,
             strict_provenance: true,
+            token_withheld: false,
         };
         let want = Version::parse("9.9.9").unwrap();
         let mut p = crate::board_update::UpdateProgress::new(UpdateStage::Restarting, None);

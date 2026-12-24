@@ -376,7 +376,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     say(fresh);
   }, [fresh]);
 
-  const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : [line, progress?.nextStep].filter(Boolean).join(" ");
+  const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : [line, failed && progress?.nextStep].filter(Boolean).join(" ");
   useEffect(() => {
     if (!news || told.current === news) return;
     told.current = news;
