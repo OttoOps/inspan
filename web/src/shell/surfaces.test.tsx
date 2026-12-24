@@ -21,6 +21,7 @@ import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } f
 import { App } from "./App";
 import { fakeApi, memoryStorage, renderWithStore } from "./harness";
 import { notifyOptions } from "./notify";
+import { UpdateButton } from "./ServicePops";
 
 const text = (i: number) => tagged(MARKUP[i % MARKUP.length]!);
 const mid = (i: number) => (/(?:\.\.\.|…)$/.test(MARKUP[i]!.source) ? "More words." : text(i));
@@ -245,6 +246,20 @@ describe("Markdown corpus on mounted surfaces", { timeout: 30_000 }, () => {
     const view = { machine: "desk", user: "sam", checksEnabled: true, components: [{ ...item, id: "inspan" }, { ...item, id: "drawbar" }], routes: [], drawbar: { capable: true, busy: false, result: text(i) } };
     renderWithStore(<ComponentPanel choose={() => {}} />, { api: { components: vi.fn(async () => view) as unknown as BoardApi["components"] } });
     await waitFor(() => expect(shownCases(document.body)).toEqual(new Set([MARKUP[i]!.name])));
+    clean();
+  });
+
+  it.each(all)("A failed update's next step %i", async (i) => {
+    const view = { machine: "desk", user: "sam", checksEnabled: true, components: [{ id: "inspan", installed: "1.0.0", running: null, required: null, latest: "1.1.0", checkedAt: null, action: "blocked", automatic: false, reason: null, error: null }], routes: [], drawbar: null };
+    const { emit } = renderWithStore(<><UpdateButton storage={memoryStorage()} session={memoryStorage()} /><ComponentPanel choose={() => {}} /></>, { api: { components: vi.fn(async () => view) as unknown as BoardApi["components"] } });
+    await screen.findByRole("button", { name: /^Automatic updates/ });
+    const progress = { id: "u1", stage: "failed", from: "1.0.0", to: "1.1.0", error: "Local is busy", note: null, nextStep: text(i), at: minsAgo(1), automatic: false, windowStart: minsAgo(2) };
+    for (const now of [{ ...progress, stage: "downloading", nextStep: undefined }, progress])
+      await emit({ service: { ...boardState().service, update: { current: "1.0.0", latest: "1.1.0", available: true, notes: null, command: "inspan update", progress: now } } as never });
+    act(() => screen.getByRole("button", { name: "Update to 1.1.0 failed" }).click());
+    const said = new Set([MARKUP[i]!.name]);
+    expect(shownCases(screen.getByRole("group", { name: "inspan update" }))).toEqual(said);
+    expect(shownCases(document.querySelector(".component-review")!)).toEqual(said);
     clean();
   });
 
