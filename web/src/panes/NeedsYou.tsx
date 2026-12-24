@@ -2761,7 +2761,7 @@ export function NeedsYou() {
   const goNext = () => {
     const target = pane.current?.querySelector<HTMLElement>(".nc-next button:not(:disabled)");
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "center", behavior: calm() ? "instant" : "smooth" });
+    target?.scrollIntoView({ block: "nearest", behavior: calm() ? "instant" : "smooth" });
   };
   const stripHold = { onPointerEnter: hold.also.onPointerEnter, onPointerLeave: inFrame(hold.also.onPointerLeave), onPointerDown: hold.also.onPointerDown, onPointerOver: hold.also.onPointerOver };
   const strip =
