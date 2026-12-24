@@ -292,10 +292,10 @@ test("says how many workers run and how many issues are in progress and how many
   await open(page);
   const cap = page.getByRole("button", { name: /^Capacity:/ });
   const { activeRunningWorkers, slotsUsed, slotsFree } = BOARD.capacity;
-  await expect(cap).toHaveAccessibleName(`Capacity: ${activeRunningWorkers} workers running · ${slotsUsed} issues in progress · room for ${slotsFree}`);
+  await expect(cap).toHaveAccessibleName(`Capacity: ${activeRunningWorkers} workers running · ${slotsUsed} issues in progress · ${slotsFree} below ticket cap`);
   if (!isMobile) await expect(pane(page, "issues").locator(".pane-count")).toHaveText(String(slotsUsed));
   await cap.click();
-  await expect(page.getByRole("group", { name: "Capacity details" }).getByRole("heading").first()).toHaveText(`You can launch ${slotsFree} more issues`);
+  await expect(page.getByRole("group", { name: "Capacity details" }).getByRole("heading").first()).toHaveText(`Room for ${slotsFree} more tickets`);
 });
 
 test("keeps the phone's status line one line when the board goes stale, in any font", async ({ page, isMobile }) => {
@@ -333,5 +333,5 @@ test("keeps the phone's status line one line when the board goes stale, in any f
   await push({ ...BOARD, rev: BOARD.rev + 1 });
   await expect(line.getByText("Stale", { exact: true })).toBeVisible();
   expect(await heights()).toEqual(fresh);
-  await expect(cap).toHaveAccessibleName(/ issues in progress · room for \d+$/);
+  await expect(cap).toHaveAccessibleName(/ issues in progress · \d+ below ticket cap$/);
 });
