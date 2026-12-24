@@ -100,7 +100,9 @@ for (const theme of ["dark", "light"] as const) {
     await feed.getByRole("button", { name: "Show 1 earlier from PR 1/2" }).click();
     await expect(feed.locator(".af-earlier")).toContainText("Review started");
     const fin = pane(page, "finished");
-    await expect(fin.getByRole("tab", { name: "Done, 2" })).toHaveAttribute("aria-selected", "true");
+    const done = fin.getByRole("tab", { name: "Done, 2" });
+    await expect(done).toHaveAttribute("aria-selected", "true");
+    expect(await contrast(done)).toBeGreaterThanOrEqual(4.5);
     await expect(fin.getByRole("list", { name: "Done tickets" }).getByRole("listitem")).toHaveCount(2);
     for (const sel of [".af-msg", ".af-sub", ".af-act", ".fin-t", ".fin-age", ".hl-h", ".hl-sub"]) {
       expect(await contrast(page.locator(sel).first())).toBeGreaterThanOrEqual(4.5);
@@ -108,6 +110,26 @@ for (const theme of ["dark", "light"] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 }
+
+test("phone update arrows share a column and stay put when expanded", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "narrow Activity list");
+  const head = "Read the source and checked the parser. ".repeat(6) + "Handled the final case.";
+  const feed = [ev("a", "widgets#9", 9, head, 1), ev("b", "widgets#12", 12, head, 22)];
+  await serveBoard(page, state({ feed }));
+  await openActivity(page);
+  const arrows = pane(page, "activity").getByRole("button", { name: /^Show full update from/ });
+  await expect(arrows).toHaveCount(2);
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [first, second] = await arrows.evaluateAll(els => els.map(el => el.getBoundingClientRect().x));
+    expect(first).toBeCloseTo(second!, 0);
+    await arrows.first().tap();
+    const close = pane(page, "activity").getByRole("button", { name: /^Collapse update from/ });
+    await expect(close).toBeVisible();
+    expect((await close.boundingBox())!.x).toBeCloseTo(first!, 0);
+    await close.tap();
+  }
+});
 
 test("reaches a quiet row's earlier updates and full message by touch", async ({ page, isMobile }) => {
   test.skip(!isMobile, "a mouse shows them on hover");

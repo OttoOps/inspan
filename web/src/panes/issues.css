@@ -19,7 +19,6 @@
 .ix-seg-btn:first-child { border-radius: var(--r-md) 0 0 var(--r-md); }
 .ix-seg-btn:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; }
 .ix-seg-btn:hover { background: var(--surface-hover); color: var(--fg); }
-.ix-seg-btn[aria-pressed="true"] { background: var(--blue-bg); color: var(--fg); }
 .ix-fold {
   height: 26px; padding: 0 8px;
   border: 0; border-radius: var(--r-md); background: transparent;
