@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.1](https://github.com/OttoOps/inspan/compare/v1.20.0...v1.20.1) - 2026-12-24
+
+### Fixed
+
+- name the gh step when gh is missing
+- *(web)* show the step that clears a refused update
+
+### Other
+
+- give the update test a real version on macOS
+- run release checks in unit tests on CI
+
 ## [1.20.0](https://github.com/OttoOps/inspan/compare/v1.19.1...v1.20.0) - 2026-12-24
 
 ### Added
