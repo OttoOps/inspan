@@ -1373,7 +1373,7 @@ async fn service_slots_via_execute(port: u16, input: &Value, thread: Option<&str
             }
         }
     };
-    let mut v = exec_value(port, code, thread).await.map_err(&map_old)?;
+    let mut v = exec_value(port, code, thread).await.map_err(map_old)?;
     if !v.is_object() {
         bail!("the inspan service on 127.0.0.1:{port} returned unexpected slots data: {v}");
     }
@@ -1386,7 +1386,7 @@ async fn service_slots_via_execute(port: u16, input: &Value, thread: Option<&str
              if (out.length && n + s > {ROLE_PAGE_BYTES}) break; out.push(r[i]); n += s; }} return out; }}",
             roles.len()
         );
-        let page = exec_value(port, code, thread).await.map_err(&map_old)?;
+        let page = exec_value(port, code, thread).await.map_err(map_old)?;
         let page = page.as_array().filter(|p| !p.is_empty()).cloned().ok_or_else(|| {
             anyhow::anyhow!("the inspan service on 127.0.0.1:{port} listed fewer roles than it counted")
         })?;
