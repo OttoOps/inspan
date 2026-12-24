@@ -307,6 +307,18 @@ test("only a ready Merge gets the done fill, including after live checks change"
   await expect(merge).toBeDisabled();
   expect(await hasFill(merge)).toBe(false);
   expect(await hasFill(detail)).toBe(false);
+  const snapshot = /^Was ready at \d\d:\d\d$/;
+  await expect(tile.locator(".dc-verdict")).toHaveText(snapshot);
+  await expect(tile.locator(".dc-checks")).toContainText("Checks passed");
+  await expect(page.locator(isMobile ? ".fm-dlg .dc-verdict" : ".insp-dc .dc-verdict")).toHaveText(snapshot);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(merge).toBeEnabled();
+  await emit(update(7, "pending"));
+  await expect(tile.locator(".dc-verdict")).toHaveText("Checks still running");
+  expect(await hasFill(merge)).toBe(false);
+  await emit(update(8, "passing"));
+  await expect(tile.locator(".dc-verdict")).toHaveText("Ready to merge");
+  expect(await hasFill(merge)).toBe(true);
 });
 
 test("the selected view keeps a visible fill and readable count as keyboard focus moves", async ({ page, isMobile }) => {

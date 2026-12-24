@@ -1,8 +1,12 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { Icon, type IconName } from "../layout/icons";
 import { still, timing } from "../layout/spring";
 import "./decision.css";
-import type { Behind, Check, Fate, Sign, Verdict } from "./decisionFacts";
+import { hmAt } from "../shell/time";
+import { useBoard } from "../store/react";
+import { factsOf, type Behind, type Check, type Facts, type Fate, type Sign, type Verdict } from "./decisionFacts";
 import { Glyph, type MarkState } from "./Mark";
 
 const SIGN: Readonly<Record<Exclude<Sign, "unknown" | "plain">, MarkState>> = { pass: "done", fail: "fail", run: "pr-review" };
@@ -13,6 +17,18 @@ function Unknown() {
       <path d="M3.6 4a2.4 2.4 0 1 1 3.5 2.1c-.8.4-1.1.8-1.1 1.6M6 10.2v.1" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
+}
+
+type Tree = readonly JsonValue[];
+
+export function useDecisionFacts(card: PlacedCard, url: string | null, tree: Tree): Facts;
+export function useDecisionFacts(card: PlacedCard | null, url: string | null, tree: Tree | null | undefined): Facts | null;
+export function useDecisionFacts(card: PlacedCard | null, url: string | null, tree: Tree | null | undefined) {
+  const snapshot = useBoard(s => s.connection === "live" ? undefined : s.boardAt);
+  return useMemo(() => {
+    if (!card || !tree) return null;
+    return factsOf(card, url, tree, typeof snapshot === "number" ? hmAt(snapshot) : snapshot);
+  }, [card, url, tree, snapshot]);
 }
 
 export function VerdictMark({ verdict }: { verdict: Verdict }) {

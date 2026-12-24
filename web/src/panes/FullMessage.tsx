@@ -20,8 +20,8 @@ import { Exits, useExit } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import type { DraftMode } from "../store/store";
-import { BehindLine, Checks, FateGlyph, VerdictMark } from "./Decision";
-import { behindOf, factsOf, fateOf } from "./decisionFacts";
+import { BehindLine, Checks, FateGlyph, useDecisionFacts, VerdictMark } from "./Decision";
+import { behindOf, fateOf } from "./decisionFacts";
 import { ExceptionDecision } from "./ExceptionDecision";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
@@ -318,7 +318,7 @@ function FullMessage({
   const fx = useMemo(() => new FlowIndex(flowOn ? flowData : null), [flowData, flowOn]);
   const pill = useMemo(() => tilePr(card), [card]);
   const decision = useMemo(() => decisionOf(card, pill, tree ?? []), [card, pill, tree]);
-  const facts = useMemo(() => factsOf(card, decision.url, tree ?? []), [card, decision.url, tree]);
+  const facts = useDecisionFacts(card, decision.url, tree ?? []);
   const behind = useMemo(() => behindOf(card, fx, tree ?? []), [card, fx, tree]);
 
   const review = useMemo(() => reviewChoices(card, decision.target), [card, decision.target]);

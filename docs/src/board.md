@@ -427,6 +427,8 @@ the same things.
   describes, followed by a link to the PR or issue the message names and the
   quieter Reply and Dismiss controls. A solid green **Merge** means the
   board is live, the request is ready to merge and you can still reply.
+  If the board disconnects, a ready request loses that fill and shows
+  when the board last saw it ready. Reconnecting brings back the current verdict.
   Hold stays beside it. The same cue appears in the inspector and the full
   message. An answer wraps inside its button, and answers that do
   not fit on one line wrap onto the next, with the age and the More button
