@@ -6,8 +6,13 @@ export type Inline =
   | { t: "a"; href: string; kids: Inline[]; bare: boolean }
   | { t: "tok"; kind: string; id: string; cut: string; broken?: string };
 
-const TOK = /^\[\[([a-z]+):([^[\]\n]+)\]\]/;
-const TOK_CUT = /^\[\[([a-z]*)(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
+const TOK_LABEL = String.raw`(?<=\[\[(?:ticket|worker):)[^[\]\n]{0,500}(?:\[[^[\]\n]{0,500}\][^[\]\n]{0,500})`;
+const TOK_SRC = String.raw`\[\[([a-z]+):([^[\]\n]+|${TOK_LABEL}{1,8})\]\]`;
+const TOK_CUT_SRC = String.raw`\[\[([a-z]*)(?::([^[\]\n]*?|${TOK_LABEL}{0,8}(?:\[[^[\]\n]{0,500})?))?\]?(\.\.\.|…)(?=[*_\x60~]*$)`;
+const TOK = new RegExp(`^${TOK_SRC}`);
+const TOK_CUT = new RegExp(`^${TOK_CUT_SRC}`);
+export const REF_TOK = new RegExp(TOK_SRC, "g");
+export const REF_TOK_CUT = new RegExp(TOK_CUT_SRC);
 
 function tokId(kind = "", raw = "", cut = ""): string {
   const id = raw.trim();
@@ -65,7 +70,7 @@ const CUT_MARKS = /(?:[*_`]|!?\[){1,20}(?=(?:\.\.\.|…)[*_`~]*$)/;
 const CUT_DEST = /^\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?$/;
 const CUT_STRAY = /^\([^\s()]{0,2000}(\.\.\.|…)$/;
 const LINK_CUT = /^\[([^\]\n]{0,500})(\](?:\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?|\.\.\.|…))?$/;
-const TOK_OPEN = /^\[\[(?:card|commit|issue|pr|ticket|worker):(?:([^[\]\n]{1,500})\](?!\])|([^\s[\]*`]{1,500}))/;
+const TOK_OPEN = new RegExp(String.raw`^\[\[(card|commit|issue|pr|ticket|worker):(?:([^[\]\n]{1,500}|${TOK_LABEL}{1,8})\](?!\])|([^\s[\]*\x60]{1,500}))`);
 const DEST = /^\(\s{0,8}(?:<([^<>\n]{0,2000})>|((?:[^\s<>()]|\([^\s<>()]{0,500}\)){0,2000}))(?:\s{1,8}(?:"[^"\n]{0,500}"|'[^'\n]{0,500}'|\([^()\n]{0,500}\)))?\s{0,8}\)/;
 const DEST_URL = /^\(\s{0,8}<?[a-z][a-z0-9+.-]{0,30}:[^\s)]/i;
 const LABEL_MAX = 500;
@@ -83,6 +88,15 @@ function labelEnd(s: string, from: number): number {
     } else if (ch === "[") {
       if ((depth += 1) > LABEL_DEPTH) return -1;
     } else if (ch === "]" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+function openAt(s: string): number {
+  let shut = 0;
+  for (let i = s.length - 1; i >= Math.max(0, s.length - DEST_MAX); i -= 1) {
+    if (s[i] === "]") shut += 1;
+    else if (s[i] === "[" && --shut < 0) return i;
   }
   return -1;
 }
@@ -125,7 +139,7 @@ const CODE = /(`{1,3})(?!`)([^\n]{0,500}?[^`\n])\1(?!`)/y;
 const HREF_AT = /<(https?:\/\/[^\s<>]{1,4096})>/y;
 const SPECIAL = /[`[\]*_<!h]/g;
 
-const NOT_EM = String.raw`\x60[^\x60\n]*\x60|\[\[[^[\]\n]*\]\]|https?:\/\/\S+`;
+const NOT_EM = String.raw`\x60[^\x60\n]*\x60|\[\[[^[\]\n]*(?:\[[^[\]\n]*\][^[\]\n]*)*\]\]|https?:\/\/\S+`;
 
 const unbar = (t: string) => t.replace(new RegExp(`${NOT_EM}|${BAR}`, "g"), (all, bold?: string) => (bold === undefined ? all : `**${bold}**`));
 
@@ -240,7 +254,7 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
         break;
       }
       if ((m = TOK_OPEN.exec(rest))) {
-        const id = (m[1] ?? m[2] ?? "").trim();
+        const id = tokId(m[1], m[2] ?? m[3]);
         if (inLabel) buf += id;
         else push({ t: "tok", kind: "", id, cut: "", broken: m[0] });
         i = from + m[0].length;
@@ -255,8 +269,8 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
       const rest = s.slice(i + 1, i + 40);
       const dest = DEST_URL.test(rest) ? destAt(s, i + 1) : null;
       if (dest) {
-        const open = buf.lastIndexOf("[");
-        if (open >= 0 && !buf.includes("]", open)) buf = buf.slice(0, open) + buf.slice(open + 1);
+        const open = openAt(buf);
+        if (open >= 0) buf = buf.slice(0, open) + buf.slice(open + 1);
         if (dest.drop >= 0) drops.add(dest.drop);
         i = dest.end;
         continue;
@@ -297,11 +311,8 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
   return out;
 }
 
-const TOK_ALL = /\[\[([a-z]+):([^[\]\n]+)\]\]/g;
-const TOK_ALL_CUT = /\[\[[a-z]*(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
-
 export function untok(text: string): string {
-  return text.replace(TOK_ALL, (_, _kind: string, id: string) => id.trim()).replace(TOK_ALL_CUT, (_, id: string | undefined, cut: string) => (id ?? "").trim() + cut);
+  return text.replace(REF_TOK, (_, kind: string, id: string) => tokId(kind, id)).replace(REF_TOK_CUT, (_, kind: string, id: string | undefined, cut: string) => tokId(kind, id, cut) + cut);
 }
 
 const oneLine = (line: Line): Line =>
@@ -317,20 +328,21 @@ export function mdLine(text: string): Line {
   return oneLine(mdInline(text, false, cutShort(text)));
 }
 
-function spoken(inl: Line, urls: boolean): string {
+function spoken(inl: Line, urls: Set<string> | null): string {
   return inl
     .map((n) => {
       if (n.t === "text" || n.t === "code") return n.s;
       if (n.t === "tok") return n.id + n.cut;
       const kids = spoken(n.kids, urls);
       if (n.t !== "a") return kids;
+      urls?.add(n.href);
       if (n.bare || !n.kids.length) return safeUrl(n.href) ?? (urls ? n.href : "");
       return urls && kids !== n.href ? `${kids} (${n.href})` : kids;
     })
     .join("");
 }
 
-export const mdPlain = (inl: Line): string => spoken(inl, false);
+export const mdPlain = (inl: Line): string => spoken(inl, null);
 
 const MARK_ANY = /(?:\*\*ACTION NEEDED(?::\*\*|\*\*:)|__ACTION NEEDED:__|\bACTION NEEDED:)\s*/g;
 
@@ -358,13 +370,20 @@ export function plain(text: string): string {
   return HAS_MD.test(t) ? mdPlain(mdLine(t)) : t;
 }
 
-const ANY_DEST = /\]\(\s{0,8}(?:<([^<>\n]+)|((?:[^\s()]|\([^\s()]*\)?)+))|https?:\/\/[^\s<>)]+/g;
+const ANY_DEST = /\]\(\s{0,8}(?:<([^<>\n]*)>|<?((?:[^\s()]|\([^\s()]*\)?)+))|https?:\/\/(?:[^\s<>)\]]|\](?!\())+/g;
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+function inView(said: string, url: string): boolean {
+  for (let i = said.indexOf(url); i >= 0; i = said.indexOf(url, i + 1)) if (/^[*_`~]*(?:$|[\s)<>])/.test(said.slice(i + url.length, i + url.length + 40))) return true;
+  return false;
+}
 
 export function plainWithUrls(text: string): string {
   if (!HAS_MD.test(text)) return text;
-  const said = spoken(mdInline(text, false, cutShort(text)), true);
-  const urls = [...text.matchAll(ANY_DEST)].map((m) => m[1] ?? m[2]?.replace(/[*`]+$/, "") ?? m[0].replace(/[*_`~]+$/, ""));
-  const lost = [...new Set(urls)].filter((u) => !said.includes(u));
+  const shown = new Set<string>();
+  const said = spoken(mdInline(text, false, cutShort(text)), shown);
+  const urls = new Set([...text.matchAll(ANY_DEST)].map((m) => (m[1] ?? m[2]?.replace(/[*`]+$/, "") ?? m[0].replace(/[*_`~]+$/, "")).trim()));
+  const lost = [...urls].filter((u) => u && !shown.has(u.replace(/\s/g, "%20")) && !(SCHEME.test(u) && inView(said, u)));
   return lost.length ? `${said} (${lost.join(", ")})` : said;
 }
 

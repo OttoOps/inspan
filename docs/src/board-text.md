@@ -137,8 +137,8 @@ tickets apart, or to show a card headline as Inline.
 | Search choices, contexts and announcements (`filter/`) | Plain |
 | Workflow lines, warnings, problems and role descriptions (`settings/workflow.ts`) | Plain |
 | Model, pool, component, TypeSafe key and Sidepull status and errors (`settings/`) | Plain |
-| Setting values you edit | Source |
-| Theme chat replies and recaps, Open VSX names and descriptions (`theme/`) | Plain |
+| Setting values and theme names you edit | Source |
+| Theme chat replies and recaps, Open VSX extension, palette and pack names and descriptions (`theme/`) | Plain |
 
 Ticket and worker labels are Plain everywhere. Ids and names show as they are:
 cards, repositories, branches, logins, paths, GitHub labels, models and threads.

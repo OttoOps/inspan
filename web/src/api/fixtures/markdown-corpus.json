@@ -547,6 +547,15 @@
       "refs": [
         "widgets: Fix plain()"
       ]
+    },
+    {
+      "name": "ref token with a link in its label",
+      "source": "Wait for [[ticket:widgets: Fix [the export](https://acme.example/export)]] first",
+      "plain": "Wait for widgets: Fix the export first",
+      "links": [],
+      "refs": [
+        "widgets: Fix the export"
+      ]
     }
   ]
 }

@@ -352,6 +352,12 @@ describe("Full message from the drawer", () => {
     expect(within(dialog).getByRole("region", { name: "Your call" })).toHaveTextContent('"atlas-02": down since 14:00. Do not retry before it is back.');
   });
 
+  it("reads ref tokens in an oversized thread message as their ids", async () => {
+    const dialog = await openMessage([card()], "Ran the suite.", [], `Rebasing [[pr:acme/widgets#81]] for [[ticket:widgets: Fix **export**]].\n${"- x\n".repeat(5000)}`);
+    await vi.waitFor(() => expect(dialog.querySelector("pre.fm-quote")).not.toBeNull());
+    expect(dialog.querySelector("pre.fm-quote")!.textContent).toMatch(/^Rebasing acme\/widgets#81 for widgets: Fix export\.\n- x/);
+  });
+
   it("names no writer when only a thread id is known, and keeps a quote plain", async () => {
     const dialog = await openMessage([card()], "Ran the suite.", [], "Now rebasing onto the newest commit.\n\n> The base moved twice today.");
     expect(dialog).not.toHaveTextContent("0b1f6c1e");

@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { errorMessage } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
 import { BoardStoreProvider } from "../store/react";
@@ -136,6 +136,7 @@ describe("Markdown corpus on hostile text", () => {
     ["backticks", "`".repeat(80_000)],
     ["code", "`a ".repeat(27_000)],
     ["tokens", "[[pr:a".repeat(13_000)],
+    ["tokens with brackets", `[[ticket:${"a[b]".repeat(20_000)}...`],
     ["script links", "](javascript:".repeat(6_000)],
     ["autolinks", "<https://".repeat(9_000)],
   ])("reads %s in linear time", (_, text) => {
@@ -152,6 +153,10 @@ describe("Markdown corpus on hostile text", () => {
 describe("Markdown an approval must not hide", () => {
   it.each([
     ["Run [a [b](https://hidden.example) c](https://outer.example)", "Run a b c (https://outer.example) (https://hidden.example)"],
+    ["Run [a](https://acme.example/x b) and [c](https://acme.example/x/b)", "Run a b and c (https://acme.example/x/b) (https://acme.example/x)"],
+    ["Run [a](<https://acme.example/a) now", "Run a now (https://acme.example/a)"],
+    ["Run [https://acme.example/a](https://acme.example/b) now", "Run https://acme.example/a (https://acme.example/b) now"],
+    ["Run `[a](https://acme.example/a)` now", "Run [a](https://acme.example/a) now"],
     ["Run check](https://acme.example/run) now", "Run check now (https://acme.example/run)"],
     ["Run [check](https://acme.example/a b) now", "Run check b now (https://acme.example/a)"],
     ["Run [check](https://acme.example/run.sh...", "Run check... (https://acme.example/run.sh...)"],
@@ -164,10 +169,20 @@ describe("Markdown an approval must not hide", () => {
 
 it.each([
   ["See [the\nguide](https://acme.example) now", "See the\nguide now"],
+  [`See [${"a".repeat(300)} [b] ${"a".repeat(300)}](https://acme.example) now`, `See ${"a".repeat(300)} [b] ${"a".repeat(300)} now`],
+  ["Wait for [[ticket:widgets: Fix [a](https://acme.example)] first", "Wait for widgets: Fix a first"],
   [`See [${"a".repeat(505)}](https://acme.example) now`, `See ${"a".repeat(505)} now`],
   ["un**believ**able", "unbelievable"],
-])("reads a link label past its limits, case %#", (source, said) => {
+])("reads a broken label or token, case %#", (source, said) => {
   expect(plain(source)).toBe(said);
+});
+
+it("reads a model setting's reply as plain text", async () => {
+  const reply = vi.fn(async () => ({ capabilitiesError: "T3 is **down**", projectsError: "Read [the log](https://acme.example)" }));
+  const names = ["putModel", "clearModel", "putRepoModel", "clearRepoModel", "putProjectModel", "clearProjectModel"] as const;
+  const layouts = { list: async () => boardLayouts(), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const store = createBoardStore({ api: fakeApi(Object.fromEntries(names.map((n) => [n, reply]))), layouts, eventSource: fakeEventSources().factory, loopback: true });
+  for (const n of names) expect(await (store.settings[n] as () => Promise<unknown>)(), n).toEqual({ capabilitiesError: "T3 is down", projectsError: "Read the log" });
 });
 
 it("leaves an approval's scope, a split plan and the board's ids alone", () => {

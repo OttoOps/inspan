@@ -8,7 +8,7 @@ import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
-import { ACT_MAX, askAt, cutsMarkedAction, gateBody, type Inline, type Line, mdInline, mdLine, mdPlain, plain, plainWithUrls, requestText, safeUrl, trimCutQuote, unmarkAction, unslant, untok } from "./markdown";
+import { ACT_MAX, askAt, cutsMarkedAction, gateBody, type Inline, type Line, mdInline, mdLine, mdPlain, plain, plainWithUrls, REF_TOK, REF_TOK_CUT, requestText, safeUrl, trimCutQuote, unmarkAction, unslant, untok } from "./markdown";
 
 export { plain, safeUrl, untok } from "./markdown";
 
@@ -26,9 +26,6 @@ export function toneOf(card: Pick<PlacedCard, "kind">): Tone {
 export function isFail(card: Pick<PlacedCard, "kind">): boolean {
   return FAIL_KINDS.has(card.kind);
 }
-
-const REF_TOK = /\[\[([a-z]+):([^[\]\n]+)\]\]/g;
-const REF_TOK_CUT = /\[\[[a-z]*(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
 
 export function prRefs(text: string): [string, number][] {
   return [...text.matchAll(/https?:\/\/[^\s/]+\/([^\s]+?)\/(?:-\/)?(?:pull|merge_requests)\/(\d+)/g)].map((m) => [
