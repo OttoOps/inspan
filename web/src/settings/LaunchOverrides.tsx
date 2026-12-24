@@ -5,6 +5,7 @@ import type { LaunchChoice } from "../api/generated/LaunchChoice";
 import type { OverrideTarget } from "../api/generated/OverrideTarget";
 import { badgeSummary } from "../launch/badges";
 import { formatModelChoice, reserveNote, sourceLabel } from "../launch/refs";
+import { plain } from "../panes/markdown";
 import { useBoardStore } from "../store/react";
 import { configForm, overrideProblem, savePayload, settle, type ModelsData, type PickerForm } from "./models";
 import { SectionSummary } from "./SectionSummary";
@@ -246,7 +247,7 @@ export function LaunchOverrides({ data, keep, applied, container, onDirtyChange 
       {!inline && <Feedback message={message} />}
       {problems.map((p) => (
         <p className="md-msg bad" key={p}>
-          {p}
+          {plain(p)}
         </p>
       ))}
       {!targets.length && <p className="meta">No repositories or projects available.</p>}
@@ -291,7 +292,7 @@ export function LaunchOverrides({ data, keep, applied, container, onDirtyChange 
                 {!target.editable && <p className="meta">This target is read-only.</p>}
                 {target.problems.map((p) => (
                   <p className="md-msg bad" key={p}>
-                    {p}
+                    {plain(p)}
                   </p>
                 ))}
                 <div className="md-roles">

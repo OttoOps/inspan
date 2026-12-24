@@ -10,7 +10,7 @@ import { useShortcutsOn } from "../shell/shortcuts";
 import { clock, stamp } from "../shell/time";
 import { useInspector } from "./inspect";
 import { Glyph, Mark } from "./Mark";
-import { age, safeUrl } from "./needs";
+import { age, plain, safeUrl } from "./needs";
 import { actKey, coversOf, newLabels, refOf, rowWhy, statusOf, type NewLabels } from "./newIssues";
 import { ThreadLink } from "./NeedsYou";
 import { CoverBadge, RouteAct, STALE_SAID, type RouteShape } from "./NewIssues";
@@ -296,7 +296,7 @@ export function TriageFocus({
             {!inline && (ageShape.band === "aging" || ageShape.band === "stale") ? <span className="nf-age-tag">{ageShape.word}</span> : null}
           </div>
 
-          {i.note ? <p className="nf-note">{i.note}</p> : null}
+          {i.note ? <p className="nf-note">{plain(i.note)}</p> : null}
           {showWhy ? <p className="nf-why">{why}</p> : null}
 
           {siblings.length ? (

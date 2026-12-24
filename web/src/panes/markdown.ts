@@ -2,8 +2,9 @@ export type Inline =
   | { t: "text"; s: string }
   | { t: "code"; s: string }
   | { t: "b"; kids: Inline[] }
+  | { t: "i"; kids: Inline[] }
   | { t: "a"; href: string; kids: Inline[]; bare: boolean }
-  | { t: "tok"; kind: string; id: string; cut: string };
+  | { t: "tok"; kind: string; id: string; cut: string; broken?: string };
 
 const TOK = /^\[\[([a-z]+):([^[\]\n]+)\]\]/;
 const TOK_CUT = /^\[\[([a-z]*)(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
@@ -45,74 +46,305 @@ function urlAt(rest: string): string {
   return raw.slice(0, end);
 }
 
-const LINK_CUT = /^\[([^\]\n]{0,500})(\](?:\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?|\.\.\.))?$/;
+export function safeUrl(u: string | null | undefined): string | null {
+  return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
+}
+
+const CUT = /(?:\.\.\.|…)$/;
+const CUT_LINE = /(?:\.\.\.|…)[*_`~]*$/;
+const CUT_URL = /…|\.\.\.$/;
+const CUT_MARKS = /(?:[*_`]|!?\[){1,20}(?=(?:\.\.\.|…)[*_`~]*$)/;
+const CUT_DEST = /^\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?$/;
+const CUT_STRAY = /^\([^\s()]{0,2000}(\.\.\.|…)$/;
+const LINK_CUT = /^\[([^\]\n]{0,500})(\](?:\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?|\.\.\.|…))?$/;
+const TOK_OPEN = /^\[\[(?:card|commit|issue|pr|ticket|worker):(?:([^[\]\n]{1,500})\](?!\])|([^\s[\]*`]{1,500}))/;
+const DEST = /^\(\s{0,8}(?:<([^<>\n]{0,2000})>|((?:[^\s<>()]|\([^\s<>()]{0,500}\)){0,2000}))(?:\s{1,8}(?:"[^"\n]{0,500}"|'[^'\n]{0,500}'|\([^()\n]{0,500}\)))?\s{0,8}\)/;
+const DEST_URL = /^\(\s{0,8}<?[a-z][a-z0-9+.-]{0,30}:[^\s)]/i;
+const LABEL_MAX = 500;
+const LABEL_DEPTH = 16;
+const DEST_MAX = 2000;
+
+function labelEnd(s: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < s.length && i - from <= LABEL_MAX + 1; i += 1) {
+    const ch = s[i];
+    if (ch === "\n") return -1;
+    if (ch === "`") {
+      const shut = s.indexOf("`", i + 1);
+      if (shut > 0 && shut - from <= LABEL_MAX) i = shut;
+    } else if (ch === "[") {
+      if ((depth += 1) > LABEL_DEPTH) return -1;
+    } else if (ch === "]" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+interface Dest {
+  href: string | null;
+  end: number;
+  drop: number;
+}
+
+function destAt(s: string, from: number): Dest | null {
+  const rest = s.slice(from, from + 2 * DEST_MAX);
+  const m = DEST.exec(rest);
+  if (m) {
+    const href = (m[1] ?? m[2] ?? "").trim().replace(/\s/g, "%20");
+    return { href: CUT_URL.test(href) ? null : href, end: from + m[0].length, drop: -1 };
+  }
+  if (!DEST_URL.test(rest)) return null;
+  let depth = 0;
+  let end = -1;
+  for (let i = 0; i < rest.length && i <= DEST_MAX; i += 1) {
+    const ch = rest[i] ?? "";
+    if (ch === "\n") break;
+    if (ch === "(") depth += 1;
+    else if (ch === ")" && --depth === 0) return end < 0 ? { href: null, end: from + i + 1, drop: -1 } : { href: null, end: from + end, drop: from + i };
+    else if (end < 0 && depth === 1 && /\s/.test(ch) && /[^\s(<]/.test(rest.slice(0, i))) end = i;
+  }
+  if (end < 0) end = /^\(\s*\S*/.exec(rest)?.[0].length ?? 0;
+  const cut = from + end === s.length ? (CUT.exec(rest.slice(0, end))?.[0].length ?? 0) : 0;
+  return { href: null, end: from + end - cut, drop: -1 };
+}
+
+const EM_STAR = String.raw`(?<![\w*/\\])\*(?=[^\s*.,;:!?)\]/\\])((?:[^*\n\x60]|\x60[^\x60\n]{0,200}\x60|\*\*[^*\n]{1,200}\*\*){1,300}?)(?<=[^\s(\[])\*(?![\w*]|[./-]\w)`;
+const EM_BAR = String.raw`(?<![\w*/\\.-])_(?=[^\s_.,;:!?)\]/\\])((?:[^_\n\x60]|\x60[^\x60\n]{0,200}\x60|(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])|__[^_\n]{1,200}__){1,300}?)(?<=[^\s(\[])_(?![\w(]|[./-]\w)`;
+const EM = new RegExp(`${EM_STAR}|${EM_BAR}`, "uy");
+const STRONG = /(?:(?<!\/)|(?=\*\*\w))\*\*(?=\S)(?!\/\*)(.{0,1000}?\S)\*\*(?!\*)/y;
+const BAR = String.raw`(?<![\w/\\.-])__(?=[^\s_])(.{0,1000}?[^\s_])__(?![\w(]|[./-]\w)`;
+const STRONG_BAR = new RegExp(BAR, "y");
+const CODE = /(`{1,3})(?!`)([^\n]{0,500}?[^`\n])\1(?!`)/y;
+const HREF_AT = /<(https?:\/\/[^\s<>]{1,4096})>/y;
+const SPECIAL = /[`[\]*_<!h]/g;
+
+const NOT_EM = String.raw`\x60[^\x60\n]*\x60|\[\[[^[\]\n]*\]\]|https?:\/\/\S+`;
+
+const unbar = (t: string) => t.replace(new RegExp(`${NOT_EM}|${BAR}`, "g"), (all, bold?: string) => (bold === undefined ? all : `**${bold}**`));
+
+export function unslant(text: string): string {
+  return unbar(text).replace(new RegExp(`${NOT_EM}|${EM_STAR}|${EM_BAR}`, "gu"), (all, star?: string, bar?: string) => star ?? bar ?? all);
+}
+
+function unstray(t: string, cut: boolean, after: boolean, before: boolean): string {
+  const lead = after ? t.replace(cut ? /^[*_]{1,3}(?![\w*])/ : /^(?:\*{2,3}|_{2,3})(?![\w*])/, "") : t;
+  const s = (before ? lead.replace(/(^|[\s("'“‘[])[*_]{1,3}$/, "$1") : lead)
+    .replace(/(?<!`)`{1,2}(?!`)/g, "")
+    .replace(/(?<!\*)\*{2,3}(?!\*)/g, (m, at: number, all: string) => {
+      const before = all[at - 1] ?? "";
+      const after = all[at + m.length] ?? "";
+      if (/\w/.test(before) && /\w/.test(after)) return m;
+      const opens = /[\p{L}\p{N}"'“‘([`<#@]/u.test(after);
+      const closes = /[^\s/]/.test(before) && !/[\w/]/.test(after);
+      return opens || closes ? "" : m;
+    });
+  if (!cut) return s;
+  const open = CUT_LINE.test(s) ? s.replace(CUT_MARKS, "") : s;
+  return open.replace(/(^|[\s("'“‘[])(?:\*|__?)(?=[\p{L}\p{N}"“'(])(?=[^*_]*$)/u, "$1");
+}
 
 export function mdInline(s: string, inLabel = false, tail = false): Line {
   const out: Line = [];
   let buf = "";
-  const push = (n: Inline) => {
-    if (buf) out.push({ t: "text", s: buf });
+  const flush = (before = false) => {
+    const t = unstray(buf, tail, out.length > 0, before);
+    if (t) out.push({ t: "text", s: t });
     buf = "";
+  };
+  const push = (n: Inline) => {
+    flush(true);
     out.push(n);
   };
+  const splice = (line: Line) => {
+    for (const n of line) {
+      if (n.t === "text") buf += n.s;
+      else push(n);
+    }
+  };
+  const at = (re: RegExp, i: number) => {
+    re.lastIndex = i;
+    return re.exec(s);
+  };
+  const drops = new Set<number>();
   let i = 0;
   while (i < s.length) {
-    const rest = s.slice(i);
+    SPECIAL.lastIndex = i;
+    const next = drops.size ? i : (SPECIAL.exec(s)?.index ?? s.length);
+    if (next > i) {
+      buf += s.slice(i, next);
+      i = next;
+      continue;
+    }
+    if (drops.delete(i)) {
+      i += 1;
+      continue;
+    }
+    const ch = s[i] ?? "";
+    const ends = (m: RegExpExecArray) => tail && /^(?:(?:\.\.\.|…)[*_`~]*)?$/.test(s.slice(i + m[0].length, i + m[0].length + 40));
     let m: RegExpExecArray | null;
-    if ((m = /^`([^`\n]{1,500})`/.exec(rest))) {
-      const code = m[1] ?? "";
-      const k = inLabel ? null : tokAt(code, tail && m[0].length === rest.length);
-      push(k && k.len === code.length ? k.n : { t: "code", s: code });
-      i += m[0].length;
+    if (ch === "`") {
+      if ((m = at(CODE, i))) {
+        const code = (m[2] ?? "").replace(/^ (.*\S.*) $/, "$1");
+        const k = tokAt(code, ends(m));
+        if (k?.len !== code.length) push({ t: "code", s: code });
+        else if (inLabel) buf += k.n.id + k.n.cut;
+        else push(k.n);
+        i += m[0].length;
+      } else
+        while (s[i] === "`") {
+          buf += "`";
+          i += 1;
+        }
       continue;
     }
-    const k = inLabel ? null : tokAt(rest, tail);
-    if (k) {
-      push(k.n);
-      i += k.len;
-      continue;
-    }
-    if ((m = /^\*\*(?=\S)(.{0,1000}?\S)\*\*/.exec(rest))) {
-      push({ t: "b", kids: mdInline(m[1] ?? "", inLabel) });
-      i += m[0].length;
-      continue;
-    }
-    if (!inLabel && (m = /^\[([^\]\n]{0,500})\]\(\s{0,8}<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){0,2000})>?\s{0,8}\)/.exec(rest))) {
-      push({ t: "a", kids: mdInline(m[1] ?? "", true), href: m[2] ?? "", bare: false });
-      i += m[0].length;
-      continue;
-    }
-    if (tail && (m = LINK_CUT.exec(rest))) {
-      for (const n of mdInline(m[1] ?? "", true)) {
-        if (n.t === "text") buf += n.s;
-        else push(n);
+    if (ch === "[" || (ch === "!" && s[i + 1] === "[")) {
+      const from = ch === "[" ? i : i + 1;
+      const rest = s.slice(from);
+      const k = ch === "[" ? tokAt(rest, tail) : null;
+      if (k) {
+        if (inLabel) buf += k.n.id + k.n.cut;
+        else push(k.n);
+        i += k.len;
+        continue;
       }
-      if (m[2]?.endsWith("...")) buf += "...";
-      i = s.length;
-      break;
-    }
-    if (!inLabel && /^https?:\/\//.test(rest) && !/[\w/]/.test(s.charAt(i - 1))) {
-      const u = urlAt(rest);
-      if (tail && rest.slice(u.length) === "...") {
-        buf += "...";
-        i = s.length;
+      const shut = labelEnd(s, from);
+      const dest = shut > 0 && s[shut + 1] === "(" ? destAt(s, shut + 1) : null;
+      if (dest) {
+        const kids = mdInline(s.slice(from + 1, shut), true);
+        if (inLabel || dest.href === null) splice(kids);
+        else push({ t: "a", kids, href: dest.href, bare: false });
+        if (dest.drop >= 0) drops.add(dest.drop);
+        i = dest.end;
+        continue;
+      }
+      if (tail && shut > 0 && CUT_DEST.test(s.slice(shut + 1, shut + 2 * DEST_MAX))) {
+        splice(mdInline(s.slice(from + 1, shut), true));
+        buf += CUT.exec(s)?.[0] ?? "";
         break;
       }
-      push({ t: "a", href: u, kids: [], bare: true });
+      if (tail && (m = LINK_CUT.exec(rest))) {
+        splice(mdInline(m[1] ?? "", true, !m[2]));
+        buf += CUT.exec(m[2] ?? "")?.[0] ?? "";
+        break;
+      }
+      if ((m = TOK_OPEN.exec(rest))) {
+        const id = (m[1] ?? m[2] ?? "").trim();
+        if (inLabel) buf += id;
+        else push({ t: "tok", kind: "", id, cut: "", broken: m[0] });
+        i = from + m[0].length;
+        continue;
+      }
+    }
+    if (ch === "]" && s[i + 1] === "(") {
+      if (tail && (m = CUT_STRAY.exec(s.slice(i + 1, i + 2 * DEST_MAX)))) {
+        buf += m[1] ?? "";
+        break;
+      }
+      const rest = s.slice(i + 1, i + 40);
+      const dest = DEST_URL.test(rest) ? destAt(s, i + 1) : null;
+      if (dest) {
+        if (dest.drop >= 0) drops.add(dest.drop);
+        i = dest.end;
+        continue;
+      }
+    }
+    if ((ch === "*" && (m = at(STRONG, i))) || (ch === "_" && (m = at(STRONG_BAR, i)))) {
+      push({ t: "b", kids: mdInline(m[1] ?? "", inLabel, ends(m)) });
+      i += m[0].length;
+      continue;
+    }
+    if ((ch === "*" || ch === "_") && (m = at(EM, i))) {
+      push({ t: "i", kids: mdInline(m[1] ?? m[2] ?? "", inLabel, ends(m)) });
+      i += m[0].length;
+      continue;
+    }
+    if (!inLabel && ch === "<" && (m = at(HREF_AT, i))) {
+      push({ t: "a", href: m[1] ?? "", kids: [], bare: true });
+      i += m[0].length;
+      continue;
+    }
+    if (!inLabel && ch === "h" && /^https?:\/\//.test(s.slice(i, i + 8)) && !/[\w/]/.test(s.charAt(i - 1))) {
+      const rest = s.slice(i, i + 4100);
+      const u = urlAt(rest);
+      const over = s.slice(i + u.length);
+      if (tail && (/^\.{3,}$/.test(over) || (u.endsWith("…") && !over))) {
+        buf += over ? "..." : "…";
+        break;
+      }
+      if (u.includes("…")) buf += u;
+      else push({ t: "a", href: u, kids: [], bare: true });
       i += u.length;
       continue;
     }
-    buf += rest[0];
+    buf += ch;
     i += 1;
   }
-  if (buf) out.push({ t: "text", s: buf });
+  flush();
   return out;
 }
 
-export function mdPlain(inl: Line): string {
+const TOK_ALL = /\[\[([a-z]+):([^[\]\n]+)\]\]/g;
+const TOK_ALL_CUT = /\[\[[a-z]*(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
+
+export function untok(text: string): string {
+  return text.replace(TOK_ALL, (_, _kind: string, id: string) => id.trim()).replace(TOK_ALL_CUT, (_, id: string | undefined, cut: string) => (id ?? "").trim() + cut);
+}
+
+const oneLine = (line: Line): Line =>
+  line.map((n) => {
+    if (n.t === "text") return { ...n, s: n.s.replace(/`{3,}/g, "") };
+    if (n.t === "code") return { ...n, s: untok(n.s) };
+    return n.t === "tok" ? n : { ...n, kids: oneLine(n.kids) };
+  });
+
+export const cutShort = (text: string): boolean => CUT_LINE.test(text);
+
+export function mdLine(text: string): Line {
+  return oneLine(mdInline(text, false, cutShort(text)));
+}
+
+function spoken(inl: Line, urls: boolean): string {
   return inl
-    .map((n) => (n.t === "text" || n.t === "code" ? n.s : n.t === "tok" ? n.id + n.cut : n.t === "b" ? mdPlain(n.kids) : n.bare || !n.kids.length ? n.href : mdPlain(n.kids)))
+    .map((n) => {
+      if (n.t === "text" || n.t === "code") return n.s;
+      if (n.t === "tok") return n.id + n.cut;
+      const kids = spoken(n.kids, urls);
+      if (n.t !== "a") return kids;
+      if (n.bare || !n.kids.length) return safeUrl(n.href) ?? (urls ? n.href : "");
+      return urls && kids !== n.href ? `${kids} (${n.href})` : kids;
+    })
     .join("");
+}
+
+export const mdPlain = (inl: Line): string => spoken(inl, false);
+
+const MARK_ANY = /(?:\*\*ACTION NEEDED(?::\*\*|\*\*:)|__ACTION NEEDED:__|\bACTION NEEDED:)\s*/g;
+
+export const unmarkAction = (text: string) => text.replace(MARK_ANY, "");
+
+export function cutLine(line: Line, max: number): { line: Line; whole: boolean } {
+  const out: Line = [];
+  let left = max;
+  for (const n of line) {
+    const size = mdPlain([n]).length;
+    if (size > left) {
+      if (n.t === "text" && left > 0) out.push({ ...n, s: n.s.slice(0, left) });
+      return { line: out, whole: n.t === "text" || left === 0 };
+    }
+    out.push(n);
+    left -= size;
+  }
+  return { line: out, whole: true };
+}
+
+const HAS_MD = /[`[\]*_<]|https?:/;
+
+export function plain(text: string): string {
+  const t = unmarkAction(text);
+  return HAS_MD.test(t) ? mdPlain(mdLine(t)) : t;
+}
+
+export function plainWithUrls(text: string): string {
+  return HAS_MD.test(text) ? spoken(mdInline(text), true) : text;
 }
 
 export const MD_MAX_CHARS = 64_000;
@@ -321,18 +553,26 @@ export function mdBlocks(src: string, cut = false, depth = 0): Block[] {
 const MARK = "**ACTION NEEDED:**";
 export const ACT_MAX = 2000;
 const QUOTED = String.raw`"[^"]*"|“[^”]*”`;
-const HERE_AT = /,? here:\s*`?https?:\/\//;
+const HERE_AT = /,? here:\s*(?:`?https?:\/\/|\[[^\]\n]*\]\(https?:\/\/)/;
 const unquoted = (t: string) => t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
-const unmarked = (t: string) =>
-  t
-    .replace(/\*\*ACTION NEEDED(?::\*\*|\*\*:)\s*|__ACTION NEEDED:__\s*|\bACTION NEEDED:\s*/g, "")
-    .replace(/\*\*|__|`/g, "")
-    .replace(/\s+/g, " ");
+const bareMarks = (t: string) =>
+  unslant(t)
+    .replace(/\*\*/g, "")
+    .replace(/`([^`\n]+)`/g, (m, code: string) => (plain(code) === code ? code : m))
+    .replace(/`(?=["“])|(?<=["”])`/g, "");
+function beforeHere(t: string): string {
+  const s = bareMarks(unmarkAction(t));
+  const hi = unquoted(s).search(HERE_AT);
+  return (hi < 0 ? s : s.slice(0, hi)).replace(/\s+/g, " ");
+}
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 
 const MARKS = [MARK, "**ACTION NEEDED**:", "__ACTION NEEDED:__"];
 const PLAIN_MARK = /\bACTION NEEDED:/;
-const masked = (l: string) => l.replace(/`[^`\n]*`|https?:\/\/\S*[^\s.,;:!?)\]*_]/g, (m) => "x".repeat(m.length));
+const masked = (l: string) =>
+  l
+    .replace(/\[([^\]\n]{0,500})\](?=\([^\s()])/g, (m) => m.replace(/[.?!]/g, "x"))
+    .replace(/`[^`\n]*`|https?:\/\/\S*[^\s.,;:!?)\]*_]/g, (m) => "x".repeat(m.length));
 
 function markAt(lines: readonly string[]): { i: number; at: number; len: number } | null {
   for (const [i, l] of lines.entries()) {
@@ -394,7 +634,7 @@ function sentenceStart(m: string, to: number): number {
   return start + lead;
 }
 
-const flat = (t: string) => t.replace(/(?:\*\*|__)/g, "").replace(/\s+/g, " ").trim();
+const flat = (t: string) => unbar(t).replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
 
 function closer(t: string): string {
   const s = flat(t);
@@ -488,7 +728,7 @@ const startsRequest = (s: string) => REQUEST.test(s) || REPLY.test(s) || COMMAND
 const startsClause = (s: string) => startsRequest(s) || CONDITION.test(s);
 
 export function requestText(body: string): string | null {
-  const text = body.replace(/\r\n?/g, "\n");
+  const text = unslant(body.replace(/\r\n?/g, "\n"));
   const spans = paragraphs(text);
   const mask = requestMask(text, spans);
   const blocks: { from: number; to: number }[] = [];
@@ -564,7 +804,7 @@ export function gateBody(text: string, found: AskAt | null = null): string {
   const at = mk.at;
   const act = l.slice(at);
   const hi = unquoted(act).search(HERE_AT);
-  const rest = hi < 0 ? "" : (/^,? here:\s*`?https?:\/\/[^\s`]+?`?(?:\s*\.)?(?:\s+(.*))?$/s.exec(act.slice(hi))?.[1] ?? "");
+  const rest = hi < 0 ? "" : (/^,? here:\s*(?:`?https?:\/\/[^\s`]+?`?|\[[^\]\n]*\]\([^\s()]*\))(?:\s*\.)?(?:\s+(.*))?$/s.exec(act.slice(hi))?.[1] ?? "");
   const keep = [l.slice(0, at).trim(), rest.trim()].filter(Boolean).join(" ");
   if (keep) lines[i] = keep;
   else lines.splice(i, 1);
@@ -668,9 +908,7 @@ export function actionText(body: string): string | null {
 
 export function askCovered(text: string, options: readonly string[]): boolean {
   if (text.length > ACT_MAX) return false;
-  let s = unmarked(text);
-  const hi = unquoted(s).search(HERE_AT);
-  if (hi >= 0) s = s.slice(0, hi);
+  const s = beforeHere(text);
   const first = s.search(new RegExp(QUOTED, "u"));
   if (first < 0 || !options.length) return false;
   return /^[\s,:;.]*(?:(?:please|either|just|reply|answer|say|with|one of)\b[\s,:;.]*)*$/i.test(s.slice(0, first));
@@ -679,10 +917,8 @@ export function askCovered(text: string, options: readonly string[]): boolean {
 export function optWhy(text: string, options: readonly string[]): (string | null)[] {
   if (text.length > ACT_MAX) return options.map(() => null);
   const i = text.indexOf(MARK);
-  let s = unmarked(i < 0 ? text : text.slice(i));
-  const hi = unquoted(s).search(HERE_AT);
-  if (hi >= 0) s = s.slice(0, hi);
-  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const s = beforeHere(i < 0 ? text : text.slice(i));
+  const esc = (t: string) => bareMarks(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const why: (string | null)[] = options.map(() => null);
   if (options.some((o) => (s.match(new RegExp('["“]' + esc(o) + '["”]', "gu")) ?? []).length > 1)) return why;
   const at = options

@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState, card, exceptionCard, newIssue } from "../test/fixtures";
 import { pr, ticket, worker } from "../test/tickets";
-import { mdInline, mdPlain } from "./markdown";
-import { refIndex, resolveTok, tokSplit } from "./refs";
+import { plainFields } from "../store/plainFields";
+import { mdInline, mdLine, mdPlain } from "./markdown";
+import { refIndex, resolveTok } from "./refs";
 
 const LATER = Date.parse("2026-12-02T00:00:00Z");
 
@@ -35,7 +36,7 @@ describe("board reference tokens", () => {
     ]);
     expect(mdPlain(line)).toBe("See widgets#12 and widgets#81, not [[nope]] or x [[card:b7]].");
     expect(mdInline("ends [[pr:widgets#8...", false, true).at(-1)).toEqual({ t: "tok", kind: "pr", id: "widgets#8", cut: "..." });
-    expect(tokSplit("a [[issue:acme/widgets#30]] b")).toEqual([
+    expect(mdLine("a [[issue:acme/widgets#30]] b")).toEqual([
       { t: "text", s: "a " },
       { t: "tok", kind: "issue", id: "acme/widgets#30", cut: "" },
       { t: "text", s: " b" },
@@ -47,6 +48,8 @@ describe("board reference tokens", () => {
     for (const id of ["acme/widgets#12", "widgets#12", "WIDGETS#12"]) expect(resolveTok(ix, tok("ticket", id), LATER)).toMatchObject({ kind: "ticket", label: "widgets#12", mk: "need", cards: [{ id: "b7" }] });
     expect(resolveTok(ix, tok("ticket", "widgets#5"), LATER)).toMatchObject({ kind: "ticket", settled: true, mk: "done", word: "settled" });
     expect(resolveTok(ix, tok("ticket", "widgets#99"), LATER)).toBeNull();
+    const dispatched = plainFields(boardState({ tree: [ticket(14, { issue: null, label: "widgets: Fix `plain()`" })] }));
+    expect(resolveTok(refIndex(dispatched), tok("ticket", "widgets: Fix `plain()`"), LATER)).toMatchObject({ kind: "ticket", label: "widgets: Fix plain()" });
   });
 
   it("shows an exception on the requesting ticket reference", () => {

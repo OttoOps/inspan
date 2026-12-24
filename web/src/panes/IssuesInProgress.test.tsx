@@ -690,6 +690,19 @@ describe("Issues in progress pane", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Dropped widgets#8, but launching it again failed: T3 refused");
   });
 
+  it("relaunches by the service's label when the shown one drops Markdown", async () => {
+    const label = "widgets: Fix `plain()` in [PR 81](https://github.com/acme/widgets/pull/81)";
+    const twin = "widgets: Fix plain() in PR 81";
+    const stuck = (n: number, over: string) => ticket(n, { thread: null, label: over, joined: false, launch: "stuck", status: "stuck", launchId: `L${n}` });
+    const { user, api } = await mount({ tree: [stuck(8, label), stuck(9, twin)] });
+    await user.click(within(row(`pending:${label}`)).getByRole("button", { name: `Retry the launch of ${twin}` }));
+    expect(api.pendingLaunch).toHaveBeenCalledWith(label, "retry", "L8");
+    await settle();
+    expect(screen.getByRole("status")).toHaveTextContent(`Launching ${twin} again.`);
+    await user.click(within(row(`pending:${twin}`)).getByRole("button", { name: `Drop the launch of ${twin}` }));
+    expect(api.pendingLaunch).toHaveBeenLastCalledWith(twin, "drop", "L9");
+  });
+
   it("inspects a ticket from its title, a worker, or its pull request chip", async () => {
     const tree = [ticket(12, { status: "running", pr: pr(81, { readiness: { checks: "passing", mergeStateStatus: "CLEAN" } }), workers: [worker("w-1", { status: "running" })] })];
     const { user, inspected } = await mount({ tree });

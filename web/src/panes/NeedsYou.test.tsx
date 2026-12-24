@@ -461,7 +461,8 @@ describe("Needs you pane", () => {
     );
     const c = screen.getByRole("article");
     expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
-    expect(within(c).queryByText("PR #60")).not.toBeInTheDocument();
+    expect(c.querySelectorAll(".nc-pr")).toHaveLength(1);
+    expect(within(c).getByRole("link", { name: "PR #60" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/60");
   });
 
   it("links the menu to the same PR the kind names, and ignores links inside other replies", async () => {

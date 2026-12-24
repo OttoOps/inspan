@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { UnriddenModel } from "../api/generated/UnriddenModel";
 import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
+import { plain } from "../panes/markdown";
 import { useBoardStore } from "../store/react";
 import {
   downloadLine,
@@ -306,7 +307,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
       </p>
       {status.refused ? (
         <div className="ud-refused" id="unridden-refused">
-          <p className="md-msg bad">{status.refused}</p>
+          <p className="md-msg bad">{plain(status.refused)}</p>
           <p className="meta">{refusalHint(status.refused)}</p>
         </div>
       ) : null}
@@ -441,7 +442,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                 ) : null}
               </div>
               {short(v, status.free) ? <p className="md-msg bad">Not enough free disk space. Free some up in {status.folder}, then reopen Settings.</p> : null}
-              {v.refused && (!m.installed || swap || !runs || repair) ? <p className="md-msg bad">{v.refused}</p> : null}
+              {v.refused && (!m.installed || swap || !runs || repair) ? <p className="md-msg bad">{plain(v.refused)}</p> : null}
               {repair && !runs && !v.refused ? (
                 <p className="md-msg bad">The installed worker can&apos;t run {several ? `${m.name} ${pickName}` : m.name}. Repair runtime rebuilds it for this machine.</p>
               ) : null}

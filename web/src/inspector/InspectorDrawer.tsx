@@ -21,14 +21,15 @@ import { SplitSummary } from "../panes/SplitSummary";
 import { mdBlocks } from "../panes/markdown";
 import { DONE_WORD, statusOf } from "../panes/newIssues";
 import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
-import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
+import { age, FlowIndex, plain, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { ProgressMeter } from "../panes/ProgressMeter";
 import { ProjectStatus } from "../panes/ProjectStatus";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
-import { titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
+import { pendingKey, titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
 import { useBoard, useBoardStore } from "../store/react";
+import { rawLabel } from "../store/plainFields";
 import type { TicketAction } from "../store/store";
 import {
   backlogOf,
@@ -222,8 +223,8 @@ function LaunchBtns({ t, label, env }: { t: Ticket; label: string; env: Env }) {
   if (!t.launchId) return null;
   return (
     <>
-      {pa.retry ? <ActBtn action={{ kind: "retry", label: t.label, launchId: t.launchId }} text="Retry launch" label={`Retry the launch of ${label}`} env={env} /> : null}
-      {pa.drop ? <ActBtn action={{ kind: "drop", label: t.label, launchId: t.launchId }} text="Drop launch" label={`Drop the launch of ${label}`} env={env} /> : null}
+      {pa.retry ? <ActBtn action={{ kind: "retry", label: rawLabel(t), launchId: t.launchId }} text="Retry launch" label={`Retry the launch of ${label}`} env={env} /> : null}
+      {pa.drop ? <ActBtn action={{ kind: "drop", label: rawLabel(t), launchId: t.launchId }} text="Drop launch" label={`Drop the launch of ${label}`} env={env} /> : null}
     </>
   );
 }
@@ -880,7 +881,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
     ...(blog ?? []).flatMap((b) => b.ids),
   ]);
   const invWork = (i: Investigation) => {
-    const r = g.rows.find((r) => (i.thread ? r.t.thread === i.thread : !!i.pending && i.pending === `pending:${r.t.label}`));
+    const r = g.rows.find((r) => (i.thread ? r.t.thread === i.thread : !!i.pending && i.pending === pendingKey(r.t)));
     const ref = r ? ticketRef(r.t) : "";
     const short = ref ? shortRef(ref) : "";
     return short && (i.work === short || i.work.startsWith(`${short} `)) ? name(ref) + i.work.slice(short.length) : i.work;
@@ -1375,9 +1376,9 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
         .ticketAction(action)
         .then((r) => {
           if (action.kind !== "retry" && action.kind !== "drop") return;
-          const failed = launchAgainFailed(action.label, r);
+          const failed = launchAgainFailed(plain(action.label), r);
           if (failed) throw new Error(failed);
-          setSaid(action.kind === "retry" ? `Launching ${action.label} again.` : `Dropped ${action.label}'s launch. Its slot is free.`);
+          setSaid(action.kind === "retry" ? `Launching ${plain(action.label)} again.` : `Dropped ${plain(action.label)}'s launch. Its slot is free.`);
         })
         .catch((e: unknown) => {
           const text = `${label}: ${errText(e) || "failed"}`;

@@ -3,6 +3,7 @@ import type { AskSense as AskKind } from "../api/generated/AskSense";
 import type { BoardSense } from "../api/generated/BoardSense";
 import type { ReportSense as ReportKind } from "../api/generated/ReportSense";
 import { useBoard } from "../store/react";
+import { plain } from "./markdown";
 
 export type { AskKind, ReportKind };
 export const REPORT_KINDS: readonly ReportKind[] = ["broken", "experience", "upkeep"];
@@ -30,7 +31,11 @@ export function readSense(raw: unknown): Sense | null {
   const s: { readonly [K in keyof BoardSense]?: unknown } = raw;
   const names: Record<string, string> = {};
   if (s.names && typeof s.names === "object")
-    for (const [full, short] of Object.entries(s.names)) if (typeof short === "string" && short.trim() && full.toLowerCase().includes(short.trim().toLowerCase())) names[full] = short.trim();
+    for (const [raw, value] of Object.entries(s.names)) {
+      const full = plain(raw);
+      const short = typeof value === "string" ? plain(value).trim() : "";
+      if (short && full.toLowerCase().includes(short.toLowerCase())) names[full] = short;
+    }
   return {
     by: s.provider === "typesafe" ? "Jev" : "Sidepull",
     reports: pick(s.reports, REPORT_KINDS),

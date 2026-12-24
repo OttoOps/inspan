@@ -24,12 +24,13 @@ import {
   isFail,
   opensThread,
   optNo,
+  optText,
   parseAsk,
   reviewChoices,
   safeUrl,
   tilePr,
-  untok,
 } from "../panes/needs";
+import { plainWithUrls } from "../panes/markdown";
 import { boardPrUrl, ThreadLink } from "../panes/NeedsYou";
 import { RefText, RefTime } from "../panes/RefChip";
 import { useBoard, useBoardStore } from "../store/react";
@@ -120,7 +121,7 @@ export function FullMsgBtn({ c }: { c: PlacedCard }) {
 }
 
 function choiceWord(word: string) {
-  return /^(retry|drop|merge|hold)$/.test(word) ? word[0]!.toUpperCase() + word.slice(1) : word;
+  return /^(retry|drop|merge|hold)$/.test(word) ? word[0]!.toUpperCase() + word.slice(1) : optText(word);
 }
 
 export interface DecisionCardProps {
@@ -226,7 +227,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
     options,
     why: optWhys,
     live: !waiting && !stale,
-    confirmName: (o) => `Send ${o} to ${name}`,
+    confirmName: (o) => `Send ${optText(o)} to ${name}`,
     announce: say,
     home: () => root.current,
     onSend: (o) => start("answer", o),
@@ -242,10 +243,9 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
       : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
   const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${c.id}` : `reply ${quote(send.text)} to ${c.id}`;
 
-  const cleanAsk = untok(asked);
-  const vague = decision.pre === "Your call on " && !!cleanAsk;
+  const vague = decision.pre === "Your call on " && !!asked;
   const useChangeTarget = !review && !vague && decision.sure && decision.change && !!decision.target;
-  const headline = c.exception ? exceptionAction(c.exception) : review?.question ?? (cleanAsk || (decision.sure ? decision.text : c.label || c.id));
+  const headline = c.exception ? exceptionAction(c.exception) : review?.question ?? (asked || (decision.sure ? decision.text : c.label || c.id));
 
   return (
     <RefTime at={c.at}>
@@ -298,7 +298,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
             <>
               <p className="insp-dc-why"><strong>Target</strong> <bdi>{decision.target}</bdi></p>
               {c.exception.scope.kind === "githubPush" ? <p className="insp-dc-why"><strong>Commit</strong> <code>{c.exception.scope.head}</code></p> : null}
-              <p className="insp-dc-why"><strong>Why now</strong> <bdi>{c.exception.scope.reason}</bdi></p>
+              <p className="insp-dc-why"><strong>Why now</strong> <bdi>{plainWithUrls(c.exception.scope.reason)}</bdi></p>
             </>
           ) : why ? (
             <p className="insp-dc-why">
@@ -342,7 +342,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
               const readyMain = fate === "main" && facts.verdict.ready && !blocked;
               if (opensThread(c, o) && link) {
                 return (
-                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} className="insp-ans" opt={optNo(c, o)} detail={detail.handlers(o)}>
+                  <ThreadLink key={o} href={link} label={`${optText(o)}, ${name}`} className="insp-ans" opt={optNo(c, o)} detail={detail.handlers(o)}>
                     <span className="nc-opt-text">{optionLabel(o)}</span>
                   </ThreadLink>
                 );

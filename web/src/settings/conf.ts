@@ -1,5 +1,6 @@
 import type { FieldError } from "../api/generated/FieldError";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { plain } from "../panes/markdown";
 
 export type Json = JsonValue;
 export type JsonObj = { [key in string]: Json };
@@ -273,7 +274,8 @@ export interface Painted {
 }
 
 export function problemLine(p: Problem, ownKey?: string): string {
-  return p.field && p.field !== ownKey && !p.message.startsWith(p.field) ? p.field + ": " + p.message : p.message;
+  const message = plain(p.message);
+  return p.field && p.field !== ownKey && !p.message.startsWith(p.field) ? p.field + ": " + message : message;
 }
 
 export function paintProblems(fields: readonly FieldRef[], problems: readonly Problem[], bad: ReadonlyMap<string, unknown>): Painted {

@@ -5,7 +5,7 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { countsOf, progressOf, trackerOf, type Progress } from "./initiatives";
 import type { Stalls } from "./journey";
 import type { MarkState } from "./Mark";
-import { answeredText, FAIL_KINDS, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
+import { answeredText, FAIL_KINDS, plain, refKey, rootTail, shortRef, sortCards, tidy, type FlowIndex } from "./needs";
 import { livePr, prExec, prIdentity, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
 import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, ticketState, titleOf, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
 
@@ -165,7 +165,7 @@ export function lastNote(
   let best: LastNote | null = null;
   let at = -Infinity;
   for (const x of [...own, ...heard]) {
-    const text = x.kind === "note" ? untok(tidy(x.head ?? "")) : "";
+    const text = x.kind === "note" ? plain(tidy(x.head ?? "")) : "";
     const when = Date.parse(x.iso ?? "") || 0;
     if (!text || when <= at) continue;
     at = when;
@@ -506,8 +506,8 @@ export function noteOf(t: Ticket): string {
   const last = t.latest ?? t.last;
   if (!last) return t.joined === false ? launchNote(t) : "";
   const settled = last.dismissed || last.answered || !noteBy(t);
-  if (last.kind === "gate" && settled) return `${last.dismissed ? "Dismissed: " : "Answered: "}${untok(answeredText(last.head ?? "", t.latest?.label ?? t.label))}`;
-  return untok(tidy(last.head ?? ""));
+  if (last.kind === "gate" && settled) return `${last.dismissed ? "Dismissed: " : "Answered: "}${answeredText(last.head ?? "", t.latest?.label ?? t.label)}`;
+  return plain(tidy(last.head ?? ""));
 }
 
 export function noteBy(t: Ticket): string | null {

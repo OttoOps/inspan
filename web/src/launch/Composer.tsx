@@ -1041,7 +1041,7 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
   };
   return (
     <li className="clarify" data-line={x.issue}>
-      <span className="lq">{`${x.issue}: ${x.question ?? ""}`}</span>
+      <span className="lq">{`${x.issue}: ${plain(x.question ?? "")}`}</span>
       <PairLine pair={pair} />
       {x.options?.length ? (
         <div className="lopts">
@@ -1155,7 +1155,8 @@ function AskItem({ a, lead, now }: { a: LiveAsk; lead: boolean; now: number }) {
   const said = plain(answer);
   const when = age(a.answeredAt ?? a.at ?? "", now);
   const link = safeUrl(a.link);
-  const quoted = `"${a.question}"`;
+  const asked = plain(a.question);
+  const quoted = `"${asked}"`;
   const sent = a.dispatched && typeof a.dispatched === "object" ? a.dispatched : null;
   const sentLink = sent ? safeUrl(sent.link) : null;
   const box = useRef<HTMLDivElement>(null);
@@ -1176,8 +1177,8 @@ function AskItem({ a, lead, now }: { a: LiveAsk; lead: boolean; now: number }) {
   const long = !!answer && (all || over || (!measured && (longAnswer(said) || said.length > 120)));
   return (
     <li className="ask" data-ask={a.id} data-lead={lead || undefined} data-open={all ? "" : undefined}>
-      <span className="aq" title={a.question}>
-        {a.question}
+      <span className="aq" title={asked}>
+        {asked}
       </span>
       <div className="ah">
         <Mark state={role} word={word} />

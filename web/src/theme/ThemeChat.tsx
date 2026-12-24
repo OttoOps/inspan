@@ -4,6 +4,7 @@ import { isApiError } from "../api/errors";
 import type { ThemeRevision } from "../api/generated/ThemeRevision";
 import type { ThemeSession } from "../api/generated/ThemeSession";
 import type { ThemeSessionClient } from "../api/themes";
+import { plain, tidy } from "../panes/needs";
 import { useOptionalBoardStore } from "../store/react";
 import { BUILTIN_IDS } from "./builtins";
 import { blockedWhy, droppedBefore, fresher, MAX_REQUEST, MAX_SESSIONS, MAX_TURNS, MAX_REVISIONS, boardTrim, recap, revisionsOf, sameFile, samePalettes, statusLine, turnOpen } from "./chat";
@@ -528,7 +529,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
               </p>
               <p className="tc-agent">
                 <span className="tc-who">Agent</span>
-                {turn.reply ?? statusLine(turn.status)}
+                {turn.reply === null ? statusLine(turn.status) : plain(tidy(turn.reply))}
               </p>
               {drafts.length > 0 ? (
                 <span className="tc-drafts" role="group" aria-label={`Drafts from change ${turn.n}`}>

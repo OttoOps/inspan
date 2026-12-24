@@ -1,3 +1,5 @@
+import { plain } from "../panes/markdown";
+
 export type ApiErrorKind = "http" | "auth" | "csrf" | "network" | "parse" | "too-large";
 
 export class ApiError extends Error {
@@ -25,7 +27,7 @@ function field(data: unknown, key: string): unknown {
 export function errorMessage(status: number, data: unknown): string {
   for (const key of ["error", "message", "reason"]) {
     const v = field(data, key);
-    if (typeof v === "string" && v) return v;
+    if (typeof v === "string" && v) return plain(v);
   }
   return `HTTP ${status}`;
 }

@@ -286,15 +286,16 @@ function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
   const said = plain(answer);
   const long = all || over || longAnswer(said);
   const link = safeUrl(a.link);
-  const quoted = `"${a.question}"`;
+  const asked = plain(a.question);
+  const quoted = `"${asked}"`;
   return (
     <div role="listitem" className="fin-row fin-ask" data-key={`a:${a.id}`} data-open={all ? "" : undefined}>
       <span className="fin-mk">
         <Mark state="done" word="settled" />
       </span>
       <div className="fin-1">
-        <span className="fin-q" title={a.question}>
-          {a.question}
+        <span className="fin-q" title={asked}>
+          {asked}
         </span>
         {link ? (
           <span className="fin-th">

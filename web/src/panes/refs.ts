@@ -6,8 +6,8 @@ import { changeRef } from "../forge";
 import { ghIssue, issueUrl } from "../inspector/model";
 import { markOf, prChip, stateWord, WORDS, type PrChip } from "./issues";
 import type { MarkState } from "./Mark";
-import { tokAt, type Inline } from "./markdown";
-import { PR_TOK, refKey, safeUrl, shortRef } from "./needs";
+import type { Inline } from "./markdown";
+import { plain, PR_TOK, refKey, safeUrl, shortRef } from "./needs";
 import { livePr, loosePrs, prRepo, type LivePr } from "./prs";
 import { ticketsOf, ticketState, workerState, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
@@ -187,7 +187,7 @@ export function tokPrs(ix: RefIndex, id: string): LivePr[] {
 
 export function resolveTok(ix: RefIndex, tok: Pick<Tok, "kind" | "id" | "cut">, until: number): Ref | null {
   if (tok.cut) return null;
-  const k = refKey(tok.id);
+  const k = refKey(tok.kind === "ticket" || tok.kind === "worker" ? plain(tok.id) : tok.id);
   if (tok.kind === "ticket") return one(ix.tickets.get(k), (t) => ticketRef(ix, t));
   if (tok.kind === "worker") return one(ix.workers.get(k), (w) => workerRef(ix, w));
   if (tok.kind === "issue") {
@@ -221,25 +221,4 @@ export function resolveTok(ix: RefIndex, tok: Pick<Tok, "kind" | "id" | "cut">, 
       }),
     );
   return null;
-}
-
-export type TextPart = { t: "text"; s: string } | Tok;
-
-export function tokSplit(s: string): TextPart[] {
-  const out: TextPart[] = [];
-  let buf = "";
-  for (let i = 0; i < s.length; ) {
-    const k = s.startsWith("[[", i) ? tokAt(s.slice(i), true) : null;
-    if (!k) {
-      buf += s[i];
-      i += 1;
-      continue;
-    }
-    if (buf) out.push({ t: "text", s: buf });
-    buf = "";
-    out.push(k.n);
-    i += k.len;
-  }
-  if (buf) out.push({ t: "text", s: buf });
-  return out;
 }

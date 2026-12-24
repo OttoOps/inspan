@@ -18,12 +18,13 @@ import { useOpenRun } from "../graph/RunDialog";
 import { tallied, type PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
+import { rawLabel } from "../store/plainFields";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { isStale } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, reviewChoices, decisionNote, decisionOf, decisionSource, dismissable, optNo, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, choiceMeanings, reviewChoices, decisionNote, decisionOf, decisionSource, dismissable, optNo, optText, escalationFacts, escalationHead, evidenceRefs, glanceRequest, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
-import { splitLabel } from "./markdown";
+import { plainWithUrls, splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
 import { exceptionAction, ReviewException } from "./ExceptionDecision";
 import { BottleneckBadge } from "./BottleneckBadge";
@@ -100,13 +101,13 @@ export interface TileText {
 export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
   if (card.exception) {
     const action = exceptionAction(card.exception);
-    return { heading: "One-time exception", lead: action, rest: card.exception.scope.reason, said: action };
+    return { heading: "One-time exception", lead: action, rest: plainWithUrls(card.exception.scope.reason), said: action };
   }
   const loose = looseTileSummary(card);
   if (loose) {
     return { heading: "", lead: loose.lead, rest: loose.rest, said: `${loose.lead}. ${loose.rest}` };
   }
-  const heading = title || splitLabel(card.label)?.title || "";
+  const heading = title || splitLabel(rawLabel(card))?.title || "";
   const short = card.escalation ? escalationHead(card) : tileAsk(card, ask.ask || "");
   const lead = heading || short || ask.detail || card.id;
   const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
@@ -618,7 +619,7 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
   const known = card.exception
     ? "Review exception"
     : tileKind(card) ?? (isMergeGate(card) ? "Merge" : sensed ? ASK_VERB[sensed] : reviewing ? "Review" : card.options.length > 1 ? "Choose" : "Reply");
-  const about = card.exception ? exceptionAction(card.exception) : tileText(card, parseAsk(card, true), title).heading;
+  const about = card.exception ? exceptionAction(card.exception) : plain(tileText(card, parseAsk(card, true), title).heading);
   const target = decision.target ?? `Check target · ${card.label || card.id}`;
   const glance = useGlance();
   const tree = useBoard((s) => (glance ? null : s.board?.tree));
@@ -626,7 +627,7 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
   const icon = isFail(card) ? "blocker" : !decision.sure ? "warning" : card.kind === "report" ? "report" : "gate";
   return (
     <>
-      <span className="sr">{`Go to ${known} ${target}${about ? `, ${plain(about)}` : ""}, ${cardName(card)}${verdict && decision.sure ? `. ${verdict.word}` : ""}`}</span>
+      <span className="sr">{`Go to ${known} ${target}${about ? `, ${about}` : ""}, ${cardName(card)}${verdict && decision.sure ? `. ${verdict.word}` : ""}`}</span>
       {verdict && decision.sure ? (
         <span className="nc-jump-kind" aria-hidden="true">
           <VerdictMark verdict={verdict} />
@@ -639,7 +640,7 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
       )}
       {about ? (
         <span className="nc-jump-about" aria-hidden="true">
-          <TaskTitle text={plain(about)} />
+          <TaskTitle text={about} />
         </span>
       ) : null}
       <span className="nc-jump-target" data-with={about ? "" : undefined} data-exception={card.exception ? "" : undefined} aria-hidden="true">
@@ -654,6 +655,7 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
 function glanceQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>) {
   if (decision.request) return plain(decision.request);
   const text = tileText(card, parseAsk(card, true), "");
+  if (card.exception) return text.said;
   return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
 }
 
@@ -886,7 +888,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     options,
     why: optWhys,
     live: !waiting && !stale,
-    confirmName: (o) => `Send ${quote(o)} to ${who}?`,
+    confirmName: (o) => `Send ${quote(optText(o))} to ${who}?`,
     announce,
     home: () => root.current,
     onSend: (o) => start("answer", o),
@@ -922,7 +924,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const setDraft = (value: string, mode: BoxMode = box ?? "reply") => {
     setDraftText(value);
-    store.setDraft(key, value, `${who}, ${quote(untok(rest || lead))}`, mode);
+    store.setDraft(key, value, `${who}, ${quote(plain(rest || lead))}`, mode);
   };
 
   const useEarlier = () => {
@@ -1200,8 +1202,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const items: MenuItem[] = [
     ...over.map((o): MenuItem =>
       opensThread(card, o) && link
-        ? { key: `opt:${o}`, label: o, icon: "open", aria: `${o}, ${name}`, href: link }
-        : { key: `opt:${o}`, label: o, icon: "reply", aria: `${o}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
+        ? { key: `opt:${o}`, label: optText(o), icon: "open", aria: `${optText(o)}, ${name}`, href: link }
+        : { key: `opt:${o}`, label: optText(o), icon: "reply", aria: `${optText(o)}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
     ),
     ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: runAria(card.run, card.label), disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun(runTarget(card.run), from, runOpts(card)) }] : []),
     { key: "full", label: fullLabel, icon: "message", aria: `${fullLabel} for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
@@ -1231,7 +1233,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const lift = !!verdict && !card.run?.epic;
   const fates = verdict ? options.map((o) => fateOf(card, o)) : [];
   const forked = new Set(fates).size > 1;
-  const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : o;
+  const optionLabel = (o: string) => brief && isFail(card) && o === "drop" && /^Retry,? or drop the ticket\?$/i.test(evidence) ? "Drop ticket" : optText(o);
   const head = context !== evidence && /^Head [0-9a-f]{7,40}$/i.test(note);
   const repeats = brief && tkey && decision.target?.startsWith("issue ") && (decision.target === `issue ${tkey.repo}${tkey.num}` || decision.target.endsWith(`/${tkey.repo}${tkey.num}`));
   const parent = brief && tkey?.repo && typeof card.repo === "string"
@@ -1240,14 +1242,14 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     <span className="nc-title nc-open" title={lead} dir="auto">{lead}</span>
   ) : !request || heading ? (
     <RefTab.Provider value={-1}>
-      <span className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={brief ? undefined : openDetails}>
+      <span className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={plain(heading ? lead : card.text)} onClick={brief ? undefined : openDetails}>
         {cut ? <span className="sr">{lead.slice(0, cut)}</span> : null}
         <RefText text={cut ? lead.slice(cut, cut + 1).toUpperCase() + lead.slice(cut + 1) : lead} />
       </span>
     </RefTab.Provider>
   ) : null;
   const ageText = age(card.at, now) || card.atLocal;
-  const label = `${card.label ?? "No ticket"}, ${untok(reviewPrompt?.question || request || lead)}`;
+  const label = `${card.label ?? "No ticket"}, ${card.exception ? lead : plain(reviewPrompt?.question || request || lead)}`;
 
   return (
     <RefTime at={card.at}>
@@ -1386,8 +1388,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             <span className="nc-opts">
               {options.map((o, i) =>
                 opensThread(card, o) && link ? (
-                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} className={answerClass(i)} opt={optNo(card, o)} detail={detail.handlers(o)}>
-                    <span className="nc-opt-text">{o}</span>
+                  <ThreadLink key={o} href={link} label={`${optText(o)}, ${name}`} className={answerClass(i)} opt={optNo(card, o)} detail={detail.handlers(o)}>
+                    <span className="nc-opt-text">{optText(o)}</span>
                   </ThreadLink>
                 ) : (
                 <button
@@ -1631,7 +1633,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       {clarify && !stale && !waiting ? (
         <div className="nc-clarify" role="group" aria-label={`Check your reply to ${who}`}>
           <p className="nc-clarify-text">{clarify.prompt}</p>
-          {clarify.suggest && options.includes(clarify.suggest) ? <p className="nc-clarify-text">{`It may mean ${quote(clarify.suggest)}: press that button on the card to choose it.`}</p> : null}
+          {clarify.suggest && options.includes(clarify.suggest) ? <p className="nc-clarify-text">{`It may mean ${quote(optText(clarify.suggest))}: press that button on the card to choose it.`}</p> : null}
           <div className="nc-clarify-acts">
             <button type="button" className="nc-btn nc-answer" onClick={() => start("answer", clarify.text, clarify.check)}>
               {card.openIssue ? "Launch with my reply" : "Send as my answer"}
@@ -1719,7 +1721,7 @@ function AskedPair({ ask: a, now, who, open, onToggle, whole, onWhole }: { ask: 
           {open ? null : <span className="nc-ask-state">{a.answer ? "answered" : "waiting"}</span>}
         </span>
         <span className="nc-ask-text nc-ask-q" data-whole={open ? "" : undefined}>
-          {a.text}
+          {plain(a.text)}
         </span>
       </button>
       {!open ? null : a.answer ? (
@@ -1910,9 +1912,9 @@ function SnoozedGroup({ cards, now, announce, onBack, held = false, inline = fal
               <li key={key} className="nc-snz" tabIndex={-1} data-card={card.id} data-key={key}>
                 <span className="nc-snz-what">
                   <span className="nc-snz-key">{target}</span>
-                  {t.heading ? <span className="nc-snz-title">{untok(t.heading)}</span> : null}
+                  {t.heading ? <span className="nc-snz-title">{plain(t.heading)}</span> : null}
                 </span>
-                {ask ? <span className="nc-snz-ask">{untok(ask)}</span> : null}
+                {ask ? <span className="nc-snz-ask">{plain(ask)}</span> : null}
                 {card.readyWhen ? <span className="nc-snz-ready">Ready when: {card.readyWhen}</span> : null}
                 {until !== null && !awake ? (
                   <span className="nc-snz-at num" title={new Date(until).toLocaleString()}>

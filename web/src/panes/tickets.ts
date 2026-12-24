@@ -4,6 +4,7 @@ import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { attentionOf, type Attention } from "./attention";
+import { rawLabel } from "../store/plainFields";
 import { FAIL_KINDS, refKey, shortRef, sortCards, ticketTitle, type FlowIndex } from "./needs";
 
 export interface PrReadiness {
@@ -278,7 +279,9 @@ export interface Dispatch {
   pends: Map<string, PlacedCard[]>;
 }
 
-export const tixKey = (t: Ticket) => t.thread || `pending:${t.label}`;
+export const pendingKey = (t: Pick<Ticket, "label">) => `pending:${rawLabel(t)}`;
+
+export const tixKey = (t: Ticket) => t.thread || pendingKey(t);
 export const issueRef = (t: Ticket) => t.liveIssue || t.issue;
 export const parentRef = (t: Ticket) => t.liveParentIssue || t.parentIssue;
 const nodeByRefs = (fx: FlowIndex, ...refs: (string | null | undefined)[]) => {

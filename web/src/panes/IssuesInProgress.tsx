@@ -18,6 +18,7 @@ import { useRevealPane } from "../layout/nav";
 import { doneTickets } from "./activity";
 import { CalmPlate, useClearFilterAction } from "./Calm";
 import { isBoardVirgin, offlineStamp } from "./calm";
+import { rawLabel } from "../store/plainFields";
 import type { TicketAction } from "../store/store";
 import { safeStorage } from "../theme/prefs";
 import { activityOf } from "./activity";
@@ -66,7 +67,7 @@ import { Glyph, Mark, type MarkState } from "./Mark";
 import { minsSince } from "./initiatives";
 import { usePaneMemory } from "./memory";
 import { askedPr } from "./decisionFacts";
-import { age, safeUrl, shortRef } from "./needs";
+import { age, plain, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
 import { prNumIn, prRefIn, routeOf, type LivePr } from "./prs";
@@ -627,10 +628,10 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             <PauseBtn x={t} label={label} ctx={ctx} scope={wv.all.some(canPause) ? "ticket" : undefined} worded />
             {t.thread && canClose(t) ? <ActBtn action={{ kind: "close", thread: t.thread }} label="Close" aria={`Close ${label}`} ctx={ctx} scoped /> : null}
             {pa.retry && t.launchId ? (
-              <ActBtn action={{ kind: "retry", label, launchId: t.launchId }} label="Retry" aria={`Retry the launch of ${label}`} ctx={ctx} scoped />
+              <ActBtn action={{ kind: "retry", label: rawLabel(t), launchId: t.launchId }} label="Retry" aria={`Retry the launch of ${label}`} ctx={ctx} scoped />
             ) : null}
             {pa.drop && t.launchId ? (
-              <ActBtn action={{ kind: "drop", label, launchId: t.launchId }} label="Drop" aria={`Drop the launch of ${label}`} ctx={ctx} scoped />
+              <ActBtn action={{ kind: "drop", label: rawLabel(t), launchId: t.launchId }} label="Drop" aria={`Drop the launch of ${label}`} ctx={ctx} scoped />
             ) : null}
           </span>
         </Fact>
@@ -1061,9 +1062,9 @@ export function IssuesInProgress() {
         .ticketAction(action)
         .then((r) => {
           if (action.kind !== "retry" && action.kind !== "drop") return;
-          const failed = launchAgainFailed(action.label, r);
+          const failed = launchAgainFailed(plain(action.label), r);
           if (failed) throw new Error(failed);
-          setSaid(action.kind === "retry" ? `Launching ${action.label} again.` : `Dropped ${action.label}'s launch. Its slot is free.`);
+          setSaid(action.kind === "retry" ? `Launching ${plain(action.label)} again.` : `Dropped ${plain(action.label)}'s launch. Its slot is free.`);
         })
         .catch((e: unknown) => {
           const msg = e instanceof Error ? e.message : String(e);

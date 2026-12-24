@@ -2,7 +2,7 @@ import { createContext, useContext, type MouseEvent, type ReactNode } from "reac
 import { changeNum, changeRef, forgeLabel, forgeTag, onForge } from "../forge";
 import { prChip } from "../panes/issues";
 import { Mark } from "../panes/Mark";
-import { safeUrl } from "../panes/needs";
+import { plain, safeUrl } from "../panes/needs";
 import { livePr } from "../panes/prs";
 import type { TreePr } from "../panes/tickets";
 import { useBoardStore } from "../store/react";
@@ -271,7 +271,7 @@ function RcRow({ it, pr, k, pid, dis }: { it: RcItem; pr: string; k: string; pid
             {excerpt ? <p>{excerpt}</p> : null}
             {reply ? (
               <p className="insp-rc-reply">
-                <b>{`${reply.author || "reply"}:`}</b> {reply.body}
+                <b>{`${reply.author || "reply"}:`}</b> {plain(reply.body ?? "")}
               </p>
             ) : null}
           </div>

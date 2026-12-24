@@ -4,6 +4,7 @@ import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { taskTitle } from "./glanceBrief";
 import { minsSince } from "./initiatives";
+import { plain } from "./markdown";
 import { coversOf, newAt, newLabels, type NewBy, type NewGroup } from "./newIssues";
 import { prRefIn, prVerdict } from "./prs";
 import type { ReportKind } from "./sense";
@@ -618,7 +619,7 @@ export function relatedWorkOf(i: NewIssueView, tickets: readonly Ticket[], cards
     if (t.issue && i.label && t.issue.toLowerCase().endsWith(i.label.toLowerCase())) continue;
     const tTitle = titleOf(t);
     const titleShared = contentStems(tTitle, skip).filter((s) => want.has(s));
-    const noteHead = t.latest?.head ?? null;
+    const noteHead = t.latest?.head ? plain(t.latest.head) : null;
     const noteShared = noteHead ? contentStems(noteHead, skip).filter((s) => want.has(s)) : [];
     const shared = [...new Set([...titleShared, ...noteShared])];
     if (!shared.length) continue;

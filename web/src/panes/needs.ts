@@ -8,7 +8,9 @@ import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
-import { ACT_MAX, askAt, cutsMarkedAction, gateBody, type Inline, mdInline, requestText, trimCutQuote } from "./markdown";
+import { ACT_MAX, askAt, cutsMarkedAction, gateBody, type Inline, type Line, mdInline, mdLine, mdPlain, plain, plainWithUrls, requestText, safeUrl, trimCutQuote, unmarkAction, unslant, untok } from "./markdown";
+
+export { plain, safeUrl, untok } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, exception: 1, report: 2 };
@@ -27,20 +29,6 @@ export function isFail(card: Pick<PlacedCard, "kind">): boolean {
 
 const REF_TOK = /\[\[([a-z]+):([^[\]\n]+)\]\]/g;
 const REF_TOK_CUT = /\[\[[a-z]*(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
-
-export function untok(text: string): string {
-  return text.replace(REF_TOK, (_, _kind: string, id: string) => id.trim()).replace(REF_TOK_CUT, (_, id: string | undefined, cut: string) => (id ?? "").trim() + cut);
-}
-
-const MARK_ANY = /(?:\*\*ACTION NEEDED(?::\*\*|\*\*:)|__ACTION NEEDED:__|\bACTION NEEDED:)\s*/g;
-
-function unmark(text: string): string {
-  return text.replace(MARK_ANY, "").replace(/\*\*|__|`/g, "");
-}
-
-export function plain(text: string): string {
-  return unmark(untok(text));
-}
 
 export function prRefs(text: string): [string, number][] {
   return [...text.matchAll(/https?:\/\/[^\s/]+\/([^\s]+?)\/(?:-\/)?(?:pull|merge_requests)\/(\d+)/g)].map((m) => [
@@ -72,19 +60,59 @@ export function cardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "opti
 
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 
-const TOK_ANY = /\[\[[a-z]+:[^[\]\n]+\]\]|\[\[[a-z]*(?::[^[\]\n]*?)?\]?(?:\.\.\.|…)(?=[*_`~]*$)/g;
 const QUOTED = String.raw`"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
 
+interface Held {
+  source: string;
+  plain: string;
+}
+
+const CUT_URL_END = /(?<!\]\(<?)https?:\/\/[^\s<>]*(?:\.\.\.|…)$/;
+
+const codeSource = (s: string) => (s.includes("`") ? `\`\` ${s} \`\`` : `\`${s}\``);
+
+function linkSource(href: string, label: string): string {
+  for (const source of [`[${label}](${href})`, `[${label}](<${href}>)`]) {
+    const [n, ...more] = mdLine(source);
+    if (n?.t === "a" && !more.length && n.href === href && mdPlain(n.kids) === label) return source;
+  }
+  return label;
+}
+
+function flatten(line: Line, put: (held: Held) => string, code: boolean): string {
+  return line
+    .map((n) => {
+      if (n.t === "text") return n.s;
+      if (n.t === "tok") return n.cut ? n.id + n.cut : put({ source: n.broken ?? `[[${n.kind}:${n.id}]]`, plain: n.id });
+      if (n.t === "code") {
+        const bare = plain(n.s) === n.s;
+        return code || !bare ? put({ source: bare ? n.s : codeSource(n.s), plain: n.s }) : n.s;
+      }
+      if (n.t !== "a") return flatten(n.kids, put, code);
+      if (n.bare || !n.kids.length) return safeUrl(n.href) ?? "";
+      const label = mdPlain(n.kids);
+      return safeUrl(n.href) ? put({ source: linkSource(n.href, label), plain: label }) : label;
+    })
+    .join("");
+}
+
+export const lineSource = (line: Line) => flatten(line, (x) => x.source, true);
+
+function hold(raw: string, put: (held: Held) => string, code = false): string {
+  const at = raw.search(CUT_URL_END);
+  return flatten(mdLine(unmarkAction(at < 0 ? raw : raw.slice(0, at))), put, code) + (at < 0 ? "" : raw.slice(at));
+}
+
 export function tidy(raw: string): string {
-  const toks: string[] = [];
-  let t = unmark(raw.replace(TOK_ANY, (x) => "" + (toks.push(x) - 1) + "")).replace(/\s*Publishing:.*$/s, "");
+  const held: Held[] = [];
+  let t = hold(raw, (x) => `\uE002${held.push(x) - 1}\uE003`).replace(/\s*Publishing:.*$/s, "");
   t = t.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)[^\s,;)]*/g, "#$1");
   t = t.replace(/\b(?=[0-9a-f]*[a-f])([0-9a-f]{7})[0-9a-f]{1,33}\b/g, "$1");
   t = t.replace(/((?:\b(?:head|commit|from|at|sha)\s+|\()\d{7})\d{1,33}\b/gi, "$1");
   t = t.replace(/(#\d+),? \1\b/g, "$1").replace(/\s+/g, " ").trim();
   t = t.replace(/\.\.\.$/, "…");
   if (/^[a-z]+(?:\s|:|,|$)/.test(t)) t = cap(t);
-  return t.replace(/(\d+)/g, (_, i: string) => toks[Number(i)] ?? "");
+  return t.replace(/\uE002(\d+)\uE003/g, (_, i: string) => held[Number(i)]?.source ?? "");
 }
 
 function actionOf(text: string, find = true): { pre: string; line: string; links: string[] } {
@@ -139,7 +167,7 @@ function hereUrl(text: string): string | null {
 }
 
 function hereIn(part: string): string | null {
-  const flat = (line: Inline[]): Inline[] => line.flatMap((t) => (t.t === "b" ? flat(t.kids) : [t]));
+  const flat = (line: Inline[]): Inline[] => line.flatMap((t) => (t.t === "b" || t.t === "i" ? flat(t.kids) : [t]));
   const toks = flat(mdInline(unquoted(part).replace(/\n/g, " "))).reduce<Inline[]>((out, t) => {
     const last = out[out.length - 1];
     if (t.t === "text" && last?.t === "text") out[out.length - 1] = { t: "text", s: last.s + t.s };
@@ -208,18 +236,18 @@ function homeOf(repo: unknown, label?: string | null): string {
 }
 
 export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl"> & Partial<Pick<PlacedCard, "repo">>, keepToks = false, find = true): Ask {
-  const { pre, line, links } = actionOf(card.text, find);
-  const code: string[] = [];
-  const keep = (t: string) =>
-    t.replace(/`([^`]+)`|\[\[[a-z]+:[^[\]\n]+\]\]/g, (tok, x: string | undefined) => "" + (code.push(x === undefined ? tok : x) - 1) + "");
-  const back = (t: string) => t.replace(/(\d+)/g, (_, i: string) => code[Number(i)] ?? "");
-  const done = keepToks ? (t: string) => t : untok;
-  let s = unmark(keep(outside(outside(line, / here:\s*`(https?:\/\/[^`]+)`/, " here: $1"), /,? here:\s*(`[^`]+`)/, ": $1")))
+  const { pre, line, links } = actionOf(unslant(card.text), find);
+  const held: Held[] = [];
+  const put = (x: Held) => `\uE000${held.push(x) - 1}\uE001`;
+  const keep = (t: string) => hold(t, put, true);
+  const back = (t: string, as: keyof Held) => t.replace(/\uE000(\d+)\uE001/g, (_, i: string) => held[Number(i)]?.[as] ?? "");
+  const done = (t: string) => back(t, keepToks ? "source" : "plain");
+  let s = keep(outside(outside(line, / here:\s*`(https?:\/\/[^`]+)`/, " here: $1"), /,? here:\s*(`[^`]+`)/, ": $1"))
     .replace(/\s+/g, " ")
     .trim();
   let detail = tidy(keep(pre));
-  const hi = unquoted(s).search(/,? here: https?:\/\//);
-  const here = hi < 0 ? null : /^,? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
+  const hi = unquoted(s).search(/,? here: (?:https?:\/\/|\uE000)/);
+  const here = hi < 0 ? null : /^,? here: (?:https?:\/\/\S+?|\uE000\d+\uE001)(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
   if (here) {
     s = s.slice(0, hi);
     if (here[1]) detail = (detail ? detail + " " : "") + tidy(here[1]);
@@ -244,7 +272,7 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl"> & Pa
   const pulls = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/pull\/(\d+)/g)].map((m) => Number(m[1])));
   const mrs = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/merge_requests\/(\d+)/g)].map((m) => Number(m[1])).filter((n) => !pulls.has(n)));
   const typed = s
-    .replace(new RegExp(QUOTED, "gu"), (q) => "" + (code.push(back(q)) - 1) + "")
+    .replace(new RegExp(QUOTED, "gu"), (q) => put({ source: back(q, "source"), plain: back(q, "plain") }))
     .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (u: string, k: string, n: string) => `${k === "pull" ? "PR" : "issue"} ${awayRepo(u, home) ?? ""}#${n}`)
     .replace(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/(merge_requests|issues)\/(\d+)[^\s,;)]*/g, (u: string, k: string, n: string) => {
       const away = awayRepo(u, home);
@@ -268,14 +296,10 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl"> & Pa
   const whole = (l: AskLink | null) => (l && !cutAt(card.text, l.href) ? l : null);
   const cands = links.flatMap(linksIn);
   return {
-    ask: done(back(namePrs(tidy(typed), prs, issues, mrs).replace(/\bPR #(\d+)\b/g, owned).replace(/\bMR !(\d+) on GitLab\b/g, ownedMr))),
-    detail: done(back(detail)),
+    ask: done(namePrs(tidy(typed), prs, issues, mrs).replace(/\bPR #(\d+)\b/g, owned).replace(/\bMR !(\d+) on GitLab\b/g, ownedMr)),
+    detail: done(detail),
     link: cands.map(whole).find((l) => l) ?? (pr ? linkOf(pr) : null) ?? cands.find((l) => l) ?? null,
   };
-}
-
-export function safeUrl(u: string | null | undefined): string | null {
-  return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
 }
 
 export function agoText(iso: string, now: number): string {
@@ -331,12 +355,14 @@ export const replyable = (card: Pick<PlacedCard, "ticket" | "openIssue">) => !!(
 
 export const dismissable = (card: Pick<PlacedCard, "escalation" | "exception">) => !card.exception && (!card.escalation || card.escalation.recovered);
 
+export const optText = (option: string) => plain(option) || option;
+
 export const optNo = (card: Pick<PlacedCard, "options">, option: string) => card.options.indexOf(option) + 1;
 
 export const opensThread = (card: Pick<PlacedCard, "escalation">, option: string) => !!card.escalation && option === OPEN_THREAD;
 
 export function escalationHead(card: Pick<PlacedCard, "text">): string {
-  return untok(card.text).split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  return unmarkAction(card.text).split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 }
 
 export function escalationFacts(e: CardEscalation, now: number): string[] {
@@ -387,7 +413,7 @@ export function ticketTitle(t: TreeTicket | null): string {
   const raw = (typeof t.title === "string" ? t.title : "").trim();
   const bare = raw.replace(/^\S*#\d+:\s*/, "");
   if (bare && bare !== t.label && !/^https?:\/\/\S+$/.test(bare)) return bare;
-  return typeof t.gate === "string" && t.gate ? humanize(t.gate) : "";
+  return typeof t.gate === "string" && t.gate ? humanize(plain(t.gate)) : "";
 }
 
 export const refKey = (ref: string | null | undefined) => (ref ?? "").toLowerCase();
@@ -739,7 +765,7 @@ function changesIn(card: CardChanges, whole: (u: string) => string | null): Chan
 
 function mergeActionText(nodes: Inline[]): string {
   return nodes.map((node) => {
-    if (node.t === "b") return mergeActionText(node.kids);
+    if (node.t === "b" || node.t === "i") return mergeActionText(node.kids);
     if (node.t === "a") return ` ${node.href} `;
     if (node.t === "code") return /\bmerge\b/i.test(node.s) ? " " : node.s;
     if (node.t === "text") return node.s;
@@ -872,7 +898,7 @@ function optionPair(lines: string[], options: string[], limit: number) {
   const meanings: string[] = [];
   for (const [i, line] of lines.entries()) {
     const part = /^- "([^"]{1,16})": (\S.*)$/.exec(line);
-    if (!part?.[2] || part[1] !== options[i] || part[2].length > limit || /[\[\]*`<>]|https?:|(?:\.\.\.|…)$/.test(part[2])) return null;
+    if (!part?.[2] || part[1] !== options[i] || part[2].length > limit || /[\[\]*`<>]|https?:|(?:\.\.\.|…)$/.test(part[2]) || plain(part[2]) !== part[2]) return null;
     meanings.push(part[2]);
   }
   return meanings;
@@ -895,7 +921,7 @@ export function reviewChoices(card: PlacedCard, target?: string | null) {
   if (!raw) return null;
   const suffix = ` for [[issue:${issue}]]?`;
   const question = raw.endsWith(suffix) ? raw.slice(0, -suffix.length) + "?" : raw;
-  if (question === "?" || /[\[\]*`<>#]|https?:/.test(question)) return null;
+  if (question === "?" || /[\[\]*`<>#]|https?:/.test(question) || plain(question) !== question) return null;
   const meanings = optionPair([yes, no], options, 116);
   return meanings ? { question, issue, meanings, labels: meanings } : null;
 }
@@ -1118,7 +1144,7 @@ export function decisionOf(
   };
   if (card.exception) {
     const scope = card.exception.scope;
-    return said(scope.kind === "githubPush" ? scope.repo : scope.target, null, false);
+    return said(scope.kind === "githubPush" ? scope.repo : plainWithUrls(scope.target), null, false);
   }
   if (card.loosePr) {
     const url = safeUrl(card.prUrl);

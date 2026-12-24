@@ -6,6 +6,7 @@ import type { UnriddenQuant } from "../api/generated/UnriddenQuant";
 import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenTest } from "../api/generated/UnriddenTest";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
+import { plain } from "../panes/markdown";
 
 export interface Line {
   text: string;
@@ -70,9 +71,9 @@ export function percent(job: UnriddenJob): number {
 export function jobLine(s: UnriddenStatus, job: UnriddenJob): Line {
   const quant = quantName(s, job.model, job.quant);
   const name = quant ? `${modelName(s, job.model)} ${quant}` : modelName(s, job.model);
-  if (job.stage === "done") return { text: job.note ? `${job.note}.` : `${name} is installed.`, tone: "good" };
+  if (job.stage === "done") return { text: job.note ? `${plain(job.note)}.` : `${name} is installed.`, tone: "good" };
   if (job.stage === "cancelled") return { text: `Installing ${name} was cancelled. Nothing that already worked was changed.`, tone: "" };
-  if (job.stage === "failed") return { text: sentence(`Installing ${name} failed: ${job.error ?? "no reason given"}`), tone: "bad" };
+  if (job.stage === "failed") return { text: sentence(`Installing ${name} failed: ${plain(job.error ?? "no reason given")}`), tone: "bad" };
   const what = job.artifact ? ` ${job.artifact}` : "";
   const bytes = job.total > 0 ? `, ${size(job.done)} of ${size(job.total)} (${percent(job)}%)` : "";
   return { text: `${STAGES[job.stage]}${what} for ${name}${bytes}.`, tone: "" };
