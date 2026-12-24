@@ -637,6 +637,81 @@ test("at 900 px the full message keeps Your call beside the message", async ({ p
   expect(d.x).toBeGreaterThanOrEqual(r.x + r.width - 0.5);
 });
 
+for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+  test.describe(`at ${size.width} by ${size.height}`, () => {
+    test.use({ viewport: size });
+
+    const press = async (page: Page, x: number, y: number) => {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await settled(page.locator("dialog.fm-dlg"));
+      await page.mouse.up();
+    };
+
+    test("a held press anywhere on an answer in the full message sends that answer", async ({ page, isMobile }) => {
+      test.slow();
+      const posts = await serveFullMessages(page);
+      const spots = [
+        ["c0", "hold", "why"], ["c0", "merge", "why"], ["c1", "retry", "why"], ["c1", "drop", "why"],
+        ["c0", "merge", "left"], ["c0", "merge", "right"], ["c0", "merge", "top"], ["c0", "merge", "bottom"],
+      ] as const;
+      for (const [id, answer, spot] of spots) {
+        await test.step(`${answer} on ${id}, ${spot}`, async () => {
+          const dialog = await openFull(page, id);
+          const opt = dialog.locator(".fm-opt").filter({ has: page.locator(`[data-answer="${answer}"]`) });
+          await expect(opt).toHaveAttribute("data-fate", { merge: "main", hold: "hold", retry: "worker", drop: "drop" }[answer]);
+          if (answer === "merge") await expect(opt).toHaveAttribute("data-case", "ready");
+          await opt.scrollIntoViewIfNeeded();
+          const why = await opt.locator(".fm-why").evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el.firstChild!);
+            const r = range.getClientRects()[0]!;
+            return { x: r.x + 12, y: r.y + r.height / 2 };
+          });
+          const b = (await opt.boundingBox())!;
+          const at = {
+            why, left: { x: b.x + 1, y: b.y + b.height / 2 }, right: { x: b.x + b.width - 1, y: b.y + b.height / 2 },
+            top: { x: b.x + b.width / 2, y: b.y + 1 }, bottom: { x: b.x + b.width / 2, y: b.y + b.height - 1 },
+          }[spot];
+          if (isMobile && spot === "why" && answer === "retry") await page.touchscreen.tap(at.x, at.y);
+          else await press(page, at.x, at.y);
+          await expect(dialog).toHaveCount(0);
+          await card(page, id).getByRole("button", { name: `Undo reply “${answer}” to ${id}` }).click();
+          await expect(card(page, id).getByText(/^Sending/)).toHaveCount(0);
+        });
+      }
+      expect(posts).toEqual([]);
+    });
+
+    test("a link or button in an answer's description acts on its own", async ({ page, context }) => {
+      await context.route("https://ci.example.test/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "run" }));
+      const posts = await serveFullMessages(page);
+      for (const [id, name, url] of [["c0", "the canary run", "https://ci.example.test/runs/7"], ["c1", "its branch", "https://ci.example.test/branches/7"]] as const) {
+        const dialog = await openFull(page, id);
+        const link = dialog.locator(".fm-why").getByRole("link", { name });
+        await link.scrollIntoViewIfNeeded();
+        const b = (await link.boundingBox())!;
+        const popup = page.waitForEvent("popup");
+        await press(page, b.x + 6, b.y + 6);
+        await expect(await popup).toHaveURL(url);
+        await (await popup).close();
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+      const dialog = await openFull(page, "c0");
+      const chip = dialog.locator(".fm-why").getByRole("button", { name: "Show widgets#14 in Issues in progress" });
+      await chip.scrollIntoViewIfNeeded();
+      const b = (await chip.boundingBox())!;
+      await press(page, b.x + b.width / 2, b.y + b.height / 2);
+      await expect(dialog).toHaveCount(0);
+      await expect(pane(page, "issues").locator('.ix-row[data-thread="thread-4"] .ix-t')).toBeFocused();
+      await expect(page.getByText(/^Sending/)).toHaveCount(0);
+      expect(posts).toEqual([]);
+    });
+  });
+}
+
 test("opens the full message from the card's own button on a short card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await serveCards(page, gateCards(1));

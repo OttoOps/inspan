@@ -3748,11 +3748,12 @@ how long it has waited. The title under it is the ticket's name.
   message to show. On a narrower window the two scroll as one column, with the
   message first and **Your call** after it. On a window 480 px tall or less
   they scroll together at any width. It shows the checks behind a merge, the
-  question, then one button per answer with what that answer does. A button
-  there sends the same reply as the card's, through the card's undo window.
-  Under the answers it says how much of the initiative is left. **Reply** and
-  **Ask first** close the dialog and open the card's own box, so what you type
-  stays on the card.
+  question, then one button per answer with what that answer does. Pressing
+  anywhere on an answer, its description included, sends the same reply as the
+  card's button, through the card's undo window. A link or button inside the
+  description does its own job instead. Under the answers it says how much of
+  the initiative is left. **Reply** and **Ask first** close the dialog and
+  open the card's own box, so what you type stays on the card.
   The question is the body's `**Decide:**` line when it has one.
   Otherwise it is the body's ask, wherever it sits: the text after
   `ACTION NEEDED:` (bold or plain), else a `Your call:` sentence, read as a
