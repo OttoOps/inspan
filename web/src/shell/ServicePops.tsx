@@ -376,7 +376,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     say(fresh);
   }, [fresh]);
 
-  const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : line;
+  const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : [line, progress?.nextStep].filter(Boolean).join(" ");
   useEffect(() => {
     if (!news || told.current === news) return;
     told.current = news;
@@ -502,7 +502,14 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
           <p className="upd-err" data-focus="" tabIndex={-1}>
             {line}
           </p>
-          {fallback("Run this in a terminal instead:")}
+          {progress.nextStep ? (
+            <>
+              <p className="upd-next">{progress.nextStep}</p>
+              {notes ? <div className="pop-row">{notes}</div> : null}
+            </>
+          ) : (
+            fallback("Run this in a terminal instead:")
+          )}
           {found ? (
             <button type="button" className="pbtn quiet" onClick={() => setPhase({ kind: "confirm" })}>
               Try again from the board

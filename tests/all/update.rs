@@ -417,6 +417,7 @@ fn board_progress(id: &str) -> inspan::board_update::UpdateProgress {
         automatic: false,
         notes: None,
         window_start: None,
+        next_step: None,
     }
 }
 
@@ -455,6 +456,7 @@ async fn a_board_update_that_finds_another_update_records_it() {
     assert!(!out.status.success(), "{}", text(&out));
     assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
     assert!(p.error.as_deref().unwrap_or_default().contains("another inspan update is running"), "{p:?}");
+    assert_eq!(p.next_step.as_deref(), Some("Update again when that one finishes."));
     assert!(after == before);
 }
 
@@ -1318,6 +1320,54 @@ case "$1" in"#
         }
     }
 
+    fn refused_on_the_board(svc: &Service, extra: &[&str]) -> inspan::board_update::UpdateProgress {
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        board_started(&svc.env, "b1");
+        let port = svc.port.to_string();
+        let args = [&["update", "--port", &port, "--progress", "b1"][..], extra].concat();
+        let out = tokio::task::block_in_place(|| svc.env.inspan(&args));
+        assert!(!out.status.success(), "{}", text(&out));
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before, "nothing was installed");
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, UpdateStage::Failed, "{p:?}");
+        let step = p.next_step.as_deref().unwrap_or_default();
+        assert!(text(&out).contains(step), "the terminal prints the step too: {}", text(&out));
+        p
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_that_local_holds_back_records_the_step_that_clears_it() {
+        let svc = installed(&stages_local(LOCAL_STOPPED), None).await;
+        write_gh(&svc.env, "exit 0");
+        let root = earlier_update(&svc.env, Some(("testing", LOCAL_CHECK)));
+        offer_handoff(&root);
+        let checking = refused_on_the_board(&svc, &[]);
+        assert_eq!(checking.error.as_deref(), Some("Local is checking its new worker"));
+        assert_eq!(checking.next_step.as_deref(), Some("Update again when the check finishes."));
+
+        std::fs::remove_file(root.join(LOCAL_CHECK)).unwrap();
+        let install = std::fs::File::create(root.join(".install.json.inspan-lock")).unwrap();
+        install.lock().unwrap();
+        let installing = refused_on_the_board(&svc, &[]);
+        assert_eq!(installing.error.as_deref(), Some("a Local install is running"));
+        assert!(installing.next_step.unwrap().starts_with("Wait for the install to finish or cancel it"));
+        assert!(!root.join(HANDOFF).exists(), "the new release was not asked to prepare Local");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_without_a_provenance_check_names_a_step_only_when_the_terminal_needs_one() {
+        let svc = installed(STUB, None).await;
+        fake_gh(&svc.env, r#"unknown command "attestation" for "gh""#);
+        assert_eq!(refused_on_the_board(&svc, &["--strict-provenance"]).next_step, None);
+        earlier_update(&svc.env, None);
+        let old = refused_on_the_board(&svc, &["--strict-provenance"]);
+        assert_eq!(old.next_step.as_deref(), Some("Upgrade gh, then update again."));
+        inspan::fake::write_executable(&svc.env.path().join("gh"), "#!/bin/sh\nexit 1\n");
+        assert_eq!(refused_on_the_board(&svc, &["--strict-provenance"]).next_step, None, "a terminal may have a token");
+        let login = refused_on_the_board(&svc, &[]);
+        assert_eq!(login.next_step.as_deref(), Some("Install gh and run gh auth login, then update again."));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn an_update_that_stages_nothing_leaves_the_waiting_check_as_it_was() {
         let (svc, _releases, root) = with_a_waiting_check(STUB, false).await;
@@ -1375,7 +1425,7 @@ case "$1" in"#
         let (out, svc) = tokio::task::spawn_blocking(move || (update_here(&svc), svc)).await.unwrap();
         let t = text(&out);
         assert!(!out.status.success(), "{t}");
-        assert!(t.contains("install gh and run gh auth login, then update again"), "{t}");
+        assert!(t.contains("Install gh and run gh auth login, then update again"), "{t}");
         assert!(!t.contains("in a terminal") && !t.contains("GH_TOKEN"), "{t}");
         assert!(std::fs::read(&svc.env.bin).unwrap() == before);
     }

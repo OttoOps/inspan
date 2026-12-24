@@ -181,6 +181,7 @@ a.hbtn { text-decoration: none; }
 .upd-steps li[data-state="now"]::before { border-color: var(--go); background: var(--go); }
 .upd-now:focus, .upd-err:focus { outline: none; }
 .upd-err { padding: 6px 8px; border: 1px solid var(--red-bd); border-radius: var(--r-md); background: var(--red-bg); color: var(--fail); overflow-wrap: anywhere; }
+.upd-next { overflow-wrap: anywhere; }
 .upd-note { color: var(--fg-2); }
 .auto-offer {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-sm) var(--sp-lg); min-width: 0;

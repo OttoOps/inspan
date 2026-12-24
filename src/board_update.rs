@@ -76,6 +76,28 @@ pub struct UpdateProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub window_start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub next_step: Option<String>,
+}
+
+/// Why an update installed nothing, when `inspan update` in a terminal would stop for the same reason.
+#[derive(Debug)]
+pub(crate) struct Refusal {
+    why: String,
+    next_step: String,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}. {}", self.why, self.next_step)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+pub(crate) fn refusal(why: impl Into<String>, next_step: impl Into<String>) -> anyhow::Error {
+    Refusal { why: why.into(), next_step: next_step.into() }.into()
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -106,7 +128,15 @@ impl UpdateProgress {
             automatic: false,
             notes: None,
             window_start: None,
+            next_step: None,
         }
+    }
+
+    fn fail(&mut self, e: &anyhow::Error) {
+        self.stage = UpdateStage::Failed;
+        let refusal = e.downcast_ref::<Refusal>();
+        self.error = Some(refusal.map_or_else(|| format!("{e:#}"), |r| r.why.clone()));
+        self.next_step = refusal.map(|r| r.next_step.clone());
     }
 
     fn cancellable(&self) -> bool {
@@ -262,8 +292,7 @@ impl Reporter {
 
     pub fn fail_unclaimed(&self, e: &anyhow::Error) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        last.stage = UpdateStage::Failed;
-        last.error = Some(format!("{e:#}"));
+        last.fail(e);
         last.at = jiff::Timestamp::now().to_string();
         let own = |p: Option<&UpdateProgress>| p.is_some_and(|p| p.id == self.id && p.stage == UpdateStage::Started);
         if let Err(e) = write_progress_if(&self.state_dir, &last, own) {
@@ -316,10 +345,7 @@ impl Reporter {
             Ok(()) if last.stage == UpdateStage::Cancelled => return,
             Ok(()) => last.stage = UpdateStage::Done,
             Err(e) if last.stage == UpdateStage::Done => last.error = Some(format!("{e:#}")),
-            Err(e) => {
-                last.stage = UpdateStage::Failed;
-                last.error = Some(format!("{e:#}"));
-            }
+            Err(e) => last.fail(e),
         }
         last.at = jiff::Timestamp::now().to_string();
         self.write(&last);
@@ -483,7 +509,8 @@ fn log_end(before: Option<&UpdateProgress>, now: Option<&UpdateProgress>) {
         return;
     }
     let (from, to) = (p.from.as_str(), p.to.as_deref().unwrap_or("the latest release"));
-    let why = p.error.as_deref().or(p.note.as_deref()).map(public_text).unwrap_or_default();
+    let told = [p.error.as_deref().or(p.note.as_deref()), p.next_step.as_deref()];
+    let why = public_text(&told.into_iter().flatten().collect::<Vec<_>>().join(". "));
     match p.stage {
         UpdateStage::Failed => tracing::warn!(from, to, "the automatic update failed: {why}"),
         UpdateStage::Cancelled => tracing::info!(from, to, "the automatic update was cancelled: {why}"),
@@ -539,6 +566,7 @@ impl Wf {
         let clean = |t: String| public_text(&self.t3.redact(t));
         p.error = p.error.map(clean);
         p.note = p.note.map(clean);
+        p.next_step = p.next_step.map(clean);
         let to = p.to.as_deref().and_then(Version::parse);
         p.notes = to.zip(crate::release::releases_url().ok()).map(|(v, from)| crate::release::notes_url(&from, &v));
         p

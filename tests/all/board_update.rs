@@ -132,6 +132,7 @@ pub(crate) fn progress_at(stage: UpdateStage, at: jiff::Timestamp, error: Option
         automatic: false,
         notes: None,
         window_start: None,
+        next_step: None,
     }
 }
 
@@ -451,8 +452,12 @@ async fn the_board_shows_an_update_error_without_credentials_or_the_home_folder(
          redirected to 'https://cdn.acme.example/z?name=o'brien&sig=after2'; \
          gh said ghp_abc123; see {home}/.local/state/inspan/log"
     );
-    write_progress(&dir, &progress_at(UpdateStage::Failed, jiff::Timestamp::now(), Some(&raw))).unwrap();
-    let error = shown(&s).await["error"].as_str().unwrap().to_string();
+    let mut failed = progress_at(UpdateStage::Failed, jiff::Timestamp::now(), Some(&raw));
+    failed.next_step = Some(raw.clone());
+    write_progress(&dir, &failed).unwrap();
+    let progress = shown(&s).await;
+    let error = progress["error"].as_str().unwrap().to_string();
+    assert_eq!(progress["nextStep"], error, "the step is cleaned the same way");
     assert!(error.contains("https://releases.acme.example/x"), "{error}");
     assert!(error.contains("https://releases.acme.example/x failed"), "{error}");
     assert!(error.contains("for url (https://cdn.acme.example/y)"), "{error}");

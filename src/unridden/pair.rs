@@ -1,4 +1,5 @@
 use super::*;
+use crate::board_update::refusal;
 use crate::unridden_run::WorkerState;
 use anyhow::{bail, ensure};
 
@@ -112,8 +113,10 @@ impl Pair {
     }
 
     fn not_running(&self) -> Result<()> {
-        ensure!(self.phase != Phase::Testing, "Local is checking its new worker. Update again when the check finishes");
-        Ok(())
+        match self.phase {
+            Phase::Testing => Err(refusal("Local is checking its new worker", "Update again when the check finishes.")),
+            _ => Ok(()),
+        }
     }
 
     fn next(&self) -> Record {
@@ -161,6 +164,13 @@ fn remove_if_there(path: &Path) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+fn installing() -> anyhow::Error {
+    refusal(
+        "a Local install is running",
+        "Wait for the install to finish or cancel it in Settings under Decisions & provider. Then update again.",
+    )
 }
 
 fn settings(cfg: &UnriddenRunConfig) -> Result<String> {
@@ -295,7 +305,7 @@ impl Manager {
         if !self.record_path().try_exists()? {
             return Ok(());
         }
-        let _folder = self.try_lock().await?.context("a Local install is running. Retry when it finishes")?;
+        let _folder = self.try_lock().await?.ok_or_else(installing)?;
         let job = Job::quiet();
         job.update(|view| view.id = crate::board::random_id());
         self.stage_pair(&job, active, previous, previous_hash, false).await
@@ -700,7 +710,7 @@ async fn set_check_aside(dir: &Path) -> Result<()> {
         return Ok(());
     }
     let manager = Manager::new(dir.to_path_buf());
-    let _folder = manager.try_lock().await?.context("a Local install is running. Retry when it finishes")?;
+    let _folder = manager.try_lock().await?.ok_or_else(installing)?;
     let Some(pair) = Pair::mine(dir)? else { return Ok(()) };
     pair.not_running()?;
     if pair.phase == Phase::Deferred && !pair.host_stays {
@@ -718,7 +728,7 @@ pub(crate) async fn hand_over(state: &Path, handoff: Option<&str>) -> Result<()>
         return Ok(());
     }
     let manager = Manager::new(dir);
-    let _folder = manager.try_lock().await?.context("Local is busy. Retry when it finishes")?;
+    let _folder = manager.try_lock().await?.ok_or_else(installing)?;
     let Some(check) = Pair::check(&manager.root, HERE)? else { return Ok(()) };
     check.not_running()?;
     let now = manager.load_record()?;
@@ -760,6 +770,7 @@ pub(crate) async fn retire_replaced_check(state: &Path) -> Result<()> {
 pub(crate) async fn stage(state: &Path, old: &Path, new: &Path, version: &str) -> Result<String> {
     let dir = state.join(FOLDER);
     set_check_aside(&dir).await?;
+    drop(Manager::new(dir.clone()).try_lock().await?.ok_or_else(installing)?);
     let previous_hash = hash(old).await?;
     let run = tokio::process::Command::new(new)
         .args(["component-worker", "prepare", "--state-dir"])

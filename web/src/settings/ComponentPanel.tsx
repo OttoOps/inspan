@@ -218,7 +218,7 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
                     <button type="button" className="pbtn" disabled={busy} onClick={() => setReview(item.latest)}>Review update</button>}
                 </div>
                 {selected && <div className="component-review">
-                  <p role="status">Inspan {selected.to} · {selected.stage}. {selected.error || selected.note}</p>
+                  <p role="status">Inspan {selected.to} · {selected.stage}. {[selected.error || selected.note, selected.nextStep].filter(Boolean).join(". ")}</p>
                   {updating && selected.windowStart && <p>One-hour restart window from {new Date(selected.windowStart).toLocaleString()} in your time zone.</p>}
                   {updating && selected.stage !== "restarting" && <div className="component-actions">
                     <button type="button" className="pbtn" disabled={busy} onClick={() => void cancel(selected)}>Cancel update</button>

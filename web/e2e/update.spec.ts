@@ -262,6 +262,21 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+test("a refusal the terminal shares shows the step that clears it, with no command to copy", async ({ page }) => {
+  const svc = await open(page);
+  const pop = await confirm(page);
+  await pop.getByRole("button", { name: "Update and restart" }).click();
+  const nextStep = "Restart the service so it runs 0.35.0 (systemctl --user restart inspan.service), then update again.";
+  svc.progress("failed", { error: "an inspan 0.34.0 answers on 127.0.0.1:47731", nextStep });
+  await expect(pop.locator(".upd-err")).toHaveText("The update failed: an inspan 0.34.0 answers on 127.0.0.1:47731. Inspan 0.35.0 keeps running.");
+  await expect(pop.getByText(nextStep)).toBeVisible();
+  await expect(pop.locator("code")).toHaveCount(0);
+  await expect(pop.getByRole("button", { name: /Copy command/ })).toHaveCount(0);
+  expect(await pop.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await pop.getByRole("button", { name: "Try again from the board" }).click();
+  await expect(pop.getByRole("button", { name: "Update and restart" })).toBeFocused();
+});
+
 test("the update button never shows once the board needs a sign-in", async ({ page }) => {
   const svc = await open(page, new FakeService(), REMOTE);
   svc.reply = { status: 401, json: { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } } };

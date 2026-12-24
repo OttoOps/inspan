@@ -6,7 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
 use crate::auto_update::{self, MayRestart};
-use crate::board_update::{Reporter, UpdateJob, UpdateStage};
+use crate::board_update::{Reporter, UpdateJob, UpdateStage, refusal};
 use crate::config_edit::Document;
 use crate::github_app::Secret;
 use crate::release::{self, Checked, REPO, Version};
@@ -16,6 +16,7 @@ use crate::{drift, platform, skills, steps};
 const HEALTH_WAIT: Duration = Duration::from_secs(45);
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(300);
 const LOCK_PATIENCE: Duration = Duration::from_secs(3);
+const FROM_SOURCE: &str = "Pull the checkout and run deploy/install.sh --from-source.";
 const SKILLS_WAIT: Duration = Duration::from_secs(60);
 const READY_PATIENCE: Duration = Duration::from_secs(60);
 const GH_WAIT: Duration = Duration::from_secs(30);
@@ -220,23 +221,26 @@ impl NoCheck {
         }
     }
 
-    fn refused(self, board: bool) -> String {
-        match self {
-            _ if !board => {
-                let (missing, fix) = self.missing();
-                format!("{missing}, so this release's build provenance cannot be checked; {fix}, then update again")
+    fn refused(self, board: bool, local: bool) -> anyhow::Error {
+        let next_step = match self {
+            NoCheck::Login if board => {
+                return anyhow!(
+                    "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
+                     and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
+                    platform::BIN
+                );
             }
-            NoCheck::Login => format!(
-                "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
-                 and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
-                platform::BIN
-            ),
-            NoCheck::Command => format!(
-                "gh has no attestation command (it came in gh 2.49.0), so the provenance check cannot run; \
-                 upgrade gh, or run `{} update` in a terminal",
-                platform::BIN
-            ),
-        }
+            NoCheck::Command if board && !local => {
+                return anyhow!(
+                    "gh has no attestation command (it came in gh 2.49.0), so the provenance check cannot run; \
+                     upgrade gh, or run `{} update` in a terminal",
+                    platform::BIN
+                );
+            }
+            NoCheck::Login => "Install gh and run gh auth login, then update again.",
+            NoCheck::Command => "Upgrade gh, then update again.",
+        };
+        refusal(format!("{}, so this release's build provenance cannot be checked", self.missing().0), next_step)
     }
 
     fn missing(self) -> (&'static str, &'static str) {
@@ -877,10 +881,9 @@ fn update_lock_path(state_dir: &Path) -> PathBuf {
 
 fn lock_updates(state_dir: &Path) -> Result<UpdateLock> {
     try_lock_updates(state_dir)?.ok_or_else(|| {
-        anyhow!(
-            "another {} update is running (it holds {}); try again when it finishes",
-            platform::BIN,
-            update_lock_path(state_dir).display()
+        refusal(
+            format!("another {} update is running (it holds {})", platform::BIN, update_lock_path(state_dir).display()),
+            "Update again when that one finishes.",
         )
     })
 }
@@ -2212,12 +2215,9 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     }
 
     if cargo_build(&exe) {
-        bail!(
-            "this inspan runs from a cargo build ({}); pull the checkout and run deploy/install.sh --from-source instead",
-            exe.display()
-        );
+        return Err(refusal(format!("this inspan runs from a cargo build ({})", exe.display()), FROM_SOURCE));
     }
-    let target = TARGET.ok_or_else(|| anyhow!("no release build for this platform; build from source"))?;
+    let target = TARGET.ok_or_else(|| refusal("there is no release build for this platform", FROM_SOURCE))?;
     let on_disk = reported_version(&exe).await?;
     if !reports_version(&on_disk, &current) {
         bail!(
@@ -2252,7 +2252,7 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
             return leave_unverified(o, p, &want, &missing.unattended());
         }
         if require_release {
-            bail!(missing.refused(o.strict_provenance));
+            return Err(missing.refused(o.strict_provenance, local));
         }
         println!("{}", missing.skipped());
     }
@@ -2271,12 +2271,10 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     let found = manager().await;
     let served = served_version(o.port).await;
     if let Some(v) = served.as_deref().filter(|v| *v != current.to_string()) {
-        bail!(
-            "an inspan {v} answers on 127.0.0.1:{}, but {} is inspan {current}; restart the service so it runs {current} ({}), then update",
-            o.port,
-            exe.display(),
-            restart_hint(found)
-        );
+        return Err(refusal(
+            format!("an inspan {v} answers on 127.0.0.1:{}, but {} is inspan {current}", o.port, exe.display()),
+            format!("Restart the service so it runs {current} ({}), then update again.", restart_hint(found)),
+        ));
     }
     let running = match found {
         Some(m) => active(m).await,
@@ -2292,9 +2290,9 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     if let Some(m) = found {
         let runs = if running {
             service_exe(m).await.ok_or_else(|| {
-                anyhow!(
-                    "could not tell which binary the running service runs; restart it ({}), then update",
-                    m.restart_hint(uid())
+                refusal(
+                    "could not tell which binary the running service runs",
+                    format!("Restart the service ({}), then update again.", m.restart_hint(uid())),
                 )
             })?
         } else {
