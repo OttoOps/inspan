@@ -1022,7 +1022,8 @@ included, however many issues, initiatives or runs the board holds:
   single known target, the line shows the same PR status as Needs you.
   On the tile, **In CI** means checks are running, **CI fail** means checks
   failed and **Ready** means the live board reports the change ready to
-  merge. **View the decision** opens the request without answering it.
+  merge. The amber diamond counts a decision even while checks run.
+  **View the decision** opens the request without answering it.
   Until you press one, the line
   shows the issue that unblocks the most. Select an underlined title there
   to inspect that ticket or issue.
