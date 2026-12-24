@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type F
 import type { FlowView } from "../api/generated/FlowView";
 import { useFilterController } from "../filter/FilterProvider";
 import { useGlide } from "../layout/glide";
+import { Icon } from "../layout/icons";
 import { AskLink, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
@@ -32,8 +33,7 @@ function SlotRack({ rows, chosen, select, slots: { limit, free, used } }: { rows
     const item = bar.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
     const list = item?.parentElement;
     if (!item || !list || list.scrollHeight <= list.clientHeight || list.matches(":hover, :focus-within")) return;
-    const above = item.offsetTop - list.scrollTop;
-    if (above < 0 || above + item.offsetHeight > list.clientHeight) list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2;
+    list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2;
   }, [chosen?.key, rows.length]);
   useLayoutEffect(() => {
     if (!focused.current || focused.current.isConnected) return;
@@ -70,12 +70,10 @@ function SlotRack({ rows, chosen, select, slots: { limit, free, used } }: { rows
               aria-label={`Show ${r.id}, ${labelDesc}, ${r.title}`}
               onClick={() => select(r.key)}
             >
-              <span className="qm-cell-top">
-                <Mark state={r.markState} word={r.shortState} mins={r.state === "run" ? r.mins : null} />
-                {r.state !== "idle" && r.age ? <span className="qm-age num" aria-hidden="true">{r.age}</span> : null}
-              </span>
+              <Mark state={r.markState} word={r.shortState} mins={r.state === "run" ? r.mins : null} />
               <span className="qm-label"><span>{split < 0 ? r.label : r.label.slice(0, split)}</span>{split < 0 ? "" : r.label.slice(split)}</span>
-              <span className="qm-cell-t" aria-hidden="true">{r.title}</span>
+              {r.state !== "idle" && r.age ? <span className="qm-age num" aria-hidden="true">{r.age}</span> : null}
+              {r.title !== r.label ? <span className="qm-cell-t" aria-hidden="true">{r.title}</span> : null}
             </button>
           );
         })}
@@ -119,12 +117,21 @@ export interface QueueRead {
   slots: SlotUse;
 }
 
-export function QueueMap({ read, loading, full, actions }: { read: QueueRead | null; loading: boolean; full: boolean; actions: ReactNode }) {
+interface QueueMapProps {
+  read: QueueRead | null;
+  loading: boolean;
+  full: boolean;
+  openLaunch: ((from: HTMLButtonElement) => void) | null;
+  actions: ReactNode;
+}
+
+export function QueueMap({ read, loading, full, openLaunch, actions }: QueueMapProps) {
   const view = useSteady(useDispatch(useNow(AGE_TICK_MS)), PRESS_ONLY);
   const ready = !!view && !!read && view.fx.view === read.v;
   const rows = useMemo(() => ready ? occupants(view, read.v) : [], [ready, view, read]);
   const counts = slotCounts(rows);
   const over = read && read.slots.used > read.slots.limit;
+  const mode = read?.slots.mode && LAUNCH_WORD[read.slots.mode];
   return (
     <div className="qm" data-over={over ? "" : undefined} data-full={full ? "" : undefined}>
       <div className="qm-head" title={read?.slots.label}>
@@ -142,7 +149,21 @@ export function QueueMap({ read, loading, full, actions }: { read: QueueRead | n
           ) : null}
         </div>
         <div className="qm-acts">
-          {read ? <span className="qm-launch">{LAUNCH_WORD[read.slots.mode ?? "ask"]}</span> : null}
+          {mode && openLaunch ? (
+            <button
+              type="button"
+              className="ni-btn qm-launch"
+              data-quiet=""
+              data-setting="flow.launch"
+              aria-label={`${mode}, open Launch mode settings`}
+              aria-haspopup="dialog"
+              title="Open Launch mode settings"
+              onClick={e => openLaunch(e.currentTarget)}
+            >
+              <Icon name="settings" small />
+              {mode}
+            </button>
+          ) : mode ? <span className="qm-launch">{mode}</span> : null}
           {actions}
         </div>
       </div>

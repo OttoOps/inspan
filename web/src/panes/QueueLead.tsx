@@ -73,6 +73,7 @@ export function QueueLead() {
   const plan = usePlan();
   const settings = useOptionalSettings();
   const canSet = !!settings && settings.access !== "models";
+  const online = useBoard(s => s.connection === "live");
   const goCard = useContext(CardGo);
   const { inspect } = useInspector();
   const targetOf = useNodeTarget();
@@ -272,6 +273,10 @@ export function QueueLead() {
       {manual ? "Plan a manual launch" : "Plan work"}
     </button>
   ) : null;
+  const openLaunch = online && settings?.access === "full" ? (from: HTMLButtonElement) => {
+    settings.show(null, from, "flow");
+    focusSetting("flow.launch");
+  } : null;
   const enableFlow =
     lead.kind === "off" && canSet && settings?.show ? (
       <button
@@ -309,14 +314,12 @@ export function QueueLead() {
       onFocus={onFocus}
       onBlur={onBlur}
     >
-      {hasMap || unread ? <QueueMap read={map} loading={loading} full={full} actions={planning} /> : null}
+      {hasMap || unread ? <QueueMap read={map} loading={loading} full={full} openLaunch={openLaunch} actions={planning} /> : null}
       <div className="ql-answer" data-echo={!echo ? undefined : v && v.queue.length <= SHORT_QUEUE ? "short" : ""}>
         <div className={echo ? "ql-main sr" : "ql-main"} data-state={leadTone}>
           <h2 className={`ql-h${next ? "" : " sr"}`} id="ql-h">
             {next ? <Mark state={leadMark} word={leadWord} /> : <span className="ql-k">Up next</span>}
-            <span className="sr">
-              <Mark state={mark} word={word} pill />
-            </span>
+            {!next || word !== leadWord ? <span className="sr"><Mark state={mark} word={word} pill /></span> : null}
           </h2>
           {next ? (
             <p key={issueId(next)} className="ql-item" data-key={issueId(next)}>

@@ -107,6 +107,15 @@ describe("Queue map", () => {
   const using = (used: number, cap: number, free: number, running = [slot(1)]) =>
     ({ ...flow, active: used, maxTickets: cap, free, running, capacity: capacity({ flow: { used, cap, free: cap - used }, free }) });
 
+  it("reports the mode as text without settings access and never guesses a missing mode", async () => {
+    const { store, api } = await mountPane(<QueueLead />, state, { flow: { ...flow, launch: "auto" } });
+    expect(screen.getByText("Auto launch")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Launch mode/ })).toBeNull();
+    vi.mocked(api.flow).mockResolvedValue({ ...flow, launch: null });
+    await act(() => store.refreshFlow({ force: true }));
+    expect(screen.queryByText(/^(Ask first|Auto launch|Launch off)$/)).toBeNull();
+  });
+
   it("traces a slot to the right decision, skips paused tickets and keeps the real next issue", async () => {
     const { user, inspected } = await mountPane(<><QueueLead /><FlowQueue /></>, state, { flow });
     const slots = screen.getByRole("group", { name: "Tickets occupying flow slots" });
