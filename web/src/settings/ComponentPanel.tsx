@@ -36,8 +36,8 @@ function ComponentRow({ item, routes, children }: { item: Component; routes: str
       {item.id === "drawbar" && item.installed && <p className="meta">
         {routes.length > 0 ? `Routed through Drawbar on the service PATH · ${routes.join(", ")}` : "No Drawbar routes on the service PATH."}
       </p>}
-      {item.reason && <p>{item.reason}</p>}
-      {item.error && <p className="component-error">{item.error}</p>}
+      {item.reason && <p>{plain(item.reason)}</p>}
+      {item.error && <p className="component-error">{plain(item.error)}</p>}
       {children}
       {item.checkedAt && <p className="meta">Last checked <time dateTime={item.checkedAt}>{new Date(item.checkedAt).toLocaleString()}</time></p>}
     </li>
@@ -93,12 +93,12 @@ function DrawbarActions({ item, view, reload, disabled }: {
 
   return (
     <>
-      {view.drawbar.result && <p>{view.drawbar.result}</p>}
+      {view.drawbar.result && <p>{plain(view.drawbar.result)}</p>}
       {(working || view.drawbar.busy) && <p role="status">{working || "Drawbar is busy. Check again when it finishes."}</p>}
       {error && <p role="alert" className="component-error">{plain(error)}</p>}
       {latestPlan && <div className="component-review">
         <strong>{install ? "Install" : "Update to"} Drawbar {latestPlan.version}</strong>
-        <ul>{latestPlan.changes.map((change) => <li key={change}>{change}</li>)}</ul>
+        <ul>{latestPlan.changes.map((change) => <li key={change}>{plain(change)}</li>)}</ul>
         <p>Approve these changes on <bdi>{view.machine}</bdi>. This review expires in ten minutes.</p>
         <div className="component-actions">
           <button type="button" className="pbtn" disabled={busy} onClick={() => void manage({ operation: "cancel", id: latestPlan.id })}>Cancel</button>

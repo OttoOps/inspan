@@ -12,9 +12,12 @@ import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, card } from "../test/fixtures";
 import { updatePreview } from "./activity";
 import { taskTitle } from "./glanceBrief";
-import { mdBlocks, mdLine, mdPlain, type Inline } from "./markdown";
+import { mdBlocks, mdLine, mdPlain, plainWithUrls, type Inline } from "./markdown";
 import { Markdown } from "./Markdown";
 import { optText, parseAsk, plain, safeUrl, tidy } from "./needs";
+import { statusReason } from "../voice/dictation";
+import { testLine as keyTest, keyLine } from "../settings/typesafeKey";
+import { testLine, workerLine } from "../settings/unridden";
 import { RefText } from "./RefChip";
 
 const flat = (line: Inline[]): Inline[] => line.flatMap((n) => ("kids" in n ? [n, ...flat(n.kids)] : [n]));
@@ -61,6 +64,26 @@ describe.each(CORPUS)("Markdown corpus: $name", ({ source, plain: expected, link
   it.skipIf(/https?:/.test(expected))("stays clean when the board tidies it first", () => {
     expect(squash(plain(tidy(source)))).toBe(squash(expected));
     expect(squash(plain(tidy(`**ACTION NEEDED:** ${source}`)))).toBe(squash(expected));
+  });
+});
+
+describe.each(CORPUS)("Markdown corpus for an approval and settings: $name", ({ source, plain: expected }) => {
+  it("keeps every URL in view, wherever the text is cut", () => {
+    for (let n = 1; n <= source.length; n += 1) {
+      for (const text of [source.slice(0, n), `${source.slice(0, n)}...`]) {
+        const said = plainWithUrls(text);
+        for (const [, dest = ""] of text.matchAll(/\]\(<?((?:https?|javascript|data|file|vbscript):[^\s)<>*]+)/gi)) expect(said, text).toContain(dest);
+      }
+    }
+  });
+
+  it("reads as plain text in settings and dictation", () => {
+    const line = (l: { text: string }) => l.text;
+    expect(line(workerLine({ state: "unavailable", reason: source } as never, null))).toContain(expected.replace(/\.+$/, ""));
+    expect(line(testLine({ ok: false, code: "x", message: source } as never))).toBe(`${expected} (x)`);
+    expect(line(keyTest({ ok: false, code: "x", message: source } as never))).toBe(`${expected} (x)`);
+    expect(line(keyLine({ state: "unreadable", problem: source } as never))).toContain(expected);
+    expect(statusReason({ available: false, reason: source })).toBe(expected);
   });
 });
 
@@ -118,6 +141,7 @@ describe("Markdown corpus on hostile text", () => {
   ])("reads %s in linear time", (_, text) => {
     const from = performance.now();
     plain(text);
+    plainWithUrls(text);
     tidy(text);
     updatePreview(text, false);
     parseAsk(card({ text }));
@@ -125,8 +149,29 @@ describe("Markdown corpus on hostile text", () => {
   });
 });
 
-it("leaves an approval's scope and the board's ids alone", () => {
+describe("Markdown an approval must not hide", () => {
+  it.each([
+    ["Run [a [b](https://hidden.example) c](https://outer.example)", "Run a b c (https://outer.example) (https://hidden.example)"],
+    ["Run check](https://acme.example/run) now", "Run check now (https://acme.example/run)"],
+    ["Run [check](https://acme.example/a b) now", "Run check b now (https://acme.example/a)"],
+    ["Run [check](https://acme.example/run.sh...", "Run check... (https://acme.example/run.sh...)"],
+    ["Open [the page](data:text/html,<b>hi</b>) now", "Open the page now (data:text/html,<b>hi</b>)"],
+    ["Run [check](javascript:alert(1) now", "Run check now (javascript:alert(1))"],
+  ])("%s", (source, said) => {
+    expect(plainWithUrls(source)).toBe(said);
+  });
+});
+
+it.each([
+  ["See [the\nguide](https://acme.example) now", "See the\nguide now"],
+  [`See [${"a".repeat(505)}](https://acme.example) now`, `See ${"a".repeat(505)} now`],
+  ["un**believ**able", "unbelievable"],
+])("reads a link label past its limits, case %#", (source, said) => {
+  expect(plain(source)).toBe(said);
+});
+
+it("leaves an approval's scope, a split plan and the board's ids alone", () => {
   const scope = { kind: "process", action: "Run `rm -rf build`", target: "[x](https://acme.example)", reason: "**now**" };
-  const state = { cards: [{ ...card(), exception: { scope } }] } as unknown as BoardState;
+  const state = { cards: [{ ...card(), exception: { scope }, plan: { prs: [{ title: "Fix [the export](https://acme.example)", worker: { warning: "Use `high`" } }] } }] } as unknown as BoardState;
   expect(plainFields(structuredClone(state))).toEqual(state);
 });

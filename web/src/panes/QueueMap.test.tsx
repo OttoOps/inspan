@@ -302,6 +302,16 @@ describe("Queue map", () => {
     expect(inspected.at(-1)).toMatchObject({ kind: "ticket", key: "th-2" });
   });
 
+  it("reads a blocked slot's request as plain text", async () => {
+    const board = boardState({
+      flow: true,
+      tree: [ticket(1)],
+      cards: [card({ kind: "blocker", label: "widgets#1", ticket: "th-1", ask: "Fix `main`, or merge [[pr:widgets#81]]?", text: "**ACTION NEEDED:** Fix `main`, or merge [[pr:widgets#81]]?" })],
+    });
+    await mountPane(<QueueLead />, board, { flow: { ...flow, running: [slot(1)] } });
+    expect(document.querySelector(".qm-detail")).toHaveTextContent(/^Fix main, or merge widgets#81\?$/);
+  });
+
   it("hides the duplicate slot focus bar at rest when no decision or bottleneck exists, and opens it on click", async () => {
     const plain = flowView({
       active: 1, maxTickets: 2, free: 1, running: [slot(1)],

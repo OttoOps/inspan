@@ -26,7 +26,7 @@ import { wakeText } from "../panes/snooze";
 import { ProgressMeter } from "../panes/ProgressMeter";
 import { ProjectStatus } from "../panes/ProjectStatus";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
-import { pendingKey, titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
+import { pendingKey, titleOf, tixKey, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
 import { useBoard, useBoardStore } from "../store/react";
 import { rawLabel } from "../store/plainFields";
@@ -658,7 +658,7 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
       ) : null}
 
       <RouteView
-        key={t.thread || t.label}
+        key={tixKey(t)}
         route={route}
         story={story}
         openPrs={openPrs}
@@ -869,7 +869,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const asks = useHeld(g.id, x ? initAsks(g, x, ctx) : [], (a) => cardKey(a.c));
   const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), (i) => `${i.key}>${i.thread ?? i.pending ?? ""}@${i.worker ?? ""}#${(i.ask && askKey.get(i.ask)) ?? i.ask ?? ""}${launch.get(i.pending ?? "") ?? ""}`);
   const tix = useHeld(g.id, zoomTickets(g, ctx), (it) => (it.sub ? `sub:${it.sub.ref}` : it.r.key));
-  const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => `${r.key}>${r.t.thread ?? r.t.label ?? ""}@${r.w ? (r.w.thread ?? r.w.label ?? "") : ""}`);
+  const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => `${r.key}>${tixKey(r.t)}@${r.w ? (r.w.thread ?? r.w.label ?? "") : ""}`);
   if (!x) return null;
   const chains = blockerChains(g, ctx);
   const blog = backlogOf(g, ctx);

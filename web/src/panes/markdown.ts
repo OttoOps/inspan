@@ -9,14 +9,22 @@ export type Inline =
 const TOK = /^\[\[([a-z]+):([^[\]\n]+)\]\]/;
 const TOK_CUT = /^\[\[([a-z]*)(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
 
+function tokId(kind = "", raw = "", cut = ""): string {
+  const id = raw.trim();
+  if (kind !== "ticket" && kind !== "worker") return id;
+  const said = plain(id + cut);
+  return (cut && said.endsWith(cut) ? said.slice(0, -cut.length) : said).trim() || id;
+}
+
 export function tokAt(s: string, tail: boolean): { len: number; n: Extract<Inline, { t: "tok" }> } | null {
   if (!s.startsWith("[[")) return null;
   const m = TOK.exec(s);
-  const id = m?.[2]?.trim();
+  const id = tokId(m?.[1], m?.[2]);
   if (m && id) return { len: m[0].length, n: { t: "tok", kind: m[1] ?? "", id, cut: "" } };
   if (!tail) return null;
   const c = TOK_CUT.exec(s);
-  return c ? { len: c[0].length, n: { t: "tok", kind: c[1] ?? "", id: (c[2] ?? "").trim(), cut: c[3] ?? "" } } : null;
+  const cut = c?.[3] ?? "";
+  return c ? { len: c[0].length, n: { t: "tok", kind: c[1] ?? "", id: tokId(c[1], c[2], cut), cut } } : null;
 }
 export type Line = Inline[];
 export type ListBlock = { t: "ul" | "ol"; start: number; items: Line[][]; depth: 0 | 1; cont: boolean };
@@ -50,8 +58,8 @@ export function safeUrl(u: string | null | undefined): string | null {
   return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
 }
 
-const CUT = /(?:\.\.\.|…)$/;
 const CUT_LINE = /(?:\.\.\.|…)[*_`~]*$/;
+const CUT_DOTS = /(?:\.\.\.|…)(?=[*_`~]*$)/;
 const CUT_URL = /…|\.\.\.$/;
 const CUT_MARKS = /(?:[*_`]|!?\[){1,20}(?=(?:\.\.\.|…)[*_`~]*$)/;
 const CUT_DEST = /^\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?$/;
@@ -68,7 +76,7 @@ function labelEnd(s: string, from: number): number {
   let depth = 0;
   for (let i = from; i < s.length && i - from <= LABEL_MAX + 1; i += 1) {
     const ch = s[i];
-    if (ch === "\n") return -1;
+    if (ch === "\n" && s[i + 1] === "\n") return -1;
     if (ch === "`") {
       const shut = s.indexOf("`", i + 1);
       if (shut > 0 && shut - from <= LABEL_MAX) i = shut;
@@ -103,7 +111,7 @@ function destAt(s: string, from: number): Dest | null {
     else if (end < 0 && depth === 1 && /\s/.test(ch) && /[^\s(<]/.test(rest.slice(0, i))) end = i;
   }
   if (end < 0) end = /^\(\s*\S*/.exec(rest)?.[0].length ?? 0;
-  const cut = from + end === s.length ? (CUT.exec(rest.slice(0, end))?.[0].length ?? 0) : 0;
+  const cut = from + end === s.length ? (CUT_LINE.exec(rest.slice(0, end))?.[0].length ?? 0) : 0;
   return { href: null, end: from + end - cut, drop: -1 };
 }
 
@@ -140,6 +148,11 @@ function unstray(t: string, cut: boolean, after: boolean, before: boolean): stri
   if (!cut) return s;
   const open = CUT_LINE.test(s) ? s.replace(CUT_MARKS, "") : s;
   return open.replace(/(^|[\s("'“‘[])(?:\*|__?)(?=[\p{L}\p{N}"“'(])(?=[^*_]*$)/u, "$1");
+}
+
+function isPower(s: string, i: number, m: RegExpExecArray): boolean {
+  const t = m[1] ?? "";
+  return /\w/.test(s[i - 1] ?? "") && (/\s\*\*/.test(t) || (/\w/.test(s[i + m[0].length] ?? "") && /^\d|\s/.test(t)));
 }
 
 export function mdInline(s: string, inLabel = false, tail = false): Line {
@@ -218,12 +231,12 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
       }
       if (tail && shut > 0 && CUT_DEST.test(s.slice(shut + 1, shut + 2 * DEST_MAX))) {
         splice(mdInline(s.slice(from + 1, shut), true));
-        buf += CUT.exec(s)?.[0] ?? "";
+        buf += CUT_DOTS.exec(s)?.[0] ?? "";
         break;
       }
       if (tail && (m = LINK_CUT.exec(rest))) {
         splice(mdInline(m[1] ?? "", true, !m[2]));
-        buf += CUT.exec(m[2] ?? "")?.[0] ?? "";
+        buf += CUT_DOTS.exec(m[2] ?? "")?.[0] ?? "";
         break;
       }
       if ((m = TOK_OPEN.exec(rest))) {
@@ -242,12 +255,14 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
       const rest = s.slice(i + 1, i + 40);
       const dest = DEST_URL.test(rest) ? destAt(s, i + 1) : null;
       if (dest) {
+        const open = buf.lastIndexOf("[");
+        if (open >= 0 && !buf.includes("]", open)) buf = buf.slice(0, open) + buf.slice(open + 1);
         if (dest.drop >= 0) drops.add(dest.drop);
         i = dest.end;
         continue;
       }
     }
-    if ((ch === "*" && (m = at(STRONG, i))) || (ch === "_" && (m = at(STRONG_BAR, i)))) {
+    if ((ch === "*" && (m = at(STRONG, i)) && !isPower(s, i, m)) || (ch === "_" && (m = at(STRONG_BAR, i)))) {
       push({ t: "b", kids: mdInline(m[1] ?? "", inLabel, ends(m)) });
       i += m[0].length;
       continue;
@@ -270,7 +285,7 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
         buf += over ? "..." : "…";
         break;
       }
-      if (u.includes("…")) buf += u;
+      if (u.includes("…") || /^\.{3,}[^.]/.test(over)) buf += u;
       else push({ t: "a", href: u, kids: [], bare: true });
       i += u.length;
       continue;
@@ -343,8 +358,14 @@ export function plain(text: string): string {
   return HAS_MD.test(t) ? mdPlain(mdLine(t)) : t;
 }
 
+const ANY_DEST = /\]\(\s{0,8}(?:<([^<>\n]+)|((?:[^\s()]|\([^\s()]*\)?)+))|https?:\/\/[^\s<>)]+/g;
+
 export function plainWithUrls(text: string): string {
-  return HAS_MD.test(text) ? spoken(mdInline(text), true) : text;
+  if (!HAS_MD.test(text)) return text;
+  const said = spoken(mdInline(text, false, cutShort(text)), true);
+  const urls = [...text.matchAll(ANY_DEST)].map((m) => m[1] ?? m[2]?.replace(/[*`]+$/, "") ?? m[0].replace(/[*_`~]+$/, ""));
+  const lost = [...new Set(urls)].filter((u) => !said.includes(u));
+  return lost.length ? `${said} (${lost.join(", ")})` : said;
 }
 
 export const MD_MAX_CHARS = 64_000;

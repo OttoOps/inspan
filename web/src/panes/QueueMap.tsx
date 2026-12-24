@@ -10,7 +10,7 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
-import { isFail, parseAsk, refKey } from "./needs";
+import { isFail, parseAsk, plain, refKey } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
 import { capacityOf, slotFrees, slotlessLine } from "./queue";
 import type { Lead } from "./queueLead";
@@ -259,7 +259,7 @@ function Slots({ read, rows, view, offline }: { read: QueueRead; rows: Occupant[
   const ask = card && (isFail(card) || card.kind === "question")
     ? parseAsk({ ...card, text: card.text.split(/\r?\n\s*\r?\n/, 1)[0] ?? "" })
     : null;
-  const detail = ask && [card?.cause || ask.detail, card?.ask || ask.ask].filter(Boolean).join(" ");
+  const detail = ask && [card?.cause || ask.detail, (card?.ask && plain(card.ask)) || ask.ask].filter(Boolean).join(" ");
   const node = map.nodes.get(refKey(chosen?.id));
   const target = chosen?.thread ? { kind: "ticket", key: chosen.thread, worker: null } as const : node ? targetOf(node) : null;
   const root = trace && (trace !== node || map.up.has(refKey(trace.id)) || map.down.has(refKey(trace.id))) ? trace : best;

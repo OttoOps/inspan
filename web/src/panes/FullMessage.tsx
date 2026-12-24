@@ -516,7 +516,7 @@ function FullMessage({
                   {apart ? <p className="fm-apart">About something else: the thread moved on after this card.</p> : null}
                   {said0 && !same && !echo ? (
                     mdTooBig(said0) ? (
-                      <pre className="nc-raw nc-quote fm-quote">{said0}</pre>
+                      <pre className="nc-raw nc-quote fm-quote">{untok(said0)}</pre>
                     ) : (
                       <Markdown blocks={mdBlocks(said0)} kv className="md nc-md nc-quote fm-quote fm-md" />
                     )
@@ -647,7 +647,7 @@ function FullMessage({
                     </p>
                   ) : null}
 
-                  {!options.length && card.loosePr?.reason ? <p className="fm-note"><RefText text={card.loosePr.reason} /></p> : null}
+                  {!options.length && card.loosePr?.reason ? <p className="fm-note">{card.loosePr.reason}</p> : null}
 
                   {cleanedDetail ? (
                     <p className="fm-note">

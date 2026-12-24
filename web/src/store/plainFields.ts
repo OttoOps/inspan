@@ -1,6 +1,7 @@
 import { plain } from "../panes/markdown";
 
 const PLAIN: ReadonlySet<string> = new Set([
+  "capabilitiesError",
   "cause",
   "detail",
   "error",
@@ -10,9 +11,11 @@ const PLAIN: ReadonlySet<string> = new Set([
   "humanTitle",
   "issueTitle",
   "lastError",
+  "launchProblem",
   "message",
   "nextStep",
   "problem",
+  "projectsError",
   "readyWhen",
   "reason",
   "refreshError",
@@ -26,7 +29,7 @@ const PLAIN: ReadonlySet<string> = new Set([
   "warning",
   "why",
 ]);
-const VERBATIM: ReadonlySet<string> = new Set(["exception", "project", "projects"]);
+const VERBATIM: ReadonlySet<string> = new Set(["exception", "plan", "project", "projects"]);
 
 interface Labeled {
   label?: string | null;

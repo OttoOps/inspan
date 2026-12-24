@@ -701,6 +701,11 @@ describe("Issues in progress pane", () => {
     expect(screen.getByRole("status")).toHaveTextContent(`Launching ${twin} again.`);
     await user.click(within(row(`pending:${twin}`)).getByRole("button", { name: `Drop the launch of ${twin}` }));
     expect(api.pendingLaunch).toHaveBeenLastCalledWith(twin, "drop", "L9");
+    await settle();
+    vi.mocked(api.pendingLaunch).mockResolvedValueOnce({ dropped: null, launch: { ok: false, error: "[PR 81](https://github.com/acme/widgets/pull/81) holds `main`" } });
+    await user.click(within(row(`pending:${label}`)).getByRole("button", { name: `Retry the launch of ${twin}` }));
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent(`Could not launch ${twin} again: PR 81 holds main`);
   });
 
   it("inspects a ticket from its title, a worker, or its pull request chip", async () => {

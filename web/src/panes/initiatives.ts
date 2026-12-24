@@ -31,6 +31,7 @@ import {
   sinceMins,
   stalledMembers,
   titleOf,
+  tixKey,
   type Dispatch,
   type Health,
   type HealthContext,
@@ -623,7 +624,7 @@ interface WorkLink {
 function workLink(t: Ticket, w?: TreeWorker): WorkLink {
   const worker = w?.thread || w?.label || null;
   return {
-    key: JSON.stringify([t.launchId ?? t.thread ?? t.label, worker]),
+    key: JSON.stringify([t.launchId ?? tixKey(t), worker]),
     label: w ? `${t.label} · ${w.label || worker || "Worker"}` : t.label,
     target: t.thread ? { kind: "ticket", key: t.thread, worker } : { kind: "issue", key: pendingKey(t) },
   };

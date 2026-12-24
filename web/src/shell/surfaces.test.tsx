@@ -9,6 +9,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { InspectorDrawer } from "../inspector/InspectorDrawer";
 import { ACTIVITY_PANE, DISPATCH_PANES, FINISHED_PANE, FLOW_PANE, GRAPH_PANE, NEW_ISSUES_PANE, RUNS_PANE } from "../panes";
 import { useInspector, type InspectTarget } from "../panes/inspect";
+import { ComponentPanel } from "../settings/ComponentPanel";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { CORPUS, leaks, MARKUP, shownCases, tagged } from "../test/corpus";
@@ -18,7 +19,7 @@ import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, boardState, card, exceptionCard, newIssue, pickedCache } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { App } from "./App";
-import { fakeApi, memoryStorage } from "./harness";
+import { fakeApi, memoryStorage, renderWithStore } from "./harness";
 import { notifyOptions } from "./notify";
 
 const text = (i: number) => tagged(MARKUP[i % MARKUP.length]!);
@@ -203,13 +204,16 @@ describe("Markdown corpus on mounted surfaces", { timeout: 30_000 }, () => {
       { flow: flow() },
     );
     const seen = new Set<string>();
+    const reasons = new Set<string>();
     for (const i of all) {
       await act(async () => go(target(i)));
       expect(document.querySelector(".insp"), CORPUS[i]?.name).not.toBeNull();
       clean();
       for (const n of shownCases(document.body)) seen.add(n);
+      for (const a of document.querySelectorAll<HTMLAnchorElement>(".insp-dc-why a[href]")) reasons.add(a.href);
     }
     expect([...seen].sort()).toEqual(names);
+    if (target(0).kind === "card") expect(reasons.size).toBeGreaterThan(3);
   });
 
   it("Full message", async () => {
@@ -220,6 +224,28 @@ describe("Markdown corpus on mounted surfaces", { timeout: 30_000 }, () => {
     const full = await screen.findByRole("dialog");
     clean();
     expect(shownCases(full).size).toBeGreaterThan(40);
+  });
+
+  it("Split plan and thread in a full message", async () => {
+    const model = { state: "planned", model: "m-1", effort: null, instance: null, pool: null, source: "user", detail: null, fallback: null, warning: text(1) };
+    const prs = all.map((i) => ({ n: i + 1, title: text(i), branch: `fix/${i}`, scope: text(i), acceptance: text(i), subIssue: null, dependsOn: [], profile: null, worker: { ...model, warning: text(i) }, reviewer: model, review: null, passes: [], publishing: [], differs: ["worker"] }));
+    const plan = { id: "p1", ticket: "th-1", label: `widgets: ${text(1)}`, issue: null, at: minsAgo(5), atLocal: "03:25", prs, lead: model, worker: model, reviewer: model, settings: [], approval: [], warnings: all.map(text), launches: [] };
+    const Body = paneOf("needs").Body;
+    const { user } = await mountPane(<Body />, board({ cards: [{ ...deck(CARDS["a gate"]!)[0]!, plan }], tree: [] }));
+    await user.click(screen.getByRole("button", { name: "More for c0 widgets#1" }));
+    await user.click(screen.getByRole("menuitem", { name: /full message/i }));
+    const section = await screen.findByRole("region", { name: "Split plan" });
+    clean();
+    expect([...shownCases(section)].sort()).toEqual(names);
+    for (const i of all) expect([...section.querySelectorAll<HTMLAnchorElement>(`[data-pr="${i + 1}"] > strong a`)].map((a) => a.getAttribute("href")), MARKUP[i]!.name).toEqual(MARKUP[i]!.links);
+  });
+
+  it.each(all)("Component settings %i", async (i) => {
+    const item = { installed: "1.0.0", running: null, required: null, latest: "1.1.0", checkedAt: null, action: "blocked", automatic: false, reason: text(i), error: text(i) };
+    const view = { machine: "desk", user: "sam", checksEnabled: true, components: [{ ...item, id: "inspan" }, { ...item, id: "drawbar" }], routes: [], drawbar: { capable: true, busy: false, result: text(i) } };
+    renderWithStore(<ComponentPanel choose={() => {}} />, { api: { components: vi.fn(async () => view) as unknown as BoardApi["components"] } });
+    await waitFor(() => expect(shownCases(document.body)).toEqual(new Set([MARKUP[i]!.name])));
+    clean();
   });
 
   it.each(all)("Notification %i", (i) => {
