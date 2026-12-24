@@ -114,6 +114,7 @@ function progress(v: JsonValue | undefined): UpdateProgress | null {
   const stage = str(p?.stage);
   if (!p || !id || !stage || !STAGES.includes(stage)) return null;
   const notes = link(p.notes);
+  const nextStep = str(p.nextStep);
   return {
     id,
     stage: stage as UpdateStage,
@@ -125,6 +126,7 @@ function progress(v: JsonValue | undefined): UpdateProgress | null {
     automatic: p.automatic === true,
     ...(typeof p.windowStart === "string" ? { windowStart: p.windowStart } : {}),
     ...(notes ? { notes } : {}),
+    ...(nextStep ? { nextStep } : {}),
   };
 }
 

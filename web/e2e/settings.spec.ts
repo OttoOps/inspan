@@ -1173,6 +1173,29 @@ test("Drawbar changes require a review, a matching request and host approval", a
   expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
 });
 
+test("Components shows the step that clears a refused update", async ({ page, isMobile }) => {
+  await serve(page);
+  const item = { id: "inspan", installed: "1.7.0", running: "1.7.0", latest: "1.8.0",
+    required: null, automatic: false, action: "update", reason: null, error: null, checkedAt: null };
+  const at = new Date().toISOString();
+  const view = { machine: "lab-box", user: "tester", checksEnabled: true, components: [item], routes: [],
+    drawbar: { capable: false, result: null, busy: false } };
+  await page.route("**/api/settings/components", (route) => route.fulfill({ json: view }));
+  await page.route("**/api/settings/components/inspan", (route) => route.fulfill({ status: 202, json: { progress: {
+    id: "refused", stage: "failed", from: item.running, to: item.latest, at, windowStart: at, automatic: false,
+    error: "Local is checking its new worker", note: null, nextStep: "Update again when the check finishes.",
+  } } }));
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  await section(page, isMobile, "Components & updates", "components");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Review update" }).click();
+  await dialog.getByRole("button", { name: "Update Inspan to 1.8.0" }).click();
+  await expect(dialog.locator(".component-review")).toContainText(
+    "Inspan 1.8.0 · failed. Local is checking its new worker. Update again when the check finishes.",
+  );
+});
+
 test("Components binds the maintenance window and cancellation to the reviewed update", async ({ page, isMobile }) => {
   const sent = await serve(page);
   const item = { id: "inspan", installed: "1.7.0", running: "1.7.0", latest: "1.8.0",

@@ -90,8 +90,9 @@ can still ask you to finish its check before you update again.
   was never checked and keeps the runtime that last answered, however many
   updates pass before you start Local. If the update fails or you cancel it,
   the earlier check still waits. While a check is running, another update waits
-  or asks you to try again. Local can't start while the update switches
-  releases.
+  or asks you to try again. An update that starts during a Local install asks
+  you to wait for the install or cancel it. Local can't start while the update
+  switches releases.
 - **The update has ended.** Both runtimes stay on disk until the check is
   decided. After a successful, cancelled or failed update, Inspan deletes the
   one it no longer uses. A runtime that a running worker may use stays until

@@ -3304,9 +3304,12 @@ When another update is already running, the panel follows that update instead
 of starting one; when no board update record names it (a terminal `inspan
 update` holds the lock), the panel says another update is running, and
 **Back** returns to the offer. A failed update shows its error, with the
-`inspan update` command to run in a terminal, and the header button reads
-**Update to vX.Y.Z failed**, even while the restarted service has no release
-check to report yet; **Try again from the board** shows once the service
+`inspan update` command to run in a terminal. If that command would stop for
+the same reason, such as a running Local check or install, the panel shows the
+step that clears it instead. When the new release can't prepare Local, the
+panel keeps the command, because the terminal prints the reason. The header
+button reads **Update to vX.Y.Z failed**, even while the restarted service has
+no release check to report yet; **Try again from the board** shows once the service
 offers the release again. A failed update stays in the panel until you close
 it, then the panel offers the update again; a `done` update gives way to any
 release the service offers. When the service cannot
@@ -3357,9 +3360,11 @@ or `failed` with the error. An [automatic update](#automatic-updates) can also
 record `waiting` before `restarting`, or end as `cancelled`. The service reads the file back, so the restarted
 service still reports how the update ended. The record appears as `progress`
 under `service.update` in `/api/state` and `update` in `/healthz`:
-`{id, stage, from, to, error, note, at, automatic, notes}`. `automatic` is
+`{id, stage, from, to, error, note, at, automatic, notes, nextStep}`. `automatic` is
 `true` when the service started the update by itself, and `notes` links the
-release notes of `to`. A failed update leaves the old
+release notes of `to`. `nextStep` is the step that clears a
+failure, and is there only when a terminal `inspan update` would stop for the
+same reason. A failed update leaves the old
 binary serving, as `inspan update` does, and its `error` says why. A `done`
 record with an `error` means the service runs the new release but the
 workflow skills sync after it failed; the error names the command to run.

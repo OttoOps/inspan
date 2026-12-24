@@ -245,6 +245,25 @@ describe("Update now", () => {
     expect(within(pop).getByRole("button", { name: "Update and restart" })).toBeInTheDocument();
   });
 
+  it("shows the step that clears a refusal the terminal shares instead of the command", async () => {
+    const { user, pop, emit } = await confirm({ startUpdate: vi.fn(async () => ({ progress: progress() })) });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    const nextStep = "Update again when the check finishes.";
+    await emit({ update: { ...offer, progress: progress({ stage: "failed", error: "Local is checking its new worker", nextStep }) } });
+    const failure = "The update failed: Local is checking its new worker. Inspan 0.35.0 keeps running.";
+    expect(copyOf(pop)).toEqual([failure, nextStep]);
+    expect(within(pop).getByText(failure)).toHaveFocus();
+    expect(screen.getAllByRole("status").some((s) => s.textContent === `${failure} ${nextStep}`)).toBe(true);
+    expect(pop).not.toHaveTextContent("inspan update");
+    expect(within(pop).queryByRole("button", { name: /Copy command/ })).toBeNull();
+    expect(within(pop).getByRole("link", { name: "Release notes" })).toBeInTheDocument();
+    await emit({ update: { ...offer, progress: progress({ id: "u2", stage: "failed", error: "checksum mismatch", at: "2026-12-10T10:05:00Z" }) } });
+    expect(pop).not.toHaveTextContent(nextStep);
+    expect(within(pop).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
+    await user.click(within(pop).getByRole("button", { name: "Try again from the board" }));
+    expect(within(pop).getByRole("button", { name: "Update and restart" })).toBeInTheDocument();
+  });
+
   it("follows the running update on 409 already updating", async () => {
     const startUpdate = vi.fn(async () => {
       throw refused(409, { error: "already updating", progress: progress({ id: "u0", stage: "downloading" }) });
