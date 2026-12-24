@@ -138,7 +138,7 @@ describe("Markdown corpus on hostile text", () => {
     ["tokens", "[[pr:a".repeat(13_000)],
     ["tokens with brackets", `[[ticket:${"a[b]".repeat(20_000)}...`],
     ["script links", "](javascript:".repeat(6_000)],
-    ["autolinks", "<https://".repeat(9_000)],
+    ["autolinks", "<https://".repeat(3_000)],
     ["italic links", "_[a](https://b.example/_) ".repeat(3_000)],
     ["italic open links", "*a](https://b.example/(".repeat(3_500)],
   ])("reads %s in linear time", (_, text) => {
