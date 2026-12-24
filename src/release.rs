@@ -249,7 +249,8 @@ pub fn write_cache(state_dir: &Path, c: &Checked) -> Result<()> {
 
 pub fn check_disabled(config_allows: bool) -> bool {
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"));
-    !config_allows || set(NO_CHECK_ENV) || set("CI")
+    let on_ci = !cfg!(test) && set("CI");
+    !config_allows || set(NO_CHECK_ENV) || on_ci
 }
 
 pub fn notice(current: &Version, latest: &Version, releases: &str) -> Option<String> {
