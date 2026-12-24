@@ -51,8 +51,8 @@ function shortWord(state: MarkState, word: string, age: string, decision: Decisi
     const change = decision.change ? /[#!]\d+/.exec(decision.target ?? "")?.[0] : null;
     if (!change) return "Merge";
     if (verdict?.ready) return `Ready ${change}`;
-    if (verdict?.ci === "pending") return `CI… ${change}`;
-    if (verdict?.ci === "failing") return `Fails ${change}`;
+    if (verdict?.ci === "pending") return `In CI ${change}`;
+    if (verdict?.ci === "failing") return `CI fail ${change}`;
     return `${change.startsWith("!") ? "MR" : "PR"} ${change}`;
   }
   return word;
@@ -83,9 +83,10 @@ export function occupants(view: ProjectSource, v: FlowView, snapshotAt: string |
       : null;
     const verdict = card && decision?.change ? factsOf(card, decision.url, board.tree, snapshotAt).verdict : null;
     const shownWord = verdict?.word ?? (card ? knownCardWord(card) ?? word : word);
+    const markState = staleIdle ? "pause" : verdict?.ci && verdict.mark !== "unknown" ? verdict.mark : state;
     rows.push({
       key: flow.thread ? `ticket:${flow.thread}` : id, id, label: flow.label, title: t ? titleOf(t) : node?.title || flow.label,
-      thread: t?.thread ?? null, state, markState: staleIdle ? "pause" : state, word: shownWord,
+      thread: t?.thread ?? null, state, markState, word: shownWord,
       shortState: shortWord(state, shownWord, age, decision, verdict), mins, age, staleIdle, card, decision, verdict,
     });
   }

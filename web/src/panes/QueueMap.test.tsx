@@ -174,7 +174,8 @@ describe("Queue map", () => {
     });
     const { emit } = await mountPane(<QueueLead />, update(1, "pending"), { flow });
     const slot = screen.getByRole("button", { name: /Show acme\/widgets#2/ });
-    expect(slot).toHaveTextContent("CI… #152");
+    expect(slot).toHaveTextContent("In CI #152");
+    expect(slot.querySelector(".mark")).toHaveAttribute("data-mark", "pr-review");
     expect(slot).toHaveAccessibleName(/PR acme\/widgets#152, Checks still running/);
     const link = screen.getByRole("button", { name: "View the decision for PR acme/widgets#152 in Needs you" });
     expect(link).toHaveTextContent("View the decision for PR acme/widgets#152");
@@ -183,7 +184,8 @@ describe("Queue map", () => {
     expect(status()).toHaveTextContent("Checks still running");
     await emit(update(2, "failing"));
     expect(status()).toHaveTextContent("Checks failing");
-    expect(slot).toHaveTextContent("Fails #152");
+    expect(slot).toHaveTextContent("CI fail #152");
+    expect(slot.querySelector(".mark")).toHaveAttribute("data-mark", "alert");
     await emit(update(3, "passing"));
     expect(status()).toHaveTextContent("Ready to merge");
     expect(slot).toHaveTextContent("Ready #152");

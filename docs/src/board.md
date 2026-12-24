@@ -1020,7 +1020,7 @@ included, however many issues, initiatives or runs the board holds:
   line below names the ticket, says what it asks of you with a link to that
   decision, and lists the issues it holds up. For a merge request with a
   single known target, the line shows the same PR status as Needs you.
-  On the tile, **CI…** means checks are running, **Fails** means checks
+  On the tile, **In CI** means checks are running, **CI fail** means checks
   failed and **Ready** means the live board reports the change ready to
   merge. **View the decision** opens the request without answering it.
   Until you press one, the line
