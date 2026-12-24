@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.1](https://github.com/OttoOps/inspan/compare/v1.19.0...v1.19.1) - 2026-12-24
+
+### Fixed
+
+- compare Sidepull's moved native folder
+- *(board)* send an answer pressed on its text
+- *(board)* unpin Full message dock on phones
+
+### Other
+
+- say how to check a shifted zone file
+- name the Sidepull archives checked
+- hold Sidepull 0.11.1 as untested
+- record a release's date and threads
+
 ## [1.19.0](https://github.com/OttoOps/inspan/compare/v1.18.0...v1.19.0) - 2026-12-24
 
 ### Added
