@@ -42,7 +42,7 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { TOUCH_MS } from "./liveEdge";
 import { Glyph, Mark } from "./Mark";
 import { usePaneMemory, usePaneScroll } from "./memory";
-import { age, safeUrl } from "./needs";
+import { age, plain as plainText, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { CalmPlate, useClearFilterAction } from "./Calm";
@@ -521,7 +521,7 @@ function Row({
   const local = i.dismissed ? i.dismissedAtLocal : i.atLocal;
   const launching = busy.includes(actKey(i.id, "launch"));
   const flipping = busy.includes(actKey(i.id, L.flipStep));
-  const tip = [i.title, i.note].filter(Boolean).join("\n\n") || undefined;
+  const tip = [i.title, plainText(i.note ?? "")].filter(Boolean).join("\n\n") || undefined;
   const topRelated = related[0] ?? null;
 
   const online = useBoard(s => s.connection === "live");

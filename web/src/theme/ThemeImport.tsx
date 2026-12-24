@@ -5,6 +5,7 @@ import type { OpenVsxSearch } from "../api/generated/OpenVsxSearch";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { isApiError } from "../api/errors";
+import { plain } from "../panes/markdown";
 import type { OpenVsxClient, ThemeClient, ThemeGuard } from "../api/themes";
 import { FORMAT_WORD, keepBoth, openVsxError, preparePalettes, prepare, problemLine, replaceInto, savedPalette, tooBig, type Candidate, type ImportSource, type Palette } from "./import/flow";
 import type { ImportFormat } from "./import";
@@ -792,16 +793,16 @@ export function ThemeImport({ themes, openVsx, active, target = "both", painter:
                 <li key={key} className="ti-ext">
                   {ext.icon ? <img className="ti-icon" src={ext.icon} alt="" width={32} height={32} /> : <span className="ti-icon" aria-hidden="true" />}
                   <span className="ti-ext-text">
-                    <span className="ti-ext-name">{ext.displayName}</span>
+                    <span className="ti-ext-name">{plain(ext.displayName)}</span>
                     <span className="tp-detail">
                       {key} · {ext.license} · {ext.themes === 1 ? "1 palette" : `${ext.themes} palettes`}
                     </span>
-                    {ext.description ? <span className="ti-ext-desc">{ext.description}</span> : null}
+                    {ext.description ? <span className="ti-ext-desc">{plain(ext.description)}</span> : null}
                   </span>
                   <button
                     type="button"
                     className="pbtn"
-                    aria-label={`Install ${ext.displayName}`}
+                    aria-label={`Install ${plain(ext.displayName)}`}
                     disabled={!ready || installing !== null}
                     onClick={() => void install(ext)}
                   >

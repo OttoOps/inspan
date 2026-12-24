@@ -70,8 +70,10 @@ import type { UsageStats } from "../api/generated/UsageStats";
 import type { VoiceStatus } from "../api/generated/VoiceStatus";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { LayoutClient } from "../api/layouts";
+import { plain } from "../panes/markdown";
 import { DEFAULT_UNDO_SECS, UndoQueue, type UndoEntry, type UndoOutcome } from "../api/undo";
 import type { EventSourceFactory, EventSourceLike } from "./eventSource";
+import { plainFields } from "./plainFields";
 
 export const EVENTS_PATH = "/api/events";
 export const BACKOFF_START_MS = 1000;
@@ -436,7 +438,7 @@ const clarifyOf = (reply: unknown): { kind: string; prompt: string; suggest: str
   if (typeof c !== "object" || c === null) return null;
   const { kind, prompt, suggest, discuss, check } = c as { kind?: unknown; prompt?: unknown; suggest?: unknown; discuss?: unknown; check?: unknown };
   if (typeof kind !== "string" || typeof prompt !== "string" || typeof check !== "string") return null;
-  return { kind, prompt, suggest: typeof suggest === "string" ? suggest : null, discuss: discuss === true, check };
+  return { kind, prompt: plain(prompt), suggest: typeof suggest === "string" ? suggest : null, discuss: discuss === true, check };
 };
 const askOf = (reply: unknown): string | null => {
   const ask = typeof reply === "object" && reply !== null ? (reply as { ask?: unknown }).ask : null;
@@ -738,7 +740,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
 
   async function probe(mine: number): Promise<void> {
     try {
-      const board = await options.api.state({ signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+      const board = plainFields(await options.api.state({ signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }));
       if (mine !== generation) return;
       if (running && !olderThanShown(board)) set({ board, boardAt: now(), ...trackNewIssues(board) });
     } catch (error) {
@@ -758,7 +760,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     const mine = new AbortController();
     startup = mine;
     try {
-      const board = await options.api.state({ signal: mine.signal });
+      const board = plainFields(await options.api.state({ signal: mine.signal }));
       if (startup === mine && running && state.board === null) set({ board, boardAt: now(), ...trackNewIssues(board) });
     } catch (error) {
       if (startup === mine && attempt === generation) handleError(error);
@@ -772,7 +774,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     heard(source);
     let board: BoardState;
     try {
-      board = JSON.parse(event.data) as BoardState;
+      board = plainFields(JSON.parse(event.data) as BoardState);
     } catch {
       return;
     }
@@ -892,7 +894,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         const stopped = new Promise<never>((_, reject) => {
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
-        return Promise.race([request, stopped]);
+        return Promise.race([request, stopped]).then(plainFields);
       };
       const fresh = await load("flow", fetchFlow, (v) => withAcks(v, v.stale ? -1 : from));
       if (flowLoad?.controller !== controller) return;
@@ -923,7 +925,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       flowLoad = null;
     }
     try {
-      const r = await read(job);
+      const r = plainFields(await read(job));
       if (r?.flow) applyWrite(r.flow);
       else reconcile();
       return r;
@@ -1115,6 +1117,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
   }
 
+  const readPlain = <T>(fetcher: () => Promise<T>): Promise<T> => read(() => fetcher().then(plainFields));
+
   async function cardCall(card: PlacedCard, what: string, call: () => Promise<unknown>): Promise<boolean> {
     try {
       await read(call);
@@ -1220,7 +1224,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       };
     },
     async runAction(id, act) {
-      const r = await read(() => options.api.runAction(id, act));
+      const r = await readPlain(() => options.api.runAction(id, act));
       const saved = r?.run?.state;
       const flow = state.flow.data;
       const n = ++ackSeq;
@@ -1234,7 +1238,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     },
     async startTriage() {
       const svc = triageSvc;
-      const r = await read(() => options.api.startTriage());
+      const r = await readPlain(() => options.api.startTriage());
       const n = triageSeq(r);
       if (svc === triageSvc && n > triageTop) {
         triageTop = n;
@@ -1249,7 +1253,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return r;
     },
     async dismissTriage(id, pick) {
-      const r = await read(() => options.api.dismissTriage(id, pick));
+      const r = await readPlain(() => options.api.dismissTriage(id, pick));
       if (triageId(activeTriage(state)) === id) set({ triage: r?.dismissed ? null : (r?.triage ?? null) });
       return r;
     },
@@ -1262,11 +1266,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     editIssue: (edit) => flowWrite(() => options.api.editIssue(edit)),
     optIn: (issue, on) => flowWrite(() => options.api.optIn(issue, on)),
     bulkFlow: (args) => flowWrite(() => options.api.bulkFlow(args)),
-    runPreview: (ask) => read(() => options.api.runPreview(ask)),
+    runPreview: (ask) => readPlain(() => options.api.runPreview(ask)),
     closeEmptyOffer: (card, membership) => read(() => options.api.closeEmptyOffer(card, membership)),
     async runStart(ask) {
       try {
-        return await read(() => options.api.runStart(ask));
+        return await readPlain(() => options.api.runStart(ask));
       } finally {
         void refreshFlow();
       }
@@ -1431,8 +1435,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return true;
     },
     readCardContext: (id) => (options.loopback ? read(() => options.api.cardContext(id)) : Promise.resolve(null)),
-    launch: (issues, modelOverrides) => read(() => (modelOverrides ? options.api.launch(issues, modelOverrides) : options.api.launch(issues))),
-    launchStatus: (id) => read(() => options.api.launchStatus(id)),
+    launch: (issues, modelOverrides) => readPlain(() => (modelOverrides ? options.api.launch(issues, modelOverrides) : options.api.launch(issues))),
+    launchStatus: (id) => readPlain(() => options.api.launchStatus(id)),
     ask: (question) => read(() => options.api.ask(question)),
     voice: {
       status: () => read(() => options.api.voiceStatus()),

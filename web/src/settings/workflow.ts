@@ -1,5 +1,6 @@
 import { WORKFLOW_SLOTS, type WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { plain } from "../panes/markdown";
 import { BLANK_FORM, effortChoice, modelChoice, modelOf, pick, poolChoice, providerChoice, settle, type Choice, type ModelsData, type PickerForm, type Provider, type ProviderModel } from "./models";
 import { secretText } from "./stashKey";
 
@@ -203,13 +204,14 @@ function isObject(v: unknown): v is JsonObject {
 
 const str = (v: JsonValue | undefined): string => (typeof v === "string" ? v : "");
 const text = (v: JsonValue | undefined): string => (v === undefined || v === null ? "" : String(v));
+const said = (v: JsonValue | undefined): string => plain(text(v));
 
 function entryOf(v: JsonValue | undefined): WfEntry | undefined {
   if (!isObject(v)) return undefined;
   return {
     set: v.set === true,
     value: v.value ?? null,
-    line: text(v.line),
+    line: said(v.line),
     form: v.form === "steps" ? "steps" : "mode",
     off: isObject(v.effective) && v.effective.skill === null,
     effective: isObject(v.effective) ? v.effective : undefined,
@@ -226,8 +228,8 @@ function overrideOf(v: JsonValue): WfOverride | null {
     layer: v.layer === "user" ? "user" : "repo",
     title: text(v.title),
     repo: text(v.repo),
-    line: text(v.line),
-    error: text(v.error),
+    line: said(v.line),
+    error: said(v.error),
     key: text(v.key),
   };
 }
@@ -235,7 +237,7 @@ function overrideOf(v: JsonValue): WfOverride | null {
 function userRepoOf(v: JsonValue): WfUserRepo | null {
   if (!isObject(v) || typeof v.key !== "string" || !v.key) return null;
   const errors = (Array.isArray(v.errors) ? v.errors : []).flatMap((e) =>
-    isObject(e) && typeof e.error === "string" ? [{ slot: typeof e.slot === "string" ? e.slot : null, error: e.error }] : [],
+    isObject(e) && typeof e.error === "string" ? [{ slot: typeof e.slot === "string" ? e.slot : null, error: plain(e.error) }] : [],
   );
   return { key: v.key, value: isObject(v.value) ? v.value : {}, errors, editable: v.editable !== false };
 }
@@ -249,6 +251,8 @@ function stringList(v: JsonValue | undefined): string[] {
   return Array.isArray(v) ? v.map(text).filter(Boolean) : [];
 }
 
+const saidList = (v: JsonValue | undefined): string[] => stringList(v).map(plain);
+
 function tierOf(v: JsonValue): WfTier | null {
   if (!isObject(v) || typeof v.name !== "string") return null;
   return {
@@ -258,11 +262,11 @@ function tierOf(v: JsonValue): WfTier | null {
     editable: v.editable !== false && v.name.length > 0,
     value: v.value ?? null,
     defaultValue: v.default ?? null,
-    defaultLine: text(v.defaultLine),
+    defaultLine: said(v.defaultLine),
     source: text(v.source),
     target: text(v.target),
-    line: text(v.line),
-    problems: stringList(v.problems),
+    line: said(v.line),
+    problems: saidList(v.problems),
   };
 }
 
@@ -272,7 +276,7 @@ function roleOf(v: JsonValue): WfRole | null {
   const effectiveBinding = isObject(v.effective) && "binding" in v.effective ? (v.effective.binding ?? null) : undefined;
   return {
     role: v.role,
-    description: text(v.description),
+    description: said(v.description),
     side: text(v.side),
     needs: stringList(v.needs),
     tier: text(v.tier),
@@ -284,10 +288,10 @@ function roleOf(v: JsonValue): WfRole | null {
     source: text(v.source),
     via: text(v.via),
     target: text(v.target),
-    line: text(v.line),
-    info: stringList(v.info),
-    problems: stringList(v.problems),
-    warnings: stringList(v.warnings),
+    line: said(v.line),
+    info: saidList(v.info),
+    problems: saidList(v.problems),
+    warnings: saidList(v.warnings),
   };
 }
 
@@ -298,8 +302,8 @@ function unusedBindingOf(v: JsonValue): WfUnusedRoleBinding | null {
     binding: v.binding ?? null,
     editable: v.editable !== false && v.role.length > 0,
     unused: v.unused === true,
-    warning: text(v.warning),
-    problems: stringList(v.problems),
+    warning: said(v.warning),
+    problems: saidList(v.problems),
   };
 }
 
@@ -314,7 +318,7 @@ function repoRolesOf(v: JsonValue): WfRepoRoles | null {
     catalog: text(v.catalog),
     roles: (Array.isArray(v.roles) ? v.roles : []).flatMap((r) => roleOf(r) ?? []),
     unusedBindings: (Array.isArray(v.unusedBindings) ? v.unusedBindings : []).flatMap((u) => unusedBindingOf(u) ?? []),
-    problems: stringList(v.problems),
+    problems: saidList(v.problems),
   };
 }
 
@@ -329,18 +333,18 @@ export function asWorkflow(v: JsonValue | undefined): WfData | null {
   const list = (x: JsonValue | undefined) => (Array.isArray(x) ? x : []);
   return {
     configPath: text(v.configPath),
-    configError: text(v.configError),
-    configProblems: list(v.configProblems).map(text).filter(Boolean),
+    configError: said(v.configError),
+    configProblems: saidList(v.configProblems),
     slots,
     tiers: list(v.tiers).flatMap((t) => tierOf(t) ?? []),
-    tiersProblems: stringList(v.tiersProblems),
+    tiersProblems: saidList(v.tiersProblems),
     roles: list(v.roles).flatMap((r) => repoRolesOf(r) ?? []),
     skills: list(v.skills).map((s) => (isObject(s) ? text(s.name) : "")).filter(Boolean),
     repoOverrides: list(v.repoOverrides).flatMap((o) => overrideOf(o) ?? []),
     shadowedOverrides: list(v.shadowedOverrides).flatMap((o) => overrideOf(o) ?? []),
     userRepos: list(v.userRepos).flatMap((u) => userRepoOf(u) ?? []),
     repoChoices: list(v.repoChoices).flatMap((c) => repoChoiceOf(c) ?? []),
-    projectsError: text(v.projectsError),
+    projectsError: said(v.projectsError),
     modelsRev: typeof v.modelsRev === "number" ? v.modelsRev : null,
     modelsSession: v.modelsSession ?? null,
   };

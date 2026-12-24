@@ -25,7 +25,7 @@ import { behindOf, fateOf } from "./decisionFacts";
 import { ExceptionDecision } from "./ExceptionDecision";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
-import { askAt, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTableRows, mdTooBig, optWhy, splitLabel } from "./markdown";
+import { askAt, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTableRows, mdTooBig, optWhy, plain, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import {
   age,
@@ -42,6 +42,7 @@ import {
   isFail,
   opensThread,
   optNo,
+  optText,
   parseAsk,
   replyable,
   reviewChoices,
@@ -73,7 +74,7 @@ export function canShowModal(): boolean {
   return typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal === "function";
 }
 
-const askNorm = (t: string) => untok(t).trim().replace(/[.!?]+$/, "").toLowerCase();
+const askNorm = (t: string) => plain(t).trim().replace(/[.!?]+$/, "").toLowerCase();
 
 const MERGE_ASK = /^merge (?:(?:PR|MR|pull request|merge request) )?(?:\[\[(?:pr|mr):(?=[^\]\s]+\]\]))?([\w./-]*)([#!]\d+)(?:(?<=\[\[(?:pr|mr):[^\]\s]*)\]\])?(?: on GitLab)?(?: at (?:head )?([0-9a-f]{7,40}))?(?:: reply ((?:["“][^"”]+["”](?:,? or |, )?)+))?(?:[.?](?=\s|$)|$)\s*(.*)$/is;
 
@@ -88,7 +89,7 @@ const escaped = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const cleanWhy = (s: string) => s.replace(/\s*[-\u2013\u2014]\s*$/, "").trim();
 
 const loose = (t: string) =>
-  untok(t)
+  plain(t)
     .toLowerCase()
     .replace(/\.\.\.$|…$/, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
@@ -447,7 +448,7 @@ function FullMessage({
                   <span className="badge fm-ref">{ref}</span>
                 </p>
               ) : null}
-              <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${untok(tile.heading)}` : undefined}>
+              <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${plain(tile.heading)}` : undefined}>
                 {displayHeadline}
               </h2>
             </div>
@@ -488,7 +489,7 @@ function FullMessage({
                     <div className="fm-error-line" data-state="error">
                       <Icon name="warning" small />
                       <span className="fm-err-copy">
-                        Message unavailable: <span className="fm-err-reason">{untok(msg.text)}</span>
+                        Message unavailable: <span className="fm-err-reason">{plain(msg.text)}</span>
                       </span>
                       {card.handle ? (
                         <button
@@ -594,8 +595,8 @@ function FullMessage({
                         return (
                           <div className="nc-dlg-opt fm-opt" data-fate={fate} data-case={readyMain ? "ready" : undefined} key={o}>
                             {opensThread(card, o) && link ? (
-                              <ThreadLink href={link} label={`${o}, ${name}`} className="nc-btn nc-answer fm-ans">
-                                <span className="nc-opt-text">{o}</span>
+                              <ThreadLink href={link} label={`${optText(o)}, ${name}`} className="nc-btn nc-answer fm-ans">
+                                <span className="nc-opt-text">{optText(o)}</span>
                               </ThreadLink>
                             ) : (
                               <button
@@ -604,14 +605,14 @@ function FullMessage({
                                 data-answer={o}
                                 data-fate={fate}
                                 data-case={readyMain ? "ready" : undefined}
-                                aria-label={`${o}, reply to ${name}`}
+                                aria-label={`${optText(o)}, reply to ${name}`}
                                 aria-disabled={blocked ? "true" : undefined}
                                 onClick={() => {
                                   if (!blocked) onAnswer(optNo(card, o), o);
                                 }}
                               >
                                 {forked && fate ? <FateGlyph fate={fate} /> : null}
-                                <span className="nc-opt-text">{dropWord ? "Drop ticket" : o}</span>
+                                <span className="nc-opt-text">{dropWord ? "Drop ticket" : optText(o)}</span>
                               </button>
                             )}
                             {w || parts.subs[i]?.length ? (
@@ -646,7 +647,7 @@ function FullMessage({
                     </p>
                   ) : null}
 
-                  {!options.length && card.loosePr?.reason ? <p className="fm-note">{card.loosePr.reason}</p> : null}
+                  {!options.length && card.loosePr?.reason ? <p className="fm-note"><RefText text={card.loosePr.reason} /></p> : null}
 
                   {cleanedDetail ? (
                     <p className="fm-note">

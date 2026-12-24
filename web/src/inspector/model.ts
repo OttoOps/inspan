@@ -20,7 +20,7 @@ import { issueLayout, lastAt, markOf, noteBy, noteOf as noteText, prChip, runnin
 import { LANDED, prChecks, silentAt, STAGES, stageWord, ticketStage } from "../panes/journey";
 import type { MarkState } from "../panes/Mark";
 import { coversOf, findNew } from "../panes/newIssues";
-import { age, FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, tidy, untok, type Ask, type FlowIndex } from "../panes/needs";
+import { age, FAIL_KINDS, knownCardWord, parseAsk, plain, refKey, safeUrl, shortRef, tidy, type Ask, type FlowIndex } from "../panes/needs";
 import { projectsOf, type Project, type ProjectSource } from "../panes/projects";
 import { livePr, MERGEABLE, prExec, prNumIn, prRepo, prRepoName, prRows, prState, routeOf, ticketRepo, type LivePr, type PrRow } from "../panes/prs";
 import { capacityOf, openPrMeta, prLinkLabel, slotFrees, WAIT_WORD, waitSentence } from "../panes/queue";
@@ -46,6 +46,7 @@ import {
   ownState,
   healthCtx,
   looseReports,
+  pendingKey,
   ticketsOf,
   ticketState,
   titleOf,
@@ -59,6 +60,7 @@ import {
   type TreePr,
   type TreeWorker,
 } from "../panes/tickets";
+import { rawLabel } from "../store/plainFields";
 
 export type Worker = TreeWorker & { part?: string | null; issue?: string | null; parentIssue?: string | null };
 export type Last = LastMessage & { handle?: string | null; iso?: string | null; at?: string | null };
@@ -112,7 +114,7 @@ export function find(t: InspectTarget, c: Ctx): Hit | null {
   if (t.kind === "issue") {
     const n = graphNode(c, t.key);
     if (n) return { kind: "issue", n };
-    const tk = t.key.startsWith("pending:") ? c.d.tickets.find((x) => !x.thread && !x.done && `pending:${x.label}` === t.key) : undefined;
+    const tk = t.key.startsWith("pending:") ? c.d.tickets.find((x) => !x.thread && !x.done && pendingKey(x) === t.key) : undefined;
     return tk ? { kind: "issue", n: ticketNode(tk) as GraphNode } : null;
   }
   if (t.kind === "new") {
@@ -351,7 +353,7 @@ export function ticketStory(t: Ticket, cards: readonly PlacedCard[], settled: bo
     const dup = entries.some(
       (e) =>
         (msg.handle && e.handle === msg.handle) ||
-        (msgMs > 0 && e.at > 0 && Math.abs(e.at - msgMs) < 90_000 && e.text.slice(0, 28).toLowerCase() === tidy(msg.head ?? "").slice(0, 28).toLowerCase()),
+        (msgMs > 0 && e.at > 0 && Math.abs(e.at - msgMs) < 90_000 && plain(e.text).slice(0, 28).toLowerCase() === plain(tidy(msg.head ?? "")).slice(0, 28).toLowerCase()),
     );
     if (!dup) {
       const fEntry: FeedEntry = { head: msg.head, kind: msg.kind, iso: msg.iso, at: msg.at, handle: msg.handle };
@@ -520,9 +522,9 @@ export const isPendingNode = (n: GraphNode) => !!n.ticket && !n.ticket.thread;
 function joinedTicket(n: GraphNode, c: Ctx): Ticket | null {
   const pending = n.id.startsWith("pending:");
   const key = pending ? null : n.id.toLowerCase();
-  const label = pending ? n.id.slice("pending:".length) : n.label;
+  const label = pending ? n.id.slice("pending:".length) : rawLabel(n);
   const repo = n.repo.toLowerCase();
-  const hits = c.d.tickets.filter((t) => !!t.thread && !t.done && (key ? ticketIssueKey(t) === key : t.label === label && (!repo || !t.repo || t.repo.toLowerCase() === repo)));
+  const hits = c.d.tickets.filter((t) => !!t.thread && !t.done && (key ? ticketIssueKey(t) === key : rawLabel(t) === label && (!repo || !t.repo || t.repo.toLowerCase() === repo)));
   return hits.length === 1 ? (hits[0] ?? null) : null;
 }
 
@@ -548,7 +550,7 @@ export function ticketNode(t: Ticket): GNode {
   const repo = t.repo ?? "";
   const issue = ticketIds(t)?.issue;
   return {
-    id: t.thread ? `t:${t.thread}` : `pending:${t.label}`,
+    id: t.thread ? `t:${t.thread}` : pendingKey(t),
     repo,
     number: null,
     label: t.label,
@@ -595,7 +597,7 @@ export function pendingTicket(n: GraphNode, c: Ctx): Ticket | null {
   if (!open.length) return null;
   if (n.id.startsWith("pending:")) {
     const label = n.id.slice("pending:".length);
-    return open.find((t) => t.label === label) ?? null;
+    return open.find((t) => rawLabel(t) === label) ?? null;
   }
   const byIssue = open.filter((t) => ticketIssueKey(t) === n.id.toLowerCase());
   if (byIssue.length === 1) return byIssue[0] ?? null;
@@ -1124,7 +1126,7 @@ export function stepOf(t: Ticket): string {
 export function noteOf(t: Ticket): { word: string; head: string; iso: string | null; at: string | null } | null {
   const last = (t.latest ?? t.last) as Last | null | undefined;
   const due = last?.kind === "gate" && !last.dismissed && !last.answered;
-  const head = !last ? "" : (due ? untok(tidy(last.head ?? "")) : noteText(t)).trim();
+  const head = !last ? "" : (due ? plain(tidy(last.head ?? "")) : noteText(t)).trim();
   if (!last || !head) return null;
   const word = LAST_WORD[last.kind ?? ""] ?? "Latest message";
   const by = noteBy(t);
@@ -1449,7 +1451,7 @@ export function blockerProgressOf(n: GraphNode, ctx: Ctx): BlockerProgress[] {
         tone,
         age: ageText,
         prs,
-        note: last?.head ?? "",
+        note: plain(tidy(last?.head ?? "")),
         hasCard: cards.length > 0,
         workerCount: (tk.workers ?? []).filter((w) => !w.done).length,
       };

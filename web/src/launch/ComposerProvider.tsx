@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { LaunchItem, LaunchModel, LaunchResult, LaunchResults, ModelChoice, ModelOverrides, ModelsView } from "../api/board";
 import { asksOf, type Ask } from "../panes/activity";
 import { useInspector } from "../panes/inspect";
-import { plain, untok } from "../panes/needs";
+import { plain } from "../panes/needs";
 import { useBoard, useBoardStore } from "../store/react";
 import { useDictation } from "../voice/Voice";
 import { NO_ONCE, type LaunchRole, type OncePair } from "./badges";
@@ -162,7 +162,7 @@ export function launchSaid(results: readonly LaunchResult[]): { ok: string; bad:
       .map((x) => `${x.label || x.issue} kept its Status (${x.issueStatus!.reason === "openPr" ? "existing open PR found" : "open PR check deferred"}).`),
     ...sent.map((x) => `${unconfirmedText(x)}.`),
     resolving.length ? `Resolving ${resolving.map((x) => x.issue).join(", ")} with the board model.` : "",
-    ...asked.map((x) => `${x.issue}: ${x.question}`),
+    ...asked.map((x) => `${x.issue}: ${plain(x.question ?? "")}`),
   ]
     .filter(Boolean)
     .join(" ");
@@ -283,7 +283,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   const sayLaunch = useCallback(
     (y: LaunchResult) => {
       if (y.pending && !unconfirmed(y)) return;
-      if (y.resolution === "clarify") return announce(`${y.issue}: ${y.question}`);
+      if (y.resolution === "clarify") return announce(`${y.issue}: ${plain(y.question ?? "")}`);
       const s = launchSaid([y]);
       if (s.ok) announce(s.ok);
       if (s.bad) announce(s.bad, true);
@@ -430,7 +430,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
       if (a.status !== "answered" || !a.answer || seen.has(a.id)) continue;
       seen.add(a.id);
       if (!first) {
-        announce(`Answer to "${a.question}": ${plain(untok(a.answer)).slice(0, 300)}`);
+        announce(`Answer to "${plain(a.question)}": ${plain(a.answer).slice(0, 300)}`);
         if (!(open && mode === "ask")) setUnread(true);
       }
     }

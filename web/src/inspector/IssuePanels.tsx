@@ -11,7 +11,7 @@ import { TaskTitle } from "../layout/TaskTitle";
 import { Journey } from "../panes/Journey";
 import { Glyph, Mark } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
-import { mdBlocks } from "../panes/markdown";
+import { cutShort, mdBlocks } from "../panes/markdown";
 import { age, refKey, safeUrl, shortRef } from "../panes/needs";
 import { actKey, coverOf, coverPr, coversOf } from "../panes/newIssues";
 import { labelsOn } from "../panes/sortedTriage";
@@ -921,7 +921,7 @@ export function NewReportBody({ i, env, issueLink }: { i: NewIssueView; env: Pan
       ) : null}
 
       <Sec uid={env.uid} name="note" title={i.note ? "Note from the filing thread" : "Filed"}>
-        {i.note ? <Markdown blocks={mdBlocks(i.note)} className="md insp-text" /> : null}
+        {i.note ? <Markdown blocks={mdBlocks(i.note, cutShort(i.note.trimEnd()))} className="md insp-text" /> : null}
         <Meta
           parts={[
             i.dismissed ? "Dismissed" : `Filed by ${who}`,

@@ -7,6 +7,7 @@ import { readPageVersion } from "../api/version";
 import { Exits, Layer } from "../layout/Exits";
 import { Icon } from "../layout/icons";
 import { useOptionalComposer, type ComposerApi } from "../launch/ComposerProvider";
+import { plain } from "../panes/markdown";
 import { usePlan, type PlanApi } from "../panes/PlanWork";
 import { useBoard, useBoardStore } from "../store/react";
 import type { BoardStore } from "../store/store";
@@ -178,11 +179,11 @@ function stageLine(p: UpdateProgress, to: string, from: string, now: string | nu
     case "restarting":
       return offline ? `Restarting the service on ${to}. Waiting for it to come back.` : `Restarting the service on ${to}.`;
     case "done":
-      return p.error ? `Inspan now runs ${now || to}, but the workflow skills did not sync: ${p.error}` : `Inspan now runs ${now || to}.`;
+      return p.error ? `Inspan now runs ${now || to}, but the workflow skills did not sync: ${plain(p.error)}` : `Inspan now runs ${now || to}.`;
     case "failed":
-      return `The ${p.automatic ? "automatic update" : "update"} failed: ${p.error ?? "no reason given"}. Inspan ${p.from || from} keeps running.`;
+      return `The ${p.automatic ? "automatic update" : "update"} failed: ${plain(p.error ?? "no reason given")}. Inspan ${p.from || from} keeps running.`;
     case "cancelled":
-      return `The update to ${to} was cancelled: ${p.note ?? "no reason given"}.`;
+      return `The update to ${to} was cancelled: ${plain(p.note ?? "no reason given")}.`;
   }
 }
 
@@ -376,7 +377,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     say(fresh);
   }, [fresh]);
 
-  const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : [line, failed && progress?.nextStep].filter(Boolean).join(" ");
+  const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : [line, failed && plain(progress?.nextStep ?? "")].filter(Boolean).join(" ");
   useEffect(() => {
     if (!news || told.current === news) return;
     told.current = news;
@@ -504,7 +505,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
           </p>
           {progress.nextStep ? (
             <>
-              <p className="upd-next">{progress.nextStep}</p>
+              <p className="upd-next">{plain(progress.nextStep)}</p>
               {notes ? <div className="pop-row">{notes}</div> : null}
             </>
           ) : (
@@ -538,7 +539,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
               )}
             </>
           ) : null}
-          {progress.note ? <p className="upd-note">{progress.note}</p> : null}
+          {progress.note ? <p className="upd-note">{plain(progress.note)}</p> : null}
           {progress.stage === "done" ? null : <p className="upd-note">The board reconnects by itself once the service restarts.</p>}
           {notes ? <div className="pop-row">{notes}</div> : null}
         </>
@@ -603,9 +604,9 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
     <>
       <h2>Inspan updated itself to {p.to}</h2>
       <p>
-        It ran {p.from} before.{p.error ? ` The workflow skills did not sync: ${p.error}` : ""}
+        It ran {p.from} before.{p.error ? ` The workflow skills did not sync: ${plain(p.error)}` : ""}
       </p>
-      {p.note ? <p className="upd-note">{p.note}</p> : null}
+      {p.note ? <p className="upd-note">{plain(p.note)}</p> : null}
       <div className="pop-row upd-acts">
         <button type="button" className="pbtn" onClick={() => close(true)}>
           Dismiss

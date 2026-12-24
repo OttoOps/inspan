@@ -1,19 +1,20 @@
-import { Fragment, useRef, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useContext, useRef, type MouseEvent, type ReactNode } from "react";
 import { CopyButton } from "../shell/popover";
 import { useOptionalBoardStore } from "../store/react";
 import { mdPlain, type Block, type Line, type ListBlock } from "./markdown";
 import { safeUrl } from "./needs";
-import { RefTok } from "./RefChip";
+import { RefTab, RefTok } from "./RefChip";
 import "./markdown.css";
 
 function MdLink({ href, children }: { href: string; children: ReactNode }) {
   const store = useOptionalBoardStore();
+  const tab = useContext(RefTab);
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!store || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     if (store.openThread(href)) e.preventDefault();
   };
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" title={href} onClick={click}>
+    <a href={href} target="_blank" rel="noopener noreferrer" title={href} tabIndex={tab} onClick={click}>
       {children}
     </a>
   );
@@ -31,6 +32,12 @@ export function Inlines({ line }: { line: Line }) {
             <strong key={i}>
               <Inlines line={n.kids} />
             </strong>
+          );
+        if (n.t === "i")
+          return (
+            <em key={i}>
+              <Inlines line={n.kids} />
+            </em>
           );
         const u = safeUrl(n.href);
         if (!u) return <Inlines key={i} line={n.kids} />;

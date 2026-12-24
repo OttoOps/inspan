@@ -1,6 +1,7 @@
 import type { ThemeRevision } from "../api/generated/ThemeRevision";
 import type { ThemeSession } from "../api/generated/ThemeSession";
 import type { TurnStatus } from "../api/generated/TurnStatus";
+import { plain } from "../panes/markdown";
 import { parseColor } from "./color";
 import { resolveTheme, type ResolvedTheme } from "./resolve";
 import type { ThemeFile } from "./schema";
@@ -59,8 +60,9 @@ export function revisionsOf(session: ThemeSession, turn: number): ThemeRevision[
 }
 
 export function recap(text: string, max = 80): string {
-  const chars = [...text];
-  return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : text;
+  const shown = plain(text);
+  const chars = [...shown];
+  return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : shown;
 }
 
 function canonical(value: unknown): unknown {

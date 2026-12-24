@@ -1,4 +1,5 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { plain } from "../panes/markdown";
 import type { ThemeEntry } from "./picker";
 import { Wireframe } from "./Wireframe";
 
@@ -34,8 +35,9 @@ export interface DescribeFocus {
 export const RECAP_MAX = 120;
 
 function recap(text: string): string {
-  const chars = [...text];
-  return chars.length > RECAP_MAX ? `${chars.slice(0, RECAP_MAX).join("").trimEnd()}…` : text;
+  const shown = plain(text);
+  const chars = [...shown];
+  return chars.length > RECAP_MAX ? `${chars.slice(0, RECAP_MAX).join("").trimEnd()}…` : shown;
 }
 
 function threadLink(request: DescribeRequest, text: string): ReactNode {

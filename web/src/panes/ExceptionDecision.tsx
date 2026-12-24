@@ -3,9 +3,10 @@ import type { ExceptionChoice } from "../api/board";
 import type { ExceptionCard } from "../api/generated/ExceptionCard";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardStore } from "../store/react";
+import { plainWithUrls } from "./markdown";
 
 export function exceptionAction({ scope }: ExceptionCard) {
-  return scope.kind === "githubPush" ? `Push ${scope.branch} as @${scope.login}?` : scope.action;
+  return scope.kind === "githubPush" ? `Push ${scope.branch} as @${scope.login}?` : plainWithUrls(scope.action);
 }
 
 export function ReviewException({ request, disabled, onReview, inspector = false }: {
@@ -71,7 +72,7 @@ export function ExceptionDecision({ card, request, now, blocked }: Props) {
     <section className="nc-decide nc-exception" aria-label="Review one-time exception">
       {!push ? <h3>Allow this action once?</h3> : null}
       <p className="nc-dlg-ask" dir="auto">
-        {push ? `${scope.before === "new" ? "Create a branch" : "Fast-forward this branch"} as @${scope.login}?` : scope.action}
+        {push ? `${scope.before === "new" ? "Create a branch" : "Fast-forward this branch"} as @${scope.login}?` : exceptionAction(request)}
       </p>
       <dl>
         {push ? (
@@ -88,9 +89,9 @@ export function ExceptionDecision({ card, request, now, blocked }: Props) {
               </>
             ) : null}
           </>
-        ) : <><dt>Target</dt><dd dir="auto">{scope.target}</dd></>}
+        ) : <><dt>Target</dt><dd dir="auto">{plainWithUrls(scope.target)}</dd></>}
         <dt>Why now</dt>
-        <dd dir="auto">{scope.reason}</dd>
+        <dd dir="auto">{plainWithUrls(scope.reason)}</dd>
         <dt>Expires</dt>
         <dd><time dateTime={expiresAt}>{deadline.toLocaleString()}</time></dd>
       </dl>

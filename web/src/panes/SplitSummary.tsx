@@ -5,12 +5,12 @@ import type { PlanPr } from "../api/generated/PlanPr";
 import type { SplitPlan } from "../api/generated/SplitPlan";
 import { T3Link } from "../inspector/parts";
 import { Inlines } from "./Markdown";
-import { mdInline } from "./markdown";
+import { mdLine, plain } from "./markdown";
 import { safeUrl } from "./needs";
 import "./needs.css";
 import "./splitSummary.css";
 
-const Md = ({ text }: { text: string }) => <Inlines line={mdInline(text)} />;
+const Md = ({ text }: { text: string }) => <Inlines line={mdLine(text)} />;
 
 const Flag = ({ word, text }: { word: string; text: string }) => (
   <span className="sp-flag">
@@ -131,7 +131,7 @@ export function SplitSummary({ plan }: { plan: SplitPlan }) {
   return (
     <div className="md nc-md sp" data-plan={plan.id}>
       <p className="sp-head">
-        {`Plan ${plan.id}${plan.label ? ` for ${plan.label}` : ""}: ${n} PR${n === 1 ? "" : "s"}, in merge order`}
+        {`Plan ${plan.id}${plan.label ? ` for ${plain(plan.label)}` : ""}: ${n} PR${n === 1 ? "" : "s"}, in merge order`}
         {plan.atLocal ? <span className="sp-src">{` · made ${plan.atLocal}`}</span> : null}
       </p>
       <ol className="sp-prs" aria-label="PRs in merge order">

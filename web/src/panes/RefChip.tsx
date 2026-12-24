@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -6,10 +6,11 @@ import { changeNum, changeRef, forgeTag, onForge } from "../forge";
 import { useBoard } from "../store/react";
 import { useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
-import type { Inline } from "./markdown";
-import { answerable, cardOptions, FAIL_KINDS, optNo, replyable } from "./needs";
+import { Inlines } from "./Markdown";
+import { mdLine, type Inline } from "./markdown";
+import { answerable, cardOptions, FAIL_KINDS, optNo, optText, replyable } from "./needs";
 import { ThreadLink } from "./NeedsYou";
-import { refIndex, resolveTok, tokSplit, type Ref } from "./refs";
+import { refIndex, resolveTok, type Ref } from "./refs";
 import "./refs.css";
 
 type Tok = Extract<Inline, { t: "tok" }>;
@@ -106,14 +107,14 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
           type="button"
           tabIndex={tab}
           className="ref-btn"
-          aria-label={`Show the ${o} answer on ${name}`}
-          title={`Show the ${o} answer on ${name}`}
+          aria-label={`Show the ${optText(o)} answer on ${name}`}
+          title={`Show the ${optText(o)} answer on ${name}`}
           onClick={(e) => {
             e.stopPropagation();
             go(c, (tile) => tile.querySelector<HTMLElement>(`[data-opt="${optNo(c, o)}"]`)?.focus());
           }}
         >
-          {o}
+          {optText(o)}
         </button>
       ))}
       {replyable(c) ? (
@@ -294,10 +295,6 @@ export function CardLink({ id }: { id: string }) {
 
 export function RefText({ text }: { text: string }) {
   return (
-    <>
-      {tokSplit(text).map((p, i) => (
-        <Fragment key={i}>{p.t === "text" ? p.s : <RefTok tok={p} />}</Fragment>
-      ))}
-    </>
+    <Inlines line={mdLine(text)} />
   );
 }

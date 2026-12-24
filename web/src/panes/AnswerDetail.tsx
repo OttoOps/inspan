@@ -4,8 +4,7 @@ import { dockSpan, offDock, watchClips } from "../layout/dock";
 import { Leaving } from "../layout/leaving";
 import { useMenuDismiss } from "../shell/RowMenu";
 import { focusVisible, tapped } from "./BottleneckBadge";
-import { askAt, gateBody, gateParts, mdPlain, mdTooBig, optWhy } from "./markdown";
-import { untok } from "./needs";
+import { askAt, gateBody, gateParts, mdPlain, mdTooBig, optWhy, plain } from "./markdown";
 
 const GAP = 6;
 const EDGE = 8;
@@ -35,7 +34,7 @@ export function answerWhy(options: readonly string[], act: string, body: string 
     const lines = parts?.why[i];
     if (lines) return lines.map(mdPlain).join(" ").trim() || null;
     const s = said[i];
-    return s ? untok(s) : null;
+    return s ? plain(s) : null;
   });
 }
 

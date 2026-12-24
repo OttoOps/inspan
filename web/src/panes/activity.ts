@@ -1,6 +1,7 @@
 import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { tidy } from "./needs";
+import { cutLine, mdLine, mdPlain } from "./markdown";
+import { lineSource, tidy } from "./needs";
 import { shortLabel } from "./prs";
 import { ticketsOf, titleOf, type Ticket, type TreePr } from "./tickets";
 
@@ -150,20 +151,22 @@ export function eventVerb(event: string | null): string | null {
 
 export function updatePreview(text: string, lead: boolean): string {
   const limit = lead ? 160 : 64;
-  if (text.length <= limit) return text;
-  const first = text.search(/[.!?](?=\s)/);
+  const line = mdLine(text);
+  const said = mdPlain(line);
+  if (said.length <= limit) return text;
+  const first = said.search(/[.!?](?=\s)/);
   if (!lead) {
     const clause = /^(.{12,46}\[\[commit:[0-9a-f]{7,40}\]\]), including /i.exec(text);
     if (clause?.[1]) return clause[1];
   }
   const sentence = first >= 10 && first < limit && !lead;
-  const cut = sentence ? first + 1 : text.lastIndexOf(" ", limit);
+  const cut = sentence ? first + 1 : said.lastIndexOf(" ", limit);
   if (cut < 1) return text;
-  const token = text.lastIndexOf("[[", cut);
-  const stop = token > text.lastIndexOf("]]", cut) ? token : cut;
-  const excerpt = text.slice(0, stop).trimEnd();
+  const kept = cutLine(line, cut);
+  const excerpt = lineSource(kept.line).trimEnd();
   if (!excerpt) return text;
-  return stop === cut && sentence ? excerpt : `${excerpt}…`;
+  if (kept.whole && sentence) return excerpt;
+  return `${excerpt}${/https?:\/\/\S+$/.test(excerpt) ? " " : ""}…`;
 }
 
 export interface Hold {

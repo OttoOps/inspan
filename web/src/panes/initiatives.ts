@@ -26,6 +26,7 @@ import {
   offersOf,
   minsText,
   ownState,
+  pendingKey,
   rowState,
   sinceMins,
   stalledMembers,
@@ -624,7 +625,7 @@ function workLink(t: Ticket, w?: TreeWorker): WorkLink {
   return {
     key: JSON.stringify([t.launchId ?? t.thread ?? t.label, worker]),
     label: w ? `${t.label} · ${w.label || worker || "Worker"}` : t.label,
-    target: t.thread ? { kind: "ticket", key: t.thread, worker } : { kind: "issue", key: `pending:${t.label}` },
+    target: t.thread ? { kind: "ticket", key: t.thread, worker } : { kind: "issue", key: pendingKey(t) },
   };
 }
 
@@ -907,7 +908,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
         ask: sig.ask?.id ?? null,
         thread: r.t.thread ?? null,
         worker: sig.w ? (sig.w.thread ?? sig.w.label ?? null) : null,
-        pending: r.t.thread ? null : `pending:${r.t.label}`,
+        pending: r.t.thread ? null : pendingKey(r.t),
         trace: impact().trace,
       });
     }
@@ -932,7 +933,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
       ask: null,
       thread: only?.t.thread ?? null,
       worker: null,
-      pending: only && !only.t.thread ? `pending:${only.t.label}` : null,
+      pending: only && !only.t.thread ? pendingKey(only.t) : null,
       trace: down.trace,
     });
   }
