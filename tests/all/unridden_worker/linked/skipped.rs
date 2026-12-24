@@ -100,15 +100,7 @@ impl Skipped {
     }
 
     async fn until_reason(&self, part: &str) -> String {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let reason = self.l.f.manager.worker().reason.unwrap_or_default();
-            if reason.contains(part) {
-                return reason;
-            }
-            assert!(Instant::now() < deadline, "never {part:?}: {reason:?}");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        until_reason(&self.l.f.manager, part).await
     }
 
     async fn caught_up(&self) {
@@ -120,7 +112,7 @@ impl Skipped {
         assert_eq!((&now["models"], &now["active"]), (&self.original["models"], &self.original["active"]));
         assert_eq!(weights(f), self.weights);
         until_runtimes(f, &[&runtime_of(&now["runtime"])]).await;
-        assert!(!f.root().join("paired-update.json").exists());
+        assert!(!check_file(f).exists());
         assert!(std::fs::read_dir(f.root().join("downloads")).unwrap().next().is_none());
         assert!(self.fetched().iter().all(|path| path == BUNDLE), "{:?}", self.fetched());
         self.l.no_hosted_request();
@@ -130,7 +122,7 @@ impl Skipped {
 
 async fn until_pair(f: &Fixture, phase: &str) {
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !f.root().join("paired-update.json").exists() {
+    while !check_file(f).exists() {
         assert!(Instant::now() < deadline, "nothing was staged: {:?}", f.manager.worker());
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -202,7 +194,7 @@ async fn a_host_without_a_runtime_to_replace_does_nothing() {
         assert_eq!((l.f.downloads(), l.f.runtimes()), (first, runtimes));
         assert_eq!(l.f.manager.worker(), before);
         assert!(l.f.manager.status().await.job.is_none_or(|job| job.stage == JobStage::Done));
-        assert!(!l.f.root().join("paired-update.json").exists());
+        assert!(!check_file(&l.f).exists());
     }
 }
 
@@ -258,7 +250,7 @@ async fn repair_replaces_a_runtime_whose_check_failed() {
     s.until_reason("failed its first decision check").await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     let deadline = Instant::now() + Duration::from_secs(20);
-    while f.root().join("paired-update.json").exists() {
+    while check_file(f).exists() {
         assert!(Instant::now() < deadline, "the finished update left its record");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -460,7 +452,7 @@ async fn removing_local_after_a_failed_check_leaves_nothing_to_prepare() {
     lease.unlock().unwrap();
     s.until_reason("failed its first decision check").await;
     f.manager.remove_all().await.unwrap();
-    assert!(!f.root().join("paired-update.json").exists());
+    assert!(!check_file(f).exists());
     assert!(f.manager.installed().is_none());
     assert_eq!(f.manager.worker().reason.as_deref(), Some("Sidepull is not installed"));
 }

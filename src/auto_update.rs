@@ -284,9 +284,9 @@ impl Wf {
     }
 
     async fn no_automatic_install(&self, v: &Version) -> Option<AutoUpdate> {
-        if self.unridden().is_some_and(|m| m.checking_pair()) {
+        if self.unridden().is_some_and(|m| m.testing_pair()) {
             return Some(AutoUpdate::Unavailable {
-                reason: "Finish the pending Local health check in Decisions & provider first.".into(),
+                reason: "Local is checking its new worker. The update installs after the check finishes.".into(),
             });
         }
         let Some(u) = self.updater() else {
@@ -560,6 +560,29 @@ mod tests {
         assert_eq!((&view["available"], &view["automatic"]), (&Value::Bool(true), &Value::Null), "{view}");
         s.set(settings(true, true));
         s.until("installed without a restart", |s| s.jobs() == 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_local_check_holds_an_update_back_only_while_it_runs() {
+        let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
+        crate::unridden::pair::tests::leave_check(dir.path(), true);
+        let s = Service::start(&source, dir.path(), settings(true, false), Fakes::default());
+        let exe = std::env::current_exe().unwrap();
+        s.wf.set_updater(Updater::new(s.dir.clone(), 47999, exe, s.launcher.clone()));
+        s.wf.set_unridden(crate::unridden::Manager::new(dir.path().join("unridden")));
+        s.set(settings(true, true));
+        s.until("unavailable", |s| s.automatic()["state"] == "unavailable").await;
+        let reason = s.automatic()["reason"].clone();
+        assert!(reason.as_str().unwrap().contains("Local is checking its new worker"), "{reason}");
+        let host = async || serde_json::to_value(s.wf.components().await).unwrap()["components"][0].clone();
+        assert!(!s.wf.component_offered(&v("99.0.0")));
+        assert_eq!(host().await["action"], "blocked");
+        s.stays_at(0).await;
+
+        crate::unridden::pair::tests::leave_check(dir.path(), false);
+        assert!(s.wf.component_offered(&v("99.0.0")));
+        assert_eq!(host().await["action"], "update");
+        s.until("installed while the check waits", |s| s.jobs() == 1).await;
     }
 
     #[tokio::test]

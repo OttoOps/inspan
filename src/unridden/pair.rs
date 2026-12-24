@@ -3,9 +3,15 @@ use crate::unridden_run::WorkerState;
 use anyhow::{bail, ensure};
 
 pub(super) mod skipped;
+#[cfg(test)]
+pub(crate) mod tests;
 
 const PAIR: &str = "paired-update.json";
+const HERE: &str = env!("CARGO_PKG_VERSION");
+const CHECK_PREFIX: &str = "local-check-";
+const CHECK_SUFFIX: &str = ".json";
 const HEALTH_MARGIN_SECS: u64 = 60;
+const CHECKING: &str = "Local is checking or restoring the previous installation. Try again when it finishes.";
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,16 +23,22 @@ enum Phase {
     Failed,
 }
 
-#[derive(Serialize, Deserialize)]
+/// A staged Sidepull runtime and the record it replaces. [`PAIR`] holds the one the updater hands to the next release
+/// and watches. A check that Local alone depends on lives in a file named after its release, out of reach of the next
+/// handoff.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pair {
     id: String,
     #[serde(default)]
     armed: bool,
-    /// Prepared by the service itself, because the update that brought it here staged no worker. No updater waits
-    /// for the result, and there is no previous Inspan to go back to.
+    /// Only Local goes back when the check fails, because the update found Local stopped or staged no worker. In
+    /// [`PAIR`] it marks a receipt: the updater can still read it, and the check itself is in its own file.
     #[serde(default)]
-    skipped: bool,
+    host_stays: bool,
+    /// Whether this is the check in its own file.
+    #[serde(skip)]
+    apart: bool,
     binary: String,
     target: String,
     previous: Option<String>,
@@ -41,8 +53,29 @@ struct Pair {
 
 impl Pair {
     fn read(root: &Path) -> Result<Option<Self>> {
-        let path = root.join(PAIR);
-        let bytes = match std::fs::read(&path) {
+        Self::read_from(&root.join(PAIR))
+    }
+
+    /// The check of `version` that only Local depends on.
+    fn check(root: &Path, version: &str) -> Result<Option<Self>> {
+        let pair = Self::read_from(&check_path(root, version))?;
+        Ok(pair.map(Pair::set_apart))
+    }
+
+    fn set_apart(self) -> Self {
+        Pair { host_stays: true, apart: true, ..self }
+    }
+
+    /// The pair this release has to check, wherever it is.
+    fn mine(root: &Path) -> Result<Option<Self>> {
+        match Self::check(root, HERE)? {
+            Some(check) => Ok(Some(check)),
+            None => Ok(Self::read(root)?.filter(|pair| pair.target == HERE && !pair.host_stays)),
+        }
+    }
+
+    fn read_from(path: &Path) -> Result<Option<Self>> {
+        let bytes = match std::fs::read(path) {
             Ok(data) => data,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -54,13 +87,38 @@ impl Pair {
         Ok(Some(pair))
     }
 
+    fn path(&self, root: &Path) -> PathBuf {
+        if self.apart { check_path(root, &self.target) } else { root.join(PAIR) }
+    }
+
+    fn remove(&self, root: &Path) -> Result<()> {
+        remove_if_there(&self.path(root))
+    }
+
+    /// Moves the check into its own file and leaves the updater a receipt.
+    fn split_check(&self, root: &Path) -> Result<()> {
+        let check = self.clone().set_apart();
+        check.save(root)?;
+        Pair { apart: false, ..check }.save(root)
+    }
+
     fn save(&self, root: &Path) -> Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(root)?;
         std::io::Write::write_all(&mut file, &serde_json::to_vec(self)?)?;
         file.as_file().sync_all()?;
-        file.persist(root.join(PAIR))?;
+        file.persist(self.path(root))?;
         #[cfg(unix)]
         std::fs::File::open(root)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Whether the check hasn't been decided yet.
+    fn waits(&self) -> bool {
+        matches!(self.phase, Phase::Testing | Phase::Deferred)
+    }
+
+    fn not_running(&self) -> Result<()> {
+        ensure!(self.phase != Phase::Testing, "Local is checking its new worker. Update again when the check finishes");
         Ok(())
     }
 
@@ -75,6 +133,39 @@ impl Pair {
         }
         self.phase = Phase::Failed;
         self.save(&manager.root)
+    }
+}
+
+fn check_path(root: &Path, version: &str) -> PathBuf {
+    root.join(format!("{CHECK_PREFIX}{version}{CHECK_SUFFIX}"))
+}
+
+/// Each release that has a check file, with that file.
+fn check_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let version =
+            name.to_str().and_then(|n| n.strip_prefix(CHECK_PREFIX)).and_then(|n| n.strip_suffix(CHECK_SUFFIX));
+        if let Some(version) = version {
+            files.push((version.to_owned(), entry.path()));
+        }
+    }
+    Ok(files)
+}
+
+fn remove_if_there(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("deleting {}", path.display()))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -166,12 +257,22 @@ impl Manager {
     }
 
     pub(super) fn retained_for_update(&self, dir: &str) -> bool {
-        Pair::read(&self.root).map_or(true, |pending| {
-            pending.is_some_and(|pair| {
-                (pair.phase != Phase::Failed && pair.replacement.dir == dir)
-                    || pair.original.runtime.as_ref().is_some_and(|old| old.dir == dir)
-            })
-        })
+        let names = |pair: &Pair| {
+            (pair.phase != Phase::Failed && pair.replacement.dir == dir)
+                || pair.original.runtime.as_ref().is_some_and(|old| old.dir == dir)
+        };
+        let retained = || -> Result<bool> {
+            if Pair::read(&self.root)?.as_ref().is_some_and(names) {
+                return Ok(true);
+            }
+            for (_, file) in check_files(&self.root)? {
+                if Pair::read_from(&file)?.as_ref().is_some_and(names) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        retained().unwrap_or(true)
     }
 
     async fn stage_runtime(&self, job: &Job, plan: &Plan, original: &Record) -> Result<RuntimeRecord> {
@@ -213,7 +314,7 @@ impl Manager {
         active: bool,
         previous: Option<String>,
         previous_hash: Option<String>,
-        skipped: bool,
+        host_stays: bool,
     ) -> Result<()> {
         let original = self.load_record()?;
         let Some(model) = original.active.as_deref() else { return Ok(()) };
@@ -248,9 +349,10 @@ impl Manager {
             let pair = Pair {
                 id: crate::board::random_id(),
                 armed: false,
-                skipped,
+                host_stays,
+                apart: host_stays,
                 binary: hash(&std::env::current_exe()?).await?,
-                target: env!("CARGO_PKG_VERSION").into(),
+                target: HERE.into(),
                 previous,
                 previous_hash,
                 original: original.clone(),
@@ -289,8 +391,13 @@ impl Manager {
         self.verify_worker(server, &self.runtime_dir(&rt.dir), &rt.worker).await?;
         let pin = next.active.as_deref().and_then(|id| self.manifest.model(id)).context("missing active model")?;
         ensure!(self.model_ready(&next, pin), "weights changed after staging");
+        let local_was_stopped = pair.phase == Phase::Prepared && !pair.active && !pair.host_stays;
         pair.phase = if pair.active { Phase::Testing } else { Phase::Deferred };
-        pair.save(&self.root)?;
+        if local_was_stopped {
+            pair.split_check(&self.root)?;
+        } else {
+            pair.save(&self.root)?;
+        }
         if now != next {
             ensure!(self.write_record_on(&next, Some(&cfg))?.is_none(), "configuration changed during cutover");
         }
@@ -308,8 +415,7 @@ impl Manager {
 
     async fn resume_or_roll_back(self: &Arc<Self>) -> Result<()> {
         let Some(mut pair) = Pair::read(&self.root)? else { return Ok(()) };
-        let here = env!("CARGO_PKG_VERSION");
-        if pair.previous.as_deref() == Some(here) && pair.target != here {
+        if pair.previous.as_deref() == Some(HERE) && pair.target != HERE {
             if pair.phase != Phase::Prepared {
                 let held = self.try_lock().await?.context("Local is busy during rollback")?;
                 pair.rollback(self)?;
@@ -321,25 +427,28 @@ impl Manager {
             }
             return Ok(());
         }
-        if pair.target != here {
+        if pair.target != HERE {
             return self.discard_foreign_pair();
         }
-        if pair.skipped || pair.phase == Phase::Healthy {
+        if pair.host_stays || pair.phase == Phase::Healthy {
             return Ok(());
         }
         let held = self.try_lock().await?.context("Local is busy during cutover")?;
         if pair.phase == Phase::Failed {
             bail!("the new Sidepull pair failed its health check");
         }
+        remove_if_there(&check_path(&self.root, HERE))?;
         if let Err(e) = self.activate_pair(&mut pair).await {
             pair.rollback(self)?;
+            remove_if_there(&check_path(&self.root, HERE))?;
             return Err(e);
         }
         drop(held);
         if pair.active {
             let worker = self.start_worker(&self.worker_config()).await;
             if !matches!(worker.state, WorkerState::Ready | WorkerState::Starting) && !self.deferred_pair() {
-                self.finish_pair(false).await?;
+                let held = self.try_lock().await?.context("the Sidepull installation is busy")?;
+                self.finish_pair(false, held).await?;
                 bail!("the staged Sidepull worker did not start");
             }
         } else {
@@ -357,31 +466,52 @@ impl Manager {
     }
 
     pub(super) fn changing_models(&self) -> Result<(), Refused> {
-        let Some(pair) = Pair::read(&self.root)? else { return Ok(()) };
-        match pair.phase {
-            Phase::Deferred => Err(Refused::Unsupported(format!(
-                "{} to finish checking the update before changing installed models.",
-                self.deferred_step()
-            ))),
-            Phase::Failed if pair.skipped => Ok(()),
-            Phase::Testing | Phase::Failed => Err(Refused::Unsupported(
-                "Local is checking or restoring the previous installation. Try again when it finishes.".into(),
-            )),
-            Phase::Prepared if pair.armed => Err(Refused::Busy),
+        self.not_switching()?;
+        let handoff = Pair::read(&self.root)?.filter(|pair| !pair.host_stays);
+        for pair in [handoff, Pair::check(&self.root, HERE)?].into_iter().flatten() {
+            match pair.phase {
+                Phase::Deferred => {
+                    return Err(Refused::Unsupported(format!(
+                        "{} to finish checking the update before changing installed models.",
+                        self.deferred_step()
+                    )));
+                }
+                Phase::Testing => return Err(Refused::Unsupported(CHECKING.into())),
+                Phase::Failed if !pair.host_stays => return Err(Refused::Unsupported(CHECKING.into())),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses while an update is about to replace this release.
+    pub(super) fn not_switching(&self) -> Result<(), Refused> {
+        match Pair::read(&self.root)? {
+            Some(pair) if pair.phase == Phase::Prepared && pair.armed => Err(Refused::Busy),
             _ => Ok(()),
         }
     }
 
     pub(super) fn finish_removal(&self) -> Result<(), Refused> {
-        if self.deferred_pair() || self.skipped_pair()?.is_some() {
-            std::fs::remove_file(self.root.join(PAIR)).context("retiring the pending Local update")?;
+        if let Some(pair) = Pair::mine(&self.root)?
+            && (pair.host_stays || pair.phase == Phase::Deferred)
+        {
+            pair.remove(&self.root).context("retiring the pending Local update")?;
         }
         Ok(())
     }
 
+    fn my_phase(&self) -> Option<Phase> {
+        Pair::mine(&self.root).ok()?.map(|pair| pair.phase)
+    }
+
     pub(crate) fn deferred_pair(&self) -> bool {
-        Pair::read(&self.root)
-            .is_ok_and(|pair| pair.is_some_and(|p| p.target == env!("CARGO_PKG_VERSION") && p.phase == Phase::Deferred))
+        self.my_phase() == Some(Phase::Deferred)
+    }
+
+    /// Whether a local decision is being checked now. A check that waits for Local to start holds nothing up.
+    pub(crate) fn testing_pair(&self) -> bool {
+        self.my_phase() == Some(Phase::Testing)
     }
 
     /// The step that finishes a deferred check. Only the server its runtime was built for can start it.
@@ -391,10 +521,8 @@ impl Manager {
 
     /// That step when the selected server can't start the deferred runtime.
     pub(crate) fn deferred_server_step(&self) -> Option<String> {
-        let pair = Pair::read(&self.root).ok()??;
-        let waits = pair.target == env!("CARGO_PKG_VERSION")
-            && pair.phase == Phase::Deferred
-            && !self.pinned_for(&pair.replacement, self.effective_server());
+        let pair = Pair::mine(&self.root).ok()??;
+        let waits = pair.phase == Phase::Deferred && !self.pinned_for(&pair.replacement, self.effective_server());
         waits.then(|| {
             format!(
                 "Set decisions.unridden.server to \"{}\" and start Local",
@@ -408,13 +536,13 @@ impl Manager {
             return Ok(false);
         }
         let _held = self.try_lock().await?.context("Local is busy. Retry when it finishes.")?;
-        let Some(mut pair) = Pair::read(&self.root)? else { return Ok(false) };
+        let Some(mut pair) = Pair::mine(&self.root)? else { return Ok(false) };
+        let now = self.load_record()?;
         ensure!(
-            pair.phase == Phase::Deferred
-                && pair.target == env!("CARGO_PKG_VERSION")
-                && self.load_record()? == pair.next(),
-            "Local changed before the first start"
+            now == pair.next() || now != pair.original,
+            "Inspan is switching to another release. Start Local once the service runs it."
         );
+        ensure!(pair.phase == Phase::Deferred && now == pair.next(), "Local changed before the first start");
         pair.active = true;
         pair.phase = Phase::Testing;
         pair.save(&self.root)?;
@@ -425,32 +553,55 @@ impl Manager {
         self.read_record().runtime.map_or(server == UnriddenServer::Linked, |rt| self.pinned_for(&rt, server))
     }
 
-    pub(crate) async fn postpone_pair(&self) {
-        let postponed = async {
-            let _held = self.try_lock().await?.context("the Sidepull installation is busy")?;
-            let Some(mut pair) = Pair::read(&self.root)? else { return Ok(()) };
-            if pair.target == env!("CARGO_PKG_VERSION") && pair.phase == Phase::Testing {
+    /// The folder lock, once whoever holds it is done. An update holds it while it stages the next runtime.
+    async fn lock_when_free(&self) -> Result<FolderLock> {
+        loop {
+            if let Some(held) = self.try_lock().await? {
+                return Ok(held);
+            }
+            ensure!(!self.runtime.closing(), "the service stopped first");
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    pub(crate) async fn postpone_pair(self: &Arc<Self>) {
+        match self.try_lock().await {
+            Ok(Some(held)) => self.postpone_held(held),
+            Ok(None) => {
+                let m = self.clone();
+                tokio::spawn(async move {
+                    match m.lock_when_free().await {
+                        Ok(held) => m.postpone_held(held),
+                        Err(e) => tracing::error!("could not postpone the Sidepull health check: {e:#}"),
+                    }
+                });
+            }
+            Err(e) => tracing::error!("could not postpone the Sidepull health check: {e:#}"),
+        }
+    }
+
+    fn postpone_held(&self, _held: FolderLock) {
+        let postponed = || -> Result<()> {
+            let Some(mut pair) = Pair::mine(&self.root)? else { return Ok(()) };
+            if pair.phase == Phase::Testing {
                 pair.active = false;
                 pair.phase = Phase::Deferred;
                 pair.save(&self.root)?;
             }
-            Ok::<_, anyhow::Error>(())
+            Ok(())
         };
-        if let Err(e) = postponed.await {
+        if let Err(e) = postponed() {
             tracing::error!("could not postpone the Sidepull health check: {e:#}");
         }
     }
 
     pub(crate) fn checking_pair(&self) -> bool {
-        Pair::read(&self.root).is_ok_and(|pair| {
-            pair.is_some_and(|p| {
-                p.target == env!("CARGO_PKG_VERSION") && matches!(p.phase, Phase::Testing | Phase::Deferred)
-            })
-        })
+        Pair::mine(&self.root).is_ok_and(|pair| pair.is_some_and(|p| p.waits()))
     }
 
     pub(crate) async fn check_pair(self: &Arc<Self>, ok: bool) {
-        if let Err(e) = self.finish_pair(ok).await {
+        let finished = async { self.finish_pair(ok, self.lock_when_free().await?).await };
+        if let Err(e) = finished.await {
             tracing::error!("could not complete the Sidepull update: {e:#}");
             return;
         }
@@ -460,28 +611,43 @@ impl Manager {
         self.clear_unused_runtimes().await;
     }
 
-    async fn finish_pair(self: &Arc<Self>, ok: bool) -> Result<()> {
-        let _folder = self.try_lock().await?.context("the Sidepull installation is busy")?;
-        let Some(mut pair) = Pair::read(&self.root)? else { return Ok(()) };
-        if pair.target != env!("CARGO_PKG_VERSION") || !matches!(pair.phase, Phase::Testing | Phase::Deferred) {
+    async fn finish_pair(self: &Arc<Self>, ok: bool, _folder: FolderLock) -> Result<()> {
+        let Some(mut pair) = Pair::mine(&self.root)? else { return Ok(()) };
+        if !pair.waits() {
             return Ok(());
         }
-        let healthy = ok && self.load_record()? == pair.next();
-        if healthy && pair.skipped {
-            self.retire_skipped(&pair)?;
+        let now = self.load_record()?;
+        if pair.host_stays && now == pair.original && now != pair.next() {
+            return Ok(());
+        }
+        let healthy = ok && now == pair.next();
+        if healthy && pair.host_stays {
+            self.retire_check(&pair)?;
         } else if healthy {
             pair.phase = Phase::Healthy;
             pair.save(&self.root)?;
-        } else {
+        } else if pair.host_stays {
             let why = self.runtime.failure();
-            if pair.skipped {
-                self.unload_worker().await;
-                pair.rollback(self)?;
-                self.skipped_failed(&pair, why);
-            } else {
-                self.stop_worker().await;
-                pair.rollback(self)?;
-            }
+            self.unload_worker().await;
+            pair.rollback(self)?;
+            self.rebase_handoff(&pair)?;
+            self.check_failed(&pair, why)?;
+        } else {
+            self.stop_worker().await;
+            pair.rollback(self)?;
+        }
+        Ok(())
+    }
+
+    /// Makes an update that was staged on `check`'s runtime start from the one before it, the last that answered.
+    fn rebase_handoff(&self, check: &Pair) -> Result<()> {
+        if let Some(mut handoff) = Pair::read(&self.root)?
+            && handoff.previous.as_deref() == Some(HERE)
+            && handoff.phase == Phase::Prepared
+            && handoff.original == check.next()
+        {
+            handoff.original = check.original.clone();
+            handoff.save(&self.root)?;
         }
         Ok(())
     }
@@ -506,9 +672,8 @@ pub(crate) fn installed(state: &Path) -> Result<bool> {
 
 pub(crate) async fn clear_for_downgrade(state: &Path) -> Result<()> {
     let dir = state.join(FOLDER);
-    if no_pending_check(&dir)? {
-        std::fs::remove_file(dir.join(PAIR)).context("dropping a finished Local update")?;
-    }
+    set_check_aside(&dir).await?;
+    remove_if_there(&dir.join(PAIR)).context("dropping a finished Local update")?;
     Manager::new(dir).clear_unused_runtimes().await;
     Ok(())
 }
@@ -526,25 +691,79 @@ pub(crate) async fn can_stage(new: &Path) -> Result<bool> {
     Ok(status?.success())
 }
 
-fn no_pending_check(dir: &Path) -> Result<bool> {
-    let Some(pair) = Pair::read(dir)? else { return Ok(false) };
-    ensure!(
-        !matches!(pair.phase, Phase::Deferred | Phase::Testing),
-        "start Local and complete its pending health check before installing another release"
-    );
-    Ok(true)
+/// Refuses while a check runs. One that waits for Local moves out of the next handoff's way, and from then on only
+/// Local depends on it, because the switch replaces the executable it could have restored.
+async fn set_check_aside(dir: &Path) -> Result<()> {
+    if Pair::mine(dir)?.is_none() {
+        return Ok(());
+    }
+    let manager = Manager::new(dir.to_path_buf());
+    let _folder = manager.try_lock().await?.context("a Local install is running. Retry when it finishes")?;
+    let Some(pair) = Pair::mine(dir)? else { return Ok(()) };
+    pair.not_running()?;
+    if pair.phase == Phase::Deferred && !pair.host_stays {
+        std::fs::rename(dir.join(PAIR), check_path(dir, HERE)).context("setting the pending Local check aside")?;
+    }
+    Ok(())
+}
+
+/// Gives the next release the record whose runtime last answered a decision, right before the switch. The runtime of
+/// a check that is still pending never did. The check stays on disk for a rollback, which puts its record back.
+pub(crate) async fn hand_over(state: &Path, handoff: Option<&str>) -> Result<()> {
+    let dir = state.join(FOLDER);
+    if Pair::check(&dir, HERE)?.is_none() {
+        return Ok(());
+    }
+    let manager = Manager::new(dir);
+    let _folder = manager.try_lock().await?.context("Local is busy. Retry when it finishes")?;
+    let Some(check) = Pair::check(&manager.root, HERE)? else { return Ok(()) };
+    check.not_running()?;
+    let now = manager.load_record()?;
+    if let Some(id) = handoff {
+        let pair = Pair::read(&manager.root)?.context("missing Sidepull handoff")?;
+        ensure!(
+            pair.id == id && pair.original == now,
+            "Local changed while staging the update. Check again before updating"
+        );
+    }
+    if check.waits() && now == check.next() {
+        manager.rebase_handoff(&check)?;
+        manager.write_record(&check.original)?;
+    }
+    Ok(())
+}
+
+/// Undoes [`hand_over`] when the switch didn't happen.
+pub(crate) async fn take_back(state: &Path) -> Result<()> {
+    let manager = Manager::new(state.join(FOLDER));
+    let Some(check) = Pair::check(&manager.root, HERE)? else { return Ok(()) };
+    let _folder = manager.try_lock().await?.context("Local is busy. Retry when it finishes")?;
+    if check.waits() && manager.load_record()? == check.original {
+        manager.write_record(&check.next())?;
+    }
+    Ok(())
+}
+
+/// Drops this release's pending check once the next release serves in its place.
+pub(crate) async fn retire_replaced_check(state: &Path) -> Result<()> {
+    let manager = Manager::new(state.join(FOLDER));
+    if Pair::check(&manager.root, HERE)?.is_some() {
+        remove_if_there(&check_path(&manager.root, HERE))?;
+        manager.clear_unused_runtimes().await;
+    }
+    Ok(())
 }
 
 pub(crate) async fn stage(state: &Path, old: &Path, new: &Path, version: &str) -> Result<String> {
     let dir = state.join(FOLDER);
-    no_pending_check(&dir)?;
+    set_check_aside(&dir).await?;
     let previous_hash = hash(old).await?;
     let run = tokio::process::Command::new(new)
         .args(["component-worker", "prepare", "--state-dir"])
         .arg(state)
         .arg("--config")
         .arg(crate::config::default_path())
-        .args(["--previous", env!("CARGO_PKG_VERSION"), "--previous-hash", &previous_hash])
+        .args(["--previous", HERE, "--previous-hash", &previous_hash])
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .status();
@@ -578,16 +797,15 @@ impl crate::wf::Wf {
         };
         let mut pair = Pair::read(&m.root)?.context("no pending pair")?;
         ensure!(
-            pair.id == id
-                && pair.phase == Phase::Prepared
-                && pair.previous.as_deref() == Some(env!("CARGO_PKG_VERSION")),
+            pair.id == id && pair.phase == Phase::Prepared && pair.previous.as_deref() == Some(HERE),
             "no matching handoff"
         );
         ensure!(
             pair.original == m.load_record()? && pair.settings == settings(&m.worker_config())?,
             "Local changed during staging"
         );
-        if m.busy() || m.worker().state == WorkerState::Starting {
+        let deciding = m.testing_pair() && m.owns_ready_worker();
+        if m.busy() || deciding || m.worker().state == WorkerState::Starting {
             self.drain.release();
             return Ok(MayRestart::Wait);
         }
@@ -601,15 +819,26 @@ impl crate::wf::Wf {
     }
 }
 
-pub(crate) async fn wait_for_health(state: &Path, handoff: &str) -> Result<bool> {
+/// What the updater learned about Local after the switch.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Health {
+    Answered,
+    /// Local's first start checks the worker, and a failure restores the previous executable too.
+    Pending,
+    /// Local's first start checks the worker, and a failure leaves the executable alone.
+    PendingLocalOnly,
+}
+
+pub(crate) async fn wait_for_health(state: &Path, handoff: &str) -> Result<Health> {
     let root = state.join(FOLDER);
     let started = tokio::time::Instant::now();
     loop {
         let pair = Pair::read(&root)?.context("missing Sidepull health result")?;
         ensure!(pair.id == handoff, "the Sidepull handoff changed");
         match pair.phase {
-            Phase::Healthy => return Ok(true),
-            Phase::Deferred if !pair.active => return Ok(false),
+            _ if pair.host_stays => return Ok(Health::PendingLocalOnly),
+            Phase::Healthy => return Ok(Health::Answered),
+            Phase::Deferred if !pair.active => return Ok(Health::Pending),
             Phase::Failed => bail!("the new Local worker failed its decision check"),
             _ => {}
         }
@@ -629,14 +858,29 @@ pub(crate) async fn restore(state: &Path, handoff: &str) -> Result<()> {
 
 pub(crate) async fn settle(state: &Path, exe: &Path) -> Result<()> {
     let root = state.join(FOLDER);
-    if !root.join(PAIR).try_exists()? {
+    let others: Vec<PathBuf> =
+        check_files(&root)?.into_iter().filter(|(version, _)| version != HERE).map(|(_, file)| file).collect();
+    if others.is_empty() && !root.join(PAIR).try_exists()? {
         return Ok(());
     }
     let Some(_guard) = crate::upgrade::try_lock_updates(state)? else { return Ok(()) };
+    for file in others {
+        remove_if_there(&file)?;
+    }
     let Some(pair) = Pair::read(&root)? else { return Ok(()) };
-    let Some(previous) = &pair.previous_hash else { return Ok(()) };
     let backup = crate::upgrade::sibling(exe, ".old");
-    if pair.previous.as_deref() == Some(env!("CARGO_PKG_VERSION")) && pair.phase == Phase::Prepared {
+    if pair.host_stays && pair.target == HERE {
+        if pair.armed
+            && backup.try_exists()?
+            && Some(hash(&backup).await?) == pair.previous_hash
+            && hash(exe).await? == pair.binary
+        {
+            std::fs::remove_file(backup)?;
+        }
+        return remove_if_there(&root.join(PAIR));
+    }
+    let Some(previous) = &pair.previous_hash else { return Ok(()) };
+    if pair.previous.as_deref() == Some(HERE) && pair.phase == Phase::Prepared {
         let on_disk = hash(exe).await?;
         if !pair.armed && on_disk == pair.binary {
             return Ok(());
@@ -648,7 +892,7 @@ pub(crate) async fn settle(state: &Path, exe: &Path) -> Result<()> {
             ensure!(&on_disk == previous, "a different Inspan binary was installed");
         }
         std::fs::remove_file(root.join(PAIR))?;
-    } else if pair.target == env!("CARGO_PKG_VERSION") && pair.phase == Phase::Healthy {
+    } else if pair.target == HERE && pair.phase == Phase::Healthy {
         ensure!(hash(exe).await? == pair.binary, "a different host completed the update");
         if backup.try_exists()? && &hash(&backup).await? == previous {
             std::fs::remove_file(backup)?;
@@ -661,13 +905,16 @@ pub(crate) async fn settle(state: &Path, exe: &Path) -> Result<()> {
 impl Manager {
     pub async fn recover_pair(self: &Arc<Self>) -> Result<()> {
         let Some(pair) = Pair::read(&self.root)? else { return Ok(()) };
-        let Some(previous) = &pair.previous_hash else { return Ok(()) };
         let Some(state) = self.root.parent() else { return Ok(()) };
         let exe = std::env::current_exe()?;
+        if pair.host_stays && pair.target == HERE {
+            return settle(state, &exe).await;
+        }
+        let Some(previous) = &pair.previous_hash else { return Ok(()) };
         if pair.phase == Phase::Healthy {
             return settle(state, &exe).await;
         }
-        if pair.phase != Phase::Failed || pair.target != env!("CARGO_PKG_VERSION") {
+        if pair.phase != Phase::Failed || pair.target != HERE {
             return Ok(());
         }
         let Some(_guard) = crate::upgrade::try_lock_updates(state)? else { return Ok(()) };

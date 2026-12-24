@@ -10,7 +10,7 @@ use crate::board_update::{Reporter, UpdateJob, UpdateStage};
 use crate::config_edit::Document;
 use crate::github_app::Secret;
 use crate::release::{self, Checked, REPO, Version};
-use crate::unridden::pair;
+use crate::unridden::pair::{self, Health};
 use crate::{drift, platform, skills, steps};
 
 const HEALTH_WAIT: Duration = Duration::from_secs(45);
@@ -2405,7 +2405,18 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     {
         eprintln!("warn: automatic updates may install {current} again: {e:#}");
     }
-    let swap = Swap::install(&exe, &new)?;
+    if local {
+        pair::hand_over(&o.state_dir, handoff.as_deref()).await?;
+    }
+    let swap = match Swap::install(&exe, &new) {
+        Ok(swap) => swap,
+        Err(e) => {
+            if let Err(kept) = pair::take_back(&o.state_dir).await {
+                eprintln!("warn: could not put Local's pending check back: {kept:#}");
+            }
+            return Err(e);
+        }
+    };
     println!("Installed inspan {want} at {}", exe.display());
     let refresh_shim = || {
         if exe == canonical(platform::installed_exe())
@@ -2470,28 +2481,35 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     let cutover: Result<_> = async {
         restart(m).await?;
         let took = await_version(m, o.port, &want.to_string()).await?;
-        let tested = match handoff.as_deref() {
-            Some(id) => pair::wait_for_health(&o.state_dir, id).await?,
-            None => true,
+        let health = match handoff.as_deref() {
+            Some(id) => Some(pair::wait_for_health(&o.state_dir, id).await?),
+            None => None,
         };
-        Ok((took, tested))
+        Ok((took, health))
     }
     .await;
     match cutover {
-        Ok((took, tested)) => {
-            if tested {
-                swap.finish();
-            } else {
+        Ok((took, health)) => {
+            if health == Some(Health::Pending) {
                 println!("Local was stopped. Keeping the previous pair until its next successful decision.");
+            } else {
+                swap.finish();
+            }
+            if health == Some(Health::PendingLocalOnly) {
+                println!("Local was stopped. Its next start checks the new worker.");
             }
             if let Some(p) = progress
-                && handoff.is_some()
+                && let Some(health) = health
             {
-                p.note(if tested {
-                    "Local answered on the new pair."
-                } else {
-                    "Local is stopped. Health check pending until the next start."
+                p.note(match health {
+                    Health::Answered => "Local answered on the new pair.",
+                    Health::Pending | Health::PendingLocalOnly => {
+                        "Local is stopped. Health check pending until the next start."
+                    }
                 });
+            }
+            if let Err(e) = pair::retire_replaced_check(&o.state_dir).await {
+                eprintln!("warn: could not clean up after Local's previous check: {e:#}");
             }
             if let Some(p) = progress {
                 p.stage(UpdateStage::Done, &want);

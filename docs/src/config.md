@@ -2323,7 +2323,8 @@ than these figures, and inspan doesn't check it on a Mac.
   worker and the version required by Inspan. With a model selected, the
   updater stages the matching runtime, keeps compatible weights and
   checks a local decision before retiring the previous pair. A stopped
-  worker is checked on its next requested start. When the update ends,
+  worker is checked on its next requested start, and Inspan can update again
+  before that. When the update ends,
   Inspan deletes the runtime it no longer uses. When an updater older than
   v1.10.0 or a manual install skipped this, the service
   [prepares the runtime when it starts](components.md#after-an-update-that-skipped-local).

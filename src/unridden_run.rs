@@ -691,6 +691,15 @@ impl Runtime {
         self.set(|s| s.phase = Phase::Stopped);
     }
 
+    /// Shows why Local can't run, unless a worker started since.
+    pub(crate) fn fail(&self, why: String) {
+        self.set(|s| {
+            if s.current.is_none() {
+                s.phase = Phase::Failed(why);
+            }
+        });
+    }
+
     pub(crate) fn failure(&self) -> Option<String> {
         match self.snapshot().0 {
             Phase::Failed(why) => Some(why),

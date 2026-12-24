@@ -1,6 +1,9 @@
-//! Brings Local up to this release when the update that installed it staged no worker, as the updaters before
-//! v1.10.0 and a manual install do. The service prepares the pair itself and keeps the old runtime until the new
-//! worker answers a decision.
+//! Checks that only Local depends on. When the update that installed this release staged no worker, as the updaters
+//! before v1.10.0 and a manual install do, the service prepares the pair itself. When Local was stopped during the
+//! update, its first start checks the staged worker. Either way the old runtime stays until the new worker answers a
+//! decision, and a failure never touches the Inspan executable.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 
@@ -12,6 +15,7 @@ const BLOCKED_PAUSE: Duration = Duration::from_secs(1);
 pub(in crate::unridden) struct CatchUp {
     progress: Mutex<Option<String>>,
     wake: tokio::sync::Notify,
+    running: AtomicBool,
 }
 
 impl CatchUp {
@@ -59,7 +63,7 @@ impl Manager {
     /// Catches Local up in the background when its runtime belongs to another release. `exe` is this service's
     /// binary, whose file dates tell whether Local ran when the update replaced the previous one.
     pub fn catch_up(self: &Arc<Self>, exe: &Path) {
-        let start = match self.skipped_pair() {
+        let start = match self.local_check() {
             Ok(Some(pair)) => pair.active,
             Ok(None) if self.behind().is_some() => {
                 swapped_at(exe).is_some_and(|at| crate::unridden_run::ran_when_swapped(&self.root, at))
@@ -77,8 +81,27 @@ impl Manager {
             {
                 tracing::warn!("could not clear an unfinished Inspan update: {e:#}");
             }
-            m.keep_catching_up().await
+            m.tend();
         });
+    }
+
+    /// Wakes the background work, or starts it if this service had none so far.
+    fn tend(self: &Arc<Self>) {
+        if self.catch_up.running.swap(true, Ordering::SeqCst) {
+            return self.catch_up.wake();
+        }
+        tokio::spawn(self.clone().keep_catching_up());
+    }
+
+    /// Puts a pending check back in force after an update ended without replacing this release.
+    pub(crate) fn resume_check(self: &Arc<Self>) {
+        let handed_over = || -> Result<bool> {
+            let Some(check) = self.local_check()? else { return Ok(false) };
+            Ok(check.waits() && check.original != check.next() && self.load_record()? == check.original)
+        };
+        if !self.runtime.closing() && handed_over().unwrap_or(false) {
+            self.tend();
+        }
     }
 
     /// What Local waits for while the service prepares or retries this release's runtime.
@@ -88,12 +111,15 @@ impl Manager {
     }
 
     pub(super) fn catch_up_starts_worker(&self) -> bool {
-        self.catching_up().is_some() && !self.runtime.stopped()
+        let failed = matches!(self.local_check(), Ok(Some(check)) if check.phase == Phase::Failed);
+        !failed && self.catching_up().is_some() && !self.runtime.stopped()
     }
 
-    pub(crate) fn retry_catch_up(&self) {
+    pub(crate) fn retry_catch_up(self: &Arc<Self>) {
         if self.catching_up().is_some() {
-            self.catch_up.wake();
+            self.tend();
+        } else {
+            self.resume_check();
         }
     }
 
@@ -113,19 +139,23 @@ impl Manager {
         (moved && self.model_ready(&rec, model)).then_some(rec)
     }
 
-    pub(super) fn skipped_pair(&self) -> Result<Option<Pair>> {
-        Ok(Pair::read(&self.root)?.filter(|pair| pair.skipped && pair.target == env!("CARGO_PKG_VERSION")))
+    fn local_check(&self) -> Result<Option<Pair>> {
+        Pair::check(&self.root, HERE)
     }
 
-    pub(crate) fn checking_skipped(&self) -> bool {
-        self.checking_pair() && matches!(self.skipped_pair(), Ok(Some(_)))
+    pub(crate) fn checking_local_only(&self) -> bool {
+        matches!(self.local_check(), Ok(Some(check)) if check.waits())
     }
 
     async fn keep_catching_up(self: Arc<Self>) {
         let mut pause = FIRST_RETRY;
         loop {
             match self.catch_up_once().await {
-                Ok(Turn::Done) => return self.catch_up.say(None),
+                Ok(Turn::Done) => {
+                    self.catch_up.say(None);
+                    self.catch_up.running.store(false, Ordering::SeqCst);
+                    return self.resume_check();
+                }
                 Ok(Turn::Settled) => self.catch_up.wake.notified().await,
                 Ok(Turn::Blocked(why)) => {
                     self.catch_up.say(Some(self.preparing(why)));
@@ -152,33 +182,30 @@ impl Manager {
 
     async fn catch_up_once(self: &Arc<Self>) -> Result<Turn> {
         let state = self.root.parent().context("the Sidepull folder has no parent")?;
-        let mine = self.skipped_pair()?;
-        if let Some(pair) = &mine
-            && matches!(pair.phase, Phase::Testing | Phase::Deferred)
-            && self.load_record()? == pair.next()
+        let mine = self.local_check()?;
+        let now = self.load_record()?;
+        if let Some(check) = &mine
+            && check.waits()
+            && now == check.next()
         {
-            return if pair.phase == Phase::Testing { self.check_skipped().await } else { Ok(Turn::Settled) };
+            return if check.phase == Phase::Testing { self.check_skipped().await } else { Ok(Turn::Settled) };
         }
-        let Some(rec) = self.behind() else {
+        let staged = mine.as_ref().is_some_and(|check| check.phase != Phase::Failed && check.original == now);
+        if !staged && self.behind().is_none() {
             if mine.is_some() {
                 let Some(_folder) = self.try_lock().await? else { return Ok(INSTALLING) };
-                if self.skipped_pair()?.is_some() {
-                    std::fs::remove_file(self.root.join(PAIR)).context("dropping a finished Local update")?;
-                }
+                remove_if_there(&check_path(&self.root, HERE)).context("dropping a finished Local update")?;
             }
             self.clear_unused_runtimes().await;
             return Ok(Turn::Done);
-        };
-        if crate::upgrade::update_lock_held(state)? {
+        }
+        if crate::upgrade::update_lock_held(state)?
+            || Pair::read(&self.root)?.is_some_and(|p| p.previous.as_deref() == Some(HERE))
+        {
             return Ok(UPDATING);
         }
-        if !mine.is_some_and(|pair| pair.phase != Phase::Failed && pair.original == rec) {
-            if Pair::read(&self.root)?.is_some_and(|p| p.previous.as_deref() == Some(env!("CARGO_PKG_VERSION"))) {
-                return Ok(UPDATING);
-            }
-            if let Some(turn) = self.stage_skipped(state, &rec).await? {
-                return Ok(turn);
-            }
+        if !staged && let Some(turn) = self.stage_skipped(state, &now).await? {
+            return Ok(turn);
         }
         self.activate_skipped(state).await
     }
@@ -237,7 +264,7 @@ impl Manager {
             let Some(_folder) = self.try_lock().await? else { return Ok(INSTALLING) };
             let Some(_no_updater) = crate::upgrade::try_lock_updates(state)? else { return Ok(UPDATING) };
             let Some(_lease) = self.take_worker_lease().await? else { return Ok(WORKER_BUSY) };
-            let Some(mut pair) = self.skipped_pair()? else { return Ok(INSTALLING) };
+            let Some(mut pair) = self.local_check()? else { return Ok(INSTALLING) };
             pair.active = !self.runtime.stopped();
             if self.runtime.closing() {
                 return Ok(Turn::Done);
@@ -248,7 +275,7 @@ impl Manager {
                     if self.load_record()? == pair.next() {
                         self.write_record(&pair.original)?;
                     }
-                    std::fs::remove_file(self.root.join(PAIR)).context("dropping a staged Local update")?;
+                    pair.remove(&self.root).context("dropping a staged Local update")?;
                     Err(e)
                 }
             }
@@ -256,8 +283,8 @@ impl Manager {
         if activated? { self.check_skipped().await } else { Ok(Turn::Settled) }
     }
 
-    pub(super) fn retire_skipped(&self, pair: &Pair) -> Result<()> {
-        std::fs::remove_file(self.root.join(PAIR)).context("finishing the Local update")?;
+    pub(super) fn retire_check(&self, pair: &Pair) -> Result<()> {
+        pair.remove(&self.root).context("finishing the Local update")?;
         let rt = &pair.replacement;
         for sha in [Some(&rt.worker), rt.source.as_ref(), rt.uv.as_ref()].into_iter().flatten() {
             self.discard_download(sha);
@@ -279,13 +306,31 @@ impl Manager {
         }
     }
 
-    pub(super) fn skipped_failed(&self, pair: &Pair, why: Option<String>) {
+    /// Says why the check failed and what is left to try. A previous runtime that this release can still run needs no
+    /// second check, so only one that it can't run keeps the pair for a retry.
+    pub(super) fn check_failed(&self, pair: &Pair, why: Option<String>) -> Result<()> {
+        let version = &pair.replacement.version;
+        let failed = format!(
+            "Sidepull {version} failed its first decision check{}.",
+            why.map(|why| format!(": {why}")).unwrap_or_default()
+        );
+        if self.behind().is_none() {
+            pair.remove(&self.root).context("dropping a failed Local update")?;
+            let left = match &pair.original.runtime {
+                Some(old) if old.dir != pair.replacement.dir => {
+                    format!(" The previous {} runtime is back.", old.version)
+                }
+                _ => String::new(),
+            };
+            let step = if self.needs_repair(self.effective_server()) { REPAIR } else { "Start Local to try it again." };
+            self.runtime.fail(format!("{failed}{left} {step}"));
+            return Ok(());
+        }
         let kept = pair.original.runtime.as_ref().map_or("previous", |rt| rt.version.as_str());
         self.catch_up.say(Some(format!(
-            "Sidepull {} failed its first decision check{}. The {kept} runtime is kept. Inspan checks the new one \
-             again when you start Local or when its service restarts.",
-            pair.replacement.version,
-            why.map(|why| format!(": {why}")).unwrap_or_default()
+            "{failed} The {kept} runtime is kept. Inspan checks the new one again when you start Local or when its \
+             service restarts."
         )));
+        Ok(())
     }
 }

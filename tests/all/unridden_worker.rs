@@ -1187,6 +1187,8 @@ async fn requesting_prepared_activity_on_a_legacy_install_still_uses_v1() {
     f.manager.shutdown_worker().await;
 }
 
+mod stopped;
+
 #[cfg(feature = "unridden")]
 mod linked {
     use super::*;
@@ -1408,8 +1410,33 @@ mod linked {
         pair_phase(f, "deferred").await;
         assert!(!next.status().await.builds_runtime);
         next.start_worker(&cfg).await;
-        pair_phase(f, "healthy").await;
+        until_answered(f).await;
         assert!(next.test_worker(&cfg).await.ok);
+        l.no_hosted_request();
+        next.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_offers_a_repair_when_the_previous_worker_was_rejected() {
+        let l = checked_local().await;
+        let f = &l.f;
+        let original = f.record();
+        let old = f.runtimes();
+        tamper(&worker_file(f, &old[0], "build/unridden-worker"));
+        let cfg = f.h.app.wf.unridden_run_config();
+        assert_eq!(f.manager.start_worker(&cfg).await.state, WorkerState::Unavailable);
+
+        let next = updated_host(f);
+        next.prepare_pair(false, None, None).await.unwrap();
+        let staged = runtime_of(&pair(f)["replacement"]);
+        std::fs::write(worker_file(f, &staged, "control.json"), json!({ "modelId": "other" }).to_string()).unwrap();
+        next.resume_pair().await.unwrap();
+        next.start_worker(&cfg).await;
+        let why = until_reason(&next, "failed its first decision check").await;
+        assert!(why.contains("The previous 0.4.0 runtime is back.") && why.contains("Repair runtime"), "{why}");
+        assert_eq!(f.record(), original);
+        assert!(!check_file(f).exists());
+        assert!(next.status().await.builds_runtime);
         l.no_hosted_request();
         next.shutdown_worker().await;
     }
@@ -2225,7 +2252,10 @@ mod linked {
         crate::unridden::set_server(&l.f, UnriddenServer::Python).await;
         for before in [json!({}), json!({ "phase": "testing", "active": true })] {
             edit_pair(&l.f, before);
-            paired_host(&l.f).resume_pair().await.unwrap();
+            let restarted = paired_host(&l.f);
+            restarted.resume_pair().await.unwrap();
+            restarted.catch_up(&std::env::current_exe().unwrap());
+            pair_phase(&l.f, "deferred").await;
             let kept = pair(&l.f);
             assert_eq!((&kept["phase"], &kept["active"]), (&json!("deferred"), &json!(false)));
             let record: Value =
@@ -2265,7 +2295,11 @@ mod linked {
                 assert_eq!(next.worker().state, WorkerState::Stopped);
                 next.start_worker(&cfg).await;
             }
-            pair_phase(f, if answers { "healthy" } else { "failed" }).await;
+            if answers {
+                until_answered(f).await;
+            } else {
+                pair_phase(f, "failed").await;
+            }
             let now = f.record();
             if answers {
                 assert_eq!(next.installed().unwrap().version, RUST_ONLY);
@@ -2309,7 +2343,7 @@ mod linked {
         next.resume_pair().await.unwrap();
         let cfg = f.h.app.wf.unridden_run_config();
         next.start_worker(&cfg).await;
-        pair_phase(f, "healthy").await;
+        until_answered(f).await;
         let now = f.record();
         assert_eq!((&now["runtime"]["server"], &now["runtime"]["version"]), (&json!("linked"), &json!(RUST_ONLY)));
         assert_eq!((&now["models"], &now["active"]), (&original["models"], &original["active"]));
@@ -2353,7 +2387,7 @@ mod linked {
         let refused = next.install("small", None).await.unwrap_err().to_string();
         assert!(refused.starts_with("Start Local"), "{refused}");
         next.start_worker(&f.h.app.wf.unridden_run_config()).await;
-        pair_phase(f, "healthy").await;
+        until_answered(f).await;
         assert_eq!(f.record(), original);
         next.shutdown_worker().await;
     }
@@ -2393,21 +2427,43 @@ mod linked {
     }
 }
 
-fn paired_host(f: &Fixture) -> Arc<inspan::unridden::Manager> {
+fn paired_manifest(f: &Fixture, version: &str) -> Manifest {
     let mut manifest = f.manifest.clone();
     for runtime in [&mut manifest.linked, &mut manifest.python.runtime] {
-        runtime.version = "0.5.0".into();
+        runtime.version = version.into();
         runtime.commit = "next".into();
     }
-    host_with(f, manifest)
+    manifest
+}
+
+fn paired_host(f: &Fixture) -> Arc<inspan::unridden::Manager> {
+    host_with(f, paired_manifest(f, "0.5.0"))
 }
 
 fn host_with(f: &Fixture, manifest: Manifest) -> Arc<inspan::unridden::Manager> {
     Arc::new(inspan::unridden::Manager::with(f.root(), manifest, f.host.clone()).bound(f.h.app.wf.config_changes()))
 }
 
+/// The file the updater and the next release share.
+fn handoff_file(f: &Fixture) -> PathBuf {
+    f.root().join("paired-update.json")
+}
+
+/// The file of a check that only Local depends on.
+fn check_file(f: &Fixture) -> PathBuf {
+    f.root().join(concat!("local-check-", env!("CARGO_PKG_VERSION"), ".json"))
+}
+
+fn pair_file(f: &Fixture) -> PathBuf {
+    if check_file(f).exists() { check_file(f) } else { handoff_file(f) }
+}
+
+fn read_json(path: &std::path::Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
 fn pair(f: &Fixture) -> Value {
-    serde_json::from_slice(&std::fs::read(f.root().join("paired-update.json")).unwrap()).unwrap()
+    read_json(&pair_file(f))
 }
 
 fn recorded(f: &Fixture) -> Value {
@@ -2415,10 +2471,14 @@ fn recorded(f: &Fixture) -> Value {
 }
 
 fn edit_pair(f: &Fixture, fields: Value) -> Value {
-    let mut pair = pair(f);
-    pair.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
-    std::fs::write(f.root().join("paired-update.json"), pair.to_string()).unwrap();
-    pair
+    edit_json(&pair_file(f), fields)
+}
+
+fn edit_json(path: &std::path::Path, fields: Value) -> Value {
+    let mut edited = read_json(path);
+    edited.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    std::fs::write(path, edited.to_string()).unwrap();
+    edited
 }
 
 fn staged_bin(f: &Fixture) -> PathBuf {
@@ -2440,21 +2500,37 @@ async fn until_probed(f: &Fixture) {
     }
 }
 
+async fn until_reason(m: &Arc<inspan::unridden::Manager>, part: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let reason = m.worker().reason.unwrap_or_default();
+        if reason.contains(part) {
+            return reason;
+        }
+        assert!(Instant::now() < deadline, "never {part:?}: {reason:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 async fn starts_healthy(l: &Local, next: &Arc<inspan::unridden::Manager>) {
     let cfg = l.f.h.app.wf.unridden_run_config();
     next.start_worker(&cfg).await;
-    pair_phase(&l.f, "healthy").await;
+    until_answered(&l.f).await;
     assert_eq!(next.installed().unwrap().version, "0.5.0");
     assert!(next.test_worker(&cfg).await.ok);
     next.shutdown_worker().await;
 }
 
 async fn paired_target(l: &Local, active: bool, fail_decision: bool) -> Arc<inspan::unridden::Manager> {
-    let f = &l.f;
+    let next = paired_host(&l.f);
+    stage_on(&l.f, &next, active, fail_decision).await;
+    next
+}
+
+async fn stage_on(f: &Fixture, next: &Arc<inspan::unridden::Manager>, active: bool, fail_decision: bool) {
     let record = std::fs::read(f.root().join("install.json")).unwrap();
     let prior = f.runtimes();
     let first = f.downloads();
-    let next = paired_host(f);
     next.prepare_pair(active, None, None).await.unwrap();
     assert_eq!(record, std::fs::read(f.root().join("install.json")).unwrap());
     assert!(f.fetched()[first..].iter().all(|path| path.ends_with(".tar.gz")));
@@ -2465,7 +2541,17 @@ async fn paired_target(l: &Local, active: bool, fail_decision: bool) -> Arc<insp
     if fail_decision {
         std::fs::write(bin.join("fake.json"), r#"{"status":529,"code":"unavailable"}"#).unwrap();
     }
-    next
+}
+
+/// Waits until the new worker answered its check, which ends a check that only Local depends on.
+async fn until_answered(f: &Fixture) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let answered =
+        || !check_file(f).exists() && (!handoff_file(f).exists() || read_json(&handoff_file(f))["phase"] == "healthy");
+    while !answered() {
+        assert!(Instant::now() < deadline, "the new worker never answered: {}", pair(f)["phase"]);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
 
 async fn pair_phase(f: &Fixture, expected: &str) {
@@ -2512,7 +2598,7 @@ async fn paired_update_defers_a_stopped_worker_until_the_next_requested_start() 
     assert_eq!(next.installed(), Some(before));
     let cfg = &l.f.h.app.wf.config().decisions.unridden;
     next.start_worker(cfg).await;
-    pair_phase(&l.f, "healthy").await;
+    until_answered(&l.f).await;
     assert!(next.test_worker(cfg).await.ok);
     next.shutdown_worker().await;
 }
@@ -2555,7 +2641,15 @@ async fn an_update_that_moves_only_the_linked_pin_keeps_the_python_runtime() {
             assert_eq!(next.worker().state, WorkerState::Stopped);
             next.start_worker(&cfg).await;
         }
-        pair_phase(f, if answers { "healthy" } else { "failed" }).await;
+        if answers {
+            until_answered(f).await;
+        } else if active {
+            pair_phase(f, "failed").await;
+        } else {
+            let why = until_reason(&next, "failed its first decision check").await;
+            assert!(why.ends_with("Start Local to try it again."), "{why}");
+            assert!(!check_file(f).exists(), "the runtime is the one that answered before");
+        }
         assert_eq!((f.record(), f.runtimes()), (original, runtimes));
         if answers {
             assert!(next.test_worker(&cfg).await.ok);
@@ -2676,7 +2770,7 @@ async fn explicit_removal_of_a_deferred_pair_leaves_no_pending_health_check() {
     next.resume_pair().await.unwrap();
     pair_phase(&l.f, "deferred").await;
     next.remove_all().await.unwrap();
-    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(!check_file(&l.f).exists());
     assert!(next.installed().is_none());
     next.resume_pair().await.unwrap();
     assert!(next.worker().pid.is_none());
@@ -2826,10 +2920,10 @@ async fn another_release_drops_an_update_it_cannot_finish() {
     let updating = std::fs::File::create(l.f.h.dir.path().join("update.lock")).unwrap();
     updating.lock().unwrap();
     next.resume_pair().await.unwrap();
-    assert!(l.f.root().join("paired-update.json").exists(), "a running update keeps its record");
+    assert!(handoff_file(&l.f).exists(), "a running update keeps its record");
     updating.unlock().unwrap();
     next.resume_pair().await.unwrap();
-    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(!handoff_file(&l.f).exists());
     assert_eq!(l.f.runtimes().len(), 2);
     serve_updates(&l.f);
     let old = l.f.manager.installed().unwrap();
@@ -2904,10 +2998,10 @@ async fn a_healthy_update_deletes_the_old_runtime_and_a_pending_one_keeps_both()
     let cfg = l.f.h.app.wf.unridden_run_config();
     next.start_worker(&cfg).await;
     until_probed(&l.f).await;
-    assert_eq!(pair(&l.f)["phase"], "testing");
+    pair_phase(&l.f, "testing").await;
     assert_eq!(l.f.runtimes(), both, "a running check keeps both");
     until_runtimes(&l.f, &[&new]).await;
-    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(!handoff_file(&l.f).exists());
     assert!(next.worker().pid.is_some_and(alive));
     assert!(next.test_worker(&cfg).await.ok);
     next.shutdown_worker().await;
@@ -2989,7 +3083,7 @@ async fn a_service_that_starts_after_a_rollback_deletes_the_new_runtime() {
     let here = env!("CARGO_PKG_VERSION");
     edit_pair(&l.f, json!({ "previous": here, "target": "999.0.0", "phase": "testing" }));
     l.f.manager.resume_pair().await.unwrap();
-    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(!handoff_file(&l.f).exists());
     serve_updates(&l.f);
     until_runtimes(&l.f, &[&old]).await;
 }
@@ -3036,7 +3130,7 @@ async fn a_failed_preparation_deletes_the_runtime_it_built() {
     std::fs::write(&record, changed.to_string()).unwrap();
     let failed = preparing.await.unwrap().unwrap_err();
     assert!(failed.to_string().contains("Local changed while preparing"), "{failed:#}");
-    assert!(!l.f.root().join("paired-update.json").exists());
+    assert!(!handoff_file(&l.f).exists());
     assert_eq!(l.f.runtimes(), before);
     assert!(worker.pid.is_some_and(alive));
     l.f.manager.shutdown_worker().await;
@@ -3048,7 +3142,7 @@ async fn a_runtime_another_services_worker_may_use_stays_until_that_worker_stops
     paired_target(&l, false, false).await;
     let (old, _) = old_and_new(&l.f);
     let both = l.f.runtimes();
-    std::fs::remove_file(l.f.root().join("paired-update.json")).unwrap();
+    std::fs::remove_file(handoff_file(&l.f)).unwrap();
     let lease = hold_worker_lock(&l.f);
     l.f.manager.stop_worker().await;
     assert_eq!(l.f.runtimes(), both);
@@ -3067,7 +3161,7 @@ async fn a_runtime_this_services_worker_runs_on_stays_until_it_stops() {
     let mut updated = recorded(&l.f);
     updated["runtime"] = pair(&l.f)["replacement"].clone();
     std::fs::write(&record, updated.to_string()).unwrap();
-    std::fs::remove_file(l.f.root().join("paired-update.json")).unwrap();
+    std::fs::remove_file(handoff_file(&l.f)).unwrap();
     let killed = "0.1.0-cpu-0123456789abcdef01234567".to_string();
     std::fs::create_dir(l.f.root().join("runtime").join(&killed)).unwrap();
 
