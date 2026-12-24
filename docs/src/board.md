@@ -1014,7 +1014,9 @@ included, however many issues, initiatives or runs the board holds:
   stall threshold, and dashed tiles stand for free slots. A slot whose ticket
   the page cannot name yet counts under "N more in use". Press a tile and the
   line below names the ticket, says what it asks of you with a link to that
-  decision, and lists the issues it holds up. Until you press one, the line
+  decision, and lists the issues it holds up. For a merge request with a
+  single known target, the line shows the same PR status as Needs you.
+  Until you press one, the line
   shows the issue that unblocks the most. Select an underlined title there
   to inspect that ticket or issue.
 - **Launch mode and Plan work.** When the flow reports a mode, the heading

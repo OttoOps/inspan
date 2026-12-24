@@ -443,6 +443,7 @@ span.qm-launch {
   flex: none;
 }
 .qm-sig-l { color: var(--fg); }
+.qm-sig .dc-verdict { white-space: normal; }
 .qm-sig-age { color: var(--fg-3); font-weight: 500; }
 .qm-title {
   display: inline;
