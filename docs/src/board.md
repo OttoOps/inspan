@@ -997,7 +997,9 @@ included, however many issues, initiatives or runs the board holds:
   such as "3 open tickets take no slot: 2 idle past the limit, 1 paused." It
   goes away while the newest read is stale or failed. Below it, each ticket
   that holds a slot is a tile with its state, reference, age and up to two
-  lines of its title, including on phones. The age of an idle ticket counts
+  lines of its title, including on phones. If the tiles need scrolling,
+  **N more** shows the next ones. At the end, **N above** returns to the
+  first slot. Neither changes the selected ticket. The age of an idle ticket counts
   from its last progress. Blocked
   tickets and the ones that need you come first, then the ones idle past the
   stall threshold, and dashed tiles stand for free slots. A slot whose ticket

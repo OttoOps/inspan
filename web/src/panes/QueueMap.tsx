@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { FlowView } from "../api/generated/FlowView";
 import { useFilterController } from "../filter/FilterProvider";
 import { useGlide } from "../layout/glide";
 import { Icon } from "../layout/icons";
+import { still } from "../layout/spring";
 import { AskLink, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
@@ -22,7 +23,46 @@ import "./queueMap.css";
 type SlotUse = NonNullable<Lead["slots"]>;
 const MAX_OPEN_BAYS = 3;
 
-function SlotRack({ rows, chosen, select, slots: { limit, free, used } }: { rows: Occupant[]; chosen: Occupant | undefined; select: (id: string) => void; slots: SlotUse }) {
+function MoreSlots({ rack, keys }: { rack: RefObject<HTMLDivElement | null>; keys: string }) {
+  const [page, setPage] = useState<{ target: HTMLElement; below: number; above: number } | null>(null);
+  useEffect(() => {
+    const root = rack.current?.querySelector(".qm-cells");
+    if (!root || typeof IntersectionObserver === "undefined") return;
+    const items = [...root.querySelectorAll<HTMLElement>(".qm-cell:not([aria-hidden])")];
+    const visible = new Set<Element>();
+    const observer = new IntersectionObserver(entries => {
+      for (const e of entries) {
+        if (e.intersectionRatio >= 0.8) visible.add(e.target);
+        else visible.delete(e.target);
+      }
+      const above = items.findIndex(item => visible.has(item));
+      const next = items.findLastIndex(item => visible.has(item)) + 1;
+      const target = items[next] ?? items[0];
+      setPage(target && above >= 0 && (above > 0 || next < items.length) ? { target, above, below: items.length - next } : null);
+    }, { root, threshold: 0.8 });
+    for (const item of items) observer.observe(item);
+    return () => observer.disconnect();
+  }, [rack, keys]);
+  if (!page) return null;
+  const { target, below, above } = page;
+  return (
+    <button
+      type="button"
+      className="qm-more num"
+      aria-label={below ? `Show ${below} more ${below === 1 ? "slot" : "slots"} below` : `Back to first slot, ${above} above`}
+      onClick={e => {
+        if (!e.detail) target.focus({ preventScroll: true });
+        target.parentElement?.scrollTo({ top: target.offsetTop, behavior: still() ? "instant" : "smooth" });
+      }}
+    >
+      {below ? `${below} more` : `${above} above`}
+      <Icon name={below ? "expand" : "collapse"} small />
+    </button>
+  );
+}
+
+function SlotRack({ rows, chosen, select, read }: { rows: Occupant[]; chosen: Occupant | undefined; select: (id: string) => void; read: QueueRead }) {
+  const { limit, free, used } = read.slots;
   const bar = useRef<HTMLDivElement>(null);
   const focused = useRef<HTMLElement | null>(null);
   const [held, hold] = useState<string[] | null>(null);
@@ -49,7 +89,7 @@ function SlotRack({ rows, chosen, select, slots: { limit, free, used } }: { rows
   const openRoom = Math.min(free, Math.max(0, limit - used));
   const openShown = Math.min(openRoom, MAX_OPEN_BAYS);
   const openMore = openRoom - openShown;
-  return (
+  const rack = (
     <div className="qm-rack" ref={bar}
       onPointerEnter={e => { if (e.pointerType === "mouse") hold(order); }} onPointerLeave={() => hold(null)}>
       {rows.length || unnamed ? <div role="group" aria-label="Tickets occupying flow slots" className="qm-cells" onFocus={e => { focused.current = e.target; }} onBlur={onBlur}>
@@ -89,6 +129,15 @@ function SlotRack({ rows, chosen, select, slots: { limit, free, used } }: { rows
         </div>
       ) : null}
     </div>
+  );
+  return (
+    <>
+      <div className="qm-guide">
+        <SlotNote v={read.v} />
+        {rows.length ? <MoreSlots rack={bar} keys={JSON.stringify([order.map(id => live.has(id) ? id : null), unnamed])} /> : null}
+      </div>
+      {rack}
+    </>
   );
 }
 
@@ -167,13 +216,13 @@ export function QueueMap({ read, loading, full, openLaunch, actions }: QueueMapP
           {actions}
         </div>
       </div>
-      {read ? <SlotNote v={read.v} /> : null}
-      {ready ? <Slots read={read} rows={rows} view={view} /> : null}
+      {ready ? <Slots read={read} rows={rows} view={view} /> : read ? <SlotNote v={read.v} /> : null}
     </div>
   );
 }
 
-function Slots({ read: { v, slots }, rows, view }: { read: QueueRead; rows: Occupant[]; view: ProjectSource }) {
+function Slots({ read, rows, view }: { read: QueueRead; rows: Occupant[]; view: ProjectSource }) {
+  const { v, slots } = read;
   const { inspect, current } = useInspector();
   const targetOf = useNodeTarget();
   const ctl = useFilterController();
@@ -203,7 +252,7 @@ function Slots({ read: { v, slots }, rows, view }: { read: QueueRead; rows: Occu
   const toggleFocus = (id: string) => setFocus(focus === id ? null : id);
   return (
     <>
-      {chosen || slots.used || slots.free ? <SlotRack rows={rows} chosen={showFocusBar ? chosen : undefined} select={toggleFocus} slots={slots} /> : null}
+      {chosen || slots.used || slots.free ? <SlotRack rows={rows} chosen={showFocusBar ? chosen : undefined} select={toggleFocus} read={read} /> : <SlotNote v={v} />}
       {showFocusBar && (chosen || root) ? (
         <div className="qm-focus-bar" data-focus={picked ? "" : undefined} data-same={root && root === node && !card ? "" : undefined}>
           {chosen ? (
