@@ -358,7 +358,10 @@ async fn record_the_pinned_release() {
         device: env("INSPAN_DECISIONS_DEVICE"),
         launcher: vec!["/bin/sh".into(), "-c".into(), LAUNCHER.into(), env!("CARGO_BIN_EXE_inspan").into()],
         timeout_secs: PATIENCE.as_secs(),
-        threads: std::env::var("INSPAN_DECISIONS_THREADS").ok().map(|n| n.parse().unwrap()),
+        threads: std::env::var("INSPAN_DECISIONS_THREADS").ok().map(|n| {
+            let threads = n.parse().ok().filter(|n| (1..=256).contains(n));
+            threads.expect("INSPAN_DECISIONS_THREADS must be 1 to 256")
+        }),
         ..UnriddenRunConfig::default()
     };
     let keys = tempfile::tempdir().unwrap();
