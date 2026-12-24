@@ -60,9 +60,9 @@ The comparison fails when the candidate does either of these:
 - It makes a wrong decision that the pinned release didn't.
 
 It also refuses two records with different examples, questions, limits, models,
-devices or thread counts. The report lists allowed changes, examples within 0.1 of a limit
-and the largest change in any probability. Read those too, since a passing
-release can still have moved closer to a limit.
+devices or thread counts. The report lists allowed changes, examples within 0.1
+of a limit and the largest change in any probability. Read those too, since a
+passing release can still have moved closer to a limit.
 
 ### Accept the release
 
@@ -77,6 +77,9 @@ accepted.
 | `sums` | The SHA-256 of its `SHA256SUMS` file |
 | `compiler` | The output of `git show v1.2.3:rust/src/compiler.rs \| sha256sum` in a Sidepull clone, without the file name |
 | `evidence` | The path of the page with the review, such as `docs/src/unridden-checks.md` |
+
+[Sidepull 0.11.1](https://github.com/OttoOps/inspan/blob/main/docs/evals/sidepull/0.11.1.md)
+is held because it hasn't run on real weights.
 
 The release scan passes that one release and holds every other one that changed
 the prompt compiler. [ADR 0114](https://github.com/OttoOps/inspan/blob/main/docs/adr/0114-accept-a-changed-sidepull-prompt-by-its-exact-profile.md)
