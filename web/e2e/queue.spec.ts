@@ -287,12 +287,37 @@ test("slots show their issue titles and the selected title inspects the right is
   await page.goto("#queue");
   const rack = page.getByRole("group", { name: "Tickets occupying flow slots" });
   await expect(rack.getByRole("button")).toHaveCount(ids.length);
+  await expect(rack.locator(".qm-cell-t")).toHaveCount(ids.length);
   expect(await rack.locator(".qm-cell-t").evaluateAll(titles =>
     titles.every(el => el.clientHeight >= parseFloat(getComputedStyle(el).lineHeight)),
   )).toBe(true);
   for (const n of [2, 5]) {
     const cell = rack.getByRole("button", { name: new RegExp(`^Show acme/widgets#${n},`) });
     await expect(cell.getByText(`Widget issue ${n}`)).toBeInViewport({ ratio: 1 });
+  }
+  if (isMobile) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const more = lead(page).getByRole("button", { name: /^Show \d+ more slots? below$/ });
+    await page.evaluate(() => document.fonts.ready);
+    const below = () => rack.getByRole("button").evaluateAll(items => {
+      const bottom = items[0]!.parentElement!.getBoundingClientRect().bottom;
+      return items.filter(el => el.getBoundingClientRect().bottom > bottom + el.clientHeight * 0.2).length;
+    });
+    await expect(more).toHaveText(`${await below()} more`);
+    await more.tap();
+    await expect(rack.getByRole("button").last()).toBeInViewport({ ratio: 1 });
+    await lead(page).getByRole("button", { name: /^Back to first slot/ }).tap();
+    await expect(rack.getByRole("button").first()).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 430, height: 844 });
+    await expect(more).toHaveCount(0);
+    await page.setViewportSize({ width: 320, height: 600 });
+    await expect(more).toBeVisible();
+    const hidden = await below();
+    await expect(more).toHaveText(`${hidden} more`);
+    await more.press("Enter");
+    await expect(rack.getByRole("button").nth(ids.length - hidden)).toBeFocused();
+    await lead(page).getByRole("button", { name: /^Back to first slot/ }).press("Enter");
+    await expect(rack.getByRole("button").first()).toBeFocused();
   }
   const slot = rack.getByRole("button", { name: /^Show acme\/widgets#2,/ });
   await slot.click();
