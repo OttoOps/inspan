@@ -3,6 +3,7 @@ import type { ThemeChoice, ThemeVersions } from "../api/themes";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemeProposal } from "../api/generated/ThemeProposal";
 import type { ThemePick } from "../api/generated/ThemePick";
+import { plain } from "../panes/markdown";
 import { BUILTIN_IDS, BUILTIN_THEMES, skinTheme } from "./builtins";
 import { packOf, releaseKey } from "./pack";
 import { SKIN_WORD, type Skin } from "./prefs";
@@ -61,7 +62,7 @@ function libraryEntry(stored: StoredTheme): ThemeEntry | null {
           pack: {
             ...found,
             key: releaseKey(found),
-            label: file.source?.label || found.extension,
+            label: plain(file.source?.label ?? "") || found.extension,
           },
         }
       : {};

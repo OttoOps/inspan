@@ -1,6 +1,7 @@
 import { isApiError } from "../../api/errors";
 import type { OpenVsxInstall } from "../../api/generated/OpenVsxInstall";
 import type { StoredTheme } from "../../api/generated/StoredTheme";
+import { plain } from "../../panes/markdown";
 import { BUILTIN_IDS } from "../builtins";
 import { resolveTheme, type ResolvedTheme } from "../resolve";
 import { packOf, samePack } from "../pack";
@@ -103,21 +104,27 @@ export function extensionId(installed: Pick<OpenVsxInstall, "namespace" | "name"
 
 const label = (raw: string) => cut(flatten(raw), LABEL_MAX);
 
+function unique(base: string, seen: Set<string>): string {
+  let name = base;
+  for (let n = 2; seen.has(fold(name)); n++) name = `${cut(base, LABEL_MAX - ` ${n}`.length)} ${n}`;
+  seen.add(fold(name));
+  return name;
+}
+
 export function installSources(installed: OpenVsxInstall): ImportSource[] {
-  const from = `${installed.displayName} on Open VSX`;
+  const from = `${plain(installed.displayName)} on Open VSX`;
   const extension = extensionId(installed);
-  const packLabel = label(installed.displayName) || label(extension);
-  const seen = new Set<string>();
+  const packLabel = label(plain(installed.displayName)) || label(extension);
+  const palettes = new Set<string>();
+  const names = new Set<string>();
   return installed.themes.map((t, i) => {
-    const base = label(t.label) || label(t.theme.name ?? "") || `Palette ${i + 1}`;
-    let palette = base;
-    for (let n = 2; seen.has(fold(palette)); n++) palette = `${cut(base, LABEL_MAX - ` ${n}`.length)} ${n}`;
-    seen.add(fold(palette));
+    const raw = flatten(t.label) || flatten(t.theme.name ?? "") || `Palette ${i + 1}`;
+    const palette = unique(label(raw), palettes);
     return {
       text: JSON.stringify(t.theme),
       from,
       format: "vscode" as const,
-      name: palette,
+      name: unique(label(plain(raw)) || palette, names),
       origin: { kind: PACK_KIND, label: packLabel, pack: { extension, version: installed.version, palette } },
     };
   });

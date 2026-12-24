@@ -140,6 +140,17 @@ describe("Open VSX palettes", () => {
     expect(kept?.ok && kept.candidate.file.source?.pack?.palette).toBe("Mocha");
   });
 
+  it("reads Markdown in an extension's names as plain text and keeps its pack identity", () => {
+    const shown = { ...install(["**Mocha**", "Mocha"].map((label) => ({ label, uiTheme: "vs-dark", theme: vscode(DRACULA) }))), displayName: "[Acme](https://acme.example) `Night`" };
+    const sources = installSources(shown);
+    expect(sources.map((s) => s.from)).toEqual(["Acme Night on Open VSX", "Acme Night on Open VSX"]);
+    expect(sources.map((s) => s.origin?.pack?.palette)).toEqual(["**Mocha**", "Mocha"]);
+    expect(sources[0]?.origin?.label).toBe("Acme Night");
+    expect(preparePalettes(shown, []).map((p) => p.label)).toEqual(["Mocha", "Mocha 2"]);
+    const [long] = installSources(install([{ label: `[Mocha](https://acme.example/${"a".repeat(110)})`, uiTheme: "vs-dark", theme: vscode(DRACULA) }]));
+    expect(long?.name).toBe("Mocha");
+  });
+
   it("bounds the pack label when the extension has no display name", () => {
     const long = { ...install([{ label: "Mocha", uiTheme: "vs-dark", theme: vscode(DRACULA) }]), displayName: "\u00ad\u200b", name: "n".repeat(128) };
     const [source] = installSources(long);
