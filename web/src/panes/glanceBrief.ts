@@ -1,9 +1,9 @@
 import { activityLabel, glanceState, workReason, type GlanceState } from "./glance";
 import { dependencyRemainder, requirementLabel, type DependencyBlock, type GlanceRow, type InitRow, type Kept } from "./initiatives";
-import { plain, refKey, shortRef, type FlowIndex } from "./needs";
+import { refKey, shortRef, type FlowIndex } from "./needs";
 import { minsText } from "./tickets";
 
-const compact = (text: string) => plain(text).replace(/\s+/g, " ").trim();
+const compact = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export function taskTitle(text: string): string {
   const title = compact(text);

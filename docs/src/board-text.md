@@ -46,6 +46,10 @@ through `store/plainFields.ts` too. When that changes a label, `rawLabel()`
 returns the original. Use it to send the label back to the service, to tell two
 tickets apart, or to show a card headline as Inline.
 
+Strip a text once. Plain text can hold marks that came from code, such as the
+`__init__` in `` Fix `__init__` ``. A second `plain()`, or an Inline component,
+reads those marks as Markdown and drops them.
+
 ## Where each contract applies
 
 ### Needs you
@@ -53,6 +57,7 @@ tickets apart, or to show a card headline as Inline.
 | Text | Contract |
 | --- | --- |
 | Card headline, request and note (`panes/NeedsYou.tsx`) | Inline |
+| Card headline, when it is the ticket's title | Plain |
 | Card tooltip, card label, announcements and the group's shared cause | Plain |
 | Answer buttons, menu entries, reply and Discuss labels | Plain |
 | Clarifying question on a reply | Plain |

@@ -93,6 +93,7 @@ function previewTarget(card: PlacedCard, text: string) {
 
 export interface TileText {
   heading: string;
+  marked: string;
   lead: string;
   rest: string;
   said: string;
@@ -101,17 +102,18 @@ export interface TileText {
 export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
   if (card.exception) {
     const action = exceptionAction(card.exception);
-    return { heading: "One-time exception", lead: action, rest: plainWithUrls(card.exception.scope.reason), said: action };
+    return { heading: "One-time exception", marked: "", lead: action, rest: plainWithUrls(card.exception.scope.reason), said: action };
   }
   const loose = looseTileSummary(card);
   if (loose) {
-    return { heading: "", lead: loose.lead, rest: loose.rest, said: `${loose.lead}. ${loose.rest}` };
+    return { heading: "", marked: "", lead: loose.lead, rest: loose.rest, said: `${loose.lead}. ${loose.rest}` };
   }
-  const heading = title || splitLabel(rawLabel(card))?.title || "";
+  const marked = title ? "" : splitLabel(rawLabel(card))?.title ?? "";
+  const heading = title || plain(marked);
   const short = card.escalation ? escalationHead(card) : tileAsk(card, ask.ask || "");
   const lead = heading || short || ask.detail || card.id;
   const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
-  return { heading, lead, rest, said: heading ? rest : short || ask.detail };
+  return { heading, marked, lead, rest, said: heading ? rest : short || ask.detail };
 }
 
 export function boardPrUrl(board: BoardState, pill: TilePr & { tok: string }): string | null {
@@ -619,7 +621,7 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
   const known = card.exception
     ? "Review exception"
     : tileKind(card) ?? (isMergeGate(card) ? "Merge" : sensed ? ASK_VERB[sensed] : reviewing ? "Review" : card.options.length > 1 ? "Choose" : "Reply");
-  const about = card.exception ? exceptionAction(card.exception) : plain(tileText(card, parseAsk(card, true), title).heading);
+  const about = card.exception ? exceptionAction(card.exception) : tileText(card, parseAsk(card, true), title).heading;
   const target = decision.target ?? `Check target · ${card.label || card.id}`;
   const glance = useGlance();
   const tree = useBoard((s) => (glance ? null : s.board?.tree));
@@ -656,7 +658,8 @@ function glanceQuestion(card: PlacedCard, decision: ReturnType<typeof useDecisio
   if (decision.request) return plain(decision.request);
   const text = tileText(card, parseAsk(card, true), "");
   if (card.exception) return text.said;
-  return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
+  const said = text.said || (isMergeGate(card) ? decision.text : text.heading ? "" : text.lead);
+  return said ? plain(said) : text.heading;
 }
 
 export function RequestPreview({ card, now, initiative, arrived, brief }: { card: PlacedCard; now: number; initiative?: string; arrived?: boolean; brief?: boolean }) {
@@ -873,9 +876,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const glance = useGlance() || key === previewKey;
   const decision = useDecision(card, glance);
   const { request } = decision;
-  const { heading, lead, rest } = tileText(card, ask, title);
-  const bare = heading ? taskTitle(lead) : lead;
-  const cut = bare !== lead && lead.endsWith(bare) ? lead.length - bare.length : 0;
+  const { heading, marked, lead, rest } = tileText(card, ask, title);
+  const headline = marked || lead;
+  const bare = heading ? taskTitle(headline) : lead;
+  const cut = bare !== headline && headline.endsWith(bare) ? headline.length - bare.length : 0;
+  const inline = (text: string) => (heading && !marked ? text : <RefText text={text} />);
   const evidence = request ? evidenceRefs(card, request) : rest;
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
@@ -924,7 +929,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const setDraft = (value: string, mode: BoxMode = box ?? "reply") => {
     setDraftText(value);
-    store.setDraft(key, value, `${who}, ${quote(plain(rest || lead))}`, mode);
+    store.setDraft(key, value, `${who}, ${quote(heading && !rest ? lead : plain(rest || lead))}`, mode);
   };
 
   const useEarlier = () => {
@@ -1242,14 +1247,15 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     <span className="nc-title nc-open" title={lead} dir="auto">{lead}</span>
   ) : !request || heading ? (
     <RefTab.Provider value={-1}>
-      <span className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={plain(heading ? lead : card.text)} onClick={brief ? undefined : openDetails}>
-        {cut ? <span className="sr">{lead.slice(0, cut)}</span> : null}
-        <RefText text={cut ? lead.slice(cut, cut + 1).toUpperCase() + lead.slice(cut + 1) : lead} />
+      <span className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? lead : plain(card.text)} onClick={brief ? undefined : openDetails}>
+        {cut ? <span className="sr">{headline.slice(0, cut)}</span> : null}
+        {inline(cut ? headline.slice(cut, cut + 1).toUpperCase() + headline.slice(cut + 1) : headline)}
       </span>
     </RefTab.Provider>
   ) : null;
   const ageText = age(card.at, now) || card.atLocal;
-  const label = `${card.label ?? "No ticket"}, ${card.exception ? lead : plain(reviewPrompt?.question || request || lead)}`;
+  const question = reviewPrompt?.question || request;
+  const label = `${card.label ?? "No ticket"}, ${heading && !question ? lead : plain(question || lead)}`;
 
   return (
     <RefTime at={card.at}>
@@ -1342,7 +1348,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {proof && !card.exception ? (
             <RefTab.Provider value={-1}>
               <span className="nc-q nc-open" data-head={head ? "" : undefined} data-input={primary ? "" : undefined} title={note ? plain(card.text) : undefined}>
-                {note ? <RefText text={note} /> : null}
+                {reviewPrompt ? inline(note) : note ? <RefText text={note} /> : null}
               </span>
             </RefTab.Provider>
           ) : null}
@@ -1912,7 +1918,7 @@ function SnoozedGroup({ cards, now, announce, onBack, held = false, inline = fal
               <li key={key} className="nc-snz" tabIndex={-1} data-card={card.id} data-key={key}>
                 <span className="nc-snz-what">
                   <span className="nc-snz-key">{target}</span>
-                  {t.heading ? <span className="nc-snz-title">{plain(t.heading)}</span> : null}
+                  {t.heading ? <span className="nc-snz-title">{t.heading}</span> : null}
                 </span>
                 {ask ? <span className="nc-snz-ask">{plain(ask)}</span> : null}
                 {card.readyWhen ? <span className="nc-snz-ready">Ready when: {card.readyWhen}</span> : null}

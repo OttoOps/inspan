@@ -354,6 +354,13 @@
       "refs": []
     },
     {
+      "name": "code with marks inside",
+      "source": "Fix `__init__` by `**kwargs` now",
+      "plain": "Fix __init__ by **kwargs now",
+      "links": [],
+      "refs": []
+    },
+    {
       "name": "bold code",
       "source": "Run **`cargo test`** first",
       "plain": "Run cargo test first",

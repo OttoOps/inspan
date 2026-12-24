@@ -95,7 +95,7 @@ function DrawbarActions({ item, view, reload, disabled }: {
     <>
       {view.drawbar.result && <p>{plain(view.drawbar.result)}</p>}
       {(working || view.drawbar.busy) && <p role="status">{working || "Drawbar is busy. Check again when it finishes."}</p>}
-      {error && <p role="alert" className="component-error">{plain(error)}</p>}
+      {error && <p role="alert" className="component-error">{error}</p>}
       {latestPlan && <div className="component-review">
         <strong>{install ? "Install" : "Update to"} Drawbar {latestPlan.version}</strong>
         <ul>{latestPlan.changes.map((change) => <li key={change}>{plain(change)}</li>)}</ul>
@@ -205,7 +205,7 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
           <Icon name="refresh" />{busy ? "Checking…" : view ? "Check all" : "Retry"}
         </button>
       </div>
-      {problem && <p role="alert" className="component-error">{plain(problem)}</p>}
+      {problem && <p role="alert" className="component-error">{problem}</p>}
       {notice && <p role="status">{notice}</p>}
       {view && <>
         {!view.checksEnabled && <p>Release checks are off. Check the Runtime setting and the service environment.</p>}
@@ -219,7 +219,7 @@ export function ComponentPanel({ choose }: { choose: (section: Section) => void 
                     <button type="button" className="pbtn" disabled={busy} onClick={() => setReview(item.latest)}>Review update</button>}
                 </div>
                 {selected && <div className="component-review">
-                  <p role="status">Inspan {selected.to} · {selected.stage}. {[selected.error || selected.note, selected.nextStep].map((said) => plain(said || "")).filter(Boolean).join(". ")}</p>
+                  <p role="status">Inspan {selected.to} · {selected.stage}. {[selected.error || plain(selected.note ?? ""), selected.nextStep].filter(Boolean).join(". ")}</p>
                   {updating && selected.windowStart && <p>One-hour restart window from {new Date(selected.windowStart).toLocaleString()} in your time zone.</p>}
                   {updating && selected.stage !== "restarting" && <div className="component-actions">
                     <button type="button" className="pbtn" disabled={busy} onClick={() => void cancel(selected)}>Cancel update</button>

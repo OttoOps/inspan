@@ -395,7 +395,7 @@ function FullMessage({
     card.exception?.scope.kind === "githubPush"
       ? "Review GitHub push"
       : tile.heading
-        ? <RefText text={tile.heading} />
+        ? tile.marked ? <RefText text={tile.marked} /> : tile.heading
         : (card.label ?? `Card ${card.id}`);
 
   return (
@@ -448,7 +448,7 @@ function FullMessage({
                   <span className="badge fm-ref">{ref}</span>
                 </p>
               ) : null}
-              <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${plain(tile.heading)}` : undefined}>
+              <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${tile.heading}` : undefined}>
                 {displayHeadline}
               </h2>
             </div>
@@ -489,7 +489,7 @@ function FullMessage({
                     <div className="fm-error-line" data-state="error">
                       <Icon name="warning" small />
                       <span className="fm-err-copy">
-                        Message unavailable: <span className="fm-err-reason">{plain(msg.text)}</span>
+                        Message unavailable: <span className="fm-err-reason">{msg.text}</span>
                       </span>
                       {card.handle ? (
                         <button
@@ -647,7 +647,7 @@ function FullMessage({
                     </p>
                   ) : null}
 
-                  {!options.length && card.loosePr?.reason ? <p className="fm-note">{card.loosePr.reason}</p> : null}
+                  {!options.length && card.loosePr?.reason ? <p className="fm-note"><RefText text={card.loosePr.reason} /></p> : null}
 
                   {cleanedDetail ? (
                     <p className="fm-note">

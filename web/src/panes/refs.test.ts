@@ -48,8 +48,11 @@ describe("board reference tokens", () => {
     for (const id of ["acme/widgets#12", "widgets#12", "WIDGETS#12"]) expect(resolveTok(ix, tok("ticket", id), LATER)).toMatchObject({ kind: "ticket", label: "widgets#12", mk: "need", cards: [{ id: "b7" }] });
     expect(resolveTok(ix, tok("ticket", "widgets#5"), LATER)).toMatchObject({ kind: "ticket", settled: true, mk: "done", word: "settled" });
     expect(resolveTok(ix, tok("ticket", "widgets#99"), LATER)).toBeNull();
-    const dispatched = plainFields(boardState({ tree: [ticket(14, { issue: null, label: "widgets: Fix `plain()`" })] }));
-    expect(resolveTok(refIndex(dispatched), tok("ticket", "widgets: Fix `plain()`"), LATER)).toMatchObject({ kind: "ticket", label: "widgets: Fix plain()" });
+    for (const [label, said] of [["widgets: Fix `plain()`", "widgets: Fix plain()"], ["widgets: Fix `__init__`", "widgets: Fix __init__"]] as const) {
+      const dispatched = plainFields(boardState({ tree: [ticket(14, { issue: null, label })] }));
+      const [ref] = mdLine(`[[ticket:${label}]]`);
+      expect(ref?.t === "tok" && resolveTok(refIndex(dispatched), ref, LATER)).toMatchObject({ kind: "ticket", label: said });
+    }
   });
 
   it("shows an exception on the requesting ticket reference", () => {
