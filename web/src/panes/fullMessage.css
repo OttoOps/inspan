@@ -326,7 +326,7 @@
   background: var(--surface);
   transition: background-color var(--spring-tint), border-color var(--spring-tint), border-radius var(--spring-fast);
 }
-.fm-opt:has(.fm-ans:hover:not([aria-disabled="true"])) {
+.fm-opt:where(:not([data-case="ready"])):has(.fm-ans:hover:not([aria-disabled="true"])) {
   background: var(--surface-hover);
   border-color: var(--fg-2);
 }
@@ -337,8 +337,7 @@
   color: var(--emerald-ink);
 }
 .fm-opt[data-case="ready"]:has(.fm-ans:hover:not([aria-disabled="true"])) {
-  background: color-mix(in srgb, var(--emerald) 88%, var(--fg));
-  border-color: transparent;
+  border-color: currentColor;
 }
 .fm-opt[data-fate="drop"] {
   border-color: var(--red-bd);
@@ -381,7 +380,8 @@
 .nc-dlg-opt .fm-ans:is([data-answer="merge"], [data-answer="hold"], [data-answer="retry"], [data-answer="drop"]) .nc-opt-text::first-letter {
   text-transform: uppercase;
 }
-.fm-opt[data-case="ready"] .dc-fate { color: inherit; opacity: 0.9; }
+.fm-opt[data-case="ready"] .fm-ans:focus-visible { outline-color: currentColor; }
+.fm-opt[data-case="ready"] .dc-fate { color: inherit; }
 .fm-opt[data-fate="drop"] .dc-fate { color: inherit; }
 .fm-why {
   padding: 0 12px 8px 12px;
@@ -389,7 +389,7 @@
   font: 450 12px/16px var(--sans);
   overflow-wrap: anywhere;
 }
-.fm-opt[data-case="ready"] .fm-why,
+.fm-opt[data-case="ready"] .fm-why { color: inherit; }
 .fm-opt[data-fate="drop"] .fm-why { color: color-mix(in srgb, currentColor 90%, transparent); }
 
 .fm-behind {

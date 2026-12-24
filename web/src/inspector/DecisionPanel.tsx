@@ -339,7 +339,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
             {options.map((o, i) => {
               const fate = fates[i];
               const meaning = choices?.meanings[i];
-              const readyMain = fate === "main" && facts.verdict.ready;
+              const readyMain = fate === "main" && facts.verdict.ready && !blocked;
               if (opensThread(c, o) && link) {
                 return (
                   <ThreadLink key={o} href={link} label={`${o}, ${name}`} className="insp-ans" opt={optNo(c, o)} detail={detail.handlers(o)}>

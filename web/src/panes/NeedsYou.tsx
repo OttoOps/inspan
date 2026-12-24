@@ -1393,7 +1393,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   data-opt={optNo(card, o)}
                   data-answer={o}
                   data-meaning={pair ? "" : undefined}
-                  data-case={fates[i] === "main" ? (verdict?.ready ? "ready" : "open") : undefined}
+                  data-case={fates[i] === "main" ? (verdict?.ready && !blocked ? "ready" : "open") : undefined}
                   aria-description={pair?.meanings[i]}
                   className={answerClass(i)}
                   aria-label={`${optionLabel(o)}, reply to ${name}`}

@@ -11,6 +11,7 @@ import { usePhoneSection } from "../layout/PhoneTabs";
 import type { PaneSpec } from "../layout/registry";
 import { still, timing } from "../layout/spring";
 import { DISPATCH_PANES } from "../panes";
+import { useDueCount } from "../panes/attention";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { isFail } from "../panes/needs";
 import { usePaneNews } from "../panes/paneNews";
@@ -205,6 +206,8 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
   const section = sections.find(s => s.id === active) ?? glance;
   const title = section.short ?? section.title;
   const dispatch = view === "dispatch";
+  const due = useDueCount();
+  const showDue = due > 0 && (!dispatch || section.id === "needs");
   const waiting = usePaneNews("needs");
   const unsent = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
   const news = waiting ?? (unsent ? { label: `${unsent} ${unsent === 1 ? "reply" : "replies"} not sent`, urgent: true } : null);
@@ -243,6 +246,7 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
         <button type="button" role="tab" className="vtab" id="vtab-dispatch" data-view="dispatch" aria-selected={dispatch}
           tabIndex={dispatch ? 0 : -1} aria-controls="view-dispatch" aria-haspopup={dispatch ? "dialog" : undefined}
           aria-keyshortcuts="1" aria-label={`Dispatch, ${title}${dispatch ? ", choose section" : ""}${news ? ", " + news.label : ""}`}
+          aria-description={due ? `${due} waiting on you in Dispatch` : undefined}
           onClick={e => {
             if (!dispatch) {
               if (!onPick("dispatch")) e.currentTarget.parentElement?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
@@ -256,7 +260,7 @@ export function PhoneBar({ view, onPick, storage, children, unread }: PhoneViews
           }}
         >
           <span className="phone-symbol">
-            <Icon name={section.icon} />
+            {showDue ? <span className="vtab-n num" data-hot="" aria-hidden="true">{due > 999 ? "999+" : due}</span> : <Icon name={section.icon} />}
             {dispatch ? <Icon name="collapse" small /> : null}
           </span>
           <span className="vtab-t">{dispatch ? title : "Dispatch"}</span>
