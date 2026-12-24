@@ -25,3 +25,4 @@
 # Project
 
 - [Contributing](contributing.md)
+- [Board text](board-text.md)
