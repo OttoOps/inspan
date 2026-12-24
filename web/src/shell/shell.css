@@ -233,7 +233,8 @@ a.hbtn { text-decoration: none; }
 .app[data-offline] .pane { border-style: dashed; border-color: var(--fg-3); }
 .app[data-offline] :is(.pane-count, .side-count, .t-need) { background: var(--code-bg); border-color: var(--border); color: var(--code-fg); }
 .app[data-offline] .vtab-n[data-hot] { background: color-mix(in srgb, var(--header-veil) 10%, transparent); color: inherit; }
-:root[data-layout="workspace"] .app[data-offline] .vtab-n[data-hot] { background: var(--code-bg); color: var(--code-fg); }
+:root[data-layout="workspace"] .app[data-offline] .vtab-n[data-hot],
+.app[data-offline] .phone-bar .vtab-n[data-hot] { background: var(--code-bg); color: var(--code-fg); }
 .app[data-offline] .pane-signal { background: none; border-color: var(--border); color: var(--fg-2); }
 .app[data-offline] .tele :not(.conn) > .dot, .app[data-offline] .route-btn .rdot { background: var(--fg-3); border: 0; border-radius: var(--r-pill); }
 .app[data-offline] .tele :not(.conn) > .dot[data-tone="warn"] { background: transparent; border: 2px solid var(--fg-3); }

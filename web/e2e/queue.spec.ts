@@ -330,12 +330,34 @@ test("slots show their issue titles and the selected title inspects the right is
   expect(await rack.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
 
+test("counts every unnamed slot and lets the keyboard reach their summary", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "narrow flow rack");
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const ids = [2, 5, 6, 7, 8, 9];
+  const running = ids.map(n => ({ ...ref(n), thread: null, link: null }));
+  const capacity = capOf({ flow: { used: 9, cap: 9, free: 0 }, free: 0, heldBy: "flow" });
+  const graph = { nodes: ids.map(n => ({ ...node(n), title: `Resolve duplicate updates for widget ${n}` })), edges: [], warnings: [] };
+  await serveQueue(page, flow({ active: 9, free: 0, maxTickets: 9, running, capacity, graph, queue: [] }));
+  await page.goto("#queue");
+  const rack = page.getByRole("group", { name: "Tickets occupying flow slots" });
+  const summary = rack.getByText("3 more in use");
+  await expect(rack.getByRole("button").last()).toBeInViewport({ ratio: 1 });
+  await expect(summary).not.toBeInViewport({ ratio: 0.8 });
+  await lead(page).getByRole("button", { name: "Show 3 more slots below" }).press("Enter");
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  await lead(page).getByRole("button", { name: /^Back to first slot/ }).press("Enter");
+  await expect(rack.getByRole("button").first()).toBeFocused();
+});
+
 test("scrolls a long rack to the slot it explains", async ({ page }) => {
   const used = 60;
   const picked = 130;
   const running = Array.from({ length: used }, (_, k) => ({ ...ref(101 + k), thread: null, link: null }));
   const blocked = [4, 5].map((n) => ({ ...issue(n), blockers: [ref(picked)], moreBlockers: false, external: false, wait: why("blocker", "work", `widgets#${picked} closes`, [to.issue(picked)]) }));
-  await serveQueue(page, flow({ active: used, free: 0, maxTickets: used, running, blocked, capacity: capOf({ flow: { used, cap: used, free: 0 }, free: 0 }), graph: { nodes: [node(picked), node(4), node(5)], edges: [], warnings: [] } }));
+  const state = flow({ active: used, free: 0, maxTickets: used, running, blocked, capacity: capOf({ flow: { used, cap: used, free: 0 }, free: 0 }), graph: { nodes: [node(picked), node(4), node(5)], edges: [], warnings: [] } });
+  await serveQueue(page, state);
   await page.goto("#queue");
   const tile = page.locator('.qm-cell[aria-pressed="true"]');
   await expect(tile).toHaveAttribute("data-key", `acme/widgets#${picked}`);
@@ -346,6 +368,12 @@ test("scrolls a long rack to the slot it explains", async ({ page }) => {
   });
   await expect.poll(offCentre).toBeLessThan(8);
   expect(await page.locator(".qm-cells").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  const scrolled = await tile.evaluate(el => el.parentElement!.scrollTop = (el as HTMLElement).offsetTop);
+  state.running.pop();
+  await pane(page, "flow").getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
+  await expect(page.locator(".qm-unnamed")).toHaveText("1 more in use");
+  await expect(tile).toHaveAttribute("data-key", `acme/widgets#${picked}`);
+  expect(await page.locator(".qm-cells").evaluate(el => el.scrollTop)).toBe(scrolled);
 });
 
 test("draws free slots at every width, with or without a ticket in the rack", async ({ page }) => {

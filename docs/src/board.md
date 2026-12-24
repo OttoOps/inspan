@@ -429,8 +429,10 @@ the same things.
   describes, followed by a link to the PR or issue the message names and the
   quieter Reply and Dismiss controls. A solid green **Merge** means the
   board is live, the request is ready to merge and you can still reply.
-  If the board disconnects, a ready request loses that fill and shows
-  when the board last saw it ready. Reconnecting brings back the current verdict.
+  If the board disconnects, a ready request loses that fill. For a ready PR
+  or one with pending or failing checks, the verdict shows the time of the
+  last read when known. A failed check stays marked as a warning. Reconnecting
+  brings back the current verdict.
   Hold stays beside it. The same cue appears in the inspector and the full
   message. An answer wraps inside its button, and answers that do
   not fit on one line wrap onto the next, with the age and the More button
@@ -1016,7 +1018,8 @@ included, however many issues, initiatives or runs the board holds:
   from its last progress. Blocked
   tickets and the ones that need you come first, then the ones idle past the
   stall threshold, and dashed tiles stand for free slots. A slot whose ticket
-  the page cannot name yet counts under "N more in use". Press a tile and the
+  the page cannot name yet counts under "N more in use". **N more** counts
+  each of those slots. Press a tile and the
   line below names the ticket, says what it asks of you with a link to that
   decision, and lists the issues it holds up. For a merge request with a
   single known target, the line shows the same PR status as Needs you.

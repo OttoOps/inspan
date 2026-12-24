@@ -39,7 +39,8 @@ function MoreSlots({ rack, keys }: { rack: RefObject<HTMLDivElement | null>; key
       const above = items.findIndex(item => visible.has(item));
       const next = items.findLastIndex(item => visible.has(item)) + 1;
       const target = items[next] ?? items[0];
-      setPage(target && above >= 0 && (above > 0 || next < items.length) ? { target, above, below: items.length - next } : null);
+      const below = items.slice(next).reduce((sum, item) => sum + Number(item.dataset.slots ?? 1), 0);
+      setPage(target && above >= 0 && (above > 0 || below > 0) ? { target, above, below } : null);
     }, { root, threshold: 0.8 });
     for (const item of items) observer.observe(item);
     return () => observer.disconnect();
@@ -66,6 +67,7 @@ function SlotRack({ rows, chosen, select, read }: { rows: Occupant[]; chosen: Oc
   const { limit, free, used } = read.slots;
   const bar = useRef<HTMLDivElement>(null);
   const focused = useRef<HTMLElement | null>(null);
+  const positioned = useRef(false);
   const [held, hold] = useState<string[] | null>(null);
   const live = new Map(rows.map(row => [row.key, row]));
   const order = held ?? [...live.keys()];
@@ -74,7 +76,11 @@ function SlotRack({ rows, chosen, select, read }: { rows: Occupant[]; chosen: Oc
     const item = bar.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
     const list = item?.parentElement;
     if (!item || !list || list.scrollHeight <= list.clientHeight || list.matches(":hover, :focus-within")) return;
-    list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2;
+    const above = item.offsetTop - list.scrollTop;
+    if (!positioned.current || above < 0 || above + item.offsetHeight > list.clientHeight) {
+      list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2;
+      positioned.current = true;
+    }
   }, [chosen?.key, rows.length]);
   useLayoutEffect(() => {
     if (!focused.current || focused.current.isConnected) return;
@@ -119,7 +125,11 @@ function SlotRack({ rows, chosen, select, read }: { rows: Occupant[]; chosen: Oc
             </button>
           );
         })}
-        {unnamed ? <span className="qm-cell qm-unnamed" title="Slots in use by launches or tickets this page cannot name yet">{rows.length ? `${unnamed} more in use` : `${unnamed} in use`}</span> : null}
+        {unnamed ? (
+          <span className="qm-cell qm-unnamed" data-slots={unnamed} tabIndex={-1} title="Slots in use by launches or tickets this page cannot name yet">
+            {rows.length ? `${unnamed} more in use` : `${unnamed} in use`}
+          </span>
+        ) : null}
       </div> : null}
       {openShown > 0 ? (
         <div className="qm-opens" aria-hidden="true">
@@ -219,12 +229,12 @@ export function QueueMap({ read, loading, full, openLaunch, actions }: QueueMapP
           {actions}
         </div>
       </div>
-      {ready ? <Slots read={read} rows={rows} view={view} /> : read ? <SlotNote v={read.v} /> : null}
+      {ready ? <Slots read={read} rows={rows} view={view} offline={snapshot !== undefined} /> : read ? <SlotNote v={read.v} /> : null}
     </div>
   );
 }
 
-function Slots({ read, rows, view }: { read: QueueRead; rows: Occupant[]; view: ProjectSource }) {
+function Slots({ read, rows, view, offline }: { read: QueueRead; rows: Occupant[]; view: ProjectSource; offline: boolean }) {
   const { v, slots } = read;
   const { inspect, current } = useInspector();
   const targetOf = useNodeTarget();
@@ -268,7 +278,7 @@ function Slots({ read, rows, view }: { read: QueueRead; rows: Occupant[]; view: 
                     <Mark state={chosen.markState} word={chosen.staleIdle || chosen.state === "pr-green" ? chosen.shortState : chosen.word} mins={chosen.state === "run" ? chosen.mins : null} />
                   )}
                   <span className="qm-sig-l">{chosen.label}</span>
-                  {chosen.state !== "idle" && chosen.age ? <span className="qm-sig-age num">{verdict ? "" : "reported "}{chosen.age} ago</span> : null}
+                  {chosen.state !== "idle" && chosen.age ? <span className="qm-sig-age num">{verdict && !offline ? "" : "reported "}{chosen.age} ago</span> : null}
                 </div>
                 {target ? <button type="button" className="qm-title" onClick={e => inspect(target, e.currentTarget)}>{chosen.title}</button> : <strong>{chosen.title}</strong>}
                 {detail ? <p className="qm-detail">{detail}</p> : null}

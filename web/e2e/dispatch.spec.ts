@@ -243,6 +243,15 @@ async function answersInView(page: Page, tile: Locator) {
 
 const firstTile = (page: Page) => pane(page, "needs").locator("article.nc").first();
 
+const hasFill = (item: Locator, token = "--theme-done-fill") => item.evaluate((el, name) => {
+  const style = getComputedStyle(el);
+  const canvas = document.createElement("canvas").getContext("2d")!;
+  canvas.fillStyle = style.getPropertyValue(name).trim();
+  const expected = canvas.fillStyle;
+  canvas.fillStyle = style.backgroundColor;
+  return canvas.fillStyle === expected;
+}, token);
+
 test("only a ready Merge gets the done fill, including after live checks change", async ({ page, isMobile }) => {
   const state = dispatch();
   const gate = state.cards[0]!;
@@ -263,14 +272,6 @@ test("only a ready Merge gets the done fill, including after live checks change"
   const tile = firstTile(page);
   const merge = tile.getByRole("button", { name: /^merge, reply/ });
   const hold = tile.getByRole("button", { name: /^hold, reply/ });
-  const hasFill = (button: Locator) => button.evaluate((el) => {
-    const style = getComputedStyle(el);
-    const canvas = document.createElement("canvas").getContext("2d")!;
-    canvas.fillStyle = style.getPropertyValue("--theme-done-fill").trim();
-    const done = canvas.fillStyle;
-    canvas.fillStyle = style.backgroundColor;
-    return canvas.fillStyle === done;
-  });
   await expect(tile.getByText("Ready to merge")).toBeVisible();
   for (const layout of ["dispatch", "workspace"]) {
     for (const theme of ["dark", "light"]) {
@@ -319,6 +320,32 @@ test("only a ready Merge gets the done fill, including after live checks change"
   await emit(update(8, "passing"));
   await expect(tile.locator(".dc-verdict")).toHaveText("Ready to merge");
   expect(await hasFill(merge)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeHidden();
+  await merge.press("Enter");
+  const undo = tile.getByRole("button", { name: /^Undo reply/ });
+  await expect(undo).toBeVisible();
+  await expect(merge).toHaveCount(0);
+  await undo.press("Enter");
+  await expect(merge).toBeEnabled();
+  expect(await hasFill(merge)).toBe(true);
+});
+
+test("the offline phone count keeps its neutral badge on both light layouts", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone navigation");
+  await page.addInitScript(() => localStorage.setItem("t3board.theme", "light"));
+  await open(page, phoneBoard());
+  const tab = page.locator("#vtab-dispatch");
+  const count = tab.locator(".vtab-n");
+  await tab.press("ArrowRight");
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(page.locator(".app")).toHaveAttribute("data-offline", "");
+  for (const layout of ["dispatch", "workspace"]) {
+    await page.evaluate(layout => document.documentElement.dataset.layout = layout, layout);
+    await expect(count).toHaveText("2");
+    expect(await hasFill(count, "--code-bg")).toBe(true);
+    expect(await contrast(count)).toBeGreaterThanOrEqual(4.5);
+  }
 });
 
 test("the selected view keeps a visible fill and readable count as keyboard focus moves", async ({ page, isMobile }) => {
@@ -1131,6 +1158,8 @@ test.describe("phone", () => {
   }
 
   test("ignores a tap that lands where an answer was just before the header grew", async ({ page }) => {
+    const start = Date.now();
+    await page.clock.setFixedTime(start);
     await page.setViewportSize({ width: 320, height: 640 });
     await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
     const state = phoneBoard();
@@ -1140,6 +1169,7 @@ test.describe("phone", () => {
     const tile = firstTile(page);
     const long = tile.getByRole("button", { name: `${longReply}, reply to c2 gizmo#30` });
     const b = await box(long);
+    await page.clock.setFixedTime(start + 1000);
     await tile.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true });
     const top = (await box(page.locator(".tele"))).height;
     await emit({ ...state, rev: 2, service: { ...state.service, t3: { connected: false, lastError: "token expired" }, watcher: { alive: false, lastPass: "10:00", lastPassAt: null } } });
@@ -1148,11 +1178,12 @@ test.describe("phone", () => {
     const y0 = Math.max(b.y, now.y);
     const y1 = Math.min(b.y + b.height, now.y + now.height);
     expect(y1 - y0, "the old long-reply spot now holds approve").toBeGreaterThan(4);
+    await page.clock.setFixedTime(start + 1100);
     await page.touchscreen.tap(now.x + now.width / 2, (y0 + y1) / 2);
     await page.waitForTimeout(300);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await tile.innerText()).not.toContain("Sending");
-    await page.waitForTimeout(500);
+    await page.clock.setFixedTime(start + 1500);
     await long.tap();
     await expect(page.getByRole("dialog", { name: `Send “${longReply}” to gizmo#30?` })).toBeVisible();
   });
