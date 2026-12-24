@@ -26,6 +26,7 @@ export function sideLabel(spec: PaneSpec, count: number | string | null): string
 function SideItem({ spec, rail, current, onGo }: { spec: PaneSpec; rail: boolean; current: boolean; onGo: () => void }) {
   const summary = spec.useSummary();
   const label = sideLabel(spec, summary.count);
+  const warning = spec.quietCount && !rail && summary.tallies?.find(t => t.tone === "blocker");
   return (
     <li>
       <button
@@ -33,13 +34,19 @@ function SideItem({ spec, rail, current, onGo }: { spec: PaneSpec; rail: boolean
         className="side-item"
         title={rail ? label : undefined}
         aria-label={label}
+        aria-description={warning ? summary.text : undefined}
         aria-current={current ? "page" : undefined}
         onClick={onGo}
       >
-        <Icon name={spec.icon} />
+        {warning ? (
+          <span className="side-warning num" title={`${warning.n} ${warning.word}`}>
+            <Icon name="blocker" small />
+            {warning.n}
+          </span>
+        ) : <Icon name={spec.icon} />}
         <span className="side-label">{spec.title}</span>
         {summary.count !== null ? (
-          <span className="side-count num" data-urgency={countUrgency(summary, spec.quietCount)}>
+          <span className="side-count num" data-urgency={warning ? undefined : countUrgency(summary, spec.quietCount)}>
             {summary.count}
           </span>
         ) : null}

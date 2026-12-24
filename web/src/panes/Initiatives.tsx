@@ -186,7 +186,7 @@ function MoreRows({ list, rows, keys, noun, seen = .99, show }: {
   seen?: number;
   show: (row: HTMLElement) => void;
 }) {
-  const [more, setMore] = useState(0);
+  const [{ more, allHidden }, setOverflow] = useState({ more: 0, allHidden: false });
   const unseen = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
     const root = list.current?.closest(".pane-body");
@@ -200,23 +200,25 @@ function MoreRows({ list, rows, keys, noun, seen = .99, show }: {
       const inView = new Set(named("in").map(nameOf));
       const out = named("out").filter((row) => !inView.has(nameOf(row)));
       unseen.current = new Set(out);
-      setMore(new Set(out.map(nameOf)).size);
+      setOverflow({ more: new Set(out.map(nameOf)).size, allHidden: !inView.size });
     }, { root, threshold: seen });
     for (const row of all) watch.observe(row);
-    if (!all.length) setMore(0);
+    if (!all.length) setOverflow({ more: 0, allHidden: false });
     return () => {
       watch.disconnect();
       unseen.current = new Set();
     };
   }, [keys, list, noun, rows, seen]);
   if (!more) return null;
+  const whole = noun === "initiative" && allHidden;
+  const label = `${noun}${more === 1 ? "" : "s"}`;
   const reveal = () => {
     const next = [...(list.current?.querySelectorAll<HTMLElement>(rows) ?? [])].find(el => unseen.current.has(el));
     if (next) show(next);
   };
   return (
-    <button type="button" className="ini-inv-more" onClick={reveal} aria-label={`Show ${more} more ${noun}${more === 1 ? "" : "s"}`}>
-      {more} more{noun === "initiative" ? ` ${noun}${more === 1 ? "" : "s"}` : ""} <Icon name="chevron" small />
+    <button type="button" className="ini-inv-more" onClick={reveal} aria-label={whole ? `Show all ${more} ${label}` : `Show ${more} more ${label}`}>
+      {whole ? `Show all ${more}` : `${more} more${noun === "initiative" ? " " + label : ""}`} <Icon name="chevron" small />
     </button>
   );
 }

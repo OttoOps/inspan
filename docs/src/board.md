@@ -226,7 +226,12 @@ Merged and All buttons give the count of the other lists, and no number where
 it would repeat the one shown. As a pane gets
 narrower, its tallies drop their words from the last one back and keep the mark
 and number. The phone's list of sections and the
-Workspace sidebar count the same way. The phone's Initiatives list
+Workspace sidebar count the same way. In the expanded Workspace sidebar, a
+warning triangle on the left counts blocked or failing rows. The number on
+the right still counts all the rows in that pane. If investigations fill
+the Initiatives pane, **Show all** opens the list. Once some initiatives
+are visible, **N more initiatives** counts only those out of view.
+The phone's Initiatives list
 folds the ones with no active work into one line, such as
 `15 with no active work · 4 blocked`. Its header counts the rows on show, Standalone work
 among them, so opening that line adds them to the count and the tallies. In Dispatch, Initiatives lists the
@@ -352,7 +357,11 @@ the same things.
   wait, so one or two tiles sit at the left at card size. Needs you shows the first four tiles. With more waiting,
   **Up next** follows the first row. It lists the next four decisions in
   a wide pane or up to six in a one- or two-column pane. Each entry names
-  the action, its target and how long it has waited. **Check target** means the board could not
+  the action, its target and how long it has waited. If the list won't fit
+  below the answers, look for **Up next** in the pane header. When there's
+  room beside the status updates, this shortcut counts the remaining
+  decisions and moves focus to the list without answering.
+  **Check target** means the board could not
   identify a single target. Select an entry to focus its full tile without
   sending a reply. If needed, the board expands the list to reach it.
   With an entry focused, `r` opens its reply. On desktop, `f` opens its
