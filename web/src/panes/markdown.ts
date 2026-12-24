@@ -151,7 +151,7 @@ const NOT_EM = String.raw`\x60[^\x60\n]*\x60|\[\[[^[\]\n]*(?:\[[^[\]\n]*\][^[\]\
 function maskDests(s: string): string {
   let out = "";
   let from = 0;
-  const next = /`+|\]\(|<h/g;
+  const next = /`+|\]\(|<h|\[(?=\[)/g;
   const hide = (start: number, url: string) => {
     out += s.slice(from, start) + "x".repeat(url.length);
     next.lastIndex = from = start + url.length;
@@ -164,6 +164,10 @@ function maskDests(s: string): string {
       HREF_AT.lastIndex = m.index;
       const url = HREF_AT.exec(s)?.[1];
       if (url) hide(m.index + 1, url);
+    } else if (m[0] === "[") {
+      const rest = s.slice(m.index);
+      const tok = TOK.exec(rest) ?? TOK_OPEN.exec(rest);
+      if (tok?.[2]) hide(m.index + 2, tok[0].slice(2, -1));
     } else {
       CODE.lastIndex = m.index;
       const code = CODE.exec(s);
