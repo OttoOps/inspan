@@ -7,7 +7,7 @@ import { ghIssue, issueUrl } from "../inspector/model";
 import { markOf, prChip, stateWord, WORDS, type PrChip } from "./issues";
 import type { MarkState } from "./Mark";
 import type { Inline } from "./markdown";
-import { plain, PR_TOK, refKey, safeUrl, shortRef } from "./needs";
+import { PR_TOK, refKey, safeUrl, shortRef } from "./needs";
 import { livePr, loosePrs, prRepo, type LivePr } from "./prs";
 import { ticketsOf, ticketState, workerState, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
@@ -187,7 +187,7 @@ export function tokPrs(ix: RefIndex, id: string): LivePr[] {
 
 export function resolveTok(ix: RefIndex, tok: Pick<Tok, "kind" | "id" | "cut">, until: number): Ref | null {
   if (tok.cut) return null;
-  const k = refKey(tok.kind === "ticket" || tok.kind === "worker" ? plain(tok.id) : tok.id);
+  const k = refKey(tok.id);
   if (tok.kind === "ticket") return one(ix.tickets.get(k), (t) => ticketRef(ix, t));
   if (tok.kind === "worker") return one(ix.workers.get(k), (w) => workerRef(ix, w));
   if (tok.kind === "issue") {

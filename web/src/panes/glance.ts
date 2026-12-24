@@ -1,6 +1,5 @@
 import { cardKey } from "../api/board";
 import { invWord, type GlanceRow, type Kept } from "./initiatives";
-import { plain } from "./needs";
 import { minsText } from "./tickets";
 
 export const STATES = ["moving", "blocked", "stalled", "needs", "waiting", "done"] as const;
@@ -79,7 +78,7 @@ export function workReason(row: GlanceRow): string {
   if (state === "stalled" && stall) return [stall, concurrent, row.delay].filter(Boolean).join(" · ");
   if (state === "blocked") {
     const why = blocker === "Blocked in queue" && row.launch ? row.launch : blocker || word;
-    return [plain(why), stall, concurrent, row.delay].filter(Boolean).join(" · ");
+    return [why, stall, concurrent, row.delay].filter(Boolean).join(" · ");
   }
   if (state === "moving" || (state === "needs" && row.motion)) {
     const activity = row.phase?.label || (row.workers.length ? `${row.workers.length} ${row.workers.length === 1 ? "worker" : "workers"}` : "");

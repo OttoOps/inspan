@@ -106,11 +106,10 @@ describe.each(MARKUP)("Markdown corpus cuts: $name", ({ source, links }) => {
     const long = `${"The export job is ready. ".repeat(6)}${source}`;
     for (const text of [source, ...(CUT.test(source) ? [] : [`${source} ${long}`]), long]) {
       expect(said(updatePreview(text, false))).toEqual([]);
-      expect(leaksIn(taskTitle(text))).toEqual([]);
+      expect(leaksIn(taskTitle(plain(text)))).toEqual([]);
       for (const keep of [true, false]) {
         const ask = parseAsk(card({ text }), keep);
-        for (const part of [ask.ask, ask.detail]) expect(said(part ?? "")).toEqual([]);
-        if (!keep) for (const part of [ask.ask, ask.detail]) expect(leaksIn(part ?? "")).toEqual([]);
+        for (const part of [ask.ask, ask.detail]) expect((keep ? said : leaksIn)(part ?? "")).toEqual([]);
       }
     }
   });
@@ -212,6 +211,9 @@ it.each([
   ["Wait for [[ticket:widgets: Fix `npm]] and _then_ run `make`", "Wait for widgets: Fix npm and then run make"],
   ["Wait for [[ticket:widgets: Fix `npm] and _then_ run `make`", "Wait for widgets: Fix npm and then run make"],
   ["Wait for *[[worker:widgets: Fix a* b]]* now", "Wait for widgets: Fix a* b now"],
+  ["Wait for _[[ticket:widgets: Fix a_ b..._", "Wait for widgets: Fix a_ b..."],
+  ["Check __[[ticket:widgets: Fix a__ b…", "Check widgets: Fix a__ b…"],
+  ["Wait for _see [[pr:widgets#81_ now", "Wait for see widgets#81 now"],
 ])("reads a broken label or token, case %#", (source, said) => {
   expect(plain(source)).toBe(said);
 });

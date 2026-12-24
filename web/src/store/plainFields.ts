@@ -29,7 +29,7 @@ const PLAIN: ReadonlySet<string> = new Set([
   "warning",
   "why",
 ]);
-const VERBATIM: ReadonlySet<string> = new Set(["exception", "plan", "project", "projects"]);
+const VERBATIM: ReadonlySet<string> = new Set(["exception", "loosePr", "plan", "project", "projects"]);
 
 interface Labeled {
   label?: string | null;

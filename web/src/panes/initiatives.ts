@@ -9,7 +9,7 @@ import type { WaitTarget } from "../api/generated/WaitTarget";
 import { activityOf, type ActivityKind } from "./activity";
 import type { InspectTarget } from "./inspect";
 import type { Milestone, Placer } from "./movement";
-import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
+import { FAIL_KINDS, knownCardWord, plain, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { taskTitle } from "./glanceBrief";
 import type { LastNote } from "./issues";
 import { prRepoName, routeOf, shortLabel } from "./prs";
@@ -550,7 +550,7 @@ function blockerOf(g: TicketGroup, fx: FlowIndex): string | GraphNode | Dependen
     const failed = failureOf(r.t);
     if (failed) return `${failed.reason} · ${titleOf(r.t) || r.t.label}`;
     const ask = r.cards.find(a => FAIL_KINDS.has(a.kind));
-    if (ask) return `${r.t.label} · ${ask.cause || ask.ask || "Waiting for your reply"}`;
+    if (ask) return `${r.t.label} · ${ask.cause || plain(ask.ask ?? "") || "Waiting for your reply"}`;
     if (r.pending.some(a => FAIL_KINDS.has(a.kind))) return `${r.t.label} · Reply pending`;
     if (r.n) graph.add(refKey(r.n.id));
   }

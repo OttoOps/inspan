@@ -166,8 +166,10 @@ function maskDests(s: string): string {
       if (url) hide(m.index + 1, url);
     } else if (m[0] === "[") {
       const rest = s.slice(m.index);
-      const tok = TOK.exec(rest) ?? TOK_OPEN.exec(rest);
-      if (tok?.[2]) hide(m.index + 2, tok[0].slice(2, -1));
+      const whole = TOK.exec(rest);
+      const cut = whole ? null : TOK_CUT.exec(rest);
+      const tok = whole ?? cut ?? TOK_OPEN.exec(rest);
+      if (tok?.[2]) hide(m.index + 2, tok[0].slice(2, -(cut?.[3]?.length ?? 1)));
     } else {
       CODE.lastIndex = m.index;
       const code = CODE.exec(s);
@@ -741,7 +743,7 @@ function sentenceStart(m: string, to: number): number {
   return start + lead;
 }
 
-const flat = (t: string) => unbar(t).replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+const flat = (t: string) => unbar(t).replace(/(?<!`)(`{1,3})(?!`)[^`\n]{1,500}\1(?!`)|\*\*/g, (m) => (m === "**" ? "" : m)).replace(/\s+/g, " ").trim();
 
 function closer(t: string): string {
   const s = flat(t);

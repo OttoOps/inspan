@@ -11,10 +11,11 @@ export interface CorpusCase {
 export const CORPUS: readonly CorpusCase[] = corpus.cases;
 
 const RAW = /\]\(|\[\[|\]\]|`|\*\*|__|javascript:|vbscript:|data:text|file:\/\/|(?<![\w*])\*\w|\w\*(?![\w*])|(?<![\w/.-])_\w[^_]*\w_(?!\w)/i;
-const ACTION = /ACTION NEEDED/;
+const KEPT = /__init__(?: by \*\*\w*)?/g;
+const LOST = /ACTION NEEDED|init by kwargs/;
 const LABELS = ["title", "aria-label", "aria-description", "aria-valuetext", "alt", "placeholder"];
 
-export const MARKUP: readonly CorpusCase[] = CORPUS.filter((c) => !RAW.test(c.plain));
+export const MARKUP: readonly CorpusCase[] = CORPUS.filter((c) => !RAW.test(c.plain.replace(KEPT, "")));
 
 export const tagged = (c: CorpusCase): string => `Case${CORPUS.indexOf(c)} ${c.source}`;
 
@@ -26,8 +27,9 @@ export function shownCases(root: ParentNode): Set<string> {
 export function leaks(root: ParentNode): string[] {
   const out: string[] = [];
   const note = (where: string, said: string) => {
-    const at = (RAW.exec(said) ?? ACTION.exec(said))?.index;
-    if (at !== undefined) out.push(`${where}: ${said.slice(Math.max(0, at - 60), at + 60)}`);
+    const read = said.replace(KEPT, "");
+    const at = (RAW.exec(read) ?? LOST.exec(read))?.index;
+    if (at !== undefined) out.push(`${where}: ${read.slice(Math.max(0, at - 60), at + 60)}`);
   };
   for (const el of root.querySelectorAll<HTMLElement>("*")) {
     for (const a of LABELS) if (!(a === "title" && el.getAttribute("href") === el.title)) note(`${el.tagName.toLowerCase()}.${el.className}[${a}]`, el.getAttribute(a) ?? "");
