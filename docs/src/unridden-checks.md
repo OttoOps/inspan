@@ -35,8 +35,9 @@ INSPAN_DECISIONS_DEVICE=cpu INSPAN_DECISIONS_OUT=/path/to/0.6.1.json \
 The folder must be new or left by an earlier recording. Reuse it for the second
 release to keep the downloaded model. `INSPAN_DECISIONS_DEVICE` takes the same
 values as [`decisions.unridden.device`](config.md#installing-sidepull). Set
-`INSPAN_DECISIONS_THREADS` to use another CPU thread count than the default of
-2, and use the same count for both releases.
+`INSPAN_DECISIONS_THREADS`, 1 to 256, to use another CPU thread count than the
+default of 2, and use the same count for both releases. Unset `TZ` first. The
+worker doesn't get it, so the recorded date could be wrong.
 
 Each record holds every example's decision, confidence, top probability, margin
 and probabilities from two passes, with the release, date, model, weights and
