@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0](https://github.com/OttoOps/inspan/compare/v1.19.1...v1.20.0) - 2026-12-24
+
+### Added
+
+- *(queue)* show the selected PR verdict
+- *(queue)* reveal slots below the fold
+- *(queue)* expose launch mode and slot titles
+
+### Fixed
+
+- *(queue)* keep decisions marked during checks
+- *(queue)* spell out checks in progress
+- *(queue)* name the decision and check status
+- *(board)* distinguish ticket and flow limits
+- *(board)* date offline merge verdicts
+- *(board)* keep actions in view on Up next
+- *(board)* expose offscreen decisions and totals
+- *(board)* draw flat filter selection lines
+- *(board)* clarify filters and align updates
+- *(board)* distinguish live actions and views
+- *(unridden)* update Inspan while Local is stopped
+
+### Other
+
+- *(board)* hold the stream for routing hover
+- *(board)* check the separate capacity labels
+
 ## [1.19.1](https://github.com/OttoOps/inspan/compare/v1.19.0...v1.19.1) - 2026-12-24
 
 ### Fixed
