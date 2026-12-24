@@ -38,6 +38,7 @@
   text-align: left; font: 600 13.5px/18px var(--sans); overflow-wrap: anywhere;
 }
 .nc-jump { cursor: pointer; }
+.nc-next .nc-jump { scroll-margin-block: 10px; }
 .nc-jump:hover, .nc-jump:focus-visible { background: var(--surface-hover); }
 .nc-jump:focus-visible { outline-offset: -2px; }
 .nc-jump:active { background: var(--surface-2); }

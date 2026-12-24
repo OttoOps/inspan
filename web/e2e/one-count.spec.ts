@@ -178,7 +178,7 @@ test("a short Workspace distinguishes investigation rows, hidden decisions and t
   await expect(issues).toHaveAccessibleDescription(/2 blocked/);
   const decisions = pane(page, "needs");
   const first = decisions.getByRole("group", { name: "Up next" }).getByRole("button").first();
-  const shortcut = decisions.getByRole("button", { name: "Up next 3" });
+  const shortcut = decisions.getByRole("button", { name: "Up next 4" });
   await expect(shortcut).toBeInViewport({ ratio: 1 });
   await expect(first).not.toBeInViewport();
   const writes: string[] = [];
