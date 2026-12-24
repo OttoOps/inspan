@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FakeLayouts, holdStream, liveStream, pane, phoneSection, pinFonts, sectionSheet, serveBoard, showEveryDecision } from "./board";
 import { asksFor, loadBoard, loadFlow, loadTree, MERGE_LEDGER, URGENT } from "./load";
+import { setPrefs } from "./parity";
 
 type Counts = Record<string, number>;
 
@@ -153,16 +154,44 @@ test("links to as many more initiatives as the pane hides, Standalone left out",
             const shown = Math.min(at.bottom, view.bottom) - Math.max(at.top, view.top) >= at.height / 2;
             by.set(row.dataset.init!, shown || by.get(row.dataset.init!) === true);
           }
-          return [...by.values()].filter((shown) => !shown).length;
+          return { n: [...by.values()].filter((shown) => !shown).length, all: by.size };
         });
-        const link = initiatives.getByRole("button", { name: /^Show \d+ more initiatives?$/ });
-        const said = (await link.count()) ? Number.parseInt(await link.innerText(), 10) : 0;
-        if (said === hidden) seen.push(hidden);
-        return said - hidden;
+        const link = initiatives.getByRole("button", { name: hidden.n === hidden.all ? /^Show all \d+ initiatives?$/ : /^Show \d+ more initiatives?$/ });
+        const said = (await link.count()) ? Number((await link.innerText()).match(/\d+/)?.[0]) : 0;
+        if (said === hidden.n) seen.push(hidden.n);
+        return said - hidden.n;
       })
       .toBe(0);
   }
   expect(Math.max(...seen)).toBeGreaterThan(0);
+});
+
+test("a short Workspace distinguishes investigation rows, hidden decisions and totals", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop Workspace");
+  await setPrefs(page, "light", "workspace");
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await open(page);
+  const side = page.getByRole("navigation", { name: "Workspace" });
+  const issues = side.getByRole("button", { name: /^Issues in progress,/ });
+  await expect(issues.locator(".side-warning")).toHaveText("2");
+  await expect(issues.locator(".side-count")).toHaveText("23");
+  await expect(issues).toHaveAccessibleDescription(/2 blocked/);
+  const decisions = pane(page, "needs");
+  const first = decisions.getByRole("group", { name: "Up next" }).getByRole("button").first();
+  const shortcut = decisions.getByRole("button", { name: "Up next 3" });
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await expect(first).not.toBeInViewport();
+  const writes: string[] = [];
+  page.on("request", req => { if (req.method() === "POST") writes.push(req.url()); });
+  await shortcut.press("Enter");
+  await expect(first).toBeFocused();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  expect(writes).toEqual([]);
+  const initiatives = pane(page, "initiatives");
+  const show = initiatives.getByRole("button", { name: /^Show all \d+ initiatives$/ });
+  await expect(show).toBeVisible();
+  await show.click();
+  await expect(initiatives.locator(".ini-tab tbody tr[data-init]").first()).toBeInViewport({ ratio: 1 });
 });
 
 const HEADERS = {

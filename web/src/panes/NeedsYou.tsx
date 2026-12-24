@@ -746,29 +746,31 @@ function revealFocus(pane: HTMLElement) {
   if (active instanceof HTMLElement && pane.contains(active) && !active.closest(".nc-inline-next")) active.scrollIntoView({ block: "nearest" });
 }
 
-function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean): boolean {
-  const [pin, setPin] = useState(false);
+type NextPlacement = "inline" | "pinned" | "shortcut";
+
+function useNextPlacement(pane: { current: HTMLElement | null }, enabled: boolean): NextPlacement {
+  const [placement, setPlacement] = useState<NextPlacement>("inline");
   useLayoutEffect(() => {
     const el = pane.current;
     const body = el?.closest<HTMLElement>(".pane-body");
-    if (!el || !body || !enabled || typeof ResizeObserver === "undefined") return setPin(false);
+    if (!el || !body || !enabled || typeof ResizeObserver === "undefined") return setPlacement("inline");
     let live = true;
-    let shown: boolean | null = null;
+    let shown: NextPlacement | null = null;
     let sync = false;
-    const decide = (on: boolean, cover = 0) => {
-      if (on) body.style.scrollPaddingBottom = `${Math.ceil(cover)}px`;
+    const decide = (next: NextPlacement, cover = 0) => {
+      if (next === "pinned") body.style.scrollPaddingBottom = `${Math.ceil(cover)}px`;
       else body.style.removeProperty("scroll-padding-bottom");
-      if (on === shown) return;
-      shown = on;
-      if (sync) flushSync(() => setPin(on));
-      else setPin(on);
+      if (next === shown) return;
+      shown = next;
+      if (sync) flushSync(() => setPlacement(next));
+      else setPlacement(next);
     };
     const measure = () => {
       const list = el.querySelector<HTMLElement>(".nc-list");
       const next = list?.querySelector<HTMLElement>(":scope > .nc-inline-next");
       const tiles = itemsOf(list);
       const lead = tiles.filter((item) => item.offsetTop === tiles[0]?.offsetTop);
-      if (!list || !next || !lead.length || !el.offsetParent || body.closest(".phone-pane")) return decide(false);
+      if (!list || !next || !lead.length || !el.offsetParent || body.closest(".phone-pane")) return decide("inline");
       const s = getComputedStyle(body);
       const padTop = parseFloat(s.paddingTop) || 0;
       const padBottom = parseFloat(s.paddingBottom) || 0;
@@ -779,8 +781,9 @@ function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean):
       const keeps = lead.flatMap((item) => [...item.querySelectorAll<HTMLElement>("[data-fit-keep], .nc-quick")]);
       const bodies = lead.flatMap((item) => [...item.querySelectorAll<HTMLElement>(".nc-body")]);
       for (const item of [...lead, ...keeps, ...bodies]) watch.observe(item);
-      const keep = below(keeps);
-      decide(below(lead) + room > limit + 0.5 && keep + room <= limit + 0.5, next.offsetHeight + (parseFloat(getComputedStyle(next).marginBottom) || 0) + PIN_COVER + padBottom);
+      if (below(lead) + room <= limit + 0.5) decide("inline");
+      else if (below(keeps) + room <= limit + 0.5) decide("pinned", next.offsetHeight + (parseFloat(getComputedStyle(next).marginBottom) || 0) + PIN_COVER + padBottom);
+      else decide("shortcut");
       if (list.dataset.pin !== undefined) revealFocus(el);
     };
     const now = () => {
@@ -798,11 +801,11 @@ function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean):
       body.style.removeProperty("scroll-padding-bottom");
     };
   }, [enabled, pane]);
-  const on = enabled && pin;
+  const on = enabled && placement === "pinned";
   useLayoutEffect(() => {
     if (on && pane.current) revealFocus(pane.current);
   }, [on, pane]);
-  return on;
+  return enabled ? placement : "inline";
 }
 
 function runTarget(run: RunCard): RunTarget {
@@ -2504,7 +2507,7 @@ export function NeedsYou() {
   const preview = !glance && !whole && allOn.current;
   const columns = useDecisionColumns(pane, preview);
   columnsAt.current = preview ? columns : Infinity;
-  const pinNext = usePinnedNext(pane, preview);
+  const nextPlacement = useNextPlacement(pane, preview);
   const stripSlot = usePaneSlot(pane, STRIP_ROOM, false);
   useLevelRows(pane);
   useLayoutEffect(() => {
@@ -2754,11 +2757,22 @@ export function NeedsYou() {
   const longest = due.length > 1 ? oldest?.key : null;
   const upcoming = !preview ? [] : selected ? slots.filter(x => !listedKeys.current.has(x.key)) : slots.slice(columns);
   const upNext = upcoming.slice(0, columns >= 3 ? 4 : 6);
+  const waitingNext = upcoming.filter(waits).length;
+  const goNext = () => {
+    const target = pane.current?.querySelector<HTMLElement>(".nc-next button:not(:disabled)");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center", behavior: calm() ? "instant" : "smooth" });
+  };
   const stripHold = { onPointerEnter: hold.also.onPointerEnter, onPointerLeave: inFrame(hold.also.onPointerLeave), onPointerDown: hold.also.onPointerDown, onPointerOver: hold.also.onPointerOver };
   const strip =
     slots.length || heldWord ? (
       <div ref={hold.also.ref} className="nc-strip" {...(stripSlot ? stripHold : {})}>
         {slots.length && !phone ? <Trail sent={trail} flights={flights} /> : null}
+        {stripSlot && nextPlacement === "shortcut" && waitingNext > 0 && !trail.length && !heldWord && !talkWord && !counted.length && !reorder ? (
+          <button className="nc-go-next" type="button" onClick={goNext} aria-controls={listId}>
+            Up next <span className="num">{waitingNext}</span> <Icon name="expand" small />
+          </button>
+        ) : null}
         {heldWord ? (
           <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
             {heldWord}
@@ -2836,7 +2850,7 @@ export function NeedsYou() {
         ) : null}
         {slots.length ? (
           <>
-            <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick} onPointerMove={glance ? undefined : nudged}>
+            <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={nextPlacement === "pinned" ? "" : undefined} {...menuOn} onClickCapture={guardClick} onPointerMove={glance ? undefined : nudged}>
               {rows.map((x) => {
                 if (x === "fold") {
                   return (
