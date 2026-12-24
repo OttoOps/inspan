@@ -14,22 +14,23 @@ const TOK_CUT = new RegExp(`^${TOK_CUT_SRC}`);
 export const REF_TOK = new RegExp(TOK_SRC, "g");
 export const REF_TOK_CUT = new RegExp(TOK_CUT_SRC);
 
-function tokId(kind = "", raw = "", cut = ""): string {
+function tokId(kind = "", raw = "", cut = "", lost?: string[]): string {
   const id = raw.trim();
   if (kind !== "ticket" && kind !== "worker") return id;
+  if (lost) lost.push(...hrefs(mdInline(id + cut, false, cut !== "", lost), false));
   const said = plain(id + cut);
   return (cut && said.endsWith(cut) ? said.slice(0, -cut.length) : said).trim() || id;
 }
 
-export function tokAt(s: string, tail: boolean): { len: number; n: Extract<Inline, { t: "tok" }> } | null {
+export function tokAt(s: string, tail: boolean, lost?: string[]): { len: number; n: Extract<Inline, { t: "tok" }> } | null {
   if (!s.startsWith("[[")) return null;
   const m = TOK.exec(s);
-  const id = tokId(m?.[1], m?.[2]);
+  const id = tokId(m?.[1], m?.[2], "", lost);
   if (m && id) return { len: m[0].length, n: { t: "tok", kind: m[1] ?? "", id, cut: "" } };
   if (!tail) return null;
   const c = TOK_CUT.exec(s);
   const cut = c?.[3] ?? "";
-  return c ? { len: c[0].length, n: { t: "tok", kind: c[1] ?? "", id: tokId(c[1], c[2], cut), cut } } : null;
+  return c ? { len: c[0].length, n: { t: "tok", kind: c[1] ?? "", id: tokId(c[1], c[2], cut, lost), cut } } : null;
 }
 export type Line = Inline[];
 export type ListBlock = { t: "ul" | "ol"; start: number; items: Line[][]; depth: 0 | 1; cont: boolean };
@@ -103,16 +104,19 @@ function openAt(s: string): number {
 
 interface Dest {
   href: string | null;
+  url: string;
   end: number;
   drop: number;
 }
+
+const destUrl = (raw: string) => raw.trim().replace(/^<([^>]*)>?$/, "$1").replace(/(\.\.\.|…)[*_`~]*$/, "$1");
 
 function destAt(s: string, from: number): Dest | null {
   const rest = s.slice(from, from + 2 * DEST_MAX);
   const m = DEST.exec(rest);
   if (m) {
     const href = (m[1] ?? m[2] ?? "").trim().replace(/\s/g, "%20");
-    return { href: CUT_URL.test(href) ? null : href, end: from + m[0].length, drop: -1 };
+    return { href: CUT_URL.test(href) ? null : href, url: href, end: from + m[0].length, drop: -1 };
   }
   if (!DEST_URL.test(rest)) return null;
   let depth = 0;
@@ -121,16 +125,18 @@ function destAt(s: string, from: number): Dest | null {
     const ch = rest[i] ?? "";
     if (ch === "\n") break;
     if (ch === "(") depth += 1;
-    else if (ch === ")" && --depth === 0) return end < 0 ? { href: null, end: from + i + 1, drop: -1 } : { href: null, end: from + end, drop: from + i };
+    else if (ch === ")" && --depth === 0) return end < 0 ? { href: null, url: destUrl(rest.slice(1, i)), end: from + i + 1, drop: -1 } : { href: null, url: destUrl(rest.slice(1, end)), end: from + end, drop: from + i };
     else if (end < 0 && depth === 1 && /\s/.test(ch) && /[^\s(<]/.test(rest.slice(0, i))) end = i;
   }
   if (end < 0) end = /^\(\s*\S*/.exec(rest)?.[0].length ?? 0;
   const cut = from + end === s.length ? (CUT_LINE.exec(rest.slice(0, end))?.[0].length ?? 0) : 0;
-  return { href: null, end: from + end - cut, drop: -1 };
+  return { href: null, url: destUrl(rest.slice(1, end)), end: from + end - cut, drop: -1 };
 }
 
-const EM_STAR = String.raw`(?<![\w*/\\])\*(?=[^\s*.,;:!?)\]/\\])((?:[^*\n\x60]|\x60[^\x60\n]{0,200}\x60|\*\*[^*\n]{1,200}\*\*){1,300}?)(?<=[^\s(\[])\*(?![\w*]|[./-]\w)`;
-const EM_BAR = String.raw`(?<![\w*/\\.-])_(?=[^\s_.,;:!?)\]/\\])((?:[^_\n\x60]|\x60[^\x60\n]{0,200}\x60|(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])|__[^_\n]{1,200}__){1,300}?)(?<=[^\s(\[])_(?![\w(]|[./-]\w)`;
+const EM_DEST = String.raw`\]\((?:[^\s()]|\([^\s()]{0,500}\)){1,2000}\)`;
+const EM_STAR = String.raw`(?<![\w*/\\])\*(?=[^\s*.,;:!?)\]/\\])((?:${EM_DEST}|(?!${EM_DEST})[^*\n\x60]|\x60[^\x60\n]{0,200}\x60|\*\*[^*\n]{1,200}\*\*){1,300}?)(?<=[^\s(\[])\*(?![\w*]|[./-]\w)`;
+const EM_BAR = String.raw`(?<![\w*/\\.-])_(?=[^\s_.,;:!?)\]/\\])((?:${EM_DEST}|(?!${EM_DEST})[^_\n\x60]|\x60[^\x60\n]{0,200}\x60|(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])|__[^_\n]{1,200}__){1,300}?)(?<=[^\s(\[])_(?![\w(]|[./-]\w)`;
+const EM_CUTS_DEST = /\]\((?:[^\s()]|\([^\s()]{0,500}\)){0,2000}(?:\([^\s()]{0,500})?(?<!\.\.\.|…)$/;
 const EM = new RegExp(`${EM_STAR}|${EM_BAR}`, "uy");
 const STRONG = /(?:(?<!\/)|(?=\*\*\w))\*\*(?=\S)(?!\/\*)(.{0,1000}?\S)\*\*(?!\*)/y;
 const BAR = String.raw`(?<![\w/\\.-])__(?=[^\s_])(.{0,1000}?[^\s_])__(?![\w(]|[./-]\w)`;
@@ -169,7 +175,7 @@ function isPower(s: string, i: number, m: RegExpExecArray): boolean {
   return /\w/.test(s[i - 1] ?? "") && (/\s\*\*/.test(t) || (/\w/.test(s[i + m[0].length] ?? "") && /^\d|\s/.test(t)));
 }
 
-export function mdInline(s: string, inLabel = false, tail = false): Line {
+export function mdInline(s: string, inLabel = false, tail = false, lost?: string[]): Line {
   const out: Line = [];
   let buf = "";
   const flush = (before = false) => {
@@ -211,10 +217,14 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
     if (ch === "`") {
       if ((m = at(CODE, i))) {
         const code = (m[2] ?? "").replace(/^ (.*\S.*) $/, "$1");
-        const k = tokAt(code, ends(m));
+        const inside: string[] = [];
+        const k = tokAt(code, ends(m), lost && inside);
         if (k?.len !== code.length) push({ t: "code", s: code });
-        else if (inLabel) buf += k.n.id + k.n.cut;
-        else push(k.n);
+        else {
+          lost?.push(...inside);
+          if (inLabel) buf += k.n.id + k.n.cut;
+          else push(k.n);
+        }
         i += m[0].length;
       } else
         while (s[i] === "`") {
@@ -226,7 +236,7 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
     if (ch === "[" || (ch === "!" && s[i + 1] === "[")) {
       const from = ch === "[" ? i : i + 1;
       const rest = s.slice(from);
-      const k = ch === "[" ? tokAt(rest, tail) : null;
+      const k = ch === "[" ? tokAt(rest, tail, lost) : null;
       if (k) {
         if (inLabel) buf += k.n.id + k.n.cut;
         else push(k.n);
@@ -236,25 +246,29 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
       const shut = labelEnd(s, from);
       const dest = shut > 0 && s[shut + 1] === "(" ? destAt(s, shut + 1) : null;
       if (dest) {
-        const kids = mdInline(s.slice(from + 1, shut), true);
-        if (inLabel || dest.href === null) splice(kids);
-        else push({ t: "a", kids, href: dest.href, bare: false });
+        const kids = mdInline(s.slice(from + 1, shut), true, false, lost);
+        if (inLabel || dest.href === null) {
+          lost?.push(dest.url);
+          splice(kids);
+        } else push({ t: "a", kids, href: dest.href, bare: false });
         if (dest.drop >= 0) drops.add(dest.drop);
         i = dest.end;
         continue;
       }
       if (tail && shut > 0 && CUT_DEST.test(s.slice(shut + 1, shut + 2 * DEST_MAX))) {
-        splice(mdInline(s.slice(from + 1, shut), true));
+        splice(mdInline(s.slice(from + 1, shut), true, false, lost));
+        lost?.push(destUrl(s.slice(shut + 2)));
         buf += CUT_DOTS.exec(s)?.[0] ?? "";
         break;
       }
       if (tail && (m = LINK_CUT.exec(rest))) {
-        splice(mdInline(m[1] ?? "", true, !m[2]));
+        splice(mdInline(m[1] ?? "", true, !m[2], lost));
+        if (m[2]?.startsWith("](")) lost?.push(destUrl(m[2].slice(2)));
         buf += CUT_DOTS.exec(m[2] ?? "")?.[0] ?? "";
         break;
       }
       if ((m = TOK_OPEN.exec(rest))) {
-        const id = tokId(m[1], m[2] ?? m[3]);
+        const id = tokId(m[1], m[2] ?? m[3], "", lost);
         if (inLabel) buf += id;
         else push({ t: "tok", kind: "", id, cut: "", broken: m[0] });
         i = from + m[0].length;
@@ -263,6 +277,7 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
     }
     if (ch === "]" && s[i + 1] === "(") {
       if (tail && (m = CUT_STRAY.exec(s.slice(i + 1, i + 2 * DEST_MAX)))) {
+        lost?.push(destUrl(m[0].slice(1)));
         buf += m[1] ?? "";
         break;
       }
@@ -271,18 +286,19 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
       if (dest) {
         const open = openAt(buf);
         if (open >= 0) buf = buf.slice(0, open) + buf.slice(open + 1);
+        lost?.push(dest.url);
         if (dest.drop >= 0) drops.add(dest.drop);
         i = dest.end;
         continue;
       }
     }
     if ((ch === "*" && (m = at(STRONG, i)) && !isPower(s, i, m)) || (ch === "_" && (m = at(STRONG_BAR, i)))) {
-      push({ t: "b", kids: mdInline(m[1] ?? "", inLabel, ends(m)) });
+      push({ t: "b", kids: mdInline(m[1] ?? "", inLabel, ends(m), lost) });
       i += m[0].length;
       continue;
     }
-    if ((ch === "*" || ch === "_") && (m = at(EM, i))) {
-      push({ t: "i", kids: mdInline(m[1] ?? m[2] ?? "", inLabel, ends(m)) });
+    if ((ch === "*" || ch === "_") && (m = at(EM, i)) && !EM_CUTS_DEST.test(m[1] ?? m[2] ?? "")) {
+      push({ t: "i", kids: mdInline(m[1] ?? m[2] ?? "", inLabel, ends(m), lost) });
       i += m[0].length;
       continue;
     }
@@ -296,6 +312,7 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
       const u = urlAt(rest);
       const over = s.slice(i + u.length);
       if (tail && (/^\.{3,}$/.test(over) || (u.endsWith("…") && !over))) {
+        lost?.push(u + over);
         buf += over ? "..." : "…";
         break;
       }
@@ -328,21 +345,27 @@ export function mdLine(text: string): Line {
   return oneLine(mdInline(text, false, cutShort(text)));
 }
 
-function spoken(inl: Line, urls: Set<string> | null): string {
+function hrefs(inl: Line, bare: boolean): string[] {
+  return inl.flatMap((n) => {
+    if (n.t === "a") return bare || !n.bare ? [n.href] : [];
+    return n.t === "b" || n.t === "i" ? hrefs(n.kids, bare) : [];
+  });
+}
+
+function spoken(inl: Line, urls: boolean): string {
   return inl
     .map((n) => {
       if (n.t === "text" || n.t === "code") return n.s;
       if (n.t === "tok") return n.id + n.cut;
       const kids = spoken(n.kids, urls);
       if (n.t !== "a") return kids;
-      urls?.add(n.href);
       if (n.bare || !n.kids.length) return safeUrl(n.href) ?? (urls ? n.href : "");
       return urls && kids !== n.href ? `${kids} (${n.href})` : kids;
     })
     .join("");
 }
 
-export const mdPlain = (inl: Line): string => spoken(inl, null);
+export const mdPlain = (inl: Line): string => spoken(inl, false);
 
 const MARK_ANY = /(?:\*\*ACTION NEEDED(?::\*\*|\*\*:)|__ACTION NEEDED:__|\bACTION NEEDED:)\s*/g;
 
@@ -370,21 +393,14 @@ export function plain(text: string): string {
   return HAS_MD.test(t) ? mdPlain(mdLine(t)) : t;
 }
 
-const ANY_DEST = /\]\(\s{0,8}(?:<([^<>\n]{0,2000})>(?=(?:\s{1,8}(?:"[^"\n]{0,500}"|'[^'\n]{0,500}'|\([^()\n]{0,500}\)))?\s{0,8}\))|<((?:[^\s()<>]|\([^\s()<>]*\)?)+)|((?:[^\s()]|\([^\s()]*\)?)+))|https?:\/\/(?:[^\s<>)\]`]|\](?!\())+/g;
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-
-function inView(said: string, url: string): boolean {
-  for (let i = said.indexOf(url); i >= 0; i = said.indexOf(url, i + 1)) if (/^(?!\.\.\.|…)[*_`~.,;:!?'"\]]*(?:$|[\s)<>])/.test(said.slice(i + url.length, i + url.length + 40))) return true;
-  return false;
-}
-
 export function plainWithUrls(text: string): string {
   if (!HAS_MD.test(text)) return text;
-  const shown = new Set<string>();
-  const said = spoken(mdInline(text, false, cutShort(text)), shown);
-  const urls = new Set([...text.matchAll(ANY_DEST)].map((m) => (m[1] ?? (m[2] ?? m[3])?.replace(/[*`]+[.,;:!?'"]*$/, "") ?? m[0].replace(/[*_~]+[.,;:!?'"]*$/, "")).trim()));
-  const lost = [...urls].filter((u) => u && !shown.has(u.replace(/\s/g, "%20")) && !(SCHEME.test(u) && inView(said, u)));
-  return lost.length ? `${said} (${lost.join(", ")})` : said;
+  const lost: string[] = [];
+  const line = mdInline(text, false, cutShort(text), lost);
+  const shown = new Set(hrefs(line, true));
+  const hidden = [...new Set(lost)].filter((u) => /[^.…]/.test(u) && !shown.has(u));
+  const said = spoken(line, true);
+  return hidden.length ? `${said} (${hidden.join(", ")})` : said;
 }
 
 export const MD_MAX_CHARS = 64_000;

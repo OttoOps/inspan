@@ -139,6 +139,8 @@ describe("Markdown corpus on hostile text", () => {
     ["tokens with brackets", `[[ticket:${"a[b]".repeat(20_000)}...`],
     ["script links", "](javascript:".repeat(6_000)],
     ["autolinks", "<https://".repeat(9_000)],
+    ["italic links", "_[a](https://b.example/_) ".repeat(3_000)],
+    ["italic open links", "*a](https://b.example/(".repeat(3_500)],
   ])("reads %s in linear time", (_, text) => {
     const from = performance.now();
     plain(text);
@@ -160,6 +162,13 @@ describe("Markdown an approval must not hide", () => {
     ["Open [the page](data:text/html,<b>hi</b>) now", "Open the page now (data:text/html,<b>hi</b>)"],
     ["Check `https://acme.example/b`, then approve", "Check https://acme.example/b, then approve"],
     ["Check **https://acme.example/b**, _https://acme.example/c_.", "Check https://acme.example/b, https://acme.example/c."],
+    ["Check [**https://acme.example/a**], **https://acme.example/a**'s and **https://acme.example/a**.**", "Check [https://acme.example/a], https://acme.example/a's and https://acme.example/a."],
+    ["Run [a](https://acme.example/a?) and [b](https://acme.example/a", "Run a (https://acme.example/a?) and b (https://acme.example/a)"],
+    ["Run [a](https://acme.example/a) and [b](https://acme.example/a**...)", "Run a (https://acme.example/a) and b (https://acme.example/a**...)"],
+    ["Wait for [[ticket:widgets: Fix [a](https://acme.example/a) https://acme.example/b]]", "Wait for widgets: Fix a https://acme.example/b (https://acme.example/a)"],
+    ["Run _[a](https://acme.example/x_y_)_ and *[b](https://acme.example/z*)*", "Run a (https://acme.example/x_y_) and b (https://acme.example/z*)"],
+    ["Run _[a](https://acme.example/x_...", "Run a... (https://acme.example/x_...)"],
+    ["Check https://acme.example/run...", "Check ... (https://acme.example/run...)"],
     ["Run [https://acme.example/a](https://acme.example/b) now", "Run https://acme.example/a (https://acme.example/b) now"],
     ["Run `[a](https://acme.example/a)` now", "Run [a](https://acme.example/a) now"],
     ["Run check](https://acme.example/run) now", "Run check now (https://acme.example/run)"],
