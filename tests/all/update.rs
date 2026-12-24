@@ -1379,6 +1379,9 @@ case "$1" in"#
             assert_eq!(login.next_step.as_deref(), Some("Install gh and run gh auth login, then update again."));
         }
         assert!(no_step(refused_on_the_board(&svc, &withheld), "run `inspan update` in a terminal"));
+        std::fs::remove_file(svc.env.path().join("gh")).unwrap();
+        let absent = refused_on_the_board(&svc, &withheld);
+        assert_eq!(absent.next_step.as_deref(), Some("Install gh and run gh auth login, then update again."));
         old_gh();
         let old = refused_on_the_board(&svc, &withheld);
         assert_eq!(old.next_step.as_deref(), Some("Upgrade gh, then update again."));
