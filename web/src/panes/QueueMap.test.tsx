@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowTicket } from "../api/generated/FlowTicket";
 import { boardState, card, flowView } from "../test/fixtures";
 import { at, blocked, capacity, issue, ref, wait } from "../test/flow";
-import { mountPane, minsAgo, node, NOW, rollup, ticket } from "../test/tickets";
+import { mountPane, minsAgo, node, NOW, pr, rollup, ticket } from "../test/tickets";
 import { GraphPane } from "../graph/Graph";
 import { FlowQueue } from "./FlowQueue";
 import { PlanProvider } from "./PlanWork";
@@ -166,10 +166,23 @@ describe("Queue map", () => {
     expect(within(screen.getByRole("region", { name: "Issue dependencies" })).getByText("1 unblocked on close")).toBeInTheDocument();
   });
 
-  it("names the change a merge gate waits on", async () => {
-    const gate = card({ kind: "gate", ticket: "th-2", label: "widgets#2", text: "Merge gate: PR #152 is green. Merge?", prUrl: "https://github.com/acme/widgets/pull/152" });
-    await mountPane(<QueueLead />, { ...state, cards: [gate] }, { flow });
+  it("keeps the selected merge gate in step with the live PR, even when the request says green", async () => {
+    const gate = card({ kind: "gate", ticket: "th-2", label: "widgets#2", text: "Merge gate: PR #152 at d4db97c is green. Merge?", prUrl: "https://github.com/acme/widgets/pull/152" });
+    const update = (rev: number, checks: string, head = "d4db97c") => ({
+      ...state, rev, cards: [gate],
+      tree: [ticket(1), ticket(2, { pr: pr(152, { verdict: "ready", head, readiness: { checks, mergeStateStatus: "CLEAN" } }) }), ticket(3, { paused: true })],
+    });
+    const { emit } = await mountPane(<QueueLead />, update(1, "pending"), { flow });
     expect(screen.getByRole("button", { name: /Show acme\/widgets#2/ })).toHaveTextContent("Merge #152");
+    const status = () => document.querySelector(".qm-sig");
+    expect(status()).toHaveTextContent("Checks still running");
+    await emit(update(2, "failing"));
+    expect(status()).toHaveTextContent("Checks failing");
+    await emit(update(3, "passing"));
+    expect(status()).toHaveTextContent("Ready to merge");
+    await emit(update(4, "passing", "afa00ee"));
+    expect(status()).toHaveTextContent("Changed since it asked");
+    expect(document.querySelector(".qm-info .ask-link")).toHaveAttribute("data-ask", gate.id);
   });
 
   it("says the next issue once, in its queue row, and shows what each blocker is doing", async () => {
@@ -309,6 +322,7 @@ describe("Queue map", () => {
     const tile = screen.getByRole("button", { name: /Show acme\/widgets#2/ });
     expect(tile).toHaveTextContent("Merge");
     expect(tile).not.toHaveTextContent(/#15/);
+    expect(document.querySelector(".qm-sig .dc-verdict")).toBeNull();
   });
 
   it("counts each state under the word its tile shows", () => {

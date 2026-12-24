@@ -5,6 +5,8 @@ import { useGlide } from "../layout/glide";
 import { Icon } from "../layout/icons";
 import { still } from "../layout/spring";
 import { AskLink, useAskJump } from "./AskLink";
+import { VerdictMark } from "./Decision";
+import { factsOf } from "./decisionFacts";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
 import { Mark } from "./Mark";
@@ -241,6 +243,7 @@ function Slots({ read, rows, view }: { read: QueueRead; rows: Occupant[]; view: 
   const resting = rows.find(r => refKey(r.id) === refKey(best?.id)) ?? firstSlot(rows);
   const chosen = picked ?? resting;
   const card = chosen?.card;
+  const verdict = card && chosen.decision?.sure ? factsOf(card, chosen.decision.url, view.board.tree).verdict : null;
   const ask = card && (isFail(card) || card.kind === "question")
     ? parseAsk({ ...card, text: card.text.split(/\r?\n\s*\r?\n/, 1)[0] ?? "" })
     : null;
@@ -259,9 +262,11 @@ function Slots({ read, rows, view }: { read: QueueRead; rows: Occupant[]; view: 
             <div className="qm-info" data-key={`decision:${chosen.key}`}>
               <div className="qm-text" key={chosen.key}>
                 <div className="qm-sig">
-                  <Mark state={chosen.markState} word={chosen.staleIdle || chosen.state === "pr-green" ? chosen.shortState : chosen.word} mins={chosen.state === "run" ? chosen.mins : null} />
+                  {verdict ? <VerdictMark verdict={verdict} /> : (
+                    <Mark state={chosen.markState} word={chosen.staleIdle || chosen.state === "pr-green" ? chosen.shortState : chosen.word} mins={chosen.state === "run" ? chosen.mins : null} />
+                  )}
                   <span className="qm-sig-l">{chosen.label}</span>
-                  {chosen.state !== "idle" && chosen.age ? <span className="qm-sig-age num">reported {chosen.age} ago</span> : null}
+                  {chosen.state !== "idle" && chosen.age ? <span className="qm-sig-age num">{verdict ? "" : "reported "}{chosen.age} ago</span> : null}
                 </div>
                 {target ? <button type="button" className="qm-title" onClick={e => inspect(target, e.currentTarget)}>{chosen.title}</button> : <strong>{chosen.title}</strong>}
                 {detail ? <p className="qm-detail">{detail}</p> : null}
