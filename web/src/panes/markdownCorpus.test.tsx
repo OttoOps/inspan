@@ -12,7 +12,7 @@ import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, card } from "../test/fixtures";
 import { updatePreview } from "./activity";
 import { taskTitle } from "./glanceBrief";
-import { mdBlocks, mdLine, mdPlain, plainWithUrls, type Inline } from "./markdown";
+import { mdBlocks, mdLine, mdPlain, plainWithUrls, type Inline, unslant } from "./markdown";
 import { Markdown } from "./Markdown";
 import { optText, parseAsk, plain, safeUrl, tidy } from "./needs";
 import { statusReason } from "../voice/dictation";
@@ -176,9 +176,25 @@ describe("Markdown an approval must not hide", () => {
     ["Run [check](https://acme.example/run.sh...", "Run check... (https://acme.example/run.sh...)"],
     ["Open [the page](data:text/html,<b>hi</b>) now", "Open the page now (data:text/html,<b>hi</b>)"],
     ["Run [check](javascript:alert(1) now", "Run check now (javascript:alert(1))"],
+    ["Wait for [[ticket:widgets: Fix https://acme.example/run...]] now", "Wait for widgets: Fix ... now (https://acme.example/run...)"],
+    ["Run _[a]( https://acme.example/x_ )_ now", "Run a (https://acme.example/x_) now"],
+    ["Run _[a](https://acme.example/x_ \"t\")_ now", "Run a (https://acme.example/x_) now"],
+    ["Run *[a](<https://acme.example/x*> 'a*b*')* now", "Run a (https://acme.example/x*) now"],
+    ["Run **[a](https://acme.example/a**b \"t\")** now", "Run a (https://acme.example/a**b) now"],
+    ["Run **see <https://acme.example/a**b> now** or _see <https://acme.example/x_> now_", "Run see https://acme.example/a**b now or see https://acme.example/x_ now"],
+    ["Run [a](<https://acme.example/run>...", "Run a... (https://acme.example/run...)"],
+    ["Wait for [[ticket:widgets: Fix [](https://acme.example/a) https://acme.example/b]] now", "Wait for widgets: Fix https://acme.example/a https://acme.example/b now"],
   ])("%s", (source, said) => {
     expect(plainWithUrls(source)).toBe(said);
   });
+});
+
+it.each([
+  ["Run __[now](https://acme.example/__init__)__ here", "Run **[now](https://acme.example/__init__)** here"],
+  ["Run _[now]( https://acme.example/x_ )_ here", "Run [now]( https://acme.example/x_ ) here"],
+  ["Run _see <https://acme.example/x_> now_ here", "Run see <https://acme.example/x_> now here"],
+])("tidies emphasis around a URL and leaves the URL alone, case %#", (source, said) => {
+  expect(unslant(source)).toBe(said);
 });
 
 it.each([
