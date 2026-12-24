@@ -99,8 +99,20 @@ impl Manager {
             let Some(check) = self.local_check()? else { return Ok(false) };
             Ok(check.waits() && check.original != check.next() && self.load_record()? == check.original)
         };
-        if !self.runtime.closing() && handed_over().unwrap_or(false) {
-            self.tend();
+        if self.runtime.closing() {
+            return;
+        }
+        match handed_over() {
+            Ok(true) => self.tend(),
+            Ok(false) if self.not_switching().is_ok() => self.forget_switch(),
+            _ => {}
+        }
+    }
+
+    /// Drops the reason that a start refused during a switch left, once the switch has ended.
+    fn forget_switch(&self) {
+        if self.runtime.failure().as_deref() == Some(SWITCHING) {
+            self.runtime.stay_stopped();
         }
     }
 
@@ -265,12 +277,16 @@ impl Manager {
             let Some(_no_updater) = crate::upgrade::try_lock_updates(state)? else { return Ok(UPDATING) };
             let Some(_lease) = self.take_worker_lease().await? else { return Ok(WORKER_BUSY) };
             let Some(mut pair) = self.local_check()? else { return Ok(INSTALLING) };
-            pair.active = !self.runtime.stopped();
+            let restored = pair.phase == Phase::Deferred;
+            pair.active = !restored && !self.runtime.stopped();
             if self.runtime.closing() {
                 return Ok(Turn::Done);
             }
             match self.activate_pair(&mut pair).await {
-                Ok(()) => Ok(pair.active),
+                Ok(()) => {
+                    self.forget_switch();
+                    Ok(pair.active)
+                }
                 Err(e) => {
                     if self.load_record()? == pair.next() {
                         self.write_record(&pair.original)?;

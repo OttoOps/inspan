@@ -142,24 +142,66 @@ async fn a_waiting_check_comes_back_after_a_newer_update_rolls_back() {
 
 #[tokio::test]
 async fn local_does_not_start_during_the_switch_and_its_check_comes_back_when_that_ends_early() {
-    let (l, answered) = waiting(false).await;
-    let f = &l.f;
-    let unchecked = f.record();
-    let updating = lock_updates(f);
-    let exe = serve_updates(f);
-    stage_newer(f, json!({ "armed": true, "original": answered, "previousHash": digest(&exe) }));
-    write_record(f, &answered);
-    let refused = start_local(f).await;
-    assert_eq!(refused.state, WorkerState::Unavailable, "{refused:?}");
-    assert!(refused.reason.unwrap().contains("Inspan is switching to another release"));
-    assert_eq!((f.record(), &pair(f)["phase"]), (answered, &json!("deferred")));
+    for handed_over in [true, false] {
+        let (l, answered) = waiting(false).await;
+        let f = &l.f;
+        let unchecked = f.record();
+        let updating = lock_updates(f);
+        let exe = serve_updates(f);
+        let start = if handed_over { &answered } else { &unchecked };
+        stage_newer(f, json!({ "armed": true, "original": start, "previousHash": digest(&exe) }));
+        write_record(f, start);
+        let refused = start_local(f).await;
+        assert_eq!(refused.state, WorkerState::Unavailable, "{refused:?}");
+        assert!(refused.reason.unwrap().contains("Inspan is switching to another release"));
+        assert_eq!((&f.record(), &pair(f)["phase"]), (start, &json!("deferred")));
 
-    updating.unlock().unwrap();
-    until_record(f, &unchecked).await;
-    assert!(!handoff_file(f).exists());
-    start_local(f).await;
-    until_answered(f).await;
-    f.manager.shutdown_worker().await;
+        updating.unlock().unwrap();
+        until_record(f, &unchecked).await;
+        until_gone(&handoff_file(f)).await;
+        until(f, WorkerState::Stopped).await;
+        assert_eq!(f.manager.worker().pid, None, "Local was stopped before the update");
+        assert_eq!(pair(f)["phase"], "deferred");
+        start_local(f).await;
+        until_answered(f).await;
+        f.manager.shutdown_worker().await;
+    }
+}
+
+#[tokio::test]
+async fn an_update_waits_for_a_check_whose_worker_is_not_up_yet() {
+    let (l, _) = waiting(false).await;
+    let _updating = lock_updates(&l.f);
+    serve_updates(&l.f);
+    let newer = stage_newer(&l.f, json!({}));
+    let b = Board::on(l.f).await;
+    for (phase, answer) in [("testing", "wait"), ("deferred", "go")] {
+        edit_pair(&b.f, json!({ "phase": phase }));
+        let asked = b.send("POST", "/update/pair", Some(json!({ "id": newer["id"] }))).await;
+        assert_eq!(asked.1["answer"], answer, "{phase}");
+    }
+}
+
+#[tokio::test]
+async fn the_updater_gets_its_receipt_after_the_record() {
+    for stopped_halfway in [false, true] {
+        let l = Local::new(UnriddenRunConfig::default()).await;
+        let f = &l.f;
+        let answered = f.record();
+        let next = paired_target(&l, false, false).await;
+        if stopped_halfway {
+            next.resume_pair().await.unwrap();
+            edit_json(&handoff_file(f), json!({ "phase": "testing", "hostStays": false }));
+        }
+        next.resume_pair().await.unwrap();
+        let receipt = read_json(&handoff_file(f));
+        assert_eq!([&receipt["hostStays"], &receipt["phase"]], [&json!(true), &json!("deferred")]);
+        assert_eq!((&pair(f)["original"], &pair(f)["phase"]), (&answered, &json!("deferred")));
+        assert_ne!(f.record(), answered);
+        let written = |file: PathBuf| std::fs::metadata(file).unwrap().modified().unwrap();
+        assert!(written(handoff_file(f)) >= written(f.root().join("install.json")));
+        starts_healthy(&l, &next).await;
+    }
 }
 
 #[tokio::test]
