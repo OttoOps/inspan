@@ -264,7 +264,7 @@ const SURFACES: Record<string, Surface> = {
     show: (page) => card(page, "c0").click({ button: "right", position: { x: 5, y: 5 } }),
   },
   "the routing popover": { layer: ".route-pop", says: "claude-b", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: /^Launch routing/ }) },
-  "the capacity popover": { layer: ".cap-pop", says: "You can launch", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: /^Capacity:/ }) },
+  "the capacity popover": { layer: ".cap-pop", says: "Room for 2 more tickets", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: /^Capacity:/ }) },
   "the update popover": { layer: ".upd-pop:not(.drift-pop)", says: "0.36.0", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: "Update to 0.36.0" }) },
   "the skills popover": { layer: ".drift-pop", says: "inspan skills update", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: /^Skills out of date/ }) },
   "the version popover": { only: "desktop", layer: ".ver-pop", says: "0.35.0", way: "fades", grows: true, opener: (page) => page.getByRole("button", { name: "Inspan version" }) },
