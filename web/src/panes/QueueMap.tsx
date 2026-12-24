@@ -103,7 +103,7 @@ function SlotRack({ rows, chosen, select, read }: { rows: Occupant[]; chosen: Oc
             <button
               type="button"
               key={r.key}
-              className={`qm-cell s-${r.markState}`}
+              className={`qm-cell s-${r.state === "need" ? "need" : r.markState}`}
               aria-pressed={chosen === r}
               data-key={r.key}
               data-stale={r.staleIdle || undefined}
