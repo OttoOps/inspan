@@ -196,6 +196,7 @@ it.each([
   ["Run _[now]( https://acme.example/x_ )_ here", "Run [now]( https://acme.example/x_ ) here"],
   ["Run _see <https://acme.example/x_> now_ here", "Run see <https://acme.example/x_> now here"],
   ["Run `a](https://acme.example/` _now_ `b`", "Run `a](https://acme.example/` now `b`"],
+  ["Run [[ticket:widgets: Fix `npm]] _now_ `b`", "Run [[ticket:widgets: Fix `npm]] now `b`"],
 ])("tidies emphasis around a URL and leaves the URL alone, case %#", (source, said) => {
   expect(unslant(source)).toBe(said);
 });
@@ -208,6 +209,9 @@ it.each([
   ["un**believ**able", "unbelievable"],
   ["Run _the `a](https://acme.example/` check_ now", "Run the a](https://acme.example/ check now"],
   ["Pass **the `**kwargs` here** now", "Pass the **kwargs here now"],
+  ["Wait for [[ticket:widgets: Fix `npm]] and _then_ run `make`", "Wait for widgets: Fix npm and then run make"],
+  ["Wait for [[ticket:widgets: Fix `npm] and _then_ run `make`", "Wait for widgets: Fix npm and then run make"],
+  ["Wait for *[[worker:widgets: Fix a* b]]* now", "Wait for widgets: Fix a* b now"],
 ])("reads a broken label or token, case %#", (source, said) => {
   expect(plain(source)).toBe(said);
 });
