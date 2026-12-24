@@ -151,14 +151,27 @@ const NOT_EM = String.raw`\x60[^\x60\n]*\x60|\[\[[^[\]\n]*(?:\[[^[\]\n]*\][^[\]\
 function maskDests(s: string): string {
   let out = "";
   let from = 0;
-  for (let i = s.indexOf("]("); i >= 0; i = s.indexOf("](", Math.max(i + 1, from))) {
-    const dest = destAt(s, i + 1);
-    if (!dest) continue;
-    const span = s.slice(i + 2, dest.end).replace(CUT_END, "").replace(/\)$/, "");
-    out += s.slice(from, i + 2) + "x".repeat(span.length);
-    from = i + 2 + span.length;
+  const next = /`+|\]\(|<h/g;
+  const hide = (start: number, url: string) => {
+    out += s.slice(from, start) + "x".repeat(url.length);
+    next.lastIndex = from = start + url.length;
+  };
+  for (let m = next.exec(s); m; m = next.exec(s)) {
+    if (m[0] === "](") {
+      const dest = destAt(s, m.index + 1);
+      if (dest) hide(m.index + 2, s.slice(m.index + 2, dest.end).replace(CUT_END, "").replace(/\)$/, ""));
+    } else if (m[0] === "<h") {
+      HREF_AT.lastIndex = m.index;
+      const url = HREF_AT.exec(s)?.[1];
+      if (url) hide(m.index + 1, url);
+    } else {
+      CODE.lastIndex = m.index;
+      const code = CODE.exec(s);
+      if (code) hide(m.index + m[0].length, code[2] ?? "");
+      next.lastIndex = m.index + (code?.[0] ?? m[0]).length;
+    }
   }
-  return (out + s.slice(from)).replace(/<(https?:\/\/[^\s<>]{1,4096})>/g, (_, url: string) => `<${"x".repeat(url.length)}>`);
+  return out + s.slice(from);
 }
 
 function remark(s: string, forms: string, len: number, mark: string): string {
@@ -381,7 +394,7 @@ export function mdLine(text: string): Line {
 
 function hrefs(inl: Line, bare: boolean): string[] {
   return inl.flatMap((n) => {
-    if (n.t === "a") return bare || (!n.bare && n.kids.length) ? [n.href] : [];
+    if (n.t === "a") return bare || (!n.bare && (n.kids.length || !safeUrl(n.href))) ? [n.href] : [];
     return n.t === "b" || n.t === "i" ? hrefs(n.kids, bare) : [];
   });
 }

@@ -184,6 +184,8 @@ describe("Markdown an approval must not hide", () => {
     ["Run **see <https://acme.example/a**b> now** or _see <https://acme.example/x_> now_", "Run see https://acme.example/a**b now or see https://acme.example/x_ now"],
     ["Run [a](<https://acme.example/run>...", "Run a... (https://acme.example/run...)"],
     ["Wait for [[ticket:widgets: Fix [](https://acme.example/a) https://acme.example/b]] now", "Wait for widgets: Fix https://acme.example/a https://acme.example/b now"],
+    ["Wait for [[ticket:widgets: Fix [](javascript:alert(1))]] now", "Wait for widgets: Fix now (javascript:alert(1))"],
+    ["Run **[the `a**b` check](https://acme.example/a**b)** now", "Run the a**b check (https://acme.example/a**b) now"],
   ])("%s", (source, said) => {
     expect(plainWithUrls(source)).toBe(said);
   });
@@ -193,6 +195,7 @@ it.each([
   ["Run __[now](https://acme.example/__init__)__ here", "Run **[now](https://acme.example/__init__)** here"],
   ["Run _[now]( https://acme.example/x_ )_ here", "Run [now]( https://acme.example/x_ ) here"],
   ["Run _see <https://acme.example/x_> now_ here", "Run see <https://acme.example/x_> now here"],
+  ["Run `a](https://acme.example/` _now_ `b`", "Run `a](https://acme.example/` now `b`"],
 ])("tidies emphasis around a URL and leaves the URL alone, case %#", (source, said) => {
   expect(unslant(source)).toBe(said);
 });
@@ -203,6 +206,8 @@ it.each([
   ["Wait for [[ticket:widgets: Fix [a](https://acme.example)] first", "Wait for widgets: Fix a first"],
   [`See [${"a".repeat(505)}](https://acme.example) now`, `See ${"a".repeat(505)} now`],
   ["un**believ**able", "unbelievable"],
+  ["Run _the `a](https://acme.example/` check_ now", "Run the a](https://acme.example/ check now"],
+  ["Pass **the `**kwargs` here** now", "Pass the **kwargs here now"],
 ])("reads a broken label or token, case %#", (source, said) => {
   expect(plain(source)).toBe(said);
 });
