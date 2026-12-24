@@ -567,7 +567,8 @@ mod tests {
         let (source, dir) = (Source::publishing("99.0.0").await, tempfile::tempdir().unwrap());
         crate::unridden::pair::tests::leave_check(dir.path(), true);
         let s = Service::start(&source, dir.path(), settings(true, false), Fakes::default());
-        let exe = std::env::current_exe().unwrap();
+        let exe = dir.path().join("inspan");
+        crate::fake::write_executable(&exe, &format!("#!/bin/sh\necho 'inspan {}'\n", env!("CARGO_PKG_VERSION")));
         s.wf.set_updater(Updater::new(s.dir.clone(), 47999, exe, s.launcher.clone()));
         s.wf.set_unridden(crate::unridden::Manager::new(dir.path().join("unridden")));
         s.set(settings(true, true));
