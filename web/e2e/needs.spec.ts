@@ -531,6 +531,112 @@ test("shows the tile's whole title in the full message and keeps the message rea
   await expect(dialog.getByText("The whole ask, word for word.")).toBeAttached();
 });
 
+const findings = Array.from({ length: 40 }, (_, i) => `Finding ${i + 1}: region ${i + 1} drained its queue while the canary held.`);
+
+async function serveFullMessages(page: Page): Promise<Request[]> {
+  const posts: Request[] = [];
+  const [merge, blocker, exception] = [gateCards(1)[0]!, gateCards(2)[1]!, processException()];
+  const readiness = { checks: "passing", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED" };
+  const ticket = (n: number, extra: Record<string, unknown> = {}) => ({
+    thread: `thread-${n - 10}`, label: `widgets#${n}`, issue: `acme/widgets#${n}`, repo: "acme/widgets", title: `Ticket ${n}`, status: "running", done: false, workers: [], ...extra,
+  });
+  const state = {
+    ...boardState([
+      { ...merge, text: "Merge #80 at d4db97c?" },
+      { ...blocker, kind: "blocker", text: "CI is red on the exporter. Retry the run, or drop the ticket?", options: ["retry", "drop"] },
+      { ...exception, id: "c2", handle: "m2" },
+    ]),
+    tree: [ticket(10, { pr: { url: "https://github.com/acme/widgets/pull/80", number: 80, state: "open", verdict: "ready", readiness } }), ticket(11), ticket(14)],
+  };
+  const bodies: Record<string, string> = {
+    m0: [...findings, '- "merge": ships the exporter fix once [the canary run](https://ci.example.test/runs/7) is green, then closes the ticket', '- "hold": waits for [[ticket:widgets#14]] to land first'].join("\n\n"),
+    m1: ["The exporter job timed out twice.", '- "retry": runs the exporter job again on the same commit', '- "drop": closes the ticket and [its branch](https://ci.example.test/branches/7) for good'].join("\n\n"),
+    m2: findings.join("\n\n"),
+  };
+  await serveBoard(page, state);
+  await holdStream(page, state);
+  await page.route(/\/api\/msg\/m\d$/, (route) => route.fulfill({ status: 200, json: { body: bodies[route.request().url().slice(-2)], from: "worker-0" } }));
+  await page.route(/\/api\/cards\/[^/]+\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "worker-0", message: "" } }));
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
+    posts.push(route.request());
+    await route.fulfill({ status: 200, json: { ok: true } });
+  });
+  await page.goto("./");
+  await expandDecisions(page);
+  return posts;
+}
+
+async function openFull(page: Page, id: string): Promise<Locator> {
+  await card(page, id).getByRole("button", { name: id === "c2" ? "Review exception" : /^(Open|Read) full message$/ }).click();
+  const dialog = page.locator("dialog.fm-dlg:not([data-leaving])");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Loading message…")).toHaveCount(0);
+  await settled(dialog);
+  return dialog;
+}
+
+const settled = (l: Locator) =>
+  l.evaluate(async (el) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null)));
+  });
+
+const scrolls = (l: Locator) => l.evaluate((el) => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible");
+
+for (const size of [{ width: 390, height: 844 }, { width: 412, height: 915 }, { width: 899, height: 800 }]) {
+  for (const [id, kind, last] of [["c0", "a card with answers", "hold, reply to c0 widgets#10"], ["c2", "an exception", "Deny"]] as const) {
+    test(`at ${size.width} by ${size.height} the full message of ${kind} is one scroll with nothing pinned over it`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await serveFullMessages(page);
+      const dialog = await openFull(page, id);
+      const [layout, reader, dock] = [".fm-layout", ".fm-reader", ".fm-dock"].map((s) => dialog.locator(s)) as [Locator, Locator, Locator];
+      expect(await scrolls(layout)).toBe(true);
+      expect(await scrolls(reader)).toBe(false);
+      expect(await scrolls(dock)).toBe(false);
+      const box = (await layout.boundingBox())!;
+      await expect(dialog.getByText(findings[0]!)).toBeInViewport();
+      await expect(dock).not.toBeInViewport();
+
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, 20_000);
+      const bottom = async (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().bottom);
+      await expect.poll(async () => Math.abs((await bottom(dock)) - (await bottom(layout)))).toBeLessThanOrEqual(1);
+      await expect(dialog.getByRole("button", { name: last })).toBeInViewport({ ratio: 1 });
+      const d = (await dock.boundingBox())!;
+      expect(d.y).toBeGreaterThanOrEqual((await bottom(reader)) - 0.5);
+      await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+      await page.mouse.wheel(0, -20_000);
+      await expect(dialog.getByText(findings[0]!)).toBeInViewport();
+    });
+  }
+}
+
+test("on a phone a thread's oversized last message scrolls with the rest of the full message", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
+  await page.route(/\/api\/cards\/c0\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "worker-0", message: `${"The exporter drained another queue.\n".repeat(5000)}Done.` } }));
+  await serveCards(page, gateCards(1));
+  const dialog = await openFull(page, "c0");
+  const quote = dialog.locator("pre.fm-quote");
+  await expect(quote).toContainText("Done.");
+  expect(await scrolls(quote)).toBe(false);
+  expect(await scrolls(dialog.locator(".fm-layout"))).toBe(true);
+});
+
+test("at 900 px the full message keeps Your call beside the message", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await serveFullMessages(page);
+  const dialog = await openFull(page, "c0");
+  const reader = dialog.locator(".fm-reader");
+  expect(await scrolls(reader)).toBe(true);
+  await reader.hover();
+  await page.mouse.wheel(0, 20_000);
+  await expect(dialog.getByText(findings.at(-1)!)).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: "merge, reply to c0 widgets#10" })).toBeInViewport({ ratio: 1 });
+  const [r, d] = [(await reader.boundingBox())!, (await dialog.locator(".fm-dock").boundingBox())!];
+  expect(d.x).toBeGreaterThanOrEqual(r.x + r.width - 0.5);
+});
+
 test("opens the full message from the card's own button on a short card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await serveCards(page, gateCards(1));

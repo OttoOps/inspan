@@ -478,9 +478,12 @@
     min-height: 44px;
   }
 }
-@media (max-height: 480px) {
+@media (width < 900px), (max-height: 480px) {
   .fm-layout { display: block; overflow-y: auto; overscroll-behavior: contain; }
   .fm-reader, .fm-dock, .fm-dlg[data-split] .fm-dock { overflow: visible; max-height: none; }
   .fm-reader { align-self: start; }
   .fm-dlg[data-split] .fm-tool-row { margin-top: 0; }
+}
+@media (width < 900px) {
+  .fm-quote { max-height: none; }
 }
