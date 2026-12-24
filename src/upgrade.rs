@@ -222,10 +222,10 @@ impl NoCheck {
         }
     }
 
-    fn refused(self, token_withheld: bool, local: bool) -> anyhow::Error {
+    fn refused(self, terminal_has_login: bool, local: bool) -> anyhow::Error {
         let (missing, fix) = self.missing();
         let next_step = match self {
-            NoCheck::Login if token_withheld => {
+            NoCheck::Login if terminal_has_login => {
                 return anyhow!(
                     "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
                      and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
@@ -2253,7 +2253,8 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
             return leave_unverified(o, p, &want, &missing.unattended());
         }
         if require_release {
-            return Err(missing.refused(o.token_withheld, local));
+            let terminal_has_login = o.token_withheld && quiet("gh", &["--version"]).await.is_some();
+            return Err(missing.refused(terminal_has_login, local));
         }
         println!("{}", missing.skipped());
     }
