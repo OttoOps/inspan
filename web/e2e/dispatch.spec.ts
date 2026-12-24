@@ -78,7 +78,7 @@ function dispatch() {
     },
   ];
   const base = boardState(cards);
-  return { ...base, capacity: { ...base.capacity, activeRunningWorkers: 1 }, tree, counts: { cards: 1, tickets: tree.length, running: 1, settled: 0, newIssues: 0 } };
+  return { ...base, cards, capacity: { ...base.capacity, activeRunningWorkers: 1 }, tree, counts: { cards: 1, tickets: tree.length, running: 1, settled: 0, newIssues: 0 } };
 }
 
 async function open(page: Page, state: object = dispatch(), layouts = new FakeLayouts()): Promise<Request[]> {
@@ -242,6 +242,107 @@ async function answersInView(page: Page, tile: Locator) {
 }
 
 const firstTile = (page: Page) => pane(page, "needs").locator("article.nc").first();
+
+test("only a ready Merge gets the done fill, including after live checks change", async ({ page, isMobile }) => {
+  const state = dispatch();
+  const gate = state.cards[0]!;
+  gate.text += '\n\n- "merge": lands PR #82 on main\n- "hold": leaves it open';
+  const update = (rev: number, checks: string | null, head = "d4db97c0011") => ({
+    ...state, rev, counts: { ...state.counts, tickets: 1, running: 0 },
+    tree: [ticket("widgets", 13, {
+      humanTitle: "Retire the old sync endpoint",
+      pr: { ...pr("widgets", 82, "ready"), head, readiness: { checks, mergeStateStatus: "CLEAN" } },
+    })],
+  });
+  const ready = update(1, "passing");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await serveBoard(page, ready);
+  await page.route(/\/api\/msg\/m1$/, (route) => route.fulfill({ json: { body: gate.text, from: "worker-0" } }));
+  const emit = await liveStream(page, ready);
+  await page.goto("./");
+  const tile = firstTile(page);
+  const merge = tile.getByRole("button", { name: /^merge, reply/ });
+  const hold = tile.getByRole("button", { name: /^hold, reply/ });
+  const hasFill = (button: Locator) => button.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const canvas = document.createElement("canvas").getContext("2d")!;
+    canvas.fillStyle = style.getPropertyValue("--theme-done-fill").trim();
+    const done = canvas.fillStyle;
+    canvas.fillStyle = style.backgroundColor;
+    return canvas.fillStyle === done;
+  });
+  await expect(tile.getByText("Ready to merge")).toBeVisible();
+  for (const layout of ["dispatch", "workspace"]) {
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(({ layout, theme }) => Object.assign(document.documentElement.dataset, { layout, theme }), { layout, theme });
+      expect(await hasFill(merge), `${layout} ${theme} Merge`).toBe(true);
+      expect(await hasFill(hold)).toBe(false);
+      expect(await contrast(merge.locator(".nc-opt-text"))).toBeGreaterThanOrEqual(4.5);
+      expect(await contrast(merge.locator(".nc-meaning"))).toBeGreaterThanOrEqual(4.5);
+      if (!isMobile) {
+        await merge.hover();
+        expect(await contrast(merge)).toBeGreaterThanOrEqual(4.5);
+        await page.mouse.move(0, 0);
+      }
+    }
+  }
+  for (const [next, verdict] of [
+    [update(2, "pending"), "Checks still running"],
+    [update(3, "failing"), "Checks failing"],
+    [update(4, null), "No checks reported"],
+    [update(5, "passing", "baadfee0011"), "Changed since it asked"],
+    [update(6, "passing"), "Ready to merge"],
+  ] as const) {
+    await emit(next);
+    await expect(tile.locator(".dc-verdict")).toHaveText(verdict);
+    expect(await hasFill(merge)).toBe(verdict === "Ready to merge");
+    expect(await hasFill(hold)).toBe(false);
+  }
+  if (isMobile) await tile.getByRole("button", { name: "Read full message" }).first().tap();
+  else await tile.locator(".dc-verdict").click();
+  const detail = page.locator(isMobile ? '.fm-opt:has(.fm-ans[data-answer="merge"])' : '.insp-ans[data-fate="main"]');
+  await expect(detail).toBeVisible();
+  expect(await hasFill(detail)).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(merge).toBeDisabled();
+  expect(await hasFill(merge)).toBe(false);
+  expect(await hasFill(detail)).toBe(false);
+});
+
+test("the selected view keeps a visible fill and readable count as keyboard focus moves", async ({ page, isMobile }) => {
+  const asleep = { ...dispatch().cards[0]!, id: "c3", token: "tok-3", handle: "m3", snoozedUntil: ago(-60) };
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  await open(page, phoneBoard([asleep]));
+  const dispatchTab = page.locator("#vtab-dispatch");
+  const due = dispatchTab.locator(".vtab-n");
+  await expect(due).toHaveText("2");
+  if (isMobile) await expect(dispatchTab).toHaveAccessibleDescription("2 waiting on you in Dispatch");
+  const triage = page.locator("#vtab-issues");
+  const bg = (tab: Locator) => tab.evaluate(el => getComputedStyle(el).backgroundColor);
+  for (const layout of ["dispatch", "workspace"]) {
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(({ layout, theme }) => Object.assign(document.documentElement.dataset, { layout, theme }), { layout, theme });
+      await dispatchTab.press("ArrowRight");
+      await expect(triage).toBeFocused();
+      await expect(triage).toHaveAttribute("aria-selected", "true");
+      expect(await bg(triage)).not.toBe(await bg(dispatchTab));
+      expect(await contrast(triage.locator(".vtab-t"))).toBeGreaterThanOrEqual(4.5);
+      await expect(due).toBeInViewport({ ratio: 1 });
+      expect(await contrast(due)).toBeGreaterThanOrEqual(4.5);
+      await triage.press("ArrowLeft");
+      await expect(dispatchTab).toBeFocused();
+      expect(await bg(dispatchTab)).not.toBe(await bg(triage));
+      expect(await contrast(due)).toBeGreaterThanOrEqual(4.5);
+      await viewsWhole(page);
+    }
+  }
+  const tile = firstTile(page);
+  await tile.getByRole("button", { name: /^approve, reply/ }).click();
+  await expect(due).toHaveText("1");
+  await tile.getByRole("button", { name: /^Undo reply/ }).click();
+  await expect(due).toHaveText("2");
+});
 
 test.describe("desktop", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");

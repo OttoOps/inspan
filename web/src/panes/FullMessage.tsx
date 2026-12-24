@@ -589,7 +589,7 @@ function FullMessage({
                       {options.map((o, i) => {
                         const w = why[i];
                         const fate = fates[i];
-                        const readyMain = fate === "main" && facts.verdict.ready;
+                        const readyMain = fate === "main" && facts.verdict.ready && !blocked;
                         const dropWord = isDropTicket(card, o, headAskText);
                         return (
                           <div className="nc-dlg-opt fm-opt" data-fate={fate} data-case={readyMain ? "ready" : undefined} key={o}>

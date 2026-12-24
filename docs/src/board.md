@@ -26,7 +26,8 @@ carries one count: Dispatch the cards waiting on you, Triage the reports
 waiting for a decision (`counts.newIssues`), Queue & Graph the issues in the flow queue's Ready list,
 across every covered repository, and Activity &
 Settled the finished tickets waiting to be settled. A filter never changes the
-tab counts. The tabs follow the WAI-ARIA
+tab counts. A filled tab and a line at its edge mark the current view.
+The tabs follow the WAI-ARIA
 tab pattern, so the arrow keys, Home and End move between them, and the page
 remembers the last view in its address and in this browser. Below 1440 px the
 last two tabs read Queue and Activity, and at 1149 px and below the tabs move
@@ -351,7 +352,7 @@ the same things.
   wait, so one or two tiles sit at the left at card size. Needs you shows the first four tiles. With more waiting,
   **Up next** follows the first row. It lists the next four decisions in
   a wide pane or up to six in a one- or two-column pane. Each entry names
-  the action and its target. **Check target** means the board could not
+  the action, its target and how long it has waited. **Check target** means the board could not
   identify a single target. Select an entry to focus its full tile without
   sending a reply. If needed, the board expands the list to reach it.
   With an entry focused, `r` opens its reply. On desktop, `f` opens its
@@ -415,8 +416,10 @@ the same things.
   it says so instead.
   Its answers are the filled buttons, as [Reply buttons](#reply-buttons)
   describes, followed by a link to the PR or issue the message names and the
-  quieter Reply and Dismiss controls. Every answer looks the same and shows
-  its whole text: a long answer wraps inside its button, and answers that do
+  quieter Reply and Dismiss controls. A solid green **Merge** means the
+  board is live, the request is ready to merge and you can still reply.
+  Hold stays beside it. The same cue appears in the inspector and the full
+  message. An answer wraps inside its button, and answers that do
   not fit on one line wrap onto the next, with the age and the More button
   after the last one. Only an answer longer than five lines is cut short,
   and only a set taller than four rows of one-line answers, or than one cut
@@ -1699,7 +1702,10 @@ One bar stays at the bottom of the screen in every view. Its first row reads the
 whole board: the blockers and decisions that wait for you, initiatives blocked or
 stalled, and workers running.
 Below it are the four views, Search, Launch and **Menu**, which holds Ask,
-Settings and the running version. The Dispatch tab names the section you are in.
+Settings and the running version. The Dispatch badge counts the cards waiting
+on you across the whole board, including each blocker once. Snoozed cards and
+replies waiting for Undo stay out of the count. On Dispatch the tab names the
+current section. **Needs you** keeps the badge. Other sections show their icon.
 Tap it again to choose another: Glance, Needs you, Initiatives, Issues or PRs,
 each with its count and what stands out in it. While a filter is on, a section
 shows how many of its rows match. The Workspace sidebar and Edit layout are not offered there, and the desktop

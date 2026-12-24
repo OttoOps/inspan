@@ -80,17 +80,18 @@
   .nc-jump, .nc-jump-gone { grid-column: auto; display: flex; align-self: stretch; gap: 6px; flex: 1 1 215px; min-width: 0; width: auto; min-height: 38px; border: none; background: var(--surface-2); border-radius: var(--r-md); }
   .nc-jump-kind { flex: none; gap: 4px; }
   .nc-jump > .ico { margin-left: auto; }
-  .nc-jump-age { display: none; }
+  .nc-jump-age { flex: none; font-size: 12.5px; }
   .nc-jump-target { min-width: 0; }
   .nc-jump:has(.nc-jump-about, .dc-verdict) {
-    display: grid; grid-template: "kind target go" auto "about about go" auto / auto minmax(0, 1fr) 13px; gap: 0 6px; align-content: center; padding-block: 3px;
+    display: grid; grid-template: "kind target age go" auto "about about age go" auto / auto minmax(0, 1fr) auto 13px; gap: 0 6px; align-content: center; padding-block: 3px;
+    & .nc-jump-age { grid-area: age; }
     & .nc-jump-kind { grid-area: kind; }
     & .nc-jump-target { grid-area: target; color: var(--fg); font-weight: 600; }
     & .nc-jump-about { grid-area: about; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: 12.5px; line-height: 16px; font-weight: 500; }
     & > .ico { grid-area: go; }
   }
   .nc-jump:has(.dc-verdict) {
-    grid-template: "kind go" auto "target go" auto "about go" auto / minmax(0, 1fr) 13px;
+    grid-template: "kind age go" auto "target target go" auto "about about go" auto / minmax(0, 1fr) auto 13px;
     & .dc-verdict { white-space: normal; }
   }
 }
@@ -625,9 +626,12 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .nc[data-kind="exception"] .dc-top { flex-wrap: wrap; }
-.nc[data-brief] .nc-btn.nc-answer { background: color-mix(in srgb, var(--fg) 9%, var(--surface-2)); color: var(--fg); border-color: color-mix(in srgb, var(--fg) 50%, var(--surface-2)); }
+.nc[data-brief] .nc-answer:where(:not([data-case="ready"])) {
+  background: color-mix(in srgb, var(--fg) 9%, var(--surface-2)); color: var(--fg);
+  border-color: color-mix(in srgb, var(--fg) 50%, var(--surface-2));
+  &:hover { color: var(--surface); background: var(--fg); border-color: var(--fg); }
+}
 .nc[data-brief] .nc-btn:is([data-answer="merge"], [data-answer="hold"], [data-answer="retry"]) .nc-opt-text::first-letter { text-transform: uppercase; }
-.nc[data-brief] .nc-btn.nc-answer:hover { color: var(--surface); background: var(--fg); border-color: var(--fg); }
 .nc-total { display: none; }
 .phone-pane .nc-total { display: inline; color: var(--fg-2); font-weight: 500; margin-left: 8px; }
 .nc[data-brief] .nc-q:empty { display: none; }

@@ -50,8 +50,8 @@
 }
 @supports (anchor-name: --view) {
   .phone-bar .views::after {
-    display: block; left: calc(anchor(left) + 7px); right: calc(anchor(right) + 7px); top: 0;
-    background: var(--fg); transition: left var(--spring-move), right var(--spring-move);
+    display: block; top: 0;
+    background: var(--accent); transition: left var(--spring-move), right var(--spring-move);
   }
 }
 :root .phone-bar .views .vtab, :root .top .phone-bar .hbtn.icon-btn, .phone-bar .phone-search {
@@ -65,13 +65,16 @@
   & .vtab-t { order: 1; letter-spacing: -.015em; }
   & .vtab-n { display: inline-flex; align-items: center; }
   & .icon-btn-text { display: inline; }
-  &[aria-selected="true"] { color: var(--fg); background: var(--code-bg); }
+  &[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); }
   @supports not (anchor-name: --view) {
-    &[aria-selected="true"] { box-shadow: inset 0 2px currentColor; }
+    &[aria-selected="true"] { box-shadow: inset 0 3px currentColor; }
   }
 }
 .phone-bar .phone-symbol { display: flex; align-items: center; gap: 3px; }
-.phone-bar .vtab-n { font: 700 14px/18px var(--mono); background: none; color: currentColor; }
+.phone-bar .vtab-n { font: 700 14px/18px var(--mono); }
+.phone-bar .vtab-n:not([data-hot]) { background: none; color: currentColor; }
+.phone-bar .vtab-n[data-hot] { justify-content: center; min-width: 18px; padding: 0 4px; font: 750 12px/18px var(--sans); }
+:root .phone-bar .views .phone-symbol:has(.vtab-n) .ico { width: 13px; height: 13px; }
 .phone-bar .vtab-n .tick { animation: none; }
 .phone-bar .phone-search[data-filtered] { color: var(--accent); background: var(--code-bg); }
 :root .top .phone-bar .hbtn.icon-btn, .phone-bar .phone-search { width: 100%; }

@@ -387,8 +387,8 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
   background: var(--emerald); border-color: var(--emerald); color: var(--emerald-ink);
 }
 .insp-ans[data-case="ready"] .dc-fate,
-.insp-ans[data-case="ready"] .insp-ans-sub { color: inherit; opacity: 0.9; }
-.insp-ans[data-case="ready"]:hover { background: color-mix(in srgb, var(--emerald) 88%, var(--fg)); border-color: transparent; }
+.insp-ans[data-case="ready"] .insp-ans-sub { color: inherit; }
+.insp-ans[data-case="ready"]:hover { border-color: currentColor; }
 .insp-ans[data-fate="drop"] { border-color: var(--red-bd); color: var(--red-text); }
 .insp-ans[data-fate="drop"] :is(.dc-fate, .insp-ans-sub) { color: inherit; }
 .insp-ans[data-fate="drop"]:hover { border-color: var(--fail); background: var(--red-bg); }
