@@ -112,7 +112,6 @@
 }
 .ni-seg-btn[data-zero] { color: var(--fg-3); font-weight: 500; }
 .ni-seg-btn:hover { background: var(--surface-hover); color: var(--fg); }
-.ni-seg-btn[aria-pressed="true"] { background: var(--code-bg); color: var(--fg); }
 .ni-seg-btn:focus-visible, .ni-flip:focus-visible, .ni-more:focus-visible { outline-offset: -2px; }
 .ni-show .ni-seg-btn { gap: 4px; }
 .ni-seg-n { color: var(--fg-2); font-weight: 500; }

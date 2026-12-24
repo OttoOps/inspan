@@ -15,7 +15,6 @@
 .pr-seg-btn:first-child { border-radius: var(--r-md) 0 0 var(--r-md); }
 .pr-seg-btn:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; }
 .pr-seg-btn:hover { background: var(--surface-hover); color: var(--fg); }
-.pr-seg-btn[aria-pressed="true"] { background: var(--blue-bg); color: var(--fg); }
 .pr-seg-n { color: var(--fg-2); font-weight: 500; }
 .pr-new {
   flex: none; display: inline-flex; align-items: center; height: 26px; padding: 0 10px;
