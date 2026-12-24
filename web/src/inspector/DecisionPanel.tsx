@@ -7,8 +7,8 @@ import { useOpenRun } from "../graph/RunDialog";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useAnswerDetail, useAnswerWhy } from "../panes/AnswerDetail";
-import { BehindLine, Checks, FateGlyph, VerdictMark } from "../panes/Decision";
-import { behindOf, factsOf, fateOf } from "../panes/decisionFacts";
+import { BehindLine, Checks, FateGlyph, useDecisionFacts, VerdictMark } from "../panes/Decision";
+import { behindOf, fateOf } from "../panes/decisionFacts";
 import { exceptionAction, ReviewException } from "../panes/ExceptionDecision";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { useInspector } from "../panes/inspect";
@@ -159,7 +159,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
     const url = pill?.tok && !pill.url ? boardPrUrl(ctx.board, { ...pill, tok: pill.tok }) : null;
     return decisionOf(c, pill, ctx.board.tree, url);
   }, [c, pill, ctx.board]);
-  const facts = useMemo(() => factsOf(c, decision.url, ctx.board.tree), [c, decision.url, ctx.board.tree]);
+  const facts = useDecisionFacts(c, decision.url, ctx.board.tree);
   const behind = useMemo(() => (within ? null : behindOf(c, ctx.fx, ctx.board.tree)), [within, c, ctx.fx, ctx.board.tree]);
 
   const offline = connection !== "live";

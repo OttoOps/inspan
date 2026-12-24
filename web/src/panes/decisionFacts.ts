@@ -66,21 +66,22 @@ const moved = (pr: LivePr | null, head: string | null) => {
   return !!head && !!live && !live.startsWith(head) && !head.startsWith(live);
 };
 
-export function mergeChecks(pr: LivePr | null, head: string | null): Check[] {
+export function mergeChecks(pr: LivePr | null, head: string | null, offline = false): Check[] {
   const r = pr?.readiness;
+  const pass = offline ? "plain" : "pass";
   const out: Check[] = [];
   const unknown: string[] = [];
   if (moved(pr, head)) out.push({ sign: "fail", word: `New commits since ${head?.slice(0, 7)}` });
-  if (r?.checks === "passing") out.push({ sign: "pass", word: "Checks pass" });
+  if (r?.checks === "passing") out.push({ sign: pass, word: offline ? "Checks passed" : "Checks pass" });
   else if (r?.checks === "failing") out.push({ sign: "fail", word: "Checks failing" });
   else if (r?.checks === "pending") out.push({ sign: "run", word: "Checks running" });
   else unknown.push("checks");
   const merge = r?.mergeStateStatus ?? "";
-  if (["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(merge)) out.push({ sign: "pass", word: "No conflicts" });
+  if (["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(merge)) out.push({ sign: pass, word: "No conflicts" });
   else if (merge === "DIRTY") out.push({ sign: "fail", word: "Has conflicts" });
   else if (merge === "BEHIND") out.push({ sign: "run", word: "Behind its base" });
   else unknown.push("conflicts");
-  if (r?.reviewDecision === "APPROVED") out.push({ sign: "pass", word: "Approved" });
+  if (r?.reviewDecision === "APPROVED") out.push({ sign: pass, word: "Approved" });
   else if (r?.reviewDecision === "CHANGES_REQUESTED") out.push({ sign: "fail", word: "Changes requested" });
   else if (r?.reviewDecision === "REVIEW_REQUIRED") out.push({ sign: "run", word: "Needs a review" });
   else unknown.push("review");
@@ -118,11 +119,18 @@ function ticketPr(card: PlacedCard, tree: readonly JsonValue[]): Check[] {
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-export function factsOf(card: PlacedCard, url: string | null, tree: readonly JsonValue[]): Facts {
+export function factsOf(card: PlacedCard, url: string | null, tree: readonly JsonValue[], snapshotAt?: string | null): Facts {
   if (isMergeGate(card)) {
     const pr = treePr(url, tree);
     const head = /\bat (?:head )?([0-9a-f]{7,40})\b/i.exec(card.text)?.[1]?.toLowerCase() ?? null;
-    return { verdict: mergeVerdict(pr, head), checks: mergeChecks(pr, head) };
+    const verdict = mergeVerdict(pr, head);
+    const offline = snapshotAt !== undefined;
+    const checks = mergeChecks(pr, head, offline);
+    if (offline && verdict.ready) {
+      const word = snapshotAt ? `Was ready at ${snapshotAt}` : "Last reported ready";
+      return { verdict: { mark: "unknown", word, ready: false }, checks };
+    }
+    return { verdict, checks };
   }
   const kind = card.exception ? "One-time exception" : tileKind(card);
   if (isFail(card)) return { verdict: { mark: "fail", word: kind ?? "Blocker", ready: false }, checks: ticketPr(card, tree) };

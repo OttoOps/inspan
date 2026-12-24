@@ -34,8 +34,8 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { requestIntent, taskTitle } from "./glanceBrief";
 import { useSense, type AskKind } from "./sense";
 import { TaskTitle } from "../layout/TaskTitle";
-import { BehindLine, Checks, FateGlyph, sentWord, TAKEOFF, Trail, VerdictMark, type Flights, type Sent } from "./Decision";
-import { behindOf, factsOf, fateOf, treePr, type Behind } from "./decisionFacts";
+import { BehindLine, Checks, FateGlyph, sentWord, TAKEOFF, Trail, useDecisionFacts, VerdictMark, type Flights, type Sent } from "./Decision";
+import { behindOf, fateOf, treePr, type Behind } from "./decisionFacts";
 import "./needs.css";
 import { CardLink, DISCUSS_EVENT, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { refIndex, tokPrs } from "./refs";
@@ -622,7 +622,7 @@ function JumpLabel({ card, now, title }: { card: PlacedCard; now: number; title:
   const target = decision.target ?? `Check target · ${card.label || card.id}`;
   const glance = useGlance();
   const tree = useBoard((s) => (glance ? null : s.board?.tree));
-  const verdict = tree ? factsOf(card, decision.url, tree).verdict : null;
+  const verdict = useDecisionFacts(card, decision.url, tree)?.verdict;
   const icon = isFail(card) ? "blocker" : !decision.sure ? "warning" : card.kind === "report" ? "report" : "gate";
   return (
     <>
@@ -1215,7 +1215,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   ];
 
   const board = useBoard((s) => (glance && !card.exception ? null : s.board?.tree));
-  const facts = useMemo(() => (board ? factsOf(card, decision.url, board) : null), [board, card, decision.url]);
+  const facts = useDecisionFacts(card, decision.url, board);
   const brief = !!card.exception || (!glance && !!heading && decision.sure && !card.loosePr && !card.escalation);
   const shortTools = brief && !bottleneck;
   const phoneTools = useContext(PhoneTabsContext) && shortTools;

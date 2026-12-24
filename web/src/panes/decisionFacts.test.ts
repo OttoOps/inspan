@@ -30,6 +30,16 @@ describe("decision facts", () => {
     expect(facts({ verdict: "ready", readiness: { ...clean, checks } }).verdict).toMatchObject({ word, ready: false });
   });
 
+  it("treats a disconnected board as a snapshot even without a last read time", () => {
+    const tree = [ticket(12, { pr: pr(81, { verdict: "ready", readiness: clean }) })];
+    const { verdict, checks } = factsOf(gate, url, tree, "17:24");
+    expect(verdict).toEqual({ mark: "unknown", word: "Was ready at 17:24", ready: false });
+    expect(checks[0]).toEqual({ sign: "plain", word: "Checks passed" });
+    expect(checks.some(c => c.sign === "pass")).toBe(false);
+    expect(factsOf(gate, url, tree, null).verdict).toMatchObject({ word: "Last reported ready", ready: false });
+    expect(factsOf(gate, url, tree).verdict.ready).toBe(true);
+  });
+
   it("trusts the live checks over a card that says they are green", () => {
     const { verdict, checks } = facts({ verdict: "checksPending", readiness: { checks: "pending", mergeStateStatus: "BLOCKED" } });
     expect(gate.text).toContain("Checks are green");
