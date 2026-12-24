@@ -103,6 +103,7 @@ export function extensionId(installed: Pick<OpenVsxInstall, "namespace" | "name"
 }
 
 const label = (raw: string) => cut(flatten(raw), LABEL_MAX);
+const plainLabel = (raw: string) => label(plain(flatten(raw)));
 
 function unique(base: string, seen: Set<string>): string {
   let name = base;
@@ -112,19 +113,19 @@ function unique(base: string, seen: Set<string>): string {
 }
 
 export function installSources(installed: OpenVsxInstall): ImportSource[] {
-  const from = `${plain(installed.displayName)} on Open VSX`;
   const extension = extensionId(installed);
-  const packLabel = label(plain(installed.displayName)) || label(extension);
+  const packLabel = plainLabel(installed.displayName) || label(extension);
+  const from = `${packLabel} on Open VSX`;
   const palettes = new Set<string>();
   const names = new Set<string>();
   return installed.themes.map((t, i) => {
-    const raw = flatten(t.label) || flatten(t.theme.name ?? "") || `Palette ${i + 1}`;
-    const palette = unique(label(raw), palettes);
+    const other = `Palette ${i + 1}`;
+    const palette = unique(label(t.label) || label(t.theme.name ?? "") || other, palettes);
     return {
       text: JSON.stringify(t.theme),
       from,
       format: "vscode" as const,
-      name: unique(label(plain(raw)) || palette, names),
+      name: unique(plainLabel(t.label) || plainLabel(t.theme.name ?? "") || other, names),
       origin: { kind: PACK_KIND, label: packLabel, pack: { extension, version: installed.version, palette } },
     };
   });

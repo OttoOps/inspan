@@ -370,11 +370,11 @@ export function plain(text: string): string {
   return HAS_MD.test(t) ? mdPlain(mdLine(t)) : t;
 }
 
-const ANY_DEST = /\]\(\s{0,8}(?:<([^<>\n]*)>|<?((?:[^\s()]|\([^\s()]*\)?)+))|https?:\/\/(?:[^\s<>)\]]|\](?!\())+/g;
+const ANY_DEST = /\]\(\s{0,8}(?:<([^<>\n]{0,2000})>(?=(?:\s{1,8}(?:"[^"\n]{0,500}"|'[^'\n]{0,500}'|\([^()\n]{0,500}\)))?\s{0,8}\))|<((?:[^\s()<>]|\([^\s()<>]*\)?)+)|((?:[^\s()]|\([^\s()]*\)?)+))|https?:\/\/(?:[^\s<>)\]`]|\](?!\())+/g;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 function inView(said: string, url: string): boolean {
-  for (let i = said.indexOf(url); i >= 0; i = said.indexOf(url, i + 1)) if (/^[*_`~]*(?:$|[\s)<>])/.test(said.slice(i + url.length, i + url.length + 40))) return true;
+  for (let i = said.indexOf(url); i >= 0; i = said.indexOf(url, i + 1)) if (/^(?!\.\.\.|…)[*_`~.,;:!?'"\]]*(?:$|[\s)<>])/.test(said.slice(i + url.length, i + url.length + 40))) return true;
   return false;
 }
 
@@ -382,7 +382,7 @@ export function plainWithUrls(text: string): string {
   if (!HAS_MD.test(text)) return text;
   const shown = new Set<string>();
   const said = spoken(mdInline(text, false, cutShort(text)), shown);
-  const urls = new Set([...text.matchAll(ANY_DEST)].map((m) => (m[1] ?? m[2]?.replace(/[*`]+$/, "") ?? m[0].replace(/[*_`~]+$/, "")).trim()));
+  const urls = new Set([...text.matchAll(ANY_DEST)].map((m) => (m[1] ?? (m[2] ?? m[3])?.replace(/[*`]+[.,;:!?'"]*$/, "") ?? m[0].replace(/[*_~]+[.,;:!?'"]*$/, "")).trim()));
   const lost = [...urls].filter((u) => u && !shown.has(u.replace(/\s/g, "%20")) && !(SCHEME.test(u) && inView(said, u)));
   return lost.length ? `${said} (${lost.join(", ")})` : said;
 }

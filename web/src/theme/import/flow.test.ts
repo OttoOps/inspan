@@ -149,6 +149,8 @@ describe("Open VSX palettes", () => {
     expect(preparePalettes(shown, []).map((p) => p.label)).toEqual(["Mocha", "Mocha 2"]);
     const [long] = installSources(install([{ label: `[Mocha](https://acme.example/${"a".repeat(110)})`, uiTheme: "vs-dark", theme: vscode(DRACULA) }]));
     expect(long?.name).toBe("Mocha");
+    const [empty] = installSources({ ...install([{ label: "[](javascript:alert(1))", uiTheme: "vs-dark", theme: { colors: vscode(DRACULA).colors } }]), displayName: "[](javascript:alert(1))" });
+    expect(empty).toMatchObject({ name: "Palette 1", from: "acme.night on Open VSX" });
   });
 
   it("bounds the pack label when the extension has no display name", () => {
