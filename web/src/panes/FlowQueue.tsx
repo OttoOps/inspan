@@ -26,6 +26,7 @@ import { Mark, type MarkState } from "./Mark";
 import { focusFirst, rowIn, useFocusBack, type Back } from "./focusBack";
 import { usePaneMemory } from "./memory";
 import { MAP_FOCUS, occupants, type Occupant } from "./queueMap";
+import { useDecisionSnapshot } from "./Decision";
 import { useNodeTarget } from "./nodeTarget";
 import { ThreadLink } from "./NeedsYou";
 import { CalmPlate, useClearFilterAction } from "./Calm";
@@ -717,7 +718,8 @@ export function FlowQueue() {
   const live = useSteady(read.live, PRESS_ONLY);
   const freshText = useSteady(freshLine(read), PRESS_ONLY);
   const latest = useSteady(fresh, PRESS_ONLY);
-  const slotsNow = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live]);
+  const snapshot = useDecisionSnapshot();
+  const slotsNow = useMemo(() => new Map(view?.fx.view && live ? occupants(view, view.fx.view, snapshot).reverse().map((o) => [refKey(o.id), o] as const) : []), [view, live, snapshot]);
   const slots = useSteady(slotsNow, PRESS_ONLY);
   const canSet = !!settings && settings.access !== "models";
   const show = settings?.show;

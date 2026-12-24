@@ -2,6 +2,7 @@ import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { factsOf, type Verdict } from "./decisionFacts";
 import { lastAt, ticketPill } from "./issues";
 import { minsSince } from "./initiatives";
 import type { MarkState } from "./Mark";
@@ -28,6 +29,7 @@ export interface Occupant {
   staleIdle: boolean;
   card?: PlacedCard;
   decision: Decision | null;
+  verdict: Verdict | null;
 }
 
 export function ageLabel(mins: number | null): string {
@@ -39,20 +41,24 @@ export function ageLabel(mins: number | null): string {
   return `${Math.floor(h / 24)}d`;
 }
 
-function shortWord(state: MarkState, word: string, age: string, decision: Decision | null): string {
+function shortWord(state: MarkState, word: string, age: string, decision: Decision | null, verdict: Verdict | null): string {
   if (state === "idle") return word === "Idle" && age ? `Idle ${age}` : word;
   if (state === "run") return "Run";
   if (state === "launch") return "Launch";
   if (state === "pr-green") return "PR ready";
   if (state === "need") {
     if (!decision) return "Needs you";
-    const change = decision.sure ? /[#!]\d+/.exec(decision.text)?.[0] : null;
-    return change ? `Merge ${change}` : "Merge";
+    const change = decision.change ? /[#!]\d+/.exec(decision.target ?? "")?.[0] : null;
+    if (!change) return "Merge";
+    if (verdict?.ready) return `Ready ${change}`;
+    if (verdict?.ci === "pending") return `CI… ${change}`;
+    if (verdict?.ci === "failing") return `Fails ${change}`;
+    return `${change.startsWith("!") ? "MR" : "PR"} ${change}`;
   }
   return word;
 }
 
-export function occupants(view: ProjectSource, v: FlowView): Occupant[] {
+export function occupants(view: ProjectSource, v: FlowView, snapshotAt: string | null | undefined): Occupant[] {
   const { fx, d, board } = view;
   const stallMins = board.stallThresholdMins || 120;
   const live = new Map(d.every.filter(t => t.thread).map(t => [t.thread, t]));
@@ -75,11 +81,12 @@ export function occupants(view: ProjectSource, v: FlowView): Occupant[] {
     const decision = card && isMergeGate(card)
       ? decisionOf(card, pill, board.tree, pill?.tok && !pill.url ? boardPrUrl(board, { ...pill, tok: pill.tok }) : null)
       : null;
-    const shownWord = card ? knownCardWord(card) ?? word : word;
+    const verdict = card && decision?.change ? factsOf(card, decision.url, board.tree, snapshotAt).verdict : null;
+    const shownWord = verdict?.word ?? (card ? knownCardWord(card) ?? word : word);
     rows.push({
       key: flow.thread ? `ticket:${flow.thread}` : id, id, label: flow.label, title: t ? titleOf(t) : node?.title || flow.label,
       thread: t?.thread ?? null, state, markState: staleIdle ? "pause" : state, word: shownWord,
-      shortState: shortWord(state, shownWord, age, decision), mins, age, staleIdle, card, decision,
+      shortState: shortWord(state, shownWord, age, decision, verdict), mins, age, staleIdle, card, decision, verdict,
     });
   }
   return rows.length > capacityOf(v).flow.used ? [] : sortSlots(rows);

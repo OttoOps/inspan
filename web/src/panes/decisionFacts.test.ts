@@ -38,6 +38,8 @@ describe("decision facts", () => {
     expect(checks.some(c => c.sign === "pass")).toBe(false);
     expect(factsOf(gate, url, tree, null).verdict).toMatchObject({ word: "Last reported ready", ready: false });
     expect(factsOf(gate, url, tree).verdict.ready).toBe(true);
+    const running = [ticket(12, { pr: pr(81, { verdict: "checksPending", readiness: { checks: "pending" } }) })];
+    expect(factsOf(gate, url, running, "17:24").verdict).toEqual({ mark: "unknown", word: "Checks pending at 17:24", ready: false });
   });
 
   it("trusts the live checks over a card that says they are green", () => {

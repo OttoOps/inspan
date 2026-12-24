@@ -5,7 +5,7 @@ import { useGlide } from "../layout/glide";
 import { Icon } from "../layout/icons";
 import { still } from "../layout/spring";
 import { AskLink, useAskJump } from "./AskLink";
-import { useDecisionFacts, VerdictMark } from "./Decision";
+import { useDecisionSnapshot, VerdictMark } from "./Decision";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
 import { Mark } from "./Mark";
@@ -98,7 +98,7 @@ function SlotRack({ rows, chosen, select, read }: { rows: Occupant[]; chosen: Oc
           const r = live.get(id);
           if (!r) return <span className="qm-cell" key={id} aria-hidden="true" />;
           const split = r.label.lastIndexOf("#");
-          const labelDesc = r.staleIdle ? `idle ${r.age}` : r.word;
+          const labelDesc = r.staleIdle ? `idle ${r.age}` : r.decision?.target ? `${r.decision.target}, ${r.word}` : r.word;
           return (
             <button
               type="button"
@@ -178,7 +178,8 @@ interface QueueMapProps {
 export function QueueMap({ read, loading, full, openLaunch, actions }: QueueMapProps) {
   const view = useSteady(useDispatch(useNow(AGE_TICK_MS)), PRESS_ONLY);
   const ready = !!view && !!read && view.fx.view === read.v;
-  const rows = useMemo(() => ready ? occupants(view, read.v) : [], [ready, view, read]);
+  const snapshot = useDecisionSnapshot();
+  const rows = useMemo(() => ready ? occupants(view, read.v, snapshot) : [], [ready, view, read, snapshot]);
   const counts = slotCounts(rows);
   const over = read && read.slots.used > read.slots.limit;
   const mode = read?.slots.mode && LAUNCH_WORD[read.slots.mode];
@@ -242,7 +243,8 @@ function Slots({ read, rows, view }: { read: QueueRead; rows: Occupant[]; view: 
   const resting = rows.find(r => refKey(r.id) === refKey(best?.id)) ?? firstSlot(rows);
   const chosen = picked ?? resting;
   const card = chosen?.card;
-  const verdict = useDecisionFacts(chosen?.decision?.sure ? card ?? null : null, chosen?.decision?.url ?? null, view.board.tree)?.verdict;
+  const verdict = chosen?.verdict;
+  const change = chosen?.decision?.target;
   const ask = card && (isFail(card) || card.kind === "question")
     ? parseAsk({ ...card, text: card.text.split(/\r?\n\s*\r?\n/, 1)[0] ?? "" })
     : null;
@@ -269,7 +271,7 @@ function Slots({ read, rows, view }: { read: QueueRead; rows: Occupant[]; view: 
                 </div>
                 {target ? <button type="button" className="qm-title" onClick={e => inspect(target, e.currentTarget)}>{chosen.title}</button> : <strong>{chosen.title}</strong>}
                 {detail ? <p className="qm-detail">{detail}</p> : null}
-                {card ? <AskLink key={card.id} card={card} target={chosen.id} jump={jump} text={chosen.decision?.text} /> : null}
+                {card ? <AskLink key={card.id} card={card} target={change ?? chosen.id} jump={jump} text={change ? `View the decision for ${change}` : chosen.decision?.text} /> : null}
               </div>
             </div>
           ) : null}

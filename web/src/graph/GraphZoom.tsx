@@ -7,6 +7,7 @@ import { useGlide } from "../layout/glide";
 import { Tick } from "../layout/Lead";
 import { STATES, STATUS_LABEL } from "../panes/glance";
 import { usePaneMemory } from "../panes/memory";
+import { useDecisionSnapshot } from "../panes/Decision";
 import { Glyph } from "../panes/Mark";
 import { firstSlot, MAP_FOCUS, occupants, type Occupant } from "../panes/queueMap";
 import { ProjectStatus } from "../panes/ProjectStatus";
@@ -114,17 +115,18 @@ export function GraphZoom({
   const x = g ? zoomOpen(m, g, top, trace, ctx) : null;
   const compact = mode === "expanded";
   const [focus, setFocus] = usePaneMemory<string | null>(MAP_FOCUS, null);
+  const snapshot = useDecisionSnapshot();
   const byGroup = useMemo(() => {
     const map = new Map<string, Occupant[]>();
     const v = ctx.fx.view;
     if (v?.enabled && !ctx.source.graphStale) {
-      for (const slot of occupants(ctx.source, v)) {
+      for (const slot of occupants(ctx.source, v, snapshot)) {
         const id = m.owner.get(refKey(slot.id));
         if (id) map.set(id, [...(map.get(id) ?? []), slot]);
       }
     }
     return map;
-  }, [m, ctx]);
+  }, [m, ctx, snapshot]);
   const quiet = new Set(quietGroups(m));
   const [kept, setKept] = usePaneMemory("graph:quiet", false);
   const wanted = [...quiet].some((q) => q.id === open || (!!hits && q.nodes.some((n) => hits.has(n.id))));
