@@ -158,6 +158,7 @@ test("the top bar fits Reload, skill drift and the menu from 360 to 1920 px", as
 });
 
 test("the routing popover lists every member over the panes", async ({ page, isMobile }) => {
+  await holdStream(page, state());
   await open(page);
   const btn = page.getByRole("button", { name: /^Launch routing/ });
   await expect(btn).toContainText("claude-b 50%");
