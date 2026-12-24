@@ -277,6 +277,34 @@ test("moves only a newly taken flow slot, with no motion on a refresh, a freed s
   expect(await moves()).toBe("acme/widgets#9");
 });
 
+test("slots show their issue titles and the selected title inspects the right issue", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 600 });
+  const ids = [2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+  const running = ids.map(n => ({ ...ref(n), thread: null, link: null }));
+  const capacity = capOf({ flow: { used: 11, cap: 11, free: 0 }, free: 0, heldBy: "flow" });
+  const graph = { nodes: ids.map(n => node(n)), edges: [], warnings: [] };
+  await serveQueue(page, flow({ active: 11, free: 0, maxTickets: 11, running, capacity, graph, queue: [] }));
+  await page.goto("#queue");
+  const rack = page.getByRole("group", { name: "Tickets occupying flow slots" });
+  await expect(rack.getByRole("button")).toHaveCount(ids.length);
+  expect(await rack.locator(".qm-cell-t").evaluateAll(titles =>
+    titles.every(el => el.clientHeight >= parseFloat(getComputedStyle(el).lineHeight)),
+  )).toBe(true);
+  for (const n of [2, 5]) {
+    const cell = rack.getByRole("button", { name: new RegExp(`^Show acme/widgets#${n},`) });
+    await expect(cell.getByText(`Widget issue ${n}`)).toBeInViewport({ ratio: 1 });
+  }
+  const slot = rack.getByRole("button", { name: /^Show acme\/widgets#2,/ });
+  await slot.click();
+  await expect(slot).toHaveAttribute("aria-pressed", "true");
+  const inspect = lead(page).getByRole("button", { name: "Widget issue 2", exact: true });
+  await inspect.click();
+  await expect(page.getByRole("dialog", { name: /Widget issue 2/ })).toBeVisible();
+  await page.goBack();
+  await expect(inspect).toBeFocused();
+  expect(await rack.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
 test("scrolls a long rack to the slot it explains", async ({ page }) => {
   const used = 60;
   const picked = 130;
@@ -1385,6 +1413,41 @@ test.describe("Wait rows", () => {
     await expect(page.getByRole("dialog", { name: /Widget issue 5/ })).toHaveCount(0);
     await expect(go).toBeFocused();
   });
+
+  for (const [mode, word, choice] of [["ask", "Ask first", "Ask first"], ["auto", "Auto launch", "Automatic"], ["off", "Launch off", "Off"]] as const) {
+    test(`the ${word} button beside Plan work opens the current setting without saving or starting work`, async ({ page, isMobile }) => {
+      if (isMobile) await page.setViewportSize({ width: 320, height: 600 });
+      const { posts } = await serveQueue(page, flow({ launch: mode }));
+      await holdStream(page, { ...boardState(), flow: true, routing });
+      const file = { flow: { launch: mode, maxTickets: 2 } };
+      await page.route(/\/api\/settings$/, (route) => route.fulfill({ json: { ...SETTINGS, file, values: file } }));
+      await page.route(/\/api\/settings\/(pools|workflow)/, (route) => route.fulfill({ json: { pools: [] } }));
+      const writes: string[] = [];
+      page.on("request", r => {
+        if (r.method() !== "GET" && /\/api\/(settings|flow|launch)\b/.test(r.url())) writes.push(`${r.method()} ${r.url()}`);
+      });
+      await page.goto("#queue");
+      const button = lead(page).getByRole("button", { name: `${word}, open Launch mode settings` });
+      await expect(button).toHaveText(word);
+      const modeBox = await inView(page, word, button);
+      const planBox = await inView(page, "Plan work", lead(page).getByRole("button", { name: /^Plan work/ }));
+      expect(modeBox.y).toBeCloseTo(planBox.y, 0);
+      expect(modeBox.x + modeBox.width).toBeLessThanOrEqual(planBox.x);
+      if (isMobile) expect(Math.min(modeBox.height, planBox.height)).toBeGreaterThanOrEqual(44);
+      await press(button, isMobile);
+      const dlg = page.getByRole("dialog", { name: "Settings" });
+      const current = dlg.getByRole("radio", { name: choice, exact: true });
+      await expect(current).toBeFocused();
+      await expect(current).toBeChecked();
+      await page.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+      await expect(button).toHaveCount(0);
+      await expect(lead(page).locator(".qm-acts").getByText(word, { exact: true })).toBeVisible();
+      expect(writes).toEqual([]);
+      expect(posts).toEqual([]);
+    });
+  }
 
   test("opens Launch mode on the selected choice and returns to the waiting row", async ({ page, isMobile }) => {
     const manual = why("manual", "person", "a person launches it from Plan work", [to.setting("flow.launch")]);

@@ -996,16 +996,21 @@ included, however many issues, initiatives or runs the board holds:
   is `0`. The line also counts the open tickets that take no slot, by reason,
   such as "3 open tickets take no slot: 2 idle past the limit, 1 paused." It
   goes away while the newest read is stale or failed. Below it, each ticket
-  that holds a slot is a tile with its state, its age and, on a wide screen,
-  its title. The age of an idle ticket counts from its last progress. Blocked
+  that holds a slot is a tile with its state, reference, age and up to two
+  lines of its title, including on phones. The age of an idle ticket counts
+  from its last progress. Blocked
   tickets and the ones that need you come first, then the ones idle past the
   stall threshold, and dashed tiles stand for free slots. A slot whose ticket
   the page cannot name yet counts under "N more in use". Press a tile and the
   line below names the ticket, says what it asks of you with a link to that
   decision, and lists the issues it holds up. Until you press one, the line
-  shows the issue that unblocks the most.
-- **Plan work,** beside the launch mode, which opens
-  [the planner](#planning-work).
+  shows the issue that unblocks the most. Select an underlined title there
+  to inspect that ticket or issue.
+- **Launch mode and Plan work.** When the flow reports a mode, the heading
+  shows **Ask first**, **Auto launch** or **Launch off**. On a live board
+  with full settings access, select the mode to open Settings at the current
+  choice. Opening it leaves the mode unchanged and starts no work. Escape
+  returns to the button. **Plan work** opens [the planner](#planning-work).
 - **What comes next.** The ready issue the flow moves on next, read from
   each issue's `wait` in `GET /api/flow` rather than worked out in the page:
   an issue whose launch card holds a slot first, then one a flow run starts
