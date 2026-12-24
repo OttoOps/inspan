@@ -3743,13 +3743,16 @@ top line says `Full message`, which tells it apart from the inspector, then
 the card's verdict, its reference, the worker behind it when there is one, and
 how long it has waited. The title under it is the ticket's name.
 
-- **Your call** stays in view while you read: beside the message on a wide
-  window, under it on a narrow one. On a window 480 px tall or less, the two
-  scroll together. It shows the checks behind a merge, the question, then one
-  button per answer with what that answer does. A button there sends the same
-  reply as the card's, through the card's undo window. Under the answers it
-  says how much of the initiative is left. **Reply** and **Ask first** close
-  the dialog and open the card's own box, so what you type stays on the card.
+- **Your call** stays in view while you read on a window at least 900 px wide:
+  beside the message, or under it on an exception card or when there is no
+  message to show. On a narrower window the two scroll as one column, with the
+  message first and **Your call** after it. On a window 480 px tall or less
+  they scroll together at any width. It shows the checks behind a merge, the
+  question, then one button per answer with what that answer does. A button
+  there sends the same reply as the card's, through the card's undo window.
+  Under the answers it says how much of the initiative is left. **Reply** and
+  **Ask first** close the dialog and open the card's own box, so what you type
+  stays on the card.
   The question is the body's `**Decide:**` line when it has one.
   Otherwise it is the body's ask, wherever it sits: the text after
   `ACTION NEEDED:` (bold or plain), else a `Your call:` sentence, read as a
