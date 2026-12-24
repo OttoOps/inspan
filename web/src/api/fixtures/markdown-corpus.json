@@ -517,6 +517,36 @@
       "refs": [
         "acme/widgets#81"
       ]
+    },
+    {
+      "name": "bare URL cut before more text",
+      "source": "Open https://github.com/acme/widgets/pu... first",
+      "plain": "Open https://github.com/acme/widgets/pu... first",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "cut link closed by bold",
+      "source": "Read **[the setup guide](https://github.com/acme/wid...**",
+      "plain": "Read the setup guide...",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "powers beside bold",
+      "source": "Check 2**10 + 3**4 is **ready**",
+      "plain": "Check 2**10 + 3**4 is ready",
+      "links": [],
+      "refs": []
+    },
+    {
+      "name": "ref token with code in its label",
+      "source": "Wait for [[ticket:widgets: Fix `plain()`]] first",
+      "plain": "Wait for widgets: Fix plain() first",
+      "links": [],
+      "refs": [
+        "widgets: Fix plain()"
+      ]
     }
   ]
 }

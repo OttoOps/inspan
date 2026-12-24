@@ -713,6 +713,23 @@ describe("ThemeImport from Open VSX", () => {
   );
 
   it(
+    "reads Markdown in an extension's name as plain text",
+    async () => {
+      const user = userEvent.setup();
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx([{ label: "Night", uiTheme: "vs-dark", theme }, { label: "Night Soft", uiTheme: "vs-dark", theme }]);
+      const displayName = "[Acme](https://acme.example) **Night**";
+      vi.mocked(ovsx.search).mockImplementation(async (query) => ({ query, offset: 0, nextOffset: null, fallback: false, results: [{ ...EXT, displayName, themes: 2 }] }));
+      vi.mocked(ovsx.install).mockImplementation(async (ext) => ({ ...ext, displayName, license: "MIT", icon: null, themes: [{ label: "Night", uiTheme: "vs-dark", theme }, { label: "Night Soft", uiTheme: "vs-dark", theme }] }));
+      mount(fakeThemes().client, ovsx);
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      expect(await screen.findByRole("heading", { name: "Palettes in Acme Night" })).toBeVisible();
+    },
+    TIMEOUT,
+  );
+
+  it(
     "lists every palette of a several-palette extension and previews the picked one before saving it",
     async () => {
       const user = userEvent.setup();

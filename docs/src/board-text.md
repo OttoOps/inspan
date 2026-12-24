@@ -13,7 +13,7 @@ text in `web/src/`.
 | Inline | Links, bold, italics and code in one line. A ref token becomes a chip. | `<RefText text>` or `mdLine()` with `<Inlines>` |
 | Plain | Words only. A link shows its label and a ref token its id. | `plain()` |
 | Blocks | Inline, plus lists, headings, tables, quotes and code blocks. | `<Markdown blocks={mdBlocks(text, cut)}>` |
-| Approval | Plain, with each link's URL after its label, so a one-time exception hides nothing from the person approving it. | `plainWithUrls()` |
+| Approval | Plain, with each link's URL after its label, so a one-time exception hides nothing from the person approving it. A URL from a broken or cut link goes at the end. | `plainWithUrls()` |
 | Source | The text as it was written. | None |
 
 These rules hold for every contract but Source:
@@ -26,7 +26,8 @@ These rules hold for every contract but Source:
 - Strip the text before you cut it. `plain(text).slice(0, 80)` is safe, while
   `plain(text.slice(0, 80))` can cut inside a link.
 - Tooltips, `aria-label`, `aria-description`, live regions, notifications and
-  button labels are always Plain, because none of them can hold a link.
+  button labels are Plain, because none of them can hold a link. A one-time
+  exception stays Approval there too.
 - HTML, strikethrough and backslash escapes aren't part of any contract and
   show as written.
 
@@ -68,6 +69,7 @@ tickets apart, or to show a card headline as Inline.
 | Message body | Blocks |
 | A body over 64,000 characters or 2,000 lines | Source, with ref tokens as ids |
 | Why a message could not load | Plain |
+| Why a loose pull request needs you | Plain |
 
 ### Work in progress
 
@@ -122,6 +124,7 @@ tickets apart, or to show a card headline as Inline.
 | Answers | Blocks |
 | Announcements (`launch/ComposerProvider.tsx`) | Plain |
 | What you type or dictate (`voice/Voice.tsx`) | Source |
+| Why dictation is unavailable or stopped (`voice/dictation.ts`) | Plain |
 
 ### Shell, search and settings
 
@@ -133,7 +136,7 @@ tickets apart, or to show a card headline as Inline.
 | Tabs, menus, toasts and shortcuts (`shell/`, `layout/`) | Plain |
 | Search choices, contexts and announcements (`filter/`) | Plain |
 | Workflow lines, warnings, problems and role descriptions (`settings/workflow.ts`) | Plain |
-| Model, component and Sidepull status and errors (`settings/`) | Plain |
+| Model, pool, component, TypeSafe key and Sidepull status and errors (`settings/`) | Plain |
 | Setting values you edit | Source |
 | Theme chat replies and recaps, Open VSX names and descriptions (`theme/`) | Plain |
 

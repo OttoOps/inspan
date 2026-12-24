@@ -1,5 +1,6 @@
 import { isApiError } from "../api/errors";
 import type { VoiceStatus } from "../api/generated/VoiceStatus";
+import { plain } from "../panes/markdown";
 import type { VoiceApi } from "../store/store";
 
 export const CLEAN_KEY = "t3board.dictation.cleanup";
@@ -182,7 +183,7 @@ type StreamMsg = { type?: string; text?: unknown; message?: unknown };
 
 export function statusReason(st: VoiceStatus | null): string {
   if (!st) return "";
-  if (!st.available) return st.reason || "T3 Code cannot transcribe speech right now";
+  if (!st.available) return plain(st.reason ?? "") || "T3 Code cannot transcribe speech right now";
   if (st.state === "missing-model") return "no speech model is installed; add one in T3 Code under Settings, Voice";
   return "";
 }
@@ -656,7 +657,7 @@ export class Dictation {
       this.closeWs(s);
       void this.finalText(s, String(m.text ?? ""));
     } else if (m.type === "error") {
-      this.streamLost(s, String(m.message || "T3 Code stopped the voice stream").replace(/\.$/, ""));
+      this.streamLost(s, plain(String(m.message || "T3 Code stopped the voice stream")).replace(/\.$/, ""));
     }
   }
 

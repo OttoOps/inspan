@@ -493,7 +493,7 @@ export function ThemeImport({ themes, openVsx, active, target = "both", painter:
       else show({ kind: "refused", from: only.source.from, format: "vscode", problems: only.prepared.problems });
       return;
     }
-    show({ kind: "palettes", title: installed.displayName, palettes });
+    show({ kind: "palettes", title: plain(installed.displayName), palettes });
   };
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {

@@ -30,7 +30,7 @@ import {
   safeUrl,
   tilePr,
 } from "../panes/needs";
-import { plainWithUrls } from "../panes/markdown";
+import { plain, plainWithUrls } from "../panes/markdown";
 import { boardPrUrl, ThreadLink } from "../panes/NeedsYou";
 import { RefText, RefTime } from "../panes/RefChip";
 import { useBoard, useBoardStore } from "../store/react";
@@ -154,7 +154,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
   const [whole, setWhole] = useState(false);
 
   const k = cardView(c);
-  const ask = useMemo(() => parseAsk(c), [c]);
+  const ask = useMemo(() => parseAsk(c, true), [c]);
   const pill = useMemo(() => tilePr(c), [c]);
   const decision = useMemo(() => {
     const url = pill?.tok && !pill.url ? boardPrUrl(ctx.board, { ...pill, tok: pill.tok }) : null;
@@ -245,7 +245,7 @@ export function DecisionCard({ c, inspected = false, standalone = false, refSlot
 
   const vague = decision.pre === "Your call on " && !!asked;
   const useChangeTarget = !review && !vague && decision.sure && decision.change && !!decision.target;
-  const headline = c.exception ? exceptionAction(c.exception) : review?.question ?? (asked || (decision.sure ? decision.text : c.label || c.id));
+  const headline = c.exception ? exceptionAction(c.exception) : review?.question ?? (plain(asked) || (decision.sure ? decision.text : c.label || c.id));
 
   return (
     <RefTime at={c.at}>

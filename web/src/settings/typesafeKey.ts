@@ -1,5 +1,6 @@
 import type { TypesafeKeyStatus } from "../api/generated/TypesafeKeyStatus";
 import type { TypesafeKeyTest } from "../api/generated/TypesafeKeyTest";
+import { plain } from "../panes/markdown";
 
 export interface KeyLine {
   text: string;
@@ -22,12 +23,13 @@ export function keyLine(s: TypesafeKeyStatus): KeyLine {
   }
   if (s.state === "notSet") return { text: "Not set.", tone: "" };
   if (s.state === "set") return { text: ["Set.", from].filter(Boolean).join(" "), tone: "good" };
-  return { text: ["Unreadable.", s.problem ?? "", from].filter(Boolean).join(" "), tone: "bad" };
+  return { text: ["Unreadable.", plain(s.problem ?? ""), from].filter(Boolean).join(" "), tone: "bad" };
 }
 
 export function testLine(t: TypesafeKeyTest): KeyLine {
   if (t.ok) return { text: `TypeSafe accepted the key and answered with ${t.model ?? "its model"} in ${t.latencyMs} ms.`, tone: "good" };
-  return { text: t.code ? `${t.message} (${t.code})` : t.message, tone: "bad" };
+  const why = plain(t.message);
+  return { text: t.code ? `${why} (${t.code})` : why, tone: "bad" };
 }
 
 export function testHint(s: TypesafeKeyStatus): string {

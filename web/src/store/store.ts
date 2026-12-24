@@ -994,7 +994,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     modelsRetryAt = null;
     const kept = state.models.data?.instanceLabels;
     await load("models", () =>
-      options.api.models().then((m) => withKnown(m.capabilitiesError && !Object.keys(m.instanceLabels ?? {}).length && kept ? { ...m, instanceLabels: kept } : m)),
+      options.api.models().then(plainFields).then((m) => withKnown(m.capabilitiesError && !Object.keys(m.instanceLabels ?? {}).length && kept ? { ...m, instanceLabels: kept } : m)),
     );
     const failed = state.models.error !== null || !!state.models.data?.capabilitiesError;
     modelsRetryAt = failed ? now() + MODELS_RETRY_MS : null;
@@ -1386,7 +1386,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         switch (a.kind) {
           case "retry":
           case "drop":
-            return options.api.pendingLaunch(a.label, a.kind, a.launchId);
+            return plainFields(await options.api.pendingLaunch(a.label, a.kind, a.launchId));
           case "close":
             await options.api.closeTicket(a.thread);
             return null;

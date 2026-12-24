@@ -178,7 +178,7 @@ export function workerLine(w: UnriddenWorker, s: UnriddenStatus | null): Line {
     case "ready":
       return { text: `Ready, running ${name}${w.device ? ` on ${w.device}` : ""}.`, tone: "good" };
     case "unavailable":
-      return { text: sentence(`Unavailable: ${w.reason ?? "no reason given"}`), tone: "bad" };
+      return { text: sentence(`Unavailable: ${plain(w.reason ?? "no reason given")}`), tone: "bad" };
     case "stopped":
       return { text: "Stopped. It stays stopped until you start it, and board questions fail as unavailable until then.", tone: "" };
   }
@@ -187,6 +187,6 @@ export function workerLine(w: UnriddenWorker, s: UnriddenStatus | null): Line {
 export function testLine(t: UnriddenTest): Line {
   const ms = t.latencyMs === null ? "" : ` in ${t.latencyMs} ms`;
   if (t.ok) return { text: `The local model answered the made-up test question${ms}. Nothing left this machine.`, tone: "good" };
-  const why = t.message ?? "the test failed";
+  const why = plain(t.message ?? "the test failed");
   return { text: t.code ? `${why} (${t.code})` : why, tone: "bad" };
 }

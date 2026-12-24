@@ -370,7 +370,7 @@ export function offersOf(g: TicketGroup, ctx: HealthContext, cards: readonly Pla
 }
 
 export function looseReports(t: Ticket, cards: readonly PlacedCard[]): PlacedCard[] {
-  return t.status !== "stuck" ? [] : cards.filter((c) => c.kind === "report" && !c.resolved && !c.ticket && !c.flow && c.label === t.label);
+  return t.status !== "stuck" ? [] : cards.filter((c) => c.kind === "report" && !c.resolved && !c.ticket && !c.flow && rawLabel(c) === rawLabel(t));
 }
 
 export function healthOf(g: TicketGroup, ctx: HealthContext): Health {

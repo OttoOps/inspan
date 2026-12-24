@@ -1,4 +1,5 @@
 import { FLOW_FORGE } from "../forge";
+import { plain } from "../panes/markdown";
 import { SHORTCUTS, type Destination } from "./search";
 import {
   CONF_LEGACY,
@@ -1091,7 +1092,7 @@ export function collectFields(sec: Section, items: readonly Item[]): SectionFiel
 }
 
 function memberReason(x: LiveMember): string {
-  const r = x.reason ?? "";
+  const r = plain(x.reason ?? "");
   return /^limited until /.test(r) && Date.parse(x.limitedUntil ?? "") ? "limited until " + hm(x.limitedUntil, x.limitedUntilLocal) : r;
 }
 
@@ -1122,10 +1123,10 @@ export function liveLine(m: ConfModel, name: string | null, index: number | null
     if (!running) notes.push("Not in the running config yet.");
     else {
       if (running.error) {
-        notes.push(running.error);
+        notes.push(plain(running.error));
         tone = "bad";
       }
-      notes.push(...(running.warnings ?? []));
+      notes.push(...(running.warnings ?? []).map(plain));
       if (!tone && notes.length) tone = "wait";
     }
     if (!sameJson(getAt(m.base ?? undefined, ["pools", origin]), draft)) notes.push("Edited. The states show the running pool until you save.");
@@ -1137,7 +1138,7 @@ export function liveLine(m: ConfModel, name: string | null, index: number | null
   const [word, kind] = CONF_MEMBER_STATE[x.state ?? ""] ?? ["State unknown", null];
   text = [
     x.reason ? word + ": " + memberReason(x) : word,
-    x.limitReason,
+    plain(x.limitReason ?? ""),
     typeof x.running === "number" ? `${x.running} running` : "",
     typeof x.usageLeft === "number"
       ? `${x.usageLeft}% left` + (x.usageResetsAt || x.usageResetsAtLocal ? ", resets " + ymdhm(x.usageResetsAt, x.usageResetsAtLocal) : "")
