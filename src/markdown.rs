@@ -42,7 +42,7 @@ pub fn cut(text: &str, max: usize) -> String {
     shorten(text, max, "...", false)
 }
 
-/// Like [`cut`], with the `...` counted in `max`.
+/// Like [`cut`], with the `...` counted in `max`, which is at least 3.
 pub fn fit(text: &str, max: usize) -> String {
     if text.chars().nth(max).is_none() { text.to_string() } else { cut(text, max.saturating_sub(3)) }
 }
@@ -63,7 +63,8 @@ pub fn head_words(text: &str, max: usize) -> String {
     shorten(text, max, "", true)
 }
 
-/// The byte offset of the first of `any` in `text` that is not inside a link, run, code span or ref token.
+/// The byte offset of the first of `any` near the start of `text` that is not inside a link, run, code span or ref
+/// token.
 pub fn find(text: &str, any: &[&str]) -> Option<usize> {
     let s: Vec<char> = text.chars().take(LOOKAHEAD).collect();
     let spans = spans(&s, s.len());
@@ -71,7 +72,7 @@ pub fn find(text: &str, any: &[&str]) -> Option<usize> {
     hits.sort_unstable();
     hits.into_iter().find(|&i| {
         let at = text[..i].chars().count();
-        !spans.iter().any(|p| p.at.contains(&at))
+        at < s.len() && !spans.iter().any(|p| p.at.contains(&at))
     })
 }
 
@@ -114,9 +115,7 @@ fn shorten(text: &str, max: usize, mark: &str, by_word: bool) -> String {
         return text.to_string();
     }
     let kept = keep(&s, max, mark, by_word);
-    let bare = kept.trim_end_matches(['.', '\u{2026}']);
-    let dots = !mark.is_empty() && (kept.ends_with('\u{2026}') || run(&s, bare.chars().count(), '.') >= 3);
-    let kept = if dots { bare.trim_end_matches(' ') } else { &kept };
+    let kept = if mark.is_empty() { &kept } else { kept.trim_end_matches(dot) };
     format!("{kept}{mark}")
 }
 
@@ -124,7 +123,8 @@ fn shorten(text: &str, max: usize, mark: &str, by_word: bool) -> String {
 /// take in a mark set against it and a code fence would no longer close, so they leave room for a space or a new line.
 fn keep(s: &[char], max: usize, mark: &str, by_word: bool) -> String {
     let source = spans(s, max);
-    let over = source.last().filter(|p| p.at.end > max);
+    let bare = |p: &Span| p.kind == Kind::Url && s[p.at.start] != '<' && !mark.is_empty();
+    let over = source.last().filter(|p| p.at.end + usize::from(bare(p)) > max);
     let mut end = match over {
         Some(p) if p.kind == Kind::Fence && p.words.start < max => p.words.end.min(max),
         Some(p) => p.at.start,
@@ -148,23 +148,20 @@ fn keep(s: &[char], max: usize, mark: &str, by_word: bool) -> String {
         }
     }
     loop {
-        end -= loose(&s[solid(&source, end)..end], space);
-        let last = source.iter().rev().find(|p| p.at.end <= end).filter(|p| match p.kind {
-            Kind::Url => s[p.at.start] != '<' && s[p.at.end..end].iter().all(|&c| c == '.'),
-            Kind::Fence => p.at.end == end && p.words.end < end,
-            _ => false,
-        });
-        let kept = match last.filter(|_| !mark.is_empty()) {
-            Some(p) if p.at.end < max => {
-                end = p.at.end;
-                s[..end].iter().collect::<String>() + if p.kind == Kind::Url { " " } else { "\n" }
+        end -= loose(&s[solid(&source, end)..end], |c| space(c) || !mark.is_empty() && dot(c));
+        let last = source.iter().find(|p| p.at.end == end && !mark.is_empty());
+        let gap = match last {
+            Some(p) if bare(p) => " ",
+            Some(p) if p.kind == Kind::Fence && p.words.end < end => {
+                if end == max {
+                    end = p.words.end;
+                    continue;
+                }
+                "\n"
             }
-            Some(p) => {
-                end = if p.kind == Kind::Url { p.at.start } else { p.words.end };
-                continue;
-            }
-            None => s[..end].iter().collect(),
+            _ => "",
         };
+        let kept = s[..end].iter().collect::<String>() + gap;
         match changed(&source, &format!("{kept}{mark}"), end) {
             Some(at) => end = at,
             None => return kept,
@@ -176,7 +173,7 @@ fn solid(spans: &[Span], end: usize) -> usize {
     spans.iter().rev().find(|p| p.at.end <= end).map_or(0, |p| p.at.end)
 }
 
-fn loose(s: &[char], also: fn(char) -> bool) -> usize {
+fn loose(s: &[char], also: impl Fn(char) -> bool) -> usize {
     s.iter().rev().take_while(|&&c| matches!(c, '*' | '_' | '`' | '[') || also(c)).count()
 }
 
@@ -212,7 +209,8 @@ fn words_of(s: &[char], p: &Span, room: usize, mark: &str, by_word: bool) -> Str
         Kind::Url | Kind::CutUrl if p.at.start == 0 => inner.iter().take(room).collect(),
         Kind::Url | Kind::CutUrl | Kind::Fence => String::new(),
         Kind::Code => {
-            let end = (0..inner.len().min(room)).find(|&i| marks(inner, i)).unwrap_or(inner.len().min(room));
+            let end = if by_word && inner.len() > room { word_end(inner, room, &[]) } else { inner.len().min(room) };
+            let end = (0..end).find(|&i| marks(inner, i)).unwrap_or(end);
             inner[..end].iter().collect::<String>().trim_end().to_string()
         }
         Kind::Link | Kind::Token => label(&keep(inner, room, mark, by_word).chars().collect::<Vec<_>>()),
@@ -262,6 +260,10 @@ fn marks(s: &[char], i: usize) -> bool {
 
 fn space(c: char) -> bool {
     c.is_whitespace() || c == '\u{feff}'
+}
+
+fn dot(c: char) -> bool {
+    matches!(c, '.' | '\u{2026}')
 }
 
 fn word(c: char) -> bool {

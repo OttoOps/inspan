@@ -316,6 +316,33 @@ describe("PRs in progress pane", () => {
     expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
   });
 
+  it.each([
+    ["nothing of its line", "..."],
+    ["only the words of its link", "Checks are green, so merge the release..."],
+  ])("reads the target from the asked line when the cut kept %s", async (_, text) => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
+    const gate = card({
+      ticket: "th-12",
+      text,
+      textCut: true,
+      glanceText: `Merge PR acme/widgets#81 landed earlier.\n**ACTION NEEDED:** merge [the release PR](${other.url})`,
+    });
+    await mount({ tree, cards: [gate] });
+    expect(screen.getByRole("button", { name: /View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${other.url}`);
+  });
+
+  it.each([
+    ["before the asked line", "Merge PR acme/widgets#81 landed earlier.\n\nChecks..."],
+    ["at the start of the asked line", "Merge PR acme/widgets#81 landed earlier.\n**ACTION NEEDED:**..."],
+  ])("takes no target from another line when the longer message is cut %s", async (_, glanceText) => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
+    const gate = card({ ticket: "th-12", text: "Checks are green, so merge the release...", textCut: true, glanceText, glanceCut: true, prUrl: other.url });
+    await mount({ tree, cards: [gate] });
+    expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
+  });
+
   it("requires the complete target when a card preview ends at the number sign", async () => {
     const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
     const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];

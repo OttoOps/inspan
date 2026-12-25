@@ -672,13 +672,13 @@ const MERGE_WORD = /\bmerge (?:PR )?#(\d+)\b/gi;
 const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*\/[\w./-]*|(?:[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)*)?[#!]\d*)\.\.\.$/i;
 
 const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
-const CUT_TARGET = /\b(?:here:|merge(?: (?:PR|MR|pull request|merge request))?)\s*\.\.\.$/i;
+const CUT_TARGET = /(?<!\bhere: https?:\/\/.*)\b(?:here:|merge\b)(?!.*(?:https?:\/\/|\[\[pr:|[#!](?:\d|\.\.\.$))).*\.\.\.$/i;
 
 function clipOf(text: string, cut: boolean | undefined, own: Change | null, gate: boolean): { at: number; kind: string; part: string } | null {
   const url = cut ? CUT_URL.exec(text) : null;
   if (url) return { at: url.index, kind: url[1]?.toLowerCase() === "pull" ? "PR" : "MR", part: "link" };
   const gone = cut ? CUT_TARGET.exec(text) : null;
-  if (gone && (gate || (own && /^here/i.test(gone[0])))) return { at: gone.index, kind: own?.mr || /mr|merge request/i.test(gone[0]) ? "MR" : "PR", part: "link" };
+  if (gone && (gate || (own && /^here/i.test(gone[0])))) return { at: gone.index, kind: own?.mr || /\bmr\b|merge request/i.test(gone[0]) ? "MR" : "PR", part: "link" };
   const m = cut ? CLIPPED.exec(text) : null;
   const word = (m?.[1] ?? "").toLowerCase();
   const ref = (m?.[2] ?? "").toLowerCase();
@@ -738,7 +738,23 @@ export function pillTakes(pill: TilePr, url: string): boolean {
 
 const pillOf = (c: Change) => prPill(c.n, c.url ?? null);
 
-type CardChanges = Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "textCut">>;
+type CardChanges = Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "textCut" | "glanceText" | "glanceCut">>;
+
+const ACTION_MARK = "**ACTION NEEDED:**";
+
+/** A card whose text is cut, with that line read again from the longer message behind it. A message cut before its
+ * marked line would give another line, so then the card stays as it is. */
+function withFullLine<C extends CardChanges>(card: C): C {
+  if (!card.textCut || !card.glanceText || card.glanceText === card.text) return card;
+  const lines = card.glanceText.split(/\r?\n/);
+  const marked = lines.findIndex((line) => line.includes(ACTION_MARK));
+  if (marked < 0 && card.glanceCut) return card;
+  const line = lines[marked] ?? "";
+  const asked = line.slice(line.indexOf(ACTION_MARK) + ACTION_MARK.length).trim();
+  const text = asked || (lines.find((l) => l.trim()) ?? "").trim();
+  const textCut = !!card.glanceCut && !!asked && marked === lines.length - 1;
+  return textCut && text.length <= card.text.length ? card : { ...card, text, textCut };
+}
 
 function wholeUrl(card: CardChanges): (u: string) => string | null {
   const known = safeUrl(card.prUrl);
@@ -780,14 +796,8 @@ function mergeActionText(nodes: Inline[]): string {
 }
 
 function mergeAction(card: PlacedCard): string | null {
-  if (!card.textCut) return card.text;
-  const prefix = card.text.slice(0, -3).trimEnd();
-  const lines = card.glanceText?.split("\n") ?? [];
-  const at = lines.findIndex((line) => line.includes(prefix));
-  if (at >= 0 && !(card.glanceCut && at === lines.length - 1)) return lines[at] ?? null;
-  if (at < 0 && card.glanceText) return null;
-  if ([CLIPPED, CUT_URL, CUT_TARGET, REF_TOK_CUT].some((re) => re.test(card.text))) return null;
-  return card.text;
+  const { text, textCut } = withFullLine(card);
+  return textCut && [CLIPPED, CUT_URL, CUT_TARGET, REF_TOK_CUT].some((re) => re.test(text)) ? null : text;
 }
 
 const MERGE_REF = /\b(merge|or|and)\s+(?:(PR|MR|pull request|merge request)\s+)?(?:(https?:\/\/\S+)|([\w.-]+(?:\/[\w.-]+)*)?([#!])(\d+)\b(?:\s+in\s+([\w.-]+(?:\/[\w.-]+)+))?)/gi;
@@ -832,6 +842,7 @@ export function mergeRowTarget(card: PlacedCard): Change | null {
 }
 
 export function tilePr(card: CardChanges, request?: string): TilePr | null {
+  card = withFullLine(card);
   const known = safeUrl(card.prUrl);
   const own = known ? urlChange(known) : null;
   const whole = wholeUrl(card);
@@ -978,7 +989,7 @@ export function glanceRequest(card: PlacedCard) {
   if (!raw) return null;
   const parsed = selected ? parseAsk({ ...card, text: raw }, true, false) : null;
   const text = parsed ? [parsed.ask, parsed.detail].filter(Boolean).join(" ") : tidy(raw);
-  const context = card.glanceText && card.textCut && card.glanceText.includes(card.text.slice(0, -3).trimEnd())
+  const context = card.glanceText && card.textCut
     ? { ...card, text: card.glanceText, textCut: card.glanceCut } : card;
   return text ? { raw, text, context } : null;
 }
@@ -1139,6 +1150,7 @@ export function decisionOf(
   boardUrl: string | null = null,
   request: string | null = null,
 ): Decision {
+  card = withFullLine(card);
   const merge = isMergeGate(card);
   const step = stepOf(card, tree);
   const home = homeOf(card.repo, card.label);

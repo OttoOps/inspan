@@ -221,6 +221,11 @@ A card says so with `textCut` and `glanceCut`, and an answer with `answerCut`.
 Read those flags rather than the length: a pull request number at the end of
 cut text can be half of one.
 
+Before the board names a pull request from cut text, it finds the card's line in
+`glanceText`, the longer message behind the card. When that is cut too, or the
+card has none, a request with its link or number missing asks which pull request
+it means.
+
 These paths don't use the helper:
 
 - `truncate_chars()` is for logs, errors and protocol text: errors from T3,

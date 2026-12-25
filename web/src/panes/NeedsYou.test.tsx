@@ -4063,6 +4063,22 @@ describe("Needs you decision target", () => {
     expect(target("d")).toHaveTextContent("Your call on PR acme/widgets#152");
   });
 
+  it("doubts the card's PR when a cut request keeps only the words of its link", async () => {
+    const prUrl = "https://github.com/acme/widgets/pull/152";
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", ...merging, text: 'Reply "merge" to merge it, here: the release...', textCut: true, prUrl }),
+          card({ id: "b", token: "t2", ...merging, text: "PR acme/widgets#152 landed, so merge the release...", textCut: true, prUrl }),
+          card({ id: "c", token: "t3", ...merging, text: "Merge PR acme/widgets#152 once the release...", textCut: true, prUrl }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+    expect(target("b")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+    expect(target("c")).toHaveTextContent("Merge PR acme/widgets#152?");
+  });
+
   it("doubts a cut PR number even when the card's own link starts like it", async () => {
     await mount(
       boardState({

@@ -576,11 +576,10 @@ impl OpenVsx {
                     version: field("version")?,
                 };
                 check_install(&body).ok()?;
-                let short = |k: &str, max: usize| field(k).map(|s| crate::markdown::head(&s, max)).unwrap_or_default();
                 Some(Hit {
                     body,
-                    display_name: short("displayName", 128),
-                    description: short("description", MAX_DESCRIPTION),
+                    display_name: text(h, "displayName", 128),
+                    description: text(h, "description", MAX_DESCRIPTION),
                 })
             })
             .collect();
