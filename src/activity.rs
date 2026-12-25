@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use crate::config::Config;
 use crate::decide::{Decide, DecideError, Decision, DecisionProvider, FixedRubric, Query, Scores};
+use crate::markdown;
 use crate::store::{ActivityWrite, MAX_RETAINED_MESSAGES, handle_seq};
-use crate::t3::truncate_chars;
 use crate::typesafe::TypesafeError;
 use crate::upstream::REDACTED;
 use crate::usage::DecisionKey;
@@ -412,8 +412,7 @@ pub fn prepare_excerpt(raw: &str, redact: &dyn Fn(String) -> String) -> Option<S
     let simplified = simplify_tokens(without_publishing);
     let redacted = redact_inline_secrets(&redact(simplified));
     let flat = redacted.split_whitespace().collect::<Vec<_>>().join(" ");
-    let bounded =
-        if flat.chars().count() > MAX_EXCERPT_CHARS { truncate_chars(&flat, MAX_EXCERPT_CHARS - 3) } else { flat };
+    let bounded = markdown::fit(&flat, MAX_EXCERPT_CHARS);
     if !has_substantive_text(&bounded) {
         return None;
     }
@@ -448,7 +447,8 @@ fn strip_publishing_tail(text: &str) -> &str {
 fn simplify_tokens(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(open) = rest.find("[[") {
+    while let Some(first) = rest.find("[[") {
+        let open = first + rest[first..].bytes().take_while(|&b| b == b'[').count() - 2;
         out.push_str(&rest[..open]);
         let after = &rest[open + 2..];
         if let Some(close) = after.find("]]") {
@@ -1414,5 +1414,10 @@ mod tests {
             assert!(criteria.contains_key(key), "missing choice {key}");
         }
         assert_eq!(criteria.len(), 6);
+    }
+
+    #[test]
+    fn an_excerpt_never_splits_markdown() {
+        crate::markdown::check::every_cut(MAX_EXCERPT_CHARS, 0, |s| prepare_excerpt(s, &|t| t).unwrap_or_default());
     }
 }

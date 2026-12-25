@@ -15,8 +15,8 @@ use crate::config::Config;
 use crate::decide::{Decide, DecideError, Decision, DecisionProvider, Query};
 use crate::flow::FlowView;
 use crate::issues::NewIssueView;
+use crate::markdown;
 use crate::reply_check::mentions_credential;
-use crate::t3::truncate_chars;
 use crate::typesafe::TypesafeError;
 use crate::upstream::REDACTED;
 use crate::wait_label::{holds_secret_prefix, is_opaque};
@@ -253,8 +253,7 @@ fn whole_excerpt(text: &str, redact: &dyn Fn(String) -> String) -> Option<String
     let excerpt = prepare_excerpt(&flat, redact).filter(|e| !e.contains(REDACTED))?;
     let masked: Vec<&str> = excerpt.split(' ').map(|w| if is_opaque(w) { REDACTED } else { w }).collect();
     let joined = masked.join(" ");
-    let bounded =
-        if joined.chars().count() > MAX_TEXT_CHARS { truncate_chars(&joined, MAX_TEXT_CHARS - 3) } else { joined };
+    let bounded = markdown::fit(&joined, MAX_TEXT_CHARS);
     crate::activity::has_substantive_text(&bounded).then_some(bounded)
 }
 
@@ -1009,5 +1008,10 @@ mod tests {
         assert_eq!(on(json!({ "provider": "unridden", "glance": true })).unwrap().provider, DecisionProvider::Unridden);
         let hosted_off = json!({ "decisions": { "provider": "typesafe", "glance": true } });
         assert!(glance_spec(&Config::from_value(hosted_off).unwrap()).is_none(), "TypeSafe itself is off");
+    }
+
+    #[test]
+    fn an_excerpt_never_splits_markdown() {
+        crate::markdown::check::every_cut(MAX_TEXT_CHARS, 0, |s| whole_excerpt(s, &plain).unwrap_or_default());
     }
 }

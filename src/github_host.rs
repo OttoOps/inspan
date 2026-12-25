@@ -11,8 +11,9 @@ use crate::codehost::{
     Rollup, State, Viewed,
 };
 use crate::github::{GitHub, check_deadline, errors, owner_batches, owner_read};
+use crate::markdown::clip;
 use crate::report_state::{IssueAsk, IssueFacts, ReadOutcome};
-use crate::review_text::{EXCERPT_CHARS, clean, clip, summary};
+use crate::review_text::{EXCERPT_CHARS, clean, summary};
 use crate::t3::BoxFut;
 
 const BATCH: usize = 100;

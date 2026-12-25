@@ -2315,7 +2315,7 @@ impl Wf {
         let note = format!(
             "{what} from {} ({handle}) went straight to the board as card {card}: {}",
             ln.label,
-            crate::t3::truncate_chars(&body.split_whitespace().collect::<Vec<_>>().join(" "), 120)
+            crate::board::flat_head(body, 120)
         );
         let h = self.store.msg_new(WATCHER, &ticket.child, HANDLED, &note, &now)?;
         ln.unread.push(h);

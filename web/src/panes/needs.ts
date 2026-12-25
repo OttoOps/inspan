@@ -669,18 +669,17 @@ export interface TilePr {
 export const PR_TOK = /^(?:([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)(?:#| +PR ?#?)|(?:PR ?)?#?)(\d+)$/i;
 const PR_WORD = /\b(?:PR|[Pp]ull request) #(\d+)\b|\bMR !(\d+)\b/g;
 const MERGE_WORD = /\bmerge (?:PR )?#(\d+)\b/gi;
-const CARD_CHARS = 400;
 const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*\/[\w./-]*|(?:[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)*)?[#!]\d*)\.\.\.$/i;
 
 const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
+const CUT_TARGET = /\b(?:here:|merge(?: (?:PR|MR|pull request|merge request))?)\s*\.\.\.$/i;
 
-const clippedPreview = (text: string, limit = CARD_CHARS) => text.endsWith("...") && [...text].length === limit + 3;
-
-function clipOf(text: string, own: Change | null, gate: boolean, limit = CARD_CHARS): { at: number; kind: string; part: string } | null {
-  const preview = clippedPreview(text, limit);
-  const url = preview ? CUT_URL.exec(text) : null;
+function clipOf(text: string, cut: boolean | undefined, own: Change | null, gate: boolean): { at: number; kind: string; part: string } | null {
+  const url = cut ? CUT_URL.exec(text) : null;
   if (url) return { at: url.index, kind: url[1]?.toLowerCase() === "pull" ? "PR" : "MR", part: "link" };
-  const m = preview ? CLIPPED.exec(text) : null;
+  const gone = cut ? CUT_TARGET.exec(text) : null;
+  if (gone && (gate || (own && /^here/i.test(gone[0])))) return { at: gone.index, kind: own?.mr || /mr|merge request/i.test(gone[0]) ? "MR" : "PR", part: "link" };
+  const m = cut ? CLIPPED.exec(text) : null;
   const word = (m?.[1] ?? "").toLowerCase();
   const ref = (m?.[2] ?? "").toLowerCase();
   if (!m || (word === "merge" && (!gate || !ref.startsWith("#")))) return null;
@@ -739,7 +738,7 @@ export function pillTakes(pill: TilePr, url: string): boolean {
 
 const pillOf = (c: Change) => prPill(c.n, c.url ?? null);
 
-type CardChanges = Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo">>;
+type CardChanges = Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "textCut">>;
 
 function wholeUrl(card: CardChanges): (u: string) => string | null {
   const known = safeUrl(card.prUrl);
@@ -752,7 +751,7 @@ function wholeUrl(card: CardChanges): (u: string) => string | null {
 function changesIn(card: CardChanges, whole: (u: string) => string | null): Change[] {
   const found: Change[] = [];
   const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
-  const clip = clipOf(card.text, own, card.kind === "gate");
+  const clip = clipOf(card.text, card.textCut, own, card.kind === "gate");
   const said = unquoted(clip ? card.text.slice(0, clip.at) : card.text).replace(REF_TOK, (all, kind: string, id: string) => {
     const m = kind === "pr" ? PR_TOK.exec(id.trim()) : null;
     if (m) found.push({ n: Number(m[2]), repo: m[1]?.toLowerCase(), short: !!m[1] && !m[1].includes("/"), tok: id.trim() });
@@ -781,11 +780,13 @@ function mergeActionText(nodes: Inline[]): string {
 }
 
 function mergeAction(card: PlacedCard): string | null {
-  if (!clippedPreview(card.text)) return card.text;
-  const prefix = card.text.slice(0, -3);
-  const full = card.glanceText?.split("\n").find((line) => line.includes(prefix));
-  if (full && !clippedPreview(full, ACT_MAX)) return full;
-  if (CLIPPED.test(card.text) || CUT_URL.test(card.text) || REF_TOK_CUT.test(card.text)) return null;
+  if (!card.textCut) return card.text;
+  const prefix = card.text.slice(0, -3).trimEnd();
+  const lines = card.glanceText?.split("\n") ?? [];
+  const at = lines.findIndex((line) => line.includes(prefix));
+  if (at >= 0 && !(card.glanceCut && at === lines.length - 1)) return lines[at] ?? null;
+  if (at < 0 && card.glanceText) return null;
+  if ([CLIPPED, CUT_URL, CUT_TARGET, REF_TOK_CUT].some((re) => re.test(card.text))) return null;
   return card.text;
 }
 
@@ -823,7 +824,7 @@ export function mergeRowTarget(card: PlacedCard): Change | null {
   }
   if (here) return here;
   if (/\bmerge\s+(?:after|once|when|until|if)\b/i.test(text)) return null;
-  const refs = changesIn({ ...card, text: marked }, wholeUrl(card));
+  const refs = changesIn({ ...card, text: marked, textCut: false }, wholeUrl(card));
   const one = refs.find((r) => r.url) ?? refs.find((r) => r.repo) ?? refs[0];
   if (!one) return known;
   if (!refs.every((r) => exact(r, one))) return null;
@@ -843,7 +844,7 @@ export function tilePr(card: CardChanges, request?: string): TilePr | null {
   const one = found.find((c) => c.url) ?? found.find((c) => c.tok && c.repo) ?? found.find((c) => c.tok) ?? found.find((c) => c.mr !== undefined) ?? found[0];
   if (!one) {
     if (own) return pillOf(own);
-    return request ? tilePr({ ...card, text: request }) : null;
+    return request ? tilePr({ ...card, text: request, textCut: false }) : null;
   }
   if (!found.every((a) => found.every((b) => same(a, b)))) {
     const text = card.text.replace(/\r\n?/g, "\n");
@@ -932,9 +933,9 @@ export function reviewChoices(card: PlacedCard, target?: string | null) {
   return meanings ? { question, issue, meanings, labels: meanings } : null;
 }
 
-export function choiceMeanings(card: Pick<PlacedCard, "text" | "options">, note: string, target: string | null) {
+export function choiceMeanings(card: Pick<PlacedCard, "text" | "options" | "textCut">, note: string, target: string | null) {
   const { text, options } = card;
-  if (options.length !== 2 || options[0] === options[1] || text.length > ACT_MAX || clippedPreview(text)) return null;
+  if (options.length !== 2 || options[0] === options[1] || text.length > ACT_MAX || card.textCut) return null;
   const lines = text.trim().split(/\r?\n/);
   const pair = lines.slice(-2);
   if (lines.length < 3 || lines.slice(0, -2).some((l) => /^\s*[-*]\s/.test(l))) return null;
@@ -968,18 +969,17 @@ export function decisionNote(card: PlacedCard, ask: Ask, target: string, text: s
 
 export function glanceRequest(card: PlacedCard) {
   if (card.exception || card.loosePr || card.escalation || card.kind === "report") return null;
-  const completeAction = !card.ask && card.glanceText && clippedPreview(card.glanceText, ACT_MAX) &&
-    !clippedPreview(card.text) && cutsMarkedAction(card.glanceText.slice(0, -3), card.text);
-  if (completeAction) card = { ...card, glanceText: null };
+  const completeAction = !card.ask && card.glanceText && card.glanceCut && !card.textCut && cutsMarkedAction(card.glanceText.slice(0, -3), card.text);
+  if (completeAction) card = { ...card, glanceText: null, glanceCut: false };
   const source = card.ask || card.glanceText || card.text;
-  const preview = clippedPreview(source, card.glanceText ? ACT_MAX : CARD_CHARS) ? trimCutQuote(source) : source;
+  const preview = !card.ask && (card.glanceText ? card.glanceCut : card.textCut) ? trimCutQuote(source) : source;
   const selected = requestText(preview) ?? (completeAction ? card.text : card.ask);
   const raw = selected || (preview !== card.text ? preview.split("\n")[0] : null);
   if (!raw) return null;
   const parsed = selected ? parseAsk({ ...card, text: raw }, true, false) : null;
   const text = parsed ? [parsed.ask, parsed.detail].filter(Boolean).join(" ") : tidy(raw);
-  const context = card.glanceText && clippedPreview(card.text) && card.glanceText.includes(card.text.slice(0, -3))
-    ? { ...card, text: card.glanceText } : card;
+  const context = card.glanceText && card.textCut && card.glanceText.includes(card.text.slice(0, -3).trimEnd())
+    ? { ...card, text: card.glanceText, textCut: card.glanceCut } : card;
   return text ? { raw, text, context } : null;
 }
 
@@ -1133,7 +1133,7 @@ function repoChange(repo: string, n: number, mr: boolean): Change {
 }
 
 export function decisionOf(
-  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options" | "loosePr" | "exception" | "glanceText">>,
+  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options" | "loosePr" | "exception" | "textCut" | "glanceText" | "glanceCut">>,
   pill: TilePr | null,
   tree: readonly JsonValue[],
   boardUrl: string | null = null,
@@ -1163,14 +1163,14 @@ export function decisionOf(
     return names.length > 1 ? unclear(`Which one: ${names.slice(0, -1).join(", ")} or ${names.at(-1)}?`) : unclear(`Which ${names[0] ?? "change"}? More than one has that name.`);
   };
   const choices = [...(card.options ?? []), ...(request ? [request] : [])];
-  const asked = choices.flatMap((text) => changesIn({ ...card, text }, (u) => u));
+  const asked = choices.flatMap((text) => changesIn({ ...card, text, textCut: false }, (u) => u));
   const pick = (c: Change, target: string, url: string | null): Decision => {
     const odd = asked.filter((o) => !same(o, c));
     return odd.length ? either([...new Set([target, ...candidates(odd, full)])]) : said(target, url);
   };
   const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
-  const clip = clipOf(card.text, own, card.kind === "gate") ??
-    (request && card.glanceText ? clipOf(card.glanceText, own, card.kind === "gate", ACT_MAX) : null);
+  const clip = clipOf(card.text, card.textCut, own, card.kind === "gate") ??
+    (request && card.glanceText ? clipOf(card.glanceText, card.glanceCut, own, card.kind === "gate") : null);
   if (clip) return unclear(`Which ${clip.kind}? Its ${clip.part} may be cut short.`);
   const at = pill?.url ? urlChange(pill.url) : null;
   if (at) return (request || merge) && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
@@ -1199,7 +1199,7 @@ export function decisionOf(
     return unclear(`${merge ? "Merge" : "Which repository has"} ${f.change} ${f.sigil}${pill.n}${merge ? " from which repository" : ""}?`);
   }
   const told = [card.text, ...choices];
-  const found = told.flatMap((text, i) => changesIn({ ...card, text }, i ? (u) => u : wholeUrl(card)));
+  const found = told.flatMap((text, i) => changesIn({ ...card, text, textCut: !i && card.textCut }, i ? (u) => u : wholeUrl(card)));
   const names = candidates(found, full);
   if (names.length > 1) return either(names);
   const owned = (c: Change) => !!c.url || (!!c.tok && !!c.repo && (!c.short || (home.includes("/") && home.toLowerCase().split("/").pop() === c.repo)));

@@ -153,7 +153,7 @@ describe("Needs you in Glance", () => {
 
   it.each([true, "phone"] as const)("hides a reply cut off by the board in Glance (%s)", async (on) => {
     const text = 'Done. Action: check the queue, then reply "ready f...'.padStart(403, "x");
-    await mountPane(<Glance on={on} />, boardState({ cards: [card({ text, options: ["ready for review", "hold"] })] }));
+    await mountPane(<Glance on={on} />, boardState({ cards: [card({ text, textCut: true, options: ["ready for review", "hold"] })] }));
     const preview = on === "phone" ? screen.getByRole("button", { name: /reply/i }) : screen.getByRole("article");
     expect(preview).toHaveTextContent("Check the queue, then reply…");
     expect(preview).not.toHaveTextContent('reply "ready f');
@@ -161,7 +161,7 @@ describe("Needs you in Glance", () => {
 
   it("hides the incomplete reply even when the server has stripped the action marker", async () => {
     const text = ' Then reply "ready f...'.padStart(403, "x");
-    await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text })] }));
+    await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text, textCut: true })] }));
     const preview = screen.getByRole("button", { name: /reply/i });
     expect(preview).toHaveTextContent("Then reply…");
     expect(preview).not.toHaveTextContent('reply "ready f');
@@ -169,19 +169,19 @@ describe("Needs you in Glance", () => {
 
   it.each(["“", '"', "‘", "'", String.raw`"The message displayed \"`])("keeps an old instruction inside a server-clipped %s quotation", async (quote) => {
     const text = ("The old instructions read " + quote + "Stop here. Action: disable the old checks. " + "Archived text. ".repeat(30)).slice(0, 400) + "...";
-    await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text })] }));
+    await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text, textCut: true })] }));
     expect(screen.getByRole("button", { name: /old instructions read/i })).toHaveTextContent("The old instructions read…");
   });
 
   it("keeps the first complete answer when the second one is cut short", async () => {
     const text = 'Done. Reply "publish" now or "hold until the replication checks fi...'.padStart(403, "x");
-    await mount(boardState({ cards: [card({ text })] }));
+    await mount(boardState({ cards: [card({ text, textCut: true })] }));
     expect(screen.getByRole("article")).toHaveAccessibleName('widgets#12, Reply "publish" now…');
   });
 
   it("keeps a complete answer after long status prose but omits the unfinished alternative", async () => {
     const text = 'Done. Then answer "ready" or "defer until the late...'.padStart(403, "x");
-    await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text, options: ["ready", "defer until the late files arrive"] })] }));
+    await mountPane(<Glance on="phone" />, boardState({ cards: [card({ text, textCut: true, options: ["ready", "defer until the late files arrive"] })] }));
     expect(screen.getByRole("button", { name: /answer "ready"/i }).querySelector("strong")).toHaveTextContent(/^Then answer "ready"…$/);
   });
 
@@ -221,11 +221,19 @@ describe("Needs you in Glance", () => {
     expect(within(preview).queryByRole("link", { name: /Open PR/ })).toBeNull();
   });
 
+  it("uses the complete request after the server cut the card short of its link", async () => {
+    const url = "https://github.com/acme/widgets/pull/81";
+    const glanceText = `Please approve the pilot in [the release PR](${url}).`;
+    await mount(boardState({ cards: [card({ text: "Please approve the pilot in...", textCut: true, glanceText })] }));
+    expect(screen.getByRole("article")).toHaveTextContent("PR acme/widgets#81");
+    expect(screen.getByRole("article")).not.toHaveTextContent("Which PR?");
+  });
+
   it("uses the complete target after the short preview was cut mid-number", async () => {
     const prefix = "Passed. Please approve PR #8".padStart(400, "x");
     const text = prefix + "...";
     const glanceText = prefix + "1 for the pilot.";
-    await mount(boardState({ cards: [card({ text, glanceText })] }));
+    await mount(boardState({ cards: [card({ text, textCut: true, glanceText })] }));
     expect(screen.getByRole("article")).toHaveTextContent("PR acme/widgets#81");
     expect(screen.getByRole("article")).not.toHaveTextContent("Which PR?");
   });
@@ -250,7 +258,7 @@ describe("Needs you in Glance", () => {
   it.each(['Reply "publish to staging" to proceed.', "Please publish only after checking the backup.", "Schedule the pilot when the backup finishes."])("keeps the full marked line when the longer preview clips %s", async (text) => {
     const body = "Evidence.\n".padEnd(1964, "x") + "\n**ACTION NEEDED:** " + text;
     const glanceText = body.slice(0, 2000) + "...";
-    await mount(boardState({ tree: [{ thread: "thread-1", title: "Release the pilot" }], cards: [card({ text, glanceText })] }));
+    await mount(boardState({ tree: [{ thread: "thread-1", title: "Release the pilot" }], cards: [card({ text, glanceText, glanceCut: true })] }));
     expect(screen.getByRole("article")).toHaveAccessibleName(`widgets#12, ${text}`);
   });
 
@@ -258,7 +266,7 @@ describe("Needs you in Glance", () => {
     const text = "Please disable the pilot before the next build.”";
     const body = "Evidence.\n".padEnd(1954, "x") + "\nEarlier “**ACTION NEEDED:** " + text;
     const glanceText = body.slice(0, 2000) + "...";
-    await mount(boardState({ cards: [card({ text, glanceText })] }));
+    await mount(boardState({ cards: [card({ text, glanceText, glanceCut: true })] }));
     expect(screen.getByRole("article")).not.toHaveAccessibleName(/disable the pilot/);
   });
 

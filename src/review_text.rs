@@ -1,3 +1,5 @@
+use crate::markdown::{self, clip};
+
 pub const SUMMARY_CHARS: usize = 120;
 pub const EXCERPT_CHARS: usize = 240;
 
@@ -53,28 +55,17 @@ pub fn summary(clean: &str) -> String {
     let sentence = || {
         let paragraph = clean.split("\n\n").map(|p| p.lines().map(plain).collect::<Vec<_>>().join(" "));
         let first = paragraph.map(|p| p.trim().to_string()).find(|p| !p.is_empty()).unwrap_or_default();
-        let end = [". ", "? ", "! "].iter().filter_map(|p| first.find(p).map(|i| i + 1)).min();
-        end.map_or(first.clone(), |e| first[..e].to_string())
+        markdown::find(&first, &[". ", "? ", "! "]).map_or(first.clone(), |i| first[..=i].to_string())
     };
     clip(&heading.map_or_else(sentence, String::from), SUMMARY_CHARS)
 }
 
-pub fn clip(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max {
-        return flat;
-    }
-    let cut: String = flat.chars().take(max.saturating_sub(1)).collect();
-    let kept = match cut.rfind(' ') {
-        Some(i) if cut[..i].chars().count() > max / 2 => &cut[..i],
-        _ => cut.as_str(),
-    };
-    format!("{}…", kept.trim_end())
-}
-
 fn plain(line: &str) -> String {
-    let line = line.trim_start_matches(['#', '>', '-', '*', ' ']);
-    line.replace("**", "").trim().to_string()
+    let mut line = line.trim_start_matches(['#', '>', '-', ' ']);
+    while let Some(rest) = line.strip_prefix("* ") {
+        line = rest.trim_start_matches(['#', '>', '-', ' ']);
+    }
+    if line.trim_matches('*').is_empty() { String::new() } else { markdown::unbold(line).trim().to_string() }
 }
 
 fn strip_comments(s: &str) -> String {
@@ -204,5 +195,11 @@ The loop reads `items[0]` before checking `Vec<String>` length.\n\nTail"
         assert_eq!(clip("a\n\n  b", 10), "a b");
         assert_eq!(clip("alpha beta gamma delta", 15), "alpha beta…");
         assert_eq!(clip(&"x".repeat(20), 10), format!("{}…", "x".repeat(9)));
+    }
+
+    #[test]
+    fn a_summary_and_an_excerpt_never_split_markdown() {
+        crate::markdown::check::every_cut(SUMMARY_CHARS, 0, summary);
+        crate::markdown::check::every_cut(EXCERPT_CHARS, 0, |s| clip(&clean(s), EXCERPT_CHARS));
     }
 }

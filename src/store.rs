@@ -1110,7 +1110,7 @@ pub struct Message {
 impl Message {
     pub fn head(&self, max: usize) -> String {
         let flat = self.body.split_whitespace().collect::<Vec<_>>().join(" ");
-        flat.chars().take(max).collect()
+        crate::markdown::head(&flat, max)
     }
 }
 
@@ -12330,5 +12330,15 @@ mod tests {
             Some(format!("n{ni_seq}").as_str()),
             "different GitHub node on the same slug must not block restoring the failed launch's report"
         );
+    }
+
+    #[test]
+    fn the_start_of_a_message_never_splits_markdown() {
+        for max in [90, 120, 160, 200] {
+            crate::markdown::check::every_cut(max, 0, |s| {
+                let [handle, from, to, kind, at] = ["m1", "a", "b", "note", ""].map(String::from);
+                Message { handle, from, to, kind, at, body: s.into() }.head(max)
+            });
+        }
     }
 }

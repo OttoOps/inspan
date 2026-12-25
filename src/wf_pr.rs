@@ -1768,7 +1768,7 @@ impl Wf {
             wl.worker_gate_pr = None;
             self.store.link_save(&wl)?;
         }
-        let what = e.body.as_deref().map(|b| format!(": {}", crate::t3::truncate_chars(b, 120))).unwrap_or_default();
+        let what = e.body.as_deref().map(|b| format!(": {}", crate::board::flat_head(b, 120))).unwrap_or_default();
         let dropped = if ids.is_empty() {
             String::new()
         } else {

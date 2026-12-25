@@ -36,9 +36,8 @@ fn loose_card(c: &Card) -> bool {
     loose_cause(c).is_some()
 }
 
-fn failing_names(o: &Change) -> String {
-    let failing = o.checks.as_ref().map(|c| c.failing.as_slice()).unwrap_or_default();
-    let shown: Vec<String> = failing.iter().take(LOOSE_CHECK_NAMES).map(|n| crate::t3::truncate_chars(n, 40)).collect();
+fn failing_names(failing: &[String]) -> String {
+    let shown: Vec<String> = failing.iter().take(LOOSE_CHECK_NAMES).map(|n| crate::markdown::cut(n, 40)).collect();
     match failing.len().saturating_sub(LOOSE_CHECK_NAMES) {
         0 => shown.join(", "),
         more => format!("{} and {more} more", shown.join(", ")),
@@ -2042,7 +2041,10 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 ),
             };
             let failed = match key {
-                "checks" => format!(" Failing: {}.", failing_names(o)),
+                "checks" => {
+                    let failing = o.checks.as_ref().map(|c| c.failing.as_slice()).unwrap_or_default();
+                    format!(" Failing: {}.", failing_names(failing))
+                }
                 "threads" => " Its base branch requires every review thread resolved before a merge.".to_string(),
                 _ => String::new(),
             };
@@ -2201,5 +2203,15 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         self.store.msg_new(t.sender(), to, "note", text, &self.now())?;
         self.changed();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_name_never_splits_markdown() {
+        crate::markdown::check::every_cut(40, 3, |s| failing_names(&[s.to_string()]));
     }
 }

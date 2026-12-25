@@ -264,7 +264,8 @@ pub fn flatten(raw: &str) -> String {
 
 pub fn clean(raw: &str, max: usize) -> String {
     let words: Vec<&str> = raw.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
-    words.join(" ").chars().filter(|c| !is_format(*c)).take(max).collect::<String>().trim_end().to_string()
+    let flat: String = words.join(" ").chars().filter(|c| !is_format(*c)).collect();
+    crate::markdown::head(flat.trim_end(), max)
 }
 
 fn is_format(c: char) -> bool {

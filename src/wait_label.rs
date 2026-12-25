@@ -11,8 +11,8 @@ use crate::activity::{
 };
 use crate::board::BOARD;
 use crate::decide::{DecideError, Decision, DecisionProvider, Query};
+use crate::markdown;
 use crate::store::Link;
-use crate::t3::truncate_chars;
 use crate::typesafe::TypesafeError;
 use crate::upstream::REDACTED;
 use crate::wf::Wf;
@@ -83,8 +83,8 @@ pub fn is_protocol_gate(gate: &str) -> bool {
 
 /// The minimized text of a gate a thread opened in its own words, or `None` when the gate is not eligible. A stored
 /// gate joins its words with underscores, which hides where a credential starts and ends, so a gate that any
-/// redaction would change, or that holds a known credential prefix, is never sent rather than sent in part. Long
-/// opaque words are replaced whole.
+/// redaction would change, or that holds a known credential prefix, is never sent rather than sent in part. The words
+/// of a link stand in for it, and long opaque words are replaced whole.
 pub fn gate_excerpt(gate: &str, redact: &dyn Fn(String) -> String) -> Option<String> {
     if is_protocol_gate(gate) || holds_secret_prefix(gate) {
         return None;
@@ -97,11 +97,11 @@ pub fn gate_excerpt(gate: &str, redact: &dyn Fn(String) -> String) -> Option<Str
     if !untouched(gate) || !untouched(&spaced) || !untouched(&glued_to_separators(gate)) {
         return None;
     }
-    let excerpt = prepare_excerpt(&spaced, redact).filter(|e| !e.contains(REDACTED))?;
+    let excerpt =
+        prepare_excerpt(&markdown::unlink(gate).replace('_', " "), redact).filter(|e| !e.contains(REDACTED))?;
     let words: Vec<&str> = excerpt.split(' ').map(|w| if is_opaque(w) { REDACTED } else { w }).collect::<Vec<_>>();
     let joined = words.join(" ");
-    let bounded =
-        if joined.chars().count() > MAX_GATE_CHARS { truncate_chars(&joined, MAX_GATE_CHARS - 3) } else { joined };
+    let bounded = markdown::fit(&joined, MAX_GATE_CHARS);
     has_substantive_text(&bounded).then_some(bounded)
 }
 
@@ -750,5 +750,13 @@ mod tests {
         assert_eq!(decide_wait(&split), None, "two answers that disagree");
         let foreign = decision("testing", 0.9, &[("testing", 0.9), ("unclear", 0.1)]);
         assert_eq!(decide_wait(&foreign), None, "a choice outside the rubric");
+    }
+
+    #[test]
+    fn a_gate_excerpt_never_splits_markdown() {
+        crate::markdown::check::every_cut(MAX_GATE_CHARS, 0, |s| {
+            let stored = s.split_whitespace().collect::<Vec<_>>().join("_");
+            gate_excerpt(&stored, &|t| t).unwrap_or_default()
+        });
     }
 }

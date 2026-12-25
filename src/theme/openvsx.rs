@@ -576,7 +576,7 @@ impl OpenVsx {
                     version: field("version")?,
                 };
                 check_install(&body).ok()?;
-                let short = |k: &str, max: usize| field(k).map(|s| s.chars().take(max).collect()).unwrap_or_default();
+                let short = |k: &str, max: usize| field(k).map(|s| crate::markdown::head(&s, max)).unwrap_or_default();
                 Some(Hit {
                     body,
                     display_name: short("displayName", 128),
@@ -809,6 +809,10 @@ mod tests {
         let detail = serde_json::json!({ "description": long, "displayName": long });
         assert_eq!(text(&detail, "description", MAX_DESCRIPTION).chars().count(), 299);
         assert_eq!(text(&detail, "displayName", 128).chars().count(), 128);
+        crate::markdown::check::every_cut(MAX_DESCRIPTION, 0, |s| {
+            text(&serde_json::json!({ "description": s }), "description", MAX_DESCRIPTION)
+        });
+        crate::markdown::check::every_cut(128, 0, |s| crate::theme::vsix::clean(s, 128));
     }
 
     #[test]
