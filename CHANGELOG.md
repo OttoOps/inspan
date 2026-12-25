@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.3](https://github.com/OttoOps/inspan/compare/v1.20.2...v1.20.3) - 2026-12-25
+
+### Fixed
+
+- *(board)* cut card and activity text outside Markdown
+
+### Other
+
+- *(board)* add a cut that keeps Markdown whole
+
 ## [1.20.2](https://github.com/OttoOps/inspan/compare/v1.20.1...v1.20.2) - 2026-12-25
 
 ### Fixed
