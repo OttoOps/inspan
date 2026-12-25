@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.2](https://github.com/OttoOps/inspan/compare/v1.20.1...v1.20.2) - 2026-12-25
+
+### Fixed
+
+- *(web)* render or strip Markdown everywhere
+
+### Other
+
+- pass map_old by value for clippy
+- *(web)* make the launch results check cheap
+- *(web)* shorten the slow autolinks case
+- *(web)* cover a failed update's next step
+- note where a bare URL can lose a mark
+- say how the board shows Markdown
+- *(web)* run a Markdown corpus over the board
+
 ## [1.20.1](https://github.com/OttoOps/inspan/compare/v1.20.0...v1.20.1) - 2026-12-24
 
 ### Fixed
