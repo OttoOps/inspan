@@ -53,6 +53,7 @@ fn parsing_issues_remotes_and_options() {
     assert_eq!(reply_options("Reply 'yes' or reply \u{201c}no\u{201d}; prereply \"x\""), ["yes", "no"]);
     assert!(card_text(GATE).starts_with("reply \"merge\" to merge #81"));
     assert_eq!(card_text("\n  first line\nsecond"), "first line");
+    assert_eq!(card_text("Intro\n**ACTION NEEDED:**\n**ACTION NEEDED:** merge #81"), "Intro");
 }
 
 #[test]
