@@ -12,6 +12,7 @@ use crate::harness::{HarnessError, Interrupt, Launch, ModelSelection, Organize, 
 use crate::issues::{
     WireCaches, WiringPlan, node_cache_key, normalize_priority, normalize_track, parse_github_ref, ref_slug,
 };
+use crate::markdown;
 use crate::store::ScratchLaunch;
 use crate::t3::truncate_chars;
 use crate::wf::Wf;
@@ -355,7 +356,7 @@ fn parse_triage_proposal_with(
         extract_json_object(raw).ok_or_else(|| anyhow!("triage reply did not contain a valid JSON proposal object"))?;
     let summary = obj["summary"].as_str().filter(|s| !s.trim().is_empty()).map(|s| {
         let clean = redact(s.to_string());
-        if clip { truncate_chars(clean.trim(), MAX_SUMMARY_CHARS) } else { clean }
+        if clip { markdown::cut(clean.trim(), MAX_SUMMARY_CHARS) } else { clean }
     });
     let raw_changes = match obj.get("changes") {
         Some(Value::Array(arr)) => arr.as_slice(),
@@ -411,7 +412,7 @@ fn parse_triage_proposal_with(
             .filter(|s| !s.trim().is_empty())
             .map(|s| {
                 let clean = redact(s.to_string());
-                if clip { truncate_chars(clean.trim(), MAX_REASON_CHARS) } else { clean }
+                if clip { markdown::cut(clean.trim(), MAX_REASON_CHARS) } else { clean }
             })
             .unwrap_or_default();
 
@@ -599,7 +600,7 @@ fn triage_view_with(
         if s.ends_with("...") && s.chars().count() == max + 3 {
             redact_clipped(s.to_string()).trim().to_string()
         } else {
-            truncate_chars(redact(s.to_string()).trim(), max)
+            markdown::cut(redact(s.to_string()).trim(), max)
         }
     };
     let mut v = data.clone();
@@ -1425,5 +1426,25 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("valid JSON"), "{err}");
+    }
+
+    #[test]
+    fn a_summary_and_a_reason_never_split_markdown() {
+        use crate::markdown::check::every_cut;
+        let shown = |v: &Value| v.as_str().unwrap().to_string();
+        every_cut(MAX_SUMMARY_CHARS, 3, |s| shown(&triage_view(1, &json!({"summary": s}))["summary"]));
+        let snap = sample_snapshot();
+        let proposal = |s: &str| {
+            let change = json!({"kind": "priority", "issue": "Acme/widgets#2", "value": "high", "reason": s});
+            json!({"summary": s, "changes": [change]}).to_string()
+        };
+        let parsed = |s: &str| parse_triage_proposal(&proposal(s), &snap, Some("Acme/widgets")).unwrap();
+        every_cut(MAX_SUMMARY_CHARS, 3, |s| parsed(s).0.unwrap());
+        every_cut(MAX_REASON_CHARS, 3, |s| parsed(s).1[0].reason.clone());
+        every_cut(MAX_REASON_CHARS, 3, |s| {
+            let mut change = parsed("why").1.remove(0);
+            change.reason = s.to_string();
+            shown(&triage_view(1, &json!({"changes": [change]}))["changes"][0]["reason"])
+        });
     }
 }

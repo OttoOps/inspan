@@ -26,6 +26,7 @@ use crate::harness::{
 use crate::idle::LastRun;
 use crate::issues::{NewIssueView, issue_key};
 use crate::jira_upstream::CALLS_PER_READ;
+use crate::markdown;
 use crate::moves::Offer;
 use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
@@ -624,19 +625,28 @@ pub fn parse_remote(url: &str) -> Option<Remote> {
 const ACTION_MARK: &str = "**ACTION NEEDED:**";
 const REPLY_VERBS: &[&str] = &["reply", "answer", "say"];
 
-fn flat_head(body: &str, max: usize) -> String {
+const CARD_CHARS: usize = 400;
+const GLANCE_CHARS: usize = 2000;
+
+pub(crate) fn flat_head(body: &str, max: usize) -> String {
     let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_chars(&flat, max)
+    markdown::cut(&flat, max)
+}
+
+fn card_line(body: &str) -> &str {
+    body.lines()
+        .find_map(|l| l.find(ACTION_MARK).map(|i| l[i + ACTION_MARK.len()..].trim()))
+        .filter(|l| !l.is_empty())
+        .or_else(|| body.lines().map(str::trim).find(|l| !l.is_empty()))
+        .unwrap_or_default()
 }
 
 pub fn card_text(body: &str) -> String {
-    let line = body
-        .lines()
-        .find_map(|l| l.find(ACTION_MARK).map(|i| l[i + ACTION_MARK.len()..].trim().to_string()))
-        .filter(|l| !l.is_empty())
-        .or_else(|| body.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from))
-        .unwrap_or_default();
-    truncate_chars(&line, 400)
+    markdown::cut(card_line(body), CARD_CHARS)
+}
+
+fn over(text: &str, max: usize) -> bool {
+    text.chars().nth(max).is_some()
 }
 
 const MAX_ASK_CHARS: usize = 300;
@@ -2026,9 +2036,11 @@ pub fn dispatch_brief(request: &str, label: &str, profile: Option<&str>, launch_
     format!("{request}\n\n{}", board_link(label, &Identity::default(), profile, launch_id))
 }
 
-fn dispatch_topic(request: &str) -> String {
-    let words: Vec<&str> = request.split_whitespace().take(6).collect();
-    truncate_chars(&words.join(" "), DISPATCH_TOPIC)
+pub(crate) fn dispatch_topic(request: &str) -> String {
+    let words: Vec<&str> = request.split_whitespace().collect();
+    let flat = words.join(" ");
+    let six = words.iter().take(6).map(|w| w.chars().count() + 1).sum::<usize>().saturating_sub(1);
+    if six > DISPATCH_TOPIC { markdown::cut(&flat, DISPATCH_TOPIC) } else { markdown::head_words(&flat, six) }
 }
 
 fn format_ask_projects(projects: Option<&[Value]>) -> String {
@@ -2393,8 +2405,18 @@ pub struct PlacedCard {
     pub card: Card,
     pub repo: Value,
     pub project: Value,
+    #[serde(rename = "textCut", default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_cut: bool,
     #[serde(rename = "glanceText", default, skip_serializing_if = "Option::is_none")]
     pub glance_text: Option<String>,
+    #[serde(rename = "glanceCut", default, skip_serializing_if = "std::ops::Not::not")]
+    pub glance_cut: bool,
+}
+
+/// Whether a card's stored text is missing its end. Without the message it came from, a text that only ends in `...`
+/// counts too, so the board doubts a target rather than trusting half of one.
+fn stored_cut(text: &str) -> bool {
+    text.ends_with("...")
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -3517,7 +3539,8 @@ impl Wf {
                     c.text = redact(c.text);
                 }
                 bind_card_token(&mut c, &redact);
-                json!(PlacedCard { card: c, repo, project, glance_text: None })
+                let text_cut = stored_cut(&c.text);
+                json!(PlacedCard { card: c, repo, project, text_cut, glance_text: None, glance_cut: false })
             })
             .collect();
         Ok(kept(cards, filter))
@@ -8821,10 +8844,7 @@ impl Wf {
         };
         let launch = ModelSelection::from_json(&resolved.selection).map(|model| Launch {
             place: Place::Scratch,
-            title: format!(
-                "Board question: {}",
-                truncate_chars(&q.split_whitespace().collect::<Vec<_>>().join(" "), 50)
-            ),
+            title: format!("Board question: {}", flat_head(q, 50)),
             model,
             message: Some(brief),
             runtime_mode: self.config().board.runtime_mode.clone(),
@@ -10289,24 +10309,27 @@ impl Wf {
             .map(|c| {
                 let (repo, project) = self.card_place(c);
                 let mut card = c.clone();
+                let mut text_cut = stored_cut(&card.text);
                 let mut glance_text = None;
                 if let Some(h) = card.handle.as_deref()
                     && let Ok(Some(m)) = self.store.msg_get(h)
                 {
                     let body = redact(m.body);
                     card.text = card_text(&body);
+                    text_cut = over(card_line(&body), CARD_CHARS);
                     if card.ask.is_none() && matches!(card.kind.as_str(), "gate" | "blocker" | "error") {
                         let source = body.trim();
                         if source != card.text && source.strip_prefix(ACTION_MARK).map(str::trim) != Some(&card.text) {
-                            let context = truncate_chars(source, 2000);
+                            let context = markdown::cut(source, GLANCE_CHARS);
                             if !source.contains(ACTION_MARK) || context.contains(ACTION_MARK) {
-                                glance_text = Some(context);
+                                glance_text = Some((context, over(source, GLANCE_CHARS)));
                             }
                         }
                     }
                 }
                 card.plan = card.plan_id.as_deref().and_then(|id| self.split_plan_view(id));
-                PlacedCard { card, repo, project, glance_text }
+                let (glance_text, glance_cut) = glance_text.unzip();
+                PlacedCard { card, repo, project, text_cut, glance_text, glance_cut: glance_cut.unwrap_or_default() }
             })
             .collect();
         let mut tree = self.tree_raw()?;
@@ -11761,12 +11784,12 @@ pub(crate) fn ask_view_with(
         if d.get("answerCut").is_none() {
             v["answerCut"] = json!(legacy_cut);
             v["answer"] =
-                json!(if !legacy_cut && changed && over { truncate_chars(&trimmed, ANSWER_CAP) } else { trimmed });
+                json!(if !legacy_cut && changed && over { markdown::cut(&trimmed, ANSWER_CAP) } else { trimmed });
         } else if d["answerCut"] == json!(false) && !changed {
             v["answer"] = json!(trimmed);
         } else {
             v["answerCut"] = json!(over || legacy_cut);
-            v["answer"] = json!(if legacy_cut { trimmed } else { truncate_chars(&trimmed, ANSWER_CAP) });
+            v["answer"] = json!(if legacy_cut { trimmed } else { markdown::cut(&trimmed, ANSWER_CAP) });
         }
     }
     v
@@ -11995,5 +12018,23 @@ mod tests {
         assert!(!r.record("12:03", None));
         assert!(r.record("12:04", Some("tool")));
         assert_eq!(stale(&r), Some(("12:04", "tool")));
+    }
+
+    #[test]
+    fn text_the_board_shortens_never_splits_markdown() {
+        use super::{
+            ANSWER_CAP, CARD_CHARS, DISPATCH_TOPIC, GLANCE_CHARS, ask_view, card_text, dispatch_topic, flat_head,
+        };
+        use crate::markdown::{check::every_cut, cut};
+        every_cut(CARD_CHARS, 3, card_text);
+        every_cut(CARD_CHARS, 3, |s| card_text(&format!("Checks are green.\n**ACTION NEEDED:** {s}\nDetail.")));
+        every_cut(GLANCE_CHARS, 3, |s| cut(s, GLANCE_CHARS));
+        every_cut(DISPATCH_TOPIC, 3, dispatch_topic);
+        for max in [50, 120, 140, 200] {
+            every_cut(max, 3, |s| flat_head(s, max));
+        }
+        every_cut(ANSWER_CAP, 3, |s| {
+            ask_view(1, &serde_json::json!({"answer": s, "answerCut": true}))["answer"].as_str().unwrap().to_string()
+        });
     }
 }

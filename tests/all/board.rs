@@ -145,10 +145,31 @@ async fn glance_keeps_context_missing_from_the_first_line_or_a_quoted_marker() {
             let preview = card["glanceText"].as_str().unwrap();
             assert!(preview.contains("Please confirm the pilot rollout."));
             assert_eq!(preview.chars().count(), 2003);
+            assert_eq!((&card["textCut"], &card["glanceCut"]), (&json!(true), &json!(true)));
         } else {
             assert_eq!(card["glanceText"].as_str(), Some(body));
+            assert_eq!((&card["textCut"], &card["glanceCut"]), (&Value::Null, &Value::Null));
         }
     }
+}
+
+#[tokio::test]
+async fn a_card_cut_short_of_a_link_says_so_and_keeps_the_link_out() {
+    let link = "[the release PR](https://github.com/acme/widgets/pull/81)";
+    let line = format!("{}Please confirm {link} for the pilot.", "Checked. ".repeat(40));
+    let body = format!("{line}\n\n{}See {link}.", "Checked. ".repeat(171));
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "body": body})).await;
+    let card = &snapshot(&h)["cards"][0];
+    let text = card["text"].as_str().unwrap();
+    assert!(text.ends_with("Checked. Please confirm..."), "{text}");
+    assert!(text.chars().count() < 400);
+    assert_eq!(card["textCut"], json!(true));
+    let glance = card["glanceText"].as_str().unwrap();
+    assert!(glance.starts_with(&line) && glance.ends_with("Checked. See..."), "{glance}");
+    assert!(glance.chars().count() < 2000);
+    assert_eq!(card["glanceCut"], json!(true));
 }
 
 #[tokio::test]

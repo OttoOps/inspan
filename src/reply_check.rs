@@ -104,11 +104,7 @@ pub fn enabled(config: &Config) -> bool {
 }
 
 fn clip(text: &str, max: usize) -> String {
-    let text = text.trim();
-    match text.char_indices().nth(max) {
-        Some((at, _)) => text[..at].trim_end().to_string(),
-        None => text.to_string(),
-    }
+    crate::markdown::head(text.trim(), max)
 }
 
 static CREDENTIAL_FIELD: LazyLock<Regex> = LazyLock::new(|| {
@@ -478,5 +474,15 @@ mod tests {
         assert_eq!(read(&unsure, &[]).unwrap().kind, ReplyKind::Decision, "a card with no buttons has none to pick");
         assert_eq!(read(&BTreeMap::from([(KIND.into(), choice("other", 0.9))]), &shown), None);
         assert_eq!(read(&BTreeMap::new(), &shown), None);
+    }
+
+    #[test]
+    fn an_ask_an_answer_and_a_reply_never_split_markdown() {
+        use crate::markdown::check::every_cut;
+        every_cut(MAX_ASK_CHARS, 0, |s| short_ask(None, s));
+        every_cut(MAX_ASK_CHARS, 0, |s| short_ask(Some(s), ""));
+        for max in [MAX_OPTION_CHARS, MAX_REPLY_CHARS] {
+            every_cut(max, 0, |s| clip(s, max));
+        }
     }
 }

@@ -4,8 +4,8 @@ use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 
 use crate::harness::{Delivery, HarnessError, Message, Organize, ReadThread, Thread, View};
+use crate::markdown;
 use crate::store::LayoutRow;
-use crate::t3::truncate_chars;
 use crate::theme::schema::ThemeFile;
 use crate::wf::{ENDED_BADLY, Wf};
 
@@ -248,6 +248,14 @@ pub(crate) fn redact_theme_file(mut file: ThemeFile, redact: &dyn Fn(String) -> 
     file
 }
 
+fn shown_reply(reply: &str, redact: &dyn Fn(String) -> String, redact_clipped: &dyn Fn(String) -> String) -> String {
+    if reply.ends_with("...") && reply.chars().count() == REPLY_CAP + 3 {
+        redact_clipped(reply.to_string()).trim().to_string()
+    } else {
+        markdown::cut(redact(reply.to_string()).trim(), REPLY_CAP)
+    }
+}
+
 fn view(
     id: &str,
     updated_at: &str,
@@ -273,13 +281,7 @@ fn view(
                 text: redact(t.text.clone()),
                 at: t.at.clone(),
                 status: t.status,
-                reply: t.reply.as_ref().map(|r| {
-                    if r.ends_with("...") && r.chars().count() == REPLY_CAP + 3 {
-                        redact_clipped(r.clone()).trim().to_string()
-                    } else {
-                        truncate_chars(redact(r.clone()).trim(), REPLY_CAP)
-                    }
-                }),
+                reply: t.reply.as_ref().map(|r| shown_reply(r, redact, redact_clipped)),
                 replied_at: t.replied_at.clone(),
             })
             .collect(),
@@ -1041,5 +1043,15 @@ impl Wf {
             self.prune_theme_sessions().await?;
         }
         Ok(still_open)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_never_splits_markdown() {
+        crate::markdown::check::every_cut(REPLY_CAP, 3, |s| shown_reply(s, &|t| t, &|t| t));
     }
 }

@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::board::{BoardState, Capacity};
 use crate::decide::{Decide, Decision, Query, Scores, Verdict};
+use crate::markdown;
 use crate::wf::Wf;
 
 pub const RUBRIC: &str = "ask-intent-1";
@@ -720,12 +721,12 @@ fn reason_of(kind: &str, text: &str, ask: Option<&str>) -> String {
     let raw = ask.unwrap_or(text);
     let line = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
     let line = line.strip_prefix("**ACTION NEEDED:**").unwrap_or(line).trim();
-    let line = match line.find(", here:") {
+    let line = match markdown::find(line, &[", here:"]) {
         Some(at) => &line[..at],
         None => line,
     };
     let line = line.trim().trim_end_matches(['.', ':']);
-    if line.is_empty() { format!("a {kind} card") } else { crate::t3::truncate_chars(line, REASON_CHARS) }
+    if line.is_empty() { format!("a {kind} card") } else { markdown::cut(line, REASON_CHARS) }
 }
 
 fn ticket_ref(t: &Value) -> Option<String> {
@@ -1271,5 +1272,12 @@ mod tests {
             "Fix main first, or merge past it?"
         );
         assert_eq!(reason_of("gate", "", None), "a gate card");
+    }
+
+    #[test]
+    fn a_reason_never_splits_markdown() {
+        crate::markdown::check::every_cut(REASON_CHARS, 3, |s| reason_of("gate", s, None));
+        let linked = "Read [the note, here: two](https://acme.example/two), here: https://acme.example/one";
+        assert_eq!(reason_of("gate", linked, None), "Read [the note, here: two](https://acme.example/two)");
     }
 }

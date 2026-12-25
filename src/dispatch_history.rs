@@ -272,7 +272,7 @@ impl Wf {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| crate::activity::redact_inline_secrets(&self.redact(s.to_string())))
-            .map(|s| crate::review_text::clip(&s, 240));
+            .map(|s| crate::markdown::clip(&s, 240));
         match self.store.merge_seen_with_title(repo, pr, &now, merged_at, tickets, title.as_deref()) {
             Ok(true) => {
                 self.changed();

@@ -1942,7 +1942,8 @@ keep credentials out of a wait.
 
 The provider picks one reason from `external approval`, `missing input`,
 `CI` and `review`, or answers `unclear`. Each request contains only the
-wait's own words, with long opaque tokens replaced, cut to 200 characters.
+wait's own words, with a link's label in place of the link and long opaque
+tokens replaced, cut to 200 characters.
 It never contains the ticket's name, its thread or any other board data,
 and inspan never logs it. With `unridden`, a wait always goes over the
 standard local route, even when

@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{
-    Issue, LaunchArgs, Origin, ProjectGithubRepo, ProjectMatch, Remote, identity_repo, parse_issue, parse_remote,
-    pick_projects, project_identity_github_repo, random_id,
+    Issue, LaunchArgs, Origin, ProjectGithubRepo, ProjectMatch, Remote, flat_head, identity_repo, parse_issue,
+    parse_remote, pick_projects, project_identity_github_repo, random_id,
 };
 use crate::config::TrackersConfig;
 use crate::flow_triage::extract_json_object;
 use crate::harness::{Launch, ModelSelection, Place};
+use crate::markdown;
 use crate::store::{ModelOverrides, ScratchLaunch};
 use crate::t3::truncate_chars;
 use crate::wf::Wf;
@@ -763,7 +764,7 @@ fn line_view(
         if s.ends_with("...") && s.chars().count() == max + 3 {
             redact_clipped(s.to_string()).trim().to_string()
         } else {
-            truncate_chars(redact(s.to_string()).trim(), max)
+            markdown::cut(redact(s.to_string()).trim(), max)
         }
     };
     if line["state"] == "done" {
@@ -937,10 +938,10 @@ impl Wf {
             projects.push(json!({"id": p["id"], "title": project_name(&p), "issue41": issue41}));
         }
         let request_id = format!("inspan-launch-resolve-{}", random_id());
-        let first = lines.first().map(|l| l.line.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let first = lines.first().map(|l| flat_head(&l.line, 50)).unwrap_or_default();
         let launch = Launch {
             place: Place::Scratch,
-            title: format!("Launch: {}", truncate_chars(&first, 50)),
+            title: format!("Launch: {first}"),
             model: ModelSelection::from_json(&resolved.selection)?,
             message: None,
             runtime_mode: Some("approval-required".into()),
@@ -1141,5 +1142,15 @@ mod tests {
         assert!(same_lines(&batch, std::slice::from_ref(&line)));
         line.model_overrides.ticket = crate::store::LaunchModel::Pool { pool: "tickets".into() };
         assert!(!same_lines(&batch, &[line]));
+    }
+
+    #[test]
+    fn a_question_and_an_error_never_split_markdown() {
+        for (key, max) in [("question", MAX_QUESTION_CHARS), ("error", MAX_ERROR_CHARS)] {
+            crate::markdown::check::every_cut(max, 3, |s| {
+                let line = json!({"line": "login bug", "state": "done", "result": {key: s}});
+                line_view("r1", 0, &line, &|t| t, &|t| t)[key].as_str().unwrap().to_string()
+            });
+        }
     }
 }

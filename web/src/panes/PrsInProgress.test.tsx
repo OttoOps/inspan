@@ -272,7 +272,7 @@ describe("PRs in progress pane", () => {
   ] as const)("matches only the repository targeted by %s", async (text, targets) => {
     const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
     const t = ticket(12, { workers: [worker("w", { pr: pr(81), otherPrs: [other] })] });
-    await mount({ tree: [t], cards: [card({ ticket: "th-12", text })] });
+    await mount({ tree: [t], cards: [card({ ticket: "th-12", text, textCut: text.endsWith("...") })] });
     const buttons = screen.queryAllByRole("button", { name: /View the decision/ });
     expect(buttons).toHaveLength(targets.length);
     targets.forEach((target, i) => expect(buttons[i]).toHaveAccessibleName(expect.stringContaining(`View the decision for ${target} in Needs you`)));
@@ -303,11 +303,24 @@ describe("PRs in progress pane", () => {
     expect(screen.getByRole("button", { name: /View the decision/ })).toHaveAccessibleName(/View the decision for PR #81 in Needs you$/);
   });
 
+  it("reads the target from the full line when the server cut the card short of its link", async () => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
+    const line = `Checks are green, so merge it, here: ${other.url}`;
+    const gate = card({ ticket: "th-12", text: "Checks are green, so merge it, here:...", textCut: true, prUrl: other.url });
+    const { emit } = await mount({ tree, cards: [gate] });
+    expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
+    await emit(boardState({ rev: 2, tree, cards: [{ ...gate, glanceText: `${line}\n\nDetail.` }] }));
+    expect(screen.getByRole("button", { name: /View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${other.url}`);
+    await emit(boardState({ rev: 3, tree, cards: [{ ...gate, glanceText: `Detail.\n${line.slice(0, 50)}...`, glanceCut: true }] }));
+    expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
+  });
+
   it("requires the complete target when a card preview ends at the number sign", async () => {
     const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
     const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
     const prefix = `After ${other.url} lands, merge acme/widgets#`.padStart(400);
-    const gate = card({ ticket: "th-12", text: prefix + "...", prUrl: other.url });
+    const gate = card({ ticket: "th-12", text: prefix + "...", textCut: true, prUrl: other.url });
     const { emit } = await mount({ tree, cards: [gate] });
     expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
     await emit(boardState({ rev: 2, tree, cards: [{ ...gate, glanceText: prefix + "81?" }] }));

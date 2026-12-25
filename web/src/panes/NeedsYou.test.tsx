@@ -2660,10 +2660,10 @@ describe("Needs you pane", () => {
   const redMain =
     "PR #46 (head 1e4dc46) is otherwise ready, but check (ubuntu-latest) fails on pools::the_default_instance_reads_usage_through_the_server (tests/all/pools.rs, tally alpha 0 vs 4; every pick went to beta). It failed twice on #46. main is red on the same test in its last 3 CI runs (26066cc, 9a3028f, c69f36d). It passes locally. #46 changes no Rust, so this is a break on main, not in this PR, and the fix belongs on main.";
   const redMainBody = [redMain, "", "Your call: fix main first, or merge #46 past this check. I'm holding and will rerun CI once main is fixed."].join("\n");
-  const cut = (t: string) => (t.length > 400 ? t.slice(0, 400) + "..." : t);
+  const cut = (t: string) => ({ text: t.slice(0, 400) + "...", textCut: true });
 
   it("leads a blocker with its Your call sentence, not the evidence", async () => {
-    const blocker = card({ kind: "blocker", text: cut(redMain), options: [], label: "widgets#43: pools test" });
+    const blocker = card({ kind: "blocker", ...cut(redMain), options: [], label: "widgets#43: pools test" });
     const echo = [redMain, "", "| run | result |", "| --- | --- |", "| 26066cc | failed |"].join("\n");
     const { user } = await mount(boardState({ cards: [blocker] }), {
       api: { message: vi.fn(async () => ({ body: redMainBody, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: echo })) },
@@ -2782,7 +2782,7 @@ describe("Needs you pane", () => {
   });
 
   it("keeps a thread message that repeats the evidence and adds news", async () => {
-    const blocker = card({ kind: "blocker", text: cut(redMain), options: [], label: "widgets#43: pools test" });
+    const blocker = card({ kind: "blocker", ...cut(redMain), options: [], label: "widgets#43: pools test" });
     const update = [redMain, "", "Main is green now. Please hold this PR until the rerun finishes."].join("\n");
     const { user } = await mount(boardState({ cards: [blocker] }), {
       api: { message: vi.fn(async () => ({ body: redMainBody, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: update })) },
@@ -2934,7 +2934,7 @@ describe("Needs you pane", () => {
     const url = "https://github.com/acme/widgets/pull/123";
     const line = `${"Main stayed red on the pools test. ".repeat(11)}See ${url} for the run.`;
     const text = line.slice(0, line.indexOf(url) + url.length - 2) + "...";
-    const blocker = card({ kind: "blocker", text, options: [], label: "widgets#43: release", prUrl: url });
+    const blocker = card({ kind: "blocker", text, textCut: true, options: [], label: "widgets#43: release", prUrl: url });
     const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body: line, from: "thread-1" })) } });
     await pick(user, "c1 widgets#43: release", "Full message for c1 widgets#43: release");
     await tick(0);
@@ -3960,7 +3960,7 @@ describe("Needs you decision target", () => {
     expect(target("c1")).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/billing#82? See Full message.");
   });
 
-  const preview = (head: string, tail: string) => `${head}${"Checks are green. ".repeat(30)}`.slice(0, 400 - tail.length) + tail + "...";
+  const preview = (head: string, tail: string) => ({ text: `${head}${"Checks are green. ".repeat(30)}`.slice(0, 400 - tail.length) + tail + "...", textCut: true });
   const merging = { options: ["merge", "hold"] };
 
   it("doubts a linked PR when one answer names a different PR, written out or linked", async () => {
@@ -3982,10 +3982,10 @@ describe("Needs you decision target", () => {
     await mount(
       boardState({
         cards: [
-          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#123') }),
-          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#9'), prUrl: "https://github.com/acme/widgets/pull/81" }),
-          card({ id: "c", token: "t3", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://github.com/acme/widgets/pull/82" }),
-          card({ id: "d", token: "t4", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge MR acme/widgets!15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
+          card({ id: "a", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#123') }),
+          card({ id: "b", token: "t2", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#9'), prUrl: "https://github.com/acme/widgets/pull/81" }),
+          card({ id: "c", token: "t3", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://github.com/acme/widgets/pull/82" }),
+          card({ id: "d", token: "t4", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge MR acme/widgets!15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
         ],
       }),
     );
@@ -3999,10 +3999,10 @@ describe("Needs you decision target", () => {
     await mount(
       boardState({
         cards: [
-          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "MERGE" to MERGE #15'), prUrl: "https://github.com/acme/widgets/pull/82" }),
-          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #') }),
-          card({ id: "c", token: "t3", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/152" }),
-          card({ id: "d", token: "t4", ...merging, text: preview('Reply "merge" to merge PR #83, here: https://github.com/acme/widgets/pull/83. ', " then merge release/2026") }),
+          card({ id: "a", ...merging, ...preview("Checks are green. ", 'Reply "MERGE" to MERGE #15'), prUrl: "https://github.com/acme/widgets/pull/82" }),
+          card({ id: "b", token: "t2", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge #') }),
+          card({ id: "c", token: "t3", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/152" }),
+          card({ id: "d", token: "t4", ...merging, ...preview('Reply "merge" to merge PR #83, here: https://github.com/acme/widgets/pull/83. ', " then merge release/2026") }),
         ],
       }),
     );
@@ -4028,7 +4028,7 @@ describe("Needs you decision target", () => {
   });
 
   it("doubts a cut PR number that another repository's link only starts like", async () => {
-    await mount(boardState({ cards: [card({ ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#15'), prUrl: "https://github.com/acme/widgets-next/pull/152" })] }));
+    await mount(boardState({ cards: [card({ ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#15'), prUrl: "https://github.com/acme/widgets-next/pull/152" })] }));
     expect(target("c1")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
   });
 
@@ -4036,8 +4036,8 @@ describe("Needs you decision target", () => {
     await mount(
       boardState({
         cards: [
-          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR #153, here: https://github.com/acme/widgets/pull/15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
-          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge it, here: https://gitlab.acme.example/team/widgets/-/merge_requests/'), prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/9" }),
+          card({ id: "a", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge PR #153, here: https://github.com/acme/widgets/pull/15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
+          card({ id: "b", token: "t2", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge it, here: https://gitlab.acme.example/team/widgets/-/merge_requests/'), prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/9" }),
         ],
       }),
     );
@@ -4045,13 +4045,31 @@ describe("Needs you decision target", () => {
     expect(target("b")).toHaveTextContent("Which MR? Its link may be cut short. See Full message.");
   });
 
+  it("doubts the card's PR when the server left the link or the number out of a cut request", async () => {
+    const prUrl = "https://github.com/acme/widgets/pull/152";
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", ...merging, text: 'Reply "merge" to merge it, here:...', textCut: true, prUrl }),
+          card({ id: "b", token: "t2", ...merging, text: 'Reply "merge" to merge PR...', textCut: true, prUrl }),
+          card({ id: "c", token: "t3", ...merging, text: 'Reply "merge" to merge it, here:...', textCut: true, prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/9" }),
+          card({ id: "d", token: "t4", ...merging, text: 'Reply "merge" to merge it, here:...', prUrl }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+    expect(target("b")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+    expect(target("c")).toHaveTextContent("Which MR? Its link may be cut short. See Full message.");
+    expect(target("d")).toHaveTextContent("Your call on PR acme/widgets#152");
+  });
+
   it("doubts a cut PR number even when the card's own link starts like it", async () => {
     await mount(
       boardState({
         cards: [
-          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#123'), prUrl: "https://github.com/acme/widgets/pull/12345" }),
-          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
-          card({ id: "c", token: "t3", options: ["a", "b"], text: preview("Checks are green. ", " Compare PR acme/billing#81 against PR acme/widgets#15"), prUrl: "https://github.com/acme/widgets/pull/153" }),
+          card({ id: "a", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#123'), prUrl: "https://github.com/acme/widgets/pull/12345" }),
+          card({ id: "b", token: "t2", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
+          card({ id: "c", token: "t3", options: ["a", "b"], ...preview("Checks are green. ", " Compare PR acme/billing#81 against PR acme/widgets#15"), prUrl: "https://github.com/acme/widgets/pull/153" }),
         ],
       }),
     );
@@ -4065,7 +4083,7 @@ describe("Needs you decision target", () => {
       boardState({
         cards: [
           card({ id: "a", ...merging, text: 'Reply "merge" to merge PR acme/widgets#123...' }),
-          card({ id: "b", token: "t2", ...merging, text: preview('Reply "merge" to merge PR #82, here: https://github.com/acme/widgets/pull/82. ', " Checks on the PR are") }),
+          card({ id: "b", token: "t2", ...merging, ...preview('Reply "merge" to merge PR #82, here: https://github.com/acme/widgets/pull/82. ', " Checks on the PR are") }),
         ],
       }),
     );
