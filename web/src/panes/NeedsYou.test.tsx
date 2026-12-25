@@ -4081,6 +4081,34 @@ describe("Needs you decision target", () => {
     expect(target("c1")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
   });
 
+  const landed = "PR acme/widgets#81 landed. Checks are green.";
+  it.each([
+    ["to approve", `${landed} Please approve...`],
+    ["to approve, with the link's words", `${landed} Please approve the release PR...`],
+    ["to review", `${landed} Review the release PR...`],
+    ["after prose about a merge", "The merge of PR acme/widgets#81 went fine. Please approve the release PR..."],
+    ["it words in its own way", `${landed} Sign off on the release PR...`],
+    ["worded in its own way after prose about a merge", "The merge of PR acme/widgets#81 went fine. Sign off on the release PR..."],
+  ])("doubts an earlier PR when the cut took the link of a request %s", async (_, text) => {
+    await mount(boardState({ cards: [card({ text, textCut: true })] }));
+    expect(target("c1")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+  });
+
+  it.each([
+    ["the cut request names it", "Please approve PR acme/widgets#81 for the pilot and..."],
+    ["the request ends before the cut", "Please approve PR acme/widgets#81 for the pilot. Checks are green and..."],
+    ["a merge names it in a longer sentence", "Checks are green, so merge PR acme/widgets#81 after the freeze and..."],
+  ])("keeps the PR of a cut card when %s", async (_, text) => {
+    await mount(boardState({ cards: [card({ text, textCut: true })] }));
+    expect(target("c1")).toHaveTextContent("PR acme/widgets#81");
+    expect(target("c1")).not.toHaveTextContent("Which PR?");
+  });
+
+  it("names no PR for a cut request on a card with none", async () => {
+    await mount(boardState({ cards: [card({ text: "Please approve the budget for...", textCut: true })] }));
+    expect(target("c1")).not.toHaveTextContent("Which PR?");
+  });
+
   it("doubts a blocker's PR only when its own link was cut", async () => {
     const prUrl = "https://github.com/acme/widgets/pull/152";
     await mount(

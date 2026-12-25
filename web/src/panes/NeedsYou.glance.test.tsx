@@ -241,11 +241,20 @@ describe("Needs you in Glance", () => {
   it.each([
     ["after the request", "Your call: merge the release branch. The link is here: the release PR..."],
     ["in a later paragraph", 'Please review the diff.\n\nReply "merge" to merge the release PR...'],
+    ["in a request to approve", "Please approve the release PR..."],
   ])("asks which PR when an unmarked message loses its link %s", async (_, end) => {
     const text = "PR acme/widgets#81 landed.";
     const glanceText = `${text}\n\n${"Checks are green. ".repeat(100)}\n\n${end}`;
     await mount(boardState({ cards: [card({ text, glanceText, glanceCut: true })] }));
     expect(screen.getByRole("article")).toHaveTextContent("Which PR?");
+  });
+
+  it("keeps the PR of an unmarked message cut in prose about another PR", async () => {
+    const text = "Please approve PR acme/widgets#81 for the pilot.";
+    const glanceText = `${text}\n\n${"Checks are green. ".repeat(100)}\n\n- PR acme/widgets#79 changed the parser and...`;
+    await mount(boardState({ cards: [card({ text, glanceText, glanceCut: true })] }));
+    expect(screen.getByRole("article")).toHaveTextContent("PR acme/widgets#81");
+    expect(screen.getByRole("article")).not.toHaveTextContent("Which PR?");
   });
 
   it("uses the complete target after the short preview was cut mid-number", async () => {

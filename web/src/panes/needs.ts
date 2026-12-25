@@ -674,7 +674,10 @@ const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*
 const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
 const NAMED_WORD = /\b(?:PR|MR|[Pp]ull request|[Mm]erge request) ([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)+)([#!])(\d+)\b/g;
 const TARGET_WORD = /\bhere:|(?<![\w-])merge(?![\w-]| requests?\b)/gi;
-const NAMES_CHANGE = [CHANGE_URL, PR_WORD, NAMED_WORD, /^merge\s+[\w./-]*[#!]\d+\b(?!$)/i, /^here:\s*<?https?:\/\/\S+[\s>]/i, /\[\[pr:[^[\]]+\]\]/];
+const NAMES_CHANGE = [CHANGE_URL, PR_WORD, NAMED_WORD, /(?<![\w-])merge\s+[\w./-]*[#!]\d+\b(?!$)/i, /\bhere:\s*<?https?:\/\/\S+[\s>]/i, /\[\[pr:[^[\]]+\]\]/];
+const ASKS_FOR_CHANGE = /(?<![\w-])merge\s+(?:(?:PR|MR|pull request|merge request)\s+)?(?:\[|<?https?:|[\w./-]*[#!]\d)|\bhere:\s*(?:<|\[[^\]]*\]\()?https?:/i;
+const CUT_END = /(?:\.\.[.?]|…)$/;
+const namesChange = (text: string) => NAMES_CHANGE.some((re) => unquoted(text).replace(CUT_END, "").search(re) >= 0);
 
 interface Clip {
   at: number;
@@ -693,16 +696,32 @@ function clippedRef(text: string, own: Change | null, gate: boolean): Clip | nul
   return { at: m.index, kind: mr ? "MR" : "PR", part: "number" };
 }
 
+const lostKind = (asked: string, own: Change | null) => (own?.mr || /\bmr\b|merge request/i.test(asked) ? "MR" : "PR");
+
 /** Where a cut text last says what to merge or open without naming it. An earlier change may be a different one. */
 function lostTarget(text: string, own: Change | null, gate: boolean): Clip | null {
   const last = [...text.matchAll(TARGET_WORD)].filter((m) => gate || (own && /^here/i.test(m[0]))).at(-1);
-  const asked = last ? unquoted(text).slice(last.index).replace(/\.\.\.$/, "") : "";
-  if (!last || NAMES_CHANGE.some((re) => asked.search(re) >= 0)) return null;
-  return { at: last.index, kind: own?.mr || /\bmr\b|merge request/i.test(asked) ? "MR" : "PR", part: "link" };
+  const asked = last ? unquoted(text).slice(last.index) : "";
+  return !last || namesChange(asked) ? null : { at: last.index, kind: lostKind(asked, own), part: "link" };
+}
+
+/** Where a cut request leaves out its change while the text or the card names one it may not mean. A text with no
+ * request in it has lost all of it. */
+function lostRequest(text: string, own: Change | null, request = requestText(trimCutQuote(text))): Clip | null {
+  const lost = request === null
+    ? !ASKS_FOR_CHANGE.test(text) && namesChange(text)
+    : CUT_END.test(request) && !namesChange(request) && (!!own || namesChange(text));
+  return lost ? { at: text.length, kind: lostKind(request ?? "", own), part: "link" } : null;
 }
 
 const clipOf = (card: CardChanges, own: Change | null, gate: boolean) =>
-  card.textCut ? (clippedRef(card.text, own, gate) ?? lostTarget(card.text, own, gate)) : null;
+  card.textCut ? (clippedRef(card.text, own, gate) ?? lostTarget(card.text, own, gate) ?? (gate ? lostRequest(card.text, own) : null)) : null;
+
+function tailClip(message: string, request: string, own: Change | null, gate: boolean): Clip | null {
+  const clip = clippedRef(message, own, gate);
+  if (clip || message.includes(ACTION_MARK)) return clip;
+  return lostTarget(message.split("\n").at(-1) ?? "", own, gate) ?? (gate ? lostRequest(message, own, request) : null);
+}
 
 export interface Change {
   n: number;
@@ -758,17 +777,20 @@ type CardChanges = Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, 
 
 const ACTION_MARK = "**ACTION NEEDED:**";
 
-/** A card whose text is cut, with that line read again from the longer message behind it. A message cut before its
- * marked line would give another line, so then the card stays as it is. */
+const letters = (text: string) => plain(text).replace(/https?:\/\//g, "").replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** A card whose text is cut, with that line read again from the longer message behind it. A cut message with no marked
+ * line may start with another line, so then the card stays as it is unless the two begin alike. */
 function withFullLine<C extends CardChanges>(card: C): C {
   if (!card.textCut || !card.glanceText || card.glanceText === card.text) return card;
   const lines = card.glanceText.split(/\r?\n/);
   const marked = lines.findIndex((line) => line.includes(ACTION_MARK));
-  if (marked < 0 && card.glanceCut) return card;
+  const first = lines.findIndex((line) => line.trim());
   const line = lines[marked] ?? "";
   const asked = line.slice(line.indexOf(ACTION_MARK) + ACTION_MARK.length).trim();
-  const text = asked || (lines.find((l) => l.trim()) ?? "").trim();
-  const textCut = !!card.glanceCut && !!asked && marked === lines.length - 1;
+  const text = asked || (lines[first] ?? "").trim();
+  if (marked < 0 && card.glanceCut && !letters(text).startsWith(letters(card.text))) return card;
+  const textCut = !!card.glanceCut && (asked ? marked : first) === lines.length - 1;
   return textCut && text.length <= card.text.length ? card : { ...card, text, textCut };
 }
 
@@ -813,7 +835,7 @@ function mergeActionText(nodes: Inline[]): string {
 
 function mergeAction(card: PlacedCard): string | null {
   const { text, textCut } = withFullLine(card);
-  return textCut && ([CLIPPED, CUT_URL, REF_TOK_CUT].some((re) => re.test(text)) || lostTarget(text, null, true)) ? null : text;
+  return textCut && ([CLIPPED, CUT_URL, REF_TOK_CUT].some((re) => re.test(text)) || lostTarget(text, null, true) || lostRequest(text, null)) ? null : text;
 }
 
 const MERGE_REF = /\b(merge|or|and)\s+(?:(PR|MR|pull request|merge request)\s+)?(?:(https?:\/\/\S+)|([\w.-]+(?:\/[\w.-]+)*)?([#!])(\d+)\b(?:\s+in\s+([\w.-]+(?:\/[\w.-]+)+))?)/gi;
@@ -1196,10 +1218,7 @@ export function decisionOf(
   };
   const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
   const gate = card.kind === "gate";
-  const clip = clipOf(card, own, gate) ??
-    (request && card.glanceText && card.glanceCut
-      ? (clippedRef(card.glanceText, own, gate) ??
-        (card.glanceText.includes(ACTION_MARK) ? null : lostTarget(card.glanceText.split("\n").at(-1) ?? "", own, gate))) : null);
+  const clip = clipOf(card, own, gate) ?? (request && card.glanceText && card.glanceCut ? tailClip(card.glanceText, request, own, gate) : null);
   if (clip) return unclear(`Which ${clip.kind}? Its ${clip.part} may be cut short.`);
   const at = pill?.url ? urlChange(pill.url) : null;
   if (at) return (request || merge) && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
