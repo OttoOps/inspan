@@ -74,6 +74,7 @@ pub mod map_discover;
 pub mod map_preview;
 pub mod map_refresh;
 pub mod map_run;
+pub mod markdown;
 pub mod mcp;
 pub mod merge;
 mod merge_answer;
