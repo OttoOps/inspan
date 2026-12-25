@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 use serde_json::{Value, json};
 
-use super::{clip, cut, find, fit, head, head_words, unbold, unlink};
+use super::{LOOKAHEAD, clip, cut, find, fit, head, head_words, unbold, unlink};
 
 const CUTS_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/api/fixtures/markdown-cuts.json");
 const TAIL: &str = " and then the rest of the message goes on for a while";
@@ -169,6 +169,22 @@ fn a_cut_falls_back_to_the_words_when_a_construct_takes_most_of_the_room() {
             "Merge the export job, then read...",
         ),
         ("Merge https://github.com/acme/widgets/pull/81 now", 46, "Merge https://github.com/acme/widgets/pull/81 ..."),
+        ("https://github.com/acme/widgets/pull/81 is ready", 39, "github.com..."),
+    ];
+    for (text, max, want) in cases {
+        assert_eq!(cut(text, max), want, "{text} at {max}");
+    }
+    assert_eq!(clip("Run `cargo test --locked` first", 14), "Run cargo\u{2026}");
+}
+
+#[test]
+fn dots_at_the_cut_become_the_mark() {
+    let cases = [
+        ("See https://acme.example/a ... and the rest", 30, "See https://acme.example/a ..."),
+        ("[a...](https://acme.example/very-long-url) and more", 10, "a..."),
+        ("Done. Then the rest", 5, "Done..."),
+        ("Wait.. then the rest", 6, "Wait..."),
+        ("Wait\u{2026} then the rest", 5, "Wait..."),
     ];
     for (text, max, want) in cases {
         assert_eq!(cut(text, max), want, "{text} at {max}");
@@ -200,6 +216,7 @@ fn a_mark_inside_a_construct_is_not_found_or_unwrapped() {
     let text = "Read [the guide. It helps](https://acme.example/a) or `a. b`. Then merge";
     assert_eq!(find(text, &[". "]), text.find(". Then"));
     assert_eq!(find("**Is it? Yes** ok", &["? "]), None);
+    assert_eq!(find(&format!("{}[a. b](https://acme.example/a)", "x".repeat(LOOKAHEAD)), &[". "]), None);
     assert_eq!(
         unbold("**Fix** `**kwargs**` in **[a](https://acme.example/a__b)**"),
         "Fix `**kwargs**` in [a](https://acme.example/a__b)"

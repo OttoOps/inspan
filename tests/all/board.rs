@@ -7112,6 +7112,7 @@ fn answers_stored_before_the_cut_flag_infer_it_from_their_shape() {
     assert_eq!(view(json!({"answer": capped})), true);
     assert_eq!(view(json!({"answer": "See https://acme.example/docs..."})), false);
     assert_eq!(view(json!({"answer": capped, "answerCut": false})), false);
+    assert_eq!(view(json!({"answer": format!("{} ", "x".repeat(1600))})), true);
     assert_eq!(view(json!({"answer": null})), Value::Null);
 }
 

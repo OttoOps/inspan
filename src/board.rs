@@ -11782,9 +11782,9 @@ pub(crate) fn ask_view_with(
         let changed = trimmed != a;
         let over = trimmed.chars().count() > ANSWER_CAP;
         if d.get("answerCut").is_none() {
-            v["answerCut"] = json!(legacy_cut);
-            v["answer"] =
-                json!(if !legacy_cut && changed && over { markdown::cut(&trimmed, ANSWER_CAP) } else { trimmed });
+            let cut = !legacy_cut && changed && over;
+            v["answerCut"] = json!(legacy_cut || cut);
+            v["answer"] = json!(if cut { markdown::cut(&trimmed, ANSWER_CAP) } else { trimmed });
         } else if d["answerCut"] == json!(false) && !changed {
             v["answer"] = json!(trimmed);
         } else {
