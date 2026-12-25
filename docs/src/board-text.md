@@ -222,9 +222,11 @@ Read those flags rather than the length: a pull request number at the end of
 cut text can be half of one.
 
 Before the board names a pull request from cut text, it finds the card's line in
-`glanceText`, the longer message behind the card. When that is cut too, or the
-card has none, a request with its link or number missing asks which pull request
-it means.
+`glanceText`, the longer message behind the card. In a cut message with no action
+line, that is the first line, if it starts with the card's own words. When the
+line is cut there too, or the card has no longer message, a request with its link
+or number missing asks which pull request it means, even if the text names
+another one.
 
 These paths don't use the helper:
 

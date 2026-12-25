@@ -343,6 +343,24 @@ describe("PRs in progress pane", () => {
     expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
   });
 
+  it.each([
+    ["ends before the cut", "\n\nChecks..."],
+    ["runs into the cut", " once the freeze ends, and..."],
+  ])("reads the target from an unmarked message's first line when that line %s", async (_, rest) => {
+    const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
+    const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
+    const glanceText = `**Checks** are green, so merge it, here: [the release PR](${other.url})${rest}`;
+    const gate = card({ ticket: "th-12", text: "**Checks** are green, so merge it, here: the release...", textCut: true, glanceText, glanceCut: true, prUrl: other.url });
+    await mount({ tree, cards: [gate] });
+    expect(screen.getByRole("button", { name: /View the decision/ }).closest(".pr-row")).toHaveAttribute("data-key", `pr:${other.url}`);
+  });
+
+  it("takes no target from a merge that landed when the cut took the link of the request after it", async () => {
+    const text = "Merge PR acme/widgets#81 landed earlier. Please approve the release PR...";
+    await mount({ tree: [ticket(12, { pr: pr(81) })], cards: [card({ ticket: "th-12", text, textCut: true })] });
+    expect(screen.queryByRole("button", { name: /View the decision/ })).toBeNull();
+  });
+
   it("requires the complete target when a card preview ends at the number sign", async () => {
     const other = pr(81, { url: "https://github.com/acme/gizmo/pull/81" });
     const tree = [ticket(12, { pr: pr(81), otherPrs: [other] })];
