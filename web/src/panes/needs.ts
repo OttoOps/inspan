@@ -674,7 +674,7 @@ const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*
 const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
 const NAMED_WORD = /\b(?:PR|MR|[Pp]ull request|[Mm]erge request) ([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)+)([#!])(\d+)\b/g;
 const TARGET_WORD = /\bhere:|(?<![\w-])merge(?![\w-]| requests?\b)/gi;
-const NAMES_CHANGE = [CHANGE_URL, PR_WORD, NAMED_WORD, /^merge\s+[\w./-]*[#!]\d+\b(?!$)/i, /^here:\s*<?https?:\/\//i, /\[\[pr:[^[\]]+\]\]/];
+const NAMES_CHANGE = [CHANGE_URL, PR_WORD, NAMED_WORD, /^merge\s+[\w./-]*[#!]\d+\b(?!$)/i, /^here:\s*<?https?:\/\/\S+[\s>]/i, /\[\[pr:[^[\]]+\]\]/];
 
 interface Clip {
   at: number;
@@ -696,7 +696,7 @@ function clippedRef(text: string, own: Change | null, gate: boolean): Clip | nul
 /** Where a cut text last says what to merge or open without naming it. An earlier change may be a different one. */
 function lostTarget(text: string, own: Change | null, gate: boolean): Clip | null {
   const last = [...text.matchAll(TARGET_WORD)].filter((m) => gate || (own && /^here/i.test(m[0]))).at(-1);
-  const asked = last ? text.slice(last.index).replace(/(?:\.\.\.|…)$/, "") : "";
+  const asked = last ? unquoted(text).slice(last.index).replace(/\.\.\.$/, "") : "";
   if (!last || NAMES_CHANGE.some((re) => asked.search(re) >= 0)) return null;
   return { at: last.index, kind: own?.mr || /\bmr\b|merge request/i.test(asked) ? "MR" : "PR", part: "link" };
 }
@@ -1198,7 +1198,8 @@ export function decisionOf(
   const gate = card.kind === "gate";
   const clip = clipOf(card, own, gate) ??
     (request && card.glanceText && card.glanceCut
-      ? (clippedRef(card.glanceText, own, gate) ?? (/(?:\.\.\.|…)$/.test(request) ? lostTarget(request, own, gate) : null)) : null);
+      ? (clippedRef(card.glanceText, own, gate) ??
+        (card.glanceText.includes(ACTION_MARK) ? null : lostTarget(card.glanceText.split("\n").at(-1) ?? "", own, gate))) : null);
   if (clip) return unclear(`Which ${clip.kind}? Its ${clip.part} may be cut short.`);
   const at = pill?.url ? urlChange(pill.url) : null;
   if (at) return (request || merge) && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);

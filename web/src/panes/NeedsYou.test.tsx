@@ -4073,6 +4073,8 @@ describe("Needs you decision target", () => {
     ["half a name after here", 'Reply "merge" to merge it, here: acme/widgets#15...'],
     ["another PR's link before them", "PR acme/widgets#152 is in, see here: https://github.com/acme/widgets/pull/152; now merge the release..."],
     ["a link to something else before them", "See the notes here: https://acme.example/ci then merge the release..."],
+    ["the start of its link", 'PR acme/widgets#152 landed. Reply "merge" to merge it, here: https://github.com/acme/widgets/pu...'],
+    ["another PR in quotes", 'PR acme/widgets#152 landed. Merge it (replaces "PR #151") from...'],
   ])("doubts the card's PR when a cut request keeps only %s", async (_, text) => {
     const prUrl = "https://github.com/acme/widgets/pull/152";
     await mount(boardState({ cards: [card({ ...merging, text, textCut: true, prUrl })] }));
