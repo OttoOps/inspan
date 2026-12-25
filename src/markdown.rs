@@ -47,7 +47,8 @@ pub fn fit(text: &str, max: usize) -> String {
     if text.chars().nth(max).is_none() { text.to_string() } else { cut(text, max.saturating_sub(3)) }
 }
 
-/// `text` on one line of at most `max` characters, ending on a whole word and a `…` when some are left out.
+/// `text` on one line of at most `max` characters, which is at least 1, ending on a whole word and a `…` when some are
+/// left out.
 pub fn clip(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().nth(max).is_none() { flat } else { shorten(&flat, max.saturating_sub(1), "\u{2026}", true) }

@@ -3996,13 +3996,14 @@ describe("Needs you decision target", () => {
   });
 
   it("reads a bare merge number cut short in any case, and takes its forge from the card's link", async () => {
+    const branch = preview('Reply "merge" to merge PR #83, here: https://github.com/acme/widgets/pull/83. ', " then merge release/2026");
     await mount(
       boardState({
         cards: [
           card({ id: "a", ...merging, ...preview("Checks are green. ", 'Reply "MERGE" to MERGE #15'), prUrl: "https://github.com/acme/widgets/pull/82" }),
           card({ id: "b", token: "t2", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge #') }),
           card({ id: "c", token: "t3", ...merging, ...preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/152" }),
-          card({ id: "d", token: "t4", ...merging, ...preview('Reply "merge" to merge PR #83, here: https://github.com/acme/widgets/pull/83. ', " then merge release/2026") }),
+          card({ id: "d", token: "t4", ...merging, ...branch, glanceText: branch.text.replace(/\.\.\.$/, " too.") }),
         ],
       }),
     );
@@ -4063,19 +4064,34 @@ describe("Needs you decision target", () => {
     expect(target("d")).toHaveTextContent("Your call on PR acme/widgets#152");
   });
 
-  it("doubts the card's PR when a cut request keeps only the words of its link", async () => {
+  const lost = 'Reply "merge" to merge it, here: the release...';
+  it.each([
+    ["the link's words", lost],
+    ["another PR before them", "PR acme/widgets#152 landed, so merge the release..."],
+    ["a number in them", "PR acme/widgets#152 landed, so merge the release #153..."],
+    ["a number after here", 'Reply "merge" to merge PR acme/widgets#152, here: the fix for #12...'],
+    ["half a name after here", 'Reply "merge" to merge it, here: acme/widgets#15...'],
+    ["another PR's link before them", "PR acme/widgets#152 is in, see here: https://github.com/acme/widgets/pull/152; now merge the release..."],
+    ["a link to something else before them", "See the notes here: https://acme.example/ci then merge the release..."],
+  ])("doubts the card's PR when a cut request keeps only %s", async (_, text) => {
+    const prUrl = "https://github.com/acme/widgets/pull/152";
+    await mount(boardState({ cards: [card({ ...merging, text, textCut: true, prUrl })] }));
+    expect(target("c1")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+  });
+
+  it("doubts a blocker's PR only when its own link was cut", async () => {
     const prUrl = "https://github.com/acme/widgets/pull/152";
     await mount(
       boardState({
         cards: [
-          card({ id: "a", ...merging, text: 'Reply "merge" to merge it, here: the release...', textCut: true, prUrl }),
-          card({ id: "b", token: "t2", ...merging, text: "PR acme/widgets#152 landed, so merge the release...", textCut: true, prUrl }),
+          card({ id: "a", kind: "blocker", text: lost, textCut: true, prUrl }),
+          card({ id: "b", token: "t2", kind: "blocker", text: "The merge train stopped and...", textCut: true, prUrl }),
           card({ id: "c", token: "t3", ...merging, text: "Merge PR acme/widgets#152 once the release...", textCut: true, prUrl }),
         ],
       }),
     );
     expect(target("a")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
-    expect(target("b")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+    expect(target("b")).toHaveTextContent("PR acme/widgets#152");
     expect(target("c")).toHaveTextContent("Merge PR acme/widgets#152?");
   });
 

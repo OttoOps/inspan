@@ -229,6 +229,15 @@ describe("Needs you in Glance", () => {
     expect(screen.getByRole("article")).not.toHaveTextContent("Which PR?");
   });
 
+  it("keeps the request's PR when the longer message is cut in prose about the merge", async () => {
+    const line = "**ACTION NEEDED:** approve PR acme/widgets#81 for the pilot.";
+    const text = line.slice(19);
+    const glanceText = `${line}\n\n${"Checks are green. ".repeat(100)}\n- "approve": this will merge the release branch and...`;
+    await mount(boardState({ cards: [card({ text, glanceText, glanceCut: true })] }));
+    expect(screen.getByRole("article")).toHaveTextContent("PR acme/widgets#81");
+    expect(screen.getByRole("article")).not.toHaveTextContent("Which PR?");
+  });
+
   it("uses the complete target after the short preview was cut mid-number", async () => {
     const prefix = "Passed. Please approve PR #8".padStart(400, "x");
     const text = prefix + "...";

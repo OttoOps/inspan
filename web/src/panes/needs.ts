@@ -672,21 +672,37 @@ const MERGE_WORD = /\bmerge (?:PR )?#(\d+)\b/gi;
 const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*\/[\w./-]*|(?:[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)*)?[#!]\d*)\.\.\.$/i;
 
 const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
-const CUT_TARGET = /(?<!\bhere: https?:\/\/.*)\b(?:here:|merge\b)(?!.*(?:https?:\/\/|\[\[pr:|[#!](?:\d|\.\.\.$))).*\.\.\.$/i;
+const NAMED_WORD = /\b(?:PR|MR|[Pp]ull request|[Mm]erge request) ([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)+)([#!])(\d+)\b/g;
+const TARGET_WORD = /\bhere:|(?<![\w-])merge(?![\w-]| requests?\b)/gi;
+const NAMES_CHANGE = [CHANGE_URL, PR_WORD, NAMED_WORD, /^merge\s+[\w./-]*[#!]\d+\b(?!$)/i, /^here:\s*<?https?:\/\//i, /\[\[pr:[^[\]]+\]\]/];
 
-function clipOf(text: string, cut: boolean | undefined, own: Change | null, gate: boolean): { at: number; kind: string; part: string } | null {
-  const url = cut ? CUT_URL.exec(text) : null;
+interface Clip {
+  at: number;
+  kind: string;
+  part: string;
+}
+
+function clippedRef(text: string, own: Change | null, gate: boolean): Clip | null {
+  const url = CUT_URL.exec(text);
   if (url) return { at: url.index, kind: url[1]?.toLowerCase() === "pull" ? "PR" : "MR", part: "link" };
-  const gone = cut ? CUT_TARGET.exec(text) : null;
-  if (gone && (gate || (own && /^here/i.test(gone[0])))) return { at: gone.index, kind: own?.mr || /\bmr\b|merge request/i.test(gone[0]) ? "MR" : "PR", part: "link" };
-  const m = cut ? CLIPPED.exec(text) : null;
+  const m = CLIPPED.exec(text);
   const word = (m?.[1] ?? "").toLowerCase();
   const ref = (m?.[2] ?? "").toLowerCase();
   if (!m || (word === "merge" && (!gate || !ref.startsWith("#")))) return null;
   const mr = word === "merge" ? !!own?.mr : ref.includes("!") || (!ref.includes("#") && (word === "mr" || word === "merge request"));
   return { at: m.index, kind: mr ? "MR" : "PR", part: "number" };
 }
-const NAMED_WORD = /\b(?:PR|MR|[Pp]ull request|[Mm]erge request) ([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)+)([#!])(\d+)\b/g;
+
+/** Where a cut text last says what to merge or open without naming it. An earlier change may be a different one. */
+function lostTarget(text: string, own: Change | null, gate: boolean): Clip | null {
+  const last = [...text.matchAll(TARGET_WORD)].filter((m) => gate || (own && /^here/i.test(m[0]))).at(-1);
+  const asked = last ? text.slice(last.index).replace(/(?:\.\.\.|…)$/, "") : "";
+  if (!last || NAMES_CHANGE.some((re) => asked.search(re) >= 0)) return null;
+  return { at: last.index, kind: own?.mr || /\bmr\b|merge request/i.test(asked) ? "MR" : "PR", part: "link" };
+}
+
+const clipOf = (card: CardChanges, own: Change | null, gate: boolean) =>
+  card.textCut ? (clippedRef(card.text, own, gate) ?? lostTarget(card.text, own, gate)) : null;
 
 export interface Change {
   n: number;
@@ -767,7 +783,7 @@ function wholeUrl(card: CardChanges): (u: string) => string | null {
 function changesIn(card: CardChanges, whole: (u: string) => string | null): Change[] {
   const found: Change[] = [];
   const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
-  const clip = clipOf(card.text, card.textCut, own, card.kind === "gate");
+  const clip = clipOf(card, own, card.kind === "gate");
   const said = unquoted(clip ? card.text.slice(0, clip.at) : card.text).replace(REF_TOK, (all, kind: string, id: string) => {
     const m = kind === "pr" ? PR_TOK.exec(id.trim()) : null;
     if (m) found.push({ n: Number(m[2]), repo: m[1]?.toLowerCase(), short: !!m[1] && !m[1].includes("/"), tok: id.trim() });
@@ -797,7 +813,7 @@ function mergeActionText(nodes: Inline[]): string {
 
 function mergeAction(card: PlacedCard): string | null {
   const { text, textCut } = withFullLine(card);
-  return textCut && [CLIPPED, CUT_URL, CUT_TARGET, REF_TOK_CUT].some((re) => re.test(text)) ? null : text;
+  return textCut && ([CLIPPED, CUT_URL, REF_TOK_CUT].some((re) => re.test(text)) || lostTarget(text, null, true)) ? null : text;
 }
 
 const MERGE_REF = /\b(merge|or|and)\s+(?:(PR|MR|pull request|merge request)\s+)?(?:(https?:\/\/\S+)|([\w.-]+(?:\/[\w.-]+)*)?([#!])(\d+)\b(?:\s+in\s+([\w.-]+(?:\/[\w.-]+)+))?)/gi;
@@ -989,9 +1005,7 @@ export function glanceRequest(card: PlacedCard) {
   if (!raw) return null;
   const parsed = selected ? parseAsk({ ...card, text: raw }, true, false) : null;
   const text = parsed ? [parsed.ask, parsed.detail].filter(Boolean).join(" ") : tidy(raw);
-  const context = card.glanceText && card.textCut
-    ? { ...card, text: card.glanceText, textCut: card.glanceCut } : card;
-  return text ? { raw, text, context } : null;
+  return text ? { raw, text, context: card } : null;
 }
 
 export function evidenceRefs(card: PlacedCard, request: string): string {
@@ -1181,8 +1195,10 @@ export function decisionOf(
     return odd.length ? either([...new Set([target, ...candidates(odd, full)])]) : said(target, url);
   };
   const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
-  const clip = clipOf(card.text, card.textCut, own, card.kind === "gate") ??
-    (request && card.glanceText ? clipOf(card.glanceText, card.glanceCut, own, card.kind === "gate") : null);
+  const gate = card.kind === "gate";
+  const clip = clipOf(card, own, gate) ??
+    (request && card.glanceText && card.glanceCut
+      ? (clippedRef(card.glanceText, own, gate) ?? (/(?:\.\.\.|…)$/.test(request) ? lostTarget(request, own, gate) : null)) : null);
   if (clip) return unclear(`Which ${clip.kind}? Its ${clip.part} may be cut short.`);
   const at = pill?.url ? urlChange(pill.url) : null;
   if (at) return (request || merge) && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
