@@ -4415,6 +4415,77 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     );
 }
 
+#[tokio::test]
+async fn repeated_scans_of_an_unchanged_worktree_run_no_clean_filter() {
+    let td = tempfile::tempdir().unwrap();
+    let repo = td.path().join("repo");
+    let cleaned = td.path().join("cleaned");
+    let clean = format!("tee -a '{}'", cleaned.to_str().unwrap().replace('\\', "/"));
+    std::fs::create_dir_all(repo.join("art")).unwrap();
+    run_git(&repo, &["init", "-b", "main"]);
+    run_git(&repo, &["config", "filter.big.clean", &clean]);
+    std::fs::write(repo.join(".gitattributes"), "*.bin filter=big\n").unwrap();
+    std::fs::write(repo.join("art/logo.bin"), "logo-0\n").unwrap();
+    std::fs::write(repo.join("art/icon.bin"), "icon-0\n").unwrap();
+    std::fs::write(repo.join("notes.txt"), "0\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "init"]);
+    let wt = td.path().join("wt-1");
+    run_git(&repo, &["worktree", "add", "-b", "feat/1-running", wt.to_str().unwrap(), "main"]);
+    std::fs::write(wt.join("art/logo.bin"), "logo-1\n").unwrap();
+
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 2,
+            "launch": "auto", "serializeFileConflicts": true
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", repo.to_str().unwrap())]);
+    h.remotes.set(repo.to_str().unwrap(), "git@github.com:acme/widgets.git");
+    issue(&h, REPO, 1, &[], 1);
+    for (n, touches) in [(2, "art/logo.bin"), (3, "art/icon.bin"), (4, "notes.txt")] {
+        issue(&h, REPO, n, &[FLOW], n as u32);
+        h.github.set_body(REPO, n, &format!("## Flow\n- Touches: `{touches}`\n"));
+    }
+    ticket(&h, "mcp:t1", "widgets#1").await;
+
+    let conflicts = |g: &Value| -> Vec<String> {
+        let edges = g["graph"]["edges"].as_array().unwrap();
+        edges
+            .iter()
+            .filter(|e| e["kind"] == "fileConflict")
+            .flat_map(|e| e["files"].as_array().unwrap())
+            .map(|f| f.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(conflicts(&graph(&h).await), ["art/logo.bin"]);
+    std::fs::remove_file(&cleaned).expect("the first scan compares the edited file");
+
+    for _ in 0..2 {
+        assert_eq!(conflicts(&graph(&h).await), ["art/logo.bin"]);
+    }
+    assert!(!cleaned.exists(), "an unchanged scan ran the clean filter");
+    reconcile(&h).await;
+    assert_eq!(
+        h.fake.launched().iter().map(|l| l["title"].as_str().unwrap().to_string()).collect::<Vec<_>>(),
+        ["widgets#3: Issue 3", "widgets#4: Issue 4"],
+        "the live check runs for each launch and #2 stays held"
+    );
+    assert!(!cleaned.exists(), "the live conflict check ran the clean filter");
+
+    std::fs::write(wt.join("art/logo.bin"), "logo-0\n").unwrap();
+    std::fs::write(wt.join("notes.txt"), "1\n").unwrap();
+    assert_eq!(conflicts(&graph(&h).await), ["notes.txt"]);
+    run_git(&wt, &["commit", "-am", "notes"]);
+    std::fs::remove_file(wt.join("art/logo.bin")).unwrap();
+    let mut both = conflicts(&graph(&h).await);
+    both.sort();
+    assert_eq!(both, ["art/logo.bin", "notes.txt"]);
+}
+
 async fn serialized_flow_with_running_ticket(count: u64, launch: &str) -> H {
     let cfg = Config::from_value(json!({
         "flow": {
