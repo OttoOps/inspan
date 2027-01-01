@@ -3819,6 +3819,7 @@ impl Wf {
             .collect();
 
         let analysis = flow_git::analyze_source_control(SourceControlInput {
+            content_diffs: &self.flow_content_diffs,
             aliases: &aliases,
             parent_of: &parent_of,
             closed_issues: &closed_issues,
@@ -5678,6 +5679,7 @@ impl Wf {
 
         let (_, active_branches) = self.collect_active_source_links_for(covered, aliases)?;
         let overlaps = flow_git::live_repo_conflicts_with_running(LiveConflictInput {
+            content_diffs: &self.flow_content_diffs,
             repo: &cand_repo,
             candidate: candidate.number,
             running: &running_nums,

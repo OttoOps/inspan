@@ -9,6 +9,10 @@ use crate::board::parse_github_issue_only;
 pub(crate) use crate::flow_code::CodeDepEdge;
 use crate::flow_code::RepoIssueCodeInput;
 
+mod content_diff;
+
+pub(crate) use content_diff::ContentDiffs;
+
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_GRAPHQL_ISSUE_NUMBER: u64 = i32::MAX as u64;
 const EXCLUDED_BRANCH_PREFIXES: &[&str] = &["pr", "pull", "pulls", "release", "releases", "v", "tag", "tags"];
@@ -1075,7 +1079,7 @@ async fn is_strict_ancestor(root: &Path, ancestor_oid: &str, descendant_oid: &st
     git_ok(root, &["merge-base", "--is-ancestor", ancestor_oid, descendant_oid]).await
 }
 
-async fn worktree_modified_files(wt: &Path, base_oid: Option<&str>) -> Vec<String> {
+async fn worktree_modified_files(diffs: &ContentDiffs, wt: &Path, base_oid: Option<&str>) -> Vec<String> {
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     let mut add_nul = |raw: &str| {
@@ -1093,7 +1097,7 @@ async fn worktree_modified_files(wt: &Path, base_oid: Option<&str>) -> Vec<Strin
             add_nul(&diff);
         }
     }
-    if let Some(diff) = git_stdout(wt, &["diff", "--name-only", "-z", "HEAD"]).await {
+    if let Some(diff) = diffs.names(wt).await {
         add_nul(&diff);
     }
     if let Some(untracked) = git_stdout(wt, &["ls-files", "--others", "--exclude-standard", "-z"]).await {
@@ -1160,6 +1164,7 @@ struct BranchCandidate {
 }
 
 pub(crate) struct SourceControlInput<'a> {
+    pub(crate) content_diffs: &'a ContentDiffs,
     pub(crate) aliases: &'a HashMap<String, String>,
     pub(crate) parent_of: &'a BTreeMap<String, Vec<String>>,
     pub(crate) closed_issues: &'a HashSet<String>,
@@ -1180,6 +1185,7 @@ pub(crate) struct SourceControlAnalysis {
 }
 
 pub(crate) struct LiveConflictInput<'a> {
+    pub(crate) content_diffs: &'a ContentDiffs,
     pub(crate) repo: &'a str,
     pub(crate) candidate: u64,
     pub(crate) running: &'a [u64],
@@ -1681,7 +1687,7 @@ pub(crate) async fn analyze_source_control(input: SourceControlInput<'_>) -> Sou
                 let mut c_files: Vec<String> = c.pr_files.clone();
                 if let Some(wt) = c.worktree_path.as_deref() {
                     let base = stack_base_oid[idx].as_deref().or(default_oid);
-                    for f in worktree_modified_files(wt, base).await {
+                    for f in worktree_modified_files(input.content_diffs, wt, base).await {
                         if !c_files.iter().any(|x| x == &f) {
                             c_files.push(f);
                         }
@@ -1969,7 +1975,7 @@ pub(crate) async fn live_repo_conflicts_with_running(input: LiveConflictInput<'_
         let mut c_files = c.pr_files.clone();
         if let Some(wt) = c.worktree_path.as_deref() {
             let base = stack_base_oid[idx].as_deref().or(default_oid);
-            for f in worktree_modified_files(wt, base).await {
+            for f in worktree_modified_files(input.content_diffs, wt, base).await {
                 if !c_files.iter().any(|x| x == &f) {
                     c_files.push(f);
                 }
@@ -2247,7 +2253,7 @@ let ignored = \"src/ignored.rs\";
         let watching = || fixture_git(repo, &["fsmonitor--daemon", "status"]).unwrap().status.success();
         assert!(!watching(), "the fixture started a git fsmonitor daemon");
 
-        let files = worktree_modified_files(repo, None).await;
+        let files = worktree_modified_files(&ContentDiffs::default(), repo, None).await;
 
         assert_eq!(files, ["f.txt", "new.txt"]);
         assert!(!watching(), "a flow read started a git fsmonitor daemon");
